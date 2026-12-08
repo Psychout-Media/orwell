@@ -15,6 +15,12 @@ pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usef
 STATE = dict(BOARD, house=[{"id": "a", "name": "Ana Reed", "status": "active"}, {"id": "b", "name": "Bo Lane", "status": "active"}])
 
 
+@pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
 def _run(monkeypatch, rounds, owner="oc3", **kw):
     return _run_with(monkeypatch, rounds, state=STATE, owner=owner, **kw)
 

@@ -183,6 +183,8 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "confide": return { npcId: npc(1) };
     case "callInFavor": return { npcId: npc(1) };
     case "askToTalkAlone": return { npcId: npc(1) }; // ORW-727b: an outcome and a room only
+    case "askForPrivacy": return {}; // ORW-1523: who left and who stayed only
+    case "disposeAsk": return { npcId: npc(1), topic: "secret", subject: npc(2) }; // ORW-1293: a receipt (outcome code) only
     case "disposePromise": return { what: "no-nominate", to: [npc(1)] }; // ORW-1294: a receipt (outcome code, kind, the names in earshot); the promise it records is the engine's own
     // 0129 slice 3: a juror id (the engine returns null while no jury exists; the per-beat sweep below asks every REAL juror).
     case "askJuror": return { jurorId: npc(1) };
@@ -233,8 +235,10 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "recordHouseCulture": return { spots: [{ room: "backyard", nickname: "the Deck" }], runningJoke: "the missing spatula" };
     case "recordDaySummary": return { day: 1, text: "A quiet day in the house." };
     case "recordEpisodeTitles": return { titles: [{ week: 1, title: "A quiet week in the house." }] };
+    case "recordCardRepair": return { houseguestId: npc(1), repairs: [] };
     case "recordLookExtras": return { houseguestId: npc(1), wardrobe: ["a plain grey cardigan", "dark jeans"], onCamera: "Laughs easily in the kitchen." };
     case "noteReplyDelivered": return { text: "You walk to the kitchen. Maya tucks her hair behind an ear." }; // ORW-1160: FE infra; a bare { shown } count out
+    case "recordToastsShown": return { names: ["Maya"] };
     case "recordNarrationUse": return { text: "You walk to the kitchen. Maya tucks her hair behind an ear." };
     case "recordRoomCanon": return { roomId: "kitchen", feature: "a worn butcher-block counter" };
     case "roomCanonOf": return { roomId: "kitchen" };
@@ -249,7 +253,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     // 0070: the FE texture write-back addresses a planted HIDDEN off-screen event by id and writes
     // voiced prose — content-only. Point it at the real sentinel-bearing hidden event so the sweep
     // exercises the live write path; its result is a bare {ok} status that never echoes hidden content.
-    case "recordOffscreenSceneTexture": return { eventId: `b42:hidden:${seed}`, content: "voiced off-screen prose" };
+    case "recordOffscreenSceneTexture": return { tone: "hushed", lines: ["two low voices, quickly hushed.", "a long whisper and a tight reply.", "murmuring that never quite carries."] };
     // #1400: the FE competition-fiction write-back — presentation-only flavor over the fixed roll. Valid
     // shape so the arg-guard passes; an empty eliminations is rejected (no comp match), and the result is
     // a bare {accepted, reason} status that never echoes hidden content. `competitionStagingView` (the

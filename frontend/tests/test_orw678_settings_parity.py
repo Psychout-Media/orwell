@@ -10,6 +10,7 @@ import glob
 import inspect
 import os
 import re
+from collections import Counter
 
 from src.settings import DEFAULT_SETTINGS
 
@@ -17,8 +18,7 @@ _HERE = os.path.dirname(__file__)
 #: settings that ship off ON PURPOSE and whose "on" behaviour is tested ahead of the switch
 _OFF_ON_PURPOSE = {
     "act_first_enabled": "ORW-1014 PR 2: the act-first round, off until measured",
-    "game_one_check": "ORW-1249: the one check before display (contract step 4), off until the later slices wire it and it is measured; its frame tests turn it on",
-    "offscreen_texture_enrichment": "off by default by ruling; its test asserts the default",
+    "teacher_enabled": "ORW-1529: inherited workspace only; its test checks it does nothing in the game build",
 }
 
 
@@ -51,8 +51,7 @@ _NOT_A_FEATURE = {
     "ORWELL_OVERSEER": "legacy override; the overseer's own default is active",
     "ORWELL_OVERSEER_EXPLAIN": "diagnostic: model text for the admin log (ORW-1238)",
 }
-#: marked here instead of at the switch: ORW-1300 is switching it on in another change
-_MARKED_ELSEWHERE = {"ORWELL_READING_CALL": "ORW-1300"}
+_MARKED_ELSEWHERE: dict = {}
 
 
 def _opt_in_names(scope, constants) -> set:
@@ -157,6 +156,17 @@ def test_an_off_setting_names_the_card_it_waits_on():
         if not _MARK.search("\n".join(lines[start:i + 1])):
             bad.append(key)
     assert bad == [], f"settings that ship off: turn them on, or write 'ships-off: ORW-<card> <what it waits on>' in the comment above: {bad}"
+
+
+def test_every_setting_is_read_somewhere():
+    """ORW-1527: a switch nothing reads promises a feature that does not exist."""
+    files = [f for d in ("src", "routes", "core", "services", os.path.join("static", "js")) for ext in ("py", "js")
+             for f in glob.glob(os.path.join(_ROOT, d, "**", f"*.{ext}"), recursive=True)]
+    files += [os.path.join(_ROOT, "app.py"), os.path.join(_ROOT, "static", "index.html")]
+    source = "\n".join(open(f, encoding="utf-8", errors="ignore").read() for f in files)  # includes settings.py, so its own default entry counts once
+    named = Counter(re.findall(r"\w+", source))
+    unread = [k for k in DEFAULT_SETTINGS if named[k] < 2]
+    assert unread == [], f"settings nothing reads: delete them, or build what they switch: {unread}"
 
 
 def test_health_names_the_settings_off_their_default(monkeypatch):

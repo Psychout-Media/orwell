@@ -170,6 +170,8 @@ def test_cast_card_fits_beside_a_docked_cast_panel(fe, vw, vh, dsf):
             page.wait_for_selector("#orwell-dossier #od-name:visible", timeout=10000)
             _until(page, "((document.querySelector('#orwell-dossier #od-name')||{}).textContent||'').length > 0", 10000)
             _until(page, "(() => { const i = document.querySelector('#orwell-dossier img.od-photo-img'); return !!(i && i.complete && i.naturalWidth > 0); })()", 15000)
+            # ORW-1407: on a phone the card slides up as a sheet; measure only after the slide has ended.
+            _until(page, "(() => { const e = document.getElementById('orwell-dossier'); return !e.classList.contains('ow-anim-sheet-in') && e.getAnimations().length === 0; })()", 8000)
             # settle: the window box stops moving
             prev = None
             for _ in range(40):
@@ -178,6 +180,11 @@ def test_cast_card_fits_beside_a_docked_cast_panel(fe, vw, vh, dsf):
                     break
                 prev = cur
                 page.wait_for_timeout(150)
+            # ORW-1551: the re-clamp runs on a later frame, so a still box can be one not yet clamped. A window that stays off-screen still fails in _check.
+            try:
+                _until(page, "(() => { const r = document.getElementById('orwell-dossier').getBoundingClientRect(); return r.top >= -1 && r.bottom <= window.innerHeight + 1; })()", 8000)
+            except Exception:
+                pass
             m = page.evaluate(_MEASURE)
             if SHOTS:
                 os.makedirs(SHOTS, exist_ok=True)

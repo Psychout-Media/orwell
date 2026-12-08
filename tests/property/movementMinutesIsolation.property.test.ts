@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +11,14 @@ import { endHeldNight } from "../support/heldNight";
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import { GameSessionRegistry } from "../../src/composition/registry";
 
+// The played runs log tens of thousands of engine lines that nothing here reads (most of a 22 MB unit-suite log). console.error stays, so a failed save is still seen.
+beforeAll(() => { for (const m of ["log", "info", "warn"] as const) vi.spyOn(console, m).mockImplementation(() => {}); });
+afterAll(() => { vi.restoreAllMocks(); });
+
+/** The real FileSaveStore (the reload reads these files back) with the disk flush stubbed out: nothing here survives a power cut, and the flush was ~90% of the wall time on a slow disk. */
+const noFlush = async () => {};
+const saveStore = (dir: string) => new FileSaveStore(dir, { fsyncMode: "background", syncFile: noFlush, syncDir: noFlush, syncFileSync: () => {}, syncDirSync: () => {} });
+
 /**
  * World first, slice S4: a played game with the setting on. The player-facing map moves in the minute step on its own side stream (keyed on the seed and the absolute game minute); the shared seeded stream and the
  * society's base map are not touched by the step. `run` plays opted-in five-minute messages with an advance every 24 (so some settles cover a long span); it records, after every message, the base map and the shared
@@ -19,7 +27,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 async function run(seed: number, worldFirst: boolean, opts: { messages?: number; restartAt?: number[]; forgetStepMemory?: boolean } = {}) {
   const user = `s4-iso-${seed}`; // the same user in every arm (the shared stream is keyed on it)
   const dir = mkdtempSync(join(tmpdir(), "orwell-s4-"));
-  const build = () => { const rt = composeRuntime({ saveStore: new FileSaveStore(dir), clock: new FakeClock(), seed }); return { rt, mcp: rt.registry.resolver()("player", user) }; };
+  const build = () => { const rt = composeRuntime({ saveStore: saveStore(dir), clock: new FakeClock(), seed }); return { rt, mcp: rt.registry.resolver()("player", user) }; };
   let { rt, mcp } = build();
   await mcp.callTool("createCharacter", { playerName: "Wren Alder", seed, archetype: "floater" });
   const cur = (): any => (rt.registry.sandboxFor(user) as any).session; // the sandbox can be rebuilt after a restore: always read the live session
@@ -61,6 +69,10 @@ async function run(seed: number, worldFirst: boolean, opts: { messages?: number;
   return { trace, maps, logs, beats, hidden, touches };
 }
 
+/** The uninterrupted setting-on game of a seed, played once per file and shared as the thing every other arm is compared with. */
+const baselines = new Map<number, ReturnType<typeof run>>();
+const baseline = (seed: number) => baselines.get(seed) ?? baselines.set(seed, run(seed, true, { messages: 432 })).get(seed)!;
+
 async function twin(seed: number, worldFirst: boolean) {
   const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
   const mcp = reg.resolver()("player", `s4-twin-${seed}`); // the same user in both arms
@@ -100,7 +112,7 @@ describe("world first: in the flags-off profile the society tick is identical wi
 describe("world first: with the setting on the game is reproducible, across a reload too (ORW-1247 S4, review H1)", () => {
   it("seed 31 and 22: the same run twice gives the same per-message map, base map, shared stream and full room-event log", async () => {
     for (const seed of [31, 22]) {
-      const a = await run(seed, true, { messages: 432 });
+      const a = await baseline(seed);
       const b = await run(seed, true, { messages: 432 });
       expect(a.maps.some((m, i) => i > 0 && m.split("|")[1] !== a.maps[i - 1]!.split("|")[1])).toBe(true); // the map really moves
       expect(b.trace).toEqual(a.trace);
@@ -119,19 +131,22 @@ describe("world first: with the setting on the game is reproducible, across a re
   // from the durable save, which carries the step's memory and the per-turn memory of an opted-in turn. Both seeds, every point, the full room-event log (production gathers included).
   const points: Array<[number, number[]]> = [[22, [47.5, 71.5, 83.25, 119.5, 143.5]], [31, [83.25, 107.25, 119.5, 131, 143.5]]];
   for (const [seed, at] of points) {
-    it(`seed ${seed}: a reload at binding points continues the same game (map, base map, shared stream, full room-event log); without the saved step memory it does not`, async () => {
-      const a = await run(seed, true, { messages: 432 });
-      let controlDiffered = 0;
+    const control = seed === 22; // the seed whose binding points show the control arm diverging
+    it(`seed ${seed}: a reload at binding points continues the same game (map, base map, shared stream, full room-event log)${control ? "; without the saved step memory it does not" : ""}`, async () => {
+      const a = await baseline(seed);
+      let controlDiffered = false;
       for (const p of [...at, ...a.touches.slice(0, 2)]) {
         const c = await run(seed, true, { messages: 432, restartAt: [p] });
         expect(c.maps, `restart at ${p}: map`).toEqual(a.maps);
         expect(c.logs, `restart at ${p}: full room-event log`).toEqual(a.logs);
         expect(c.trace, `restart at ${p}: base map and shared stream`).toEqual(a.trace);
         expect(c.beats).toEqual(a.beats);
-        const ctl = await run(seed, true, { messages: 432, restartAt: [p], forgetStepMemory: true });
-        if (JSON.stringify(ctl.maps) !== JSON.stringify(a.maps) || JSON.stringify(ctl.logs) !== JSON.stringify(a.logs)) controlDiffered++;
+        if (control && !controlDiffered) { // one divergence is the proof; further control games add nothing
+          const ctl = await run(seed, true, { messages: 432, restartAt: [p], forgetStepMemory: true });
+          controlDiffered = JSON.stringify(ctl.maps) !== JSON.stringify(a.maps) || JSON.stringify(ctl.logs) !== JSON.stringify(a.logs);
+        }
       }
-      if (seed === 22) expect(controlDiffered, "the control arm (no saved step memory) diverges at a binding point").toBeGreaterThan(0);
+      if (control) expect(controlDiffered, "the control arm (no saved step memory) diverges at a binding point").toBe(true);
     }, 3_600_000);
   }
 });

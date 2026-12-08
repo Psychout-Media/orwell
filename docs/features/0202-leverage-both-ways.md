@@ -23,8 +23,10 @@ Flag `ORWELL_LEVERAGE_PLAYS`, default ON (`=0` means no plays, and a `manner` on
   - blunt: the 0093 strength and refusal floor decide. Met: the target is bound a little tighter (the strategy fold). Refused: the target's read of the holder sours by the 0093 squeeze times `bluntRefusalMult` (an open demand turned down costs more).
   - sneaky: the target may notice (more likely the more suspicious they are). Noticed: it backfires, the target's read of the holder sours. Unnoticed: it works and leaves a quiet debt (trust and alignment toward the holder rise a little, scaled by how hard it landed).
 - **Against the player** it is an open approach. The engine does nothing on the player's behalf:
-  - a deal made with that houseguest answers it;
-  - ignored for `answerDays`, a blunt demand closes as refused (the holder's read of the player sours by the squeeze) and a hint just lapses.
+  - a deal made with that houseguest answers it, and so do the player's own recorded words to that houseguest once they have heard it (a spoken refusal is not silence; what the words did between them is the scene's own fold);
+  - it is heard when a delivered reply names the houseguest on a message where the narrator was handed their lean (`voicedDay`, ORW-959);
+  - ignored for `answerDays` after it was heard, a blunt demand closes as refused (the holder's read of the player sours by the squeeze) and a hint just lapses;
+  - never heard, it lapses after `cooldownDays` at no cost.
 - Records are append-only (`live.leveragePlays`, engine-only, persisted with the season). They hold fact ids, so they never reach a view.
 
 ## The player's side
@@ -38,7 +40,7 @@ A play record holds fact ids and ids of houseguests; the narrator fact holds a m
 
 ## Not in this slice (follow-ups) (ORW-825)
 - A refused or exposed blunt demand does not yet make the holder decide to spread the secret (Theme 4 slice 4.2's last line).
-- `confront` as an explicit way for the player to answer an approach (a deal is the only answer today).
+- `confront` as an explicit way for the player to answer an approach, and telling a refusal from small talk (any recorded words to the houseguest answer it today).
 - Favours that become debts across days (the sneaky debt is a single small fold today, not a tracked owing).
 - NPC-to-NPC plays leave no observable tell yet beyond edge shifts.
 

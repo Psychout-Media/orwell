@@ -63,12 +63,13 @@ describe("ORW-508 hometown deal", () => {
     const first = dealWorldHometowns(new SeededRandom(77), 15, MAX_PER_REGION);
     const ledger = recordSeason(emptyLedger(), { hometowns: first });
     const second = dealWorldHometowns(new SeededRandom(77), 15, MAX_PER_REGION, avoidSets(ledger));
-    expect(second.filter((c) => first.includes(c) && placeOf.get(c)!.size !== "big-city")).toEqual([]); // ORW-995: the memory never blocks a big city
+    const exempt = (c: string): boolean => { const p = placeOf.get(c)!; return p.size === "big-city" || (p.kind === "outside" && p.popK >= 500); };
+    expect(second.filter((c) => first.includes(c) && !exempt(c))).toEqual([]); // ORW-995: the memory never blocks a big city; ORW-1012: nor a 500,000+ outside row
   });
   it("seeded casts use a much wider range of towns than the old 106 and no town dominates", () => {
     const towns = new Map<string, number>();
     for (const seed of SEEDS) for (const n of generateHouse(new SeededRandom(seed)).npcs) towns.set(n.character.hometown!, (towns.get(n.character.hometown!) ?? 0) + 1);
-    expect(towns.size).toBeGreaterThanOrEqual(1500);
+    expect(towns.size).toBeGreaterThanOrEqual(1400); // ORW-1012: one "outside X" string per metro takes about 31% of draws (1,455 distinct; 1,626 before)
     expect(Math.max(...towns.values()) / 3000).toBeLessThan(0.05); // ORW-995: at the census frequency New York is 4.3% of residents (before: 3% under the 0.85 flatten)
   });
 });

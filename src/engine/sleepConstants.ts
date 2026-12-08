@@ -90,6 +90,9 @@ export const CLOCK: ClockConstants = {
  */
 export const MINUTES_PER_MESSAGE = 5;
 
+/** ORW-1280 (owner ruling 2026-12-06): walking costs this many in-game minutes per room walked through, on top of the message step; a houseguest's walk takes the same (`walkCost.ts`). */
+export const WALK_MINUTES_PER_ROOM = 2;
+
 export const SCENE = {
   perExchangeHours: MINUTES_PER_MESSAGE / 60,
 } as const;

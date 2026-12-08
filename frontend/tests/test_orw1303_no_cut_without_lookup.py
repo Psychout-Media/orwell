@@ -22,6 +22,8 @@ OTHER = {
     "cutaway-line", "announcement-hold", "announcement-tail", "speaker-turn-seam", "scene-breaker-remainder", "predisplay-withhold", "predisplay-drop",
     "orphan-continuation", "realign-excision", "check-plain-line",
     "role-claim", "invented-confession", "tell-faithfulness", "knowledge-wall", "player-voice", "comp-repeat", "player-fall",
+    "unknown-speaker",  # ORW-1558: a speaker who does not exist: answered by the engine's cast read inside `cast_speaker_guard` (who exists, not a game-fact claim)
+    "repeated-voice",  # ORW-1151: not a game-fact claim: the houseguest's own earlier words, read from the voice log
 }
 
 

@@ -1,6 +1,7 @@
 """ORW-1235 (hold until checked, owner ruling 2026-12-01): during a game turn nothing of the narrator's prose reaches the player until the whole reply has passed the check. A reply that places
 an absent houseguest is never delivered: it is written again once from fresh state, and a second failure becomes a short plain line from the engine's facts. The delivered text is what is stored.
 One setting turns the hold off (streaming as before). A houseguest who SPEAKS a line is present; one only talked about inside someone else's quoted speech is not. Stubbed model, invented names."""
+import pytest
 import json
 import logging
 
@@ -11,6 +12,12 @@ _BOARD = _state("living-room", present=["Ana Reed"], house=_house(active=["Ana R
 _PHANTOM = 'Bo Lane says, "I was never gone." '
 _REDO = "Ana Reed tops up the kettle. She hums to herself."
 _PLAIN = "Ana Reed is the only one here with you right now."
+
+
+@pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
 
 
 def _hold_off(monkeypatch):

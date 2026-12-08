@@ -197,7 +197,7 @@ def test_roster_clears_cache_and_empties_when_game_ends(tmp_portraits, client, m
     async def boom(user=None, **k):
         raise RuntimeError("down")
     monkeypatch.setattr(orwell_engine, "get_game_state", boom)
-    assert client.get("/api/orwell/roster").json() == {"roster": [], "imagesAvailable": False}
+    assert client.get("/api/orwell/roster").json() == {"roster": [], "imagesAvailable": False, "unavailable": True}
 
 
 def test_roster_surfaces_generation_progress(tmp_portraits, client, monkeypatch):

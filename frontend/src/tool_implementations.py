@@ -4623,6 +4623,10 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     _heard = _validate_heard_about_me(_hear_raw, _with)
     _pact = _validate_pact(args.get("pact"), _with)  # 0212 / ORW-1340: a vote pact put to the room (the engine decides who agrees)
     _actor = _validate_actor(args.get("actor"), _with)  # ORW-609: who acted (a houseguest in the scene), else the player
+    # ORW-1294 (TC-3.6): the engine already disposed this message's promise from the turn reading, so the call's own PLAYER assurance is not written (one promise, decided once). With no `from` an assurance is the actor's, so a houseguest-led scene keeps it.
+    from src.agent_loop import _reading_promised
+    if _assurance and "from" not in _assurance and not _actor and _reading_promised(owner):
+        _assurance = None
     try:
         res = await orwell_engine.record_interaction(
             text, with_ids=args.get("withIds"), kind=args.get("kind"),
@@ -5298,6 +5302,12 @@ async def do_create_character(
         # cast is ready. Only the watch's own expiry is the LOUD "house entry refused" failure.
         try:
             _started = isinstance(res, dict) and res.get("started") and not res.get("createRefused")
+            if _started:  # 0070 / ORW-1526: write the overheard sound lines before the first overhear can happen
+                try:
+                    from src import orwell_offscreen_texture
+                    orwell_offscreen_texture.kickoff_enrich(owner)
+                except Exception:  # pragma: no cover - failsoft-ok: augmentation must never affect game start
+                    pass
             if _started:  # ORW-970: the durable season-start checklist (a fresh record per genuine start; the steps below report into it)
                 from src import orwell_season_checklist
                 orwell_season_checklist.begin_season(owner, hold=bool(_gate_on))
@@ -5591,9 +5601,8 @@ async def do_advance_game(content: str, owner: Optional[str] = None) -> Dict:
         except Exception:
             pass
         orwell_engine.remember_pending(res, user=owner)  # D3/E66: the card survives a reload
-        # 0070: an advance runs the bounded off-screen tick, which may record new HIDDEN NPC-to-NPC
-        # scenes. Fire-and-forget their FE-driven prose enrichment — best-effort, never blocks the
-        # advance, and a silent no-op when no utility model resolves (the deterministic template stands).
+        # 0070 / ORW-1526: fire-and-forget any sound lines the engine still wants (a season that missed
+        # them at its start). Best-effort, never blocks the advance; a no-op once they are written.
         try:
             from src import orwell_offscreen_texture
             orwell_offscreen_texture.kickoff_enrich(owner)
@@ -5695,6 +5704,20 @@ async def do_request_self_eviction(content: str, owner: Optional[str] = None) ->
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
+async def _with_wake_place(res, owner):
+    """ORW-1560: a night that ran says where the player slept and wakes, so the morning is not narrated in the room they last walked to. A held bedtime changes nothing."""
+    if not isinstance(res, dict) or res.get("held"):
+        return res
+    try:
+        from src import orwell_engine
+        room = (await orwell_engine.whereabouts(user=owner) or {}).get("room")
+    except Exception:  # failsoft-ok: the night stands; the narrator still has its own read of the room
+        return res
+    if not room:
+        return res
+    return {**res, "wakeNote": f"The player slept in the {str(room).replace('-', ' ')} and wakes there. Open the morning in that room, not where they were before bed."}
+
+
 async def do_turn_in(content: str, owner: Optional[str] = None) -> Dict:
     # ADR 0006 (#1385): the player's bedtime lever. The ENGINE ends the night and folds the hidden,
     # bounded rest penalty (the FE never authors the sleep effect — the Vault Wall + the
@@ -5731,6 +5754,7 @@ async def do_turn_in(content: str, owner: Optional[str] = None) -> Dict:
             # else: the retry LANDED — fall through to the shared post-turnIn handling below.
         await _refresh_after_model_progression(owner, res)  # CON-3: keep last-seen beatSeq fresh (turnIn mutates)
         orwell_engine.remember_pending(res, user=owner)     # D3/E66: any pending survives a reload (no-op if none)
+        res = await _with_wake_place(res, owner)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
@@ -6337,6 +6361,10 @@ async def do_confide(content: str, owner: Optional[str] = None) -> Dict:
     npc_id = (args.get("npcId") or args.get("npc_id") or args.get("with") or "").strip()
     if not npc_id:
         return {"error": "npcId (the houseguest the player is pressing to open up) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "confide", [npc_id])  # ORW-1541: this message's press is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.confide(npc_id, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6388,6 +6416,10 @@ async def do_form_alliance(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": "members (a non-empty list of houseguest ids) is required", "exit_code": 1}
     if not name:
         return {"error": "name (the alliance's name as spoken in the scene) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "formAlliance", [])  # ORW-1541: this message's alliance is already answered
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.form_alliance(name, members, user=owner)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
@@ -6408,6 +6440,10 @@ async def do_join_alliance(content: str, owner: Optional[str] = None) -> Dict:
     inviter = str(args.get("inviter") or "").strip()  # ORW-1188: the houseguest who invited the player and heard the yes
     if not alliance_id and not inviter:
         return {"error": "allianceId (from gameStatus.alliancePitches) or inviter (the houseguest who invited the player) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "joinAlliance", [])  # ORW-1541: this message's alliance is already answered
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         name = str(args.get("name") or "").strip()
         # ORW-509: the narrator may author the group's own name at the moment the player is let in; forwarded only when given (the engine reads it with its naming rules).
@@ -6440,6 +6476,10 @@ async def do_expose_secret(content: str, owner: Optional[str] = None) -> Dict:
             return {"error": "subject (the houseguest the invented secret is about) is required for a bluff", "exit_code": 1}
     elif not fact_id:
         return {"error": "factId (a secret the player has actually learned) is required, or set bluff:true with a subject", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "exposeSecret", [subject if bluff else fact_id])  # ORW-1541: this message's outing is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.expose_secret(fact_id=fact_id, bluff=bluff, subject=subject, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6470,6 +6510,10 @@ async def do_trade_secret(content: str, owner: Optional[str] = None) -> Dict:
             return {"error": "subject (the houseguest the invented secret is about) is required for a bluff", "exit_code": 1}
     elif not fact_id:
         return {"error": "factId (a secret the player has actually learned about a third party) is required, or set bluff:true with a subject", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "tradeSecret", [to_npc_id])  # ORW-1541: this message's offer is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.trade_secret(to_npc_id, fact_id=fact_id, bluff=bluff, subject=subject,
                                                ask_kind=ask_kind, user=owner)
@@ -6495,6 +6539,10 @@ async def do_confront(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": "npcId (the confronted houseguest) is required", "exit_code": 1}
     if not fact_id:
         return {"error": "factId (a fact the player has actually learned) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "confront", [npc_id])  # ORW-1541: this message's confrontation is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.confront(npc_id, fact_id, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6551,6 +6599,26 @@ async def do_ask_to_talk_alone(content: str, owner: Optional[str] = None) -> Dic
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
+async def do_ask_for_privacy(content: str, owner: Optional[str] = None) -> Dict:
+    """ORW-1523 - the player asks whoever walked in for some privacy. The ENGINE decides each answer; we forward {npcIds} and return its Vault-free {outcome, answers}."""
+    from src import orwell_engine
+    try:
+        args = _parse_tool_args(content)
+    except ValueError:
+        return {"error": "Invalid JSON arguments", "exit_code": 1}
+    ids = args.get("npcIds") or args.get("npc_ids")
+    if ids is not None and not (isinstance(ids, list) and all(isinstance(i, str) for i in ids)):
+        return {"error": "npcIds must be a list of houseguest ids when given", "exit_code": 1}
+    try:
+        res = await orwell_engine.ask_for_privacy(ids, user=owner)
+        if res is None:
+            return {"output": json.dumps({"outcome": None, "note": "no game is being played"}), "exit_code": 0}
+        await _refresh_after_model_progression(owner, res)
+        return {"output": json.dumps(res, indent=2), "exit_code": 0}
+    except Exception as e:
+        return {"error": f"engine error: {e}", "exit_code": 1}
+
+
 async def do_accuse_tie(content: str, owner: Optional[str] = None) -> Dict:
     """Feature 0095 — the player accuses two houseguests of a PRE-SHOW tie. The ENGINE checks whether
     a real connection exists — never invented or confirmed here — and a miss must stay
@@ -6565,6 +6633,10 @@ async def do_accuse_tie(content: str, owner: Optional[str] = None) -> Dict:
     b_id = (args.get("bId") or args.get("b_id") or "").strip()
     if not a_id or not b_id:
         return {"error": "aId and bId (the two accused houseguests) are both required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "accuseTie", [a_id, b_id])  # ORW-1541: this message's accusation is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.accuse_tie(a_id, b_id, user=owner)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}

@@ -2,7 +2,7 @@
 
 One bounded call, run beside cast genesis (the same setup moment, the same model resolution), authors a house for THIS season: a name, a pitch and a name plus a
 look for each of the 14 rooms, from the season's own facts (the seeded brief) and three random anchor words. No theme list and no example house is in the prompt.
-The engine reads the draft with ``acceptHouseThemeDraft`` (shape, length, unique, not-plain, fresh against the library and the last seasons); a refusal returns the
+The engine reads the draft with ``acceptHouseThemeDraft`` (shape, length, unique, fresh against the library and the last seasons); a refusal returns the
 rule counts, the writer gets ONE retry with them, and after that the plain room labels stand (never a blocked season). Fail-soft: no model, no usable output, or a
 refusal leaves the engine floor untouched. Roles and places only: no houseguest name is handed in.
 """

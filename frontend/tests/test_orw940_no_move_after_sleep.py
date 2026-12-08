@@ -10,6 +10,12 @@ from test_orw310_bedtime_belt import _drive, _res
 _CALLS = [{"name": "turnIn", "arguments": "{}"}, {"name": "moveTo", "arguments": '{"room": "kitchen"}'}]
 
 
+@pytest.fixture(autouse=True)
+def _narrator_tools_path(monkeypatch):
+    """ORW-1300: these tests drive the narrator's own action tools, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
 def _run(monkeypatch, text, turn_in=None):
     _, _, _, executed = _drive(monkeypatch, text=text, scripts=[{"calls": _CALLS}, {"deltas": ["The house is quiet."]}],
                                turn_in_result=turn_in if turn_in is not None else _res("morning"))

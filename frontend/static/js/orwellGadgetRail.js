@@ -184,7 +184,7 @@
     if (!el) return;
     // After expand the body becomes scrollable; defer so layout settles first.
     window.requestAnimationFrame(function () {
-      try { el.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) {}
+      try { el.scrollIntoView({ block: "nearest", behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : "auto" }); } catch (_) {}
       // a brief highlight so the eye lands on the right gadget. TX-5: cancel any in-flight flash and
       // restart the animation (re-adding a present class won't restart a CSS animation), so a rapid
       // repeat focus re-flashes instead of being cut short by the previous click's timer.

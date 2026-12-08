@@ -7,6 +7,12 @@ import _orw835_harness as h
 
 
 @pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
+@pytest.fixture(autouse=True)
 def _reset():
     h.reset_loop_state()
     yield

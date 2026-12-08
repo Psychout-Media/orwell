@@ -16,6 +16,12 @@ P8 = {"id": "alliance:8", "name": "Group Eight", "members": [{"id": "npc:2", "na
 
 
 @pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
+@pytest.fixture(autouse=True)
 def _reset():
     from src import agent_loop as al
     from routes import chat_helpers as ch

@@ -128,12 +128,12 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // 0077 Phase 2: the live sub-zone reader, so co-presence witnessing in a big room (the backyard, the
   // lounge) is earshot-scoped — the far end of the yard is not auto-witnessed. Unwired ⇒ pre-0077 behavior.
   commands.setZoneProvider((id) => session.currentZone(id));
-  commands.setLockedRoomProvider(() => session.privateTalkRoom()); // S5 (TC-2.7): nothing is overheard from a private talk the game granted (an opted-in turn only)
+  commands.setEavesdropperProvider(() => session.talkEavesdroppers()); // ORW-1523: a houseguest asked to give a private talk some room who only seemed to
   commands.setGatheredProvider(() => session.houseEventGathered()); // ORW-1167: a whole-house event is one room for earshot
   // Phase 2 of "the player can play offense" (0085 follow-on): a LANDED evict-shaped pitch the player
   // makes (recordInteraction's aboutEdges, Phase 1) folds into the player's OWN persistent campaign,
   // mirroring formCampaigns/advanceCampaign/campaignTilt — self-gated by the session's own campaign flag.
-  commands.setPlayerTalkNote((withIds, kind, named) => session.notePlayerTalk(withIds, kind, named));
+  commands.setPlayerTalkNote((withIds, kind, named, parties) => session.notePlayerTalk(withIds, kind, named, parties));
   commands.setPlayerCampaignFold((target, holder) => session.foldPlayerCampaignMove(target, holder));
   // #1419 — the player-side social-fatigue fold: a recorded scene's INITIATOR moves the needle
   // ASYMMETRICALLY when sleep-deprived (WARMING folds dampened, SOURING amplified — "harder to scheme
@@ -147,12 +147,6 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // power gate unlocks on real engagement rather than a name merely name-dropped in the move-in narration
   // (which only the FE regex belt marks, meet-list-only). The session no-ops this outside the premiere.
   commands.setPlayerReadSink((npcIds) => session.notePremiereReads(npcIds));
-  // #1792 — Producer Read: a substantive recorded interaction computes an ExchangeAccounting fact,
-  // stashed for the ONE-SHOT moment-prompt delivery. Gate: checked at call time (below), so OFF
-  // ⇒ nothing is stashed ⇒ byte-identical.
-  // The sink is ALWAYS wired and gated at CALL time (not at sandbox build), so the runtime dial / a per-session setter
-  // can turn the layer off after the sandbox exists; OFF ⇒ `computeExchangeAccounting` is pure and nothing is stashed.
-  commands.setProducerReadSink((acc) => { if (session.producerReadEnabledNow()) session.stashExchangeAccounting(acc); });
   // L27/L27b/0024: every recorded social scene is indexed into each houseguest's SEMANTIC recall
   // memory, so later story/narrative is built from the store recalled (ADR 0003), never the chat
   // window. Routed through the session's `recordSceneMemory` — NOT engine.soul.recordToSoul directly —
@@ -449,7 +443,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   session.setPlayerKnowledgeReader(() =>
     engine.knowledge.knownTo(PLAYER).map((f) => ({
       id: f.id, content: f.content, subject: f.subject, factId: f.factId, pathway: f.pathway,
-      distortion: f.distortion, confidence: f.confidence, hops: f.hops,
+      distortion: f.distortion, confidence: f.confidence, hops: f.hops, ...(f.sounded !== undefined ? { sounded: f.sounded } : {}), ...(f.gist !== undefined ? { gist: f.gist } : {}),
     })),
   );
   // 0093/0099 — surface an EXPOSED/TRADED secret INTO a houseguest's knowledge through the in-game

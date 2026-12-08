@@ -38,6 +38,9 @@ class Eng:
         self.asked = []
         self.resolved = []
         self.joined = []
+        self.followed = []
+        self.zone_args = {}
+        self.open_ask = None
 
     async def game_status(self, user=None):
         return {"pending": {}, "timeOfDay": "afternoon", "started": True}
@@ -46,7 +49,7 @@ class Eng:
         return {"room": "living-room", "zone": "z", "present": [{"id": i, "name": ROSTER[i]} for i in self.present]}
 
     async def get_game_state(self, user=None, **k):
-        return {"started": True, "house": [{"id": i, "name": n, "status": "active"} for i, n in ROSTER.items()]}
+        return {"started": True, "openTalkAsk": self.open_ask, "house": [{"id": i, "name": n, "status": "active"} for i, n in ROSTER.items()]}
 
     async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None):
         self.resolved.append((text, skip))
@@ -56,12 +59,17 @@ class Eng:
         self.asked.append((hid, dest, private))
         return {"outcome": self.talk}
 
+    async def search_for_houseguest(self, name, max_legs=None, idempotency_key=None, user=None, follow=False):
+        self.followed.append((name, follow))
+        return {"search": {"outcome": "found", "reason": "found them", "from": "living-room", "to": "kitchen", "legs": [{"room": "kitchen"}]}}
+
     async def summon_houseguest(self, hid, mid, user=None):
         self.summoned.append(hid)
         return {"outcome": self.summon, "cue": "x"}
 
-    async def join_conversation(self, mid, user=None, text=None, call_over=None, addressed=None):
+    async def join_conversation(self, mid, user=None, text=None, call_over=None, addressed=None, approach=None):
         self.joined.append(call_over)
+        self.zone_args = {"text": text, "addressed": addressed, "approach": approach}
         return {"moved": False}
 
 
@@ -132,13 +140,53 @@ def test_a_declined_invitation_is_a_note_and_the_story_may_not_walk_them_in(monk
     assert ri.asked("u", text) == set()
 
 
+def test_several_invitees_are_each_asked_and_the_player_walks_once(monkeypatch):
+    """ORW-1520."""
+    moved = _moves(monkeypatch)
+    for props in ([P("call-over", ids=["hg1", "hg2"], room="kitchen")], [P("move", ids=["hg1", "hg2"], room="kitchen")]):
+        eng = Eng()
+        del moved[:]
+        assert dispose("t", read(*props), eng) is True
+        assert eng.asked == [("hg1", "kitchen", False), ("hg2", "kitchen", False)] and moved == ["kitchen"]
+        assert ri.verdict("u", "t")["invite_left"] is False
+        af.take_stash("u")
+
+
+def test_several_who_all_decline_may_not_be_walked_in(monkeypatch):
+    _moves(monkeypatch)
+    assert dispose("t", read(P("call-over", ids=["hg1", "hg2"], room="kitchen")), Eng(talk="declined")) is True
+    assert pm.escort_declined_ids("u") == {"hg1", "hg2"} and ri.asked("u", "t") == set()
+
+
+def test_a_private_invitation_to_a_named_room_is_a_walk_together(monkeypatch):
+    moved = _moves(monkeypatch)
+    for props in ([P("call-over", ids=["hg1"], room="kitchen", private=True)], [P("move", ids=["hg1"], room="kitchen", private=True)]):
+        eng = Eng()
+        del moved[:]
+        assert dispose("t", read(*props), eng) is True
+        assert eng.asked == [("hg1", "kitchen", False)] and moved == ["kitchen"]
+        af.take_stash("u")
+
+
+@pytest.mark.parametrize("kind", ["call-over", "move"])
+@pytest.mark.parametrize("talk", ["accepted", "declined"])
+def test_a_private_invitation_with_no_place_is_the_engines_private_ask(monkeypatch, kind, talk):
+    moved = _moves(monkeypatch)
+    eng = Eng(talk=talk)
+    text = "somewhere it is only us, if you will"  # no form the word readers know
+    assert dispose(text, read(P("talk"), P(kind, ids=["hg1"], private=True)), eng) is True
+    assert eng.asked == [("hg1", None, True)] and moved == [] and pm.engine_decided_this_message("u")
+    assert pm.escort_declined_ids("u") == (set() if talk == "accepted" else {"hg1"})
+    assert any(("AGREED" if talk == "accepted" else "said NO") in n for n in af.take_stash("u")["notes"])
+
+
 def test_an_invitation_the_slice_cannot_dispose_stays_with_the_old_paths(monkeypatch):
     moved = _moves(monkeypatch)
-    for props in ([P("call-over", ids=["hg1", "hg2"], room="kitchen")],
-                  [P("call-over", ids=["hg1"], room="kitchen", private=True)],
-                  [P("move", ids=["hg1"], room="kitchen", private=True)]):
-        assert dispose("t", read(*props), Eng()) is False
-        assert ri.verdict("u", "t")["invite_left"] is True
+    for props in ([P("call-over", ids=["hg1"], room="kitchen"), P("call-over", ids=["hg2"], room="backyard")],
+                  [P("call-over", ids=["hg1", "hg2"], private=True), P("bed")]):
+        eng = Eng()
+        dispose("t", read(*props), eng)
+        assert eng.asked == []
     assert moved == []
 
 
@@ -214,6 +262,60 @@ def test_the_plan_check_takes_the_readings_call_over():
     assert "move-unrequested-arrival" not in pc.validate(obj, text, {**view, "asked": {"hg1"}})["codes"]
 
 
+def test_several_called_at_once_each_get_the_engines_answer():
+    """ORW-1520."""
+    eng = Eng(summon="not-coming")
+    dispose("you two", read(P("call-over", ids=["hg1", "hg2"])), eng)
+    _summon("you two", eng)
+    assert eng.summoned == ["hg1", "hg2"] and ri.asked("u", "you two") == set()
+
+
+# ── follow, address, approach (ORW-1520) ────────────────────────────────────────────────────────────────────────────────
+def test_a_follow_with_no_place_is_the_engines_walk_after_them(monkeypatch):
+    eng = Eng()
+    text = "right behind you"  # no form the word readers know
+    assert dispose(text, read(P("talk"), P("move", ids=["hg1"])), eng) is True
+    assert eng.followed == [("hg1", True)] and eng.asked == [] and pm.engine_decided_this_message("u")
+    stash = af.take_stash("u")
+    assert ("moveTo", {"room": "kitchen"}, True) in stash["done"] and any("went after" in n for n in stash["notes"])
+    assert ri.verdict("u", text)["invite_left"] is False and ri.asked("u", text) == set()
+
+
+def test_following_the_one_who_asked_for_a_word_accepts_their_ask(monkeypatch):
+    eng = Eng()
+    eng.open_ask = {"from": {"id": "hg1"}, "room": "kitchen"}
+    assert dispose("lead on", read(P("move", ids=["hg1"])), eng) is True
+    assert eng.followed == [] and eng.asked == [("hg1", "kitchen", True)]
+
+
+def test_a_follow_beside_another_walk_stays_with_the_old_paths():
+    eng = Eng()
+    assert dispose("t", read(P("move", ids=["hg1"]), P("bed")), eng) is False and eng.followed == []
+
+
+def test_the_zone_join_takes_the_readings_address_and_approach_never_the_words(monkeypatch):
+    monkeypatch.setenv("ORWELL_ZONE_FOLLOWS_PLAYER", "1")
+    join = lambda text, eng: asyncio.run(pm.join_conversation_before_narrator(text, "u", "m1", engine=eng))
+    eng = Eng(present=["hg1", "hg2"])
+    text = "Alpha, I go over to Bravo."  # the old address and approach rules both read this
+    dispose(text, read(P("talk")), eng)
+    join(text, eng)
+    assert eng.zone_args == {"text": None, "addressed": None, "approach": None}
+    dispose("so", read(P("ask", ids=["hg2"], addressed="hg2")), eng)
+    join("so", eng)
+    assert eng.zone_args == {"text": None, "addressed": "hg2", "approach": None}
+    dispose("there", read(P("move", ids=["hg1"])), eng)
+    join("there", eng)
+    assert eng.zone_args["approach"] == "hg1"
+
+
+def test_the_reading_keeps_an_address_only_for_someone_on_the_roster():
+    def v(who):
+        return rc.validate([{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "talk", "words": "x", "addressed": who}]}}], roster=ROSTER, rooms=["kitchen"])[0]
+
+    assert v("hg1")["addressed"] == "hg1" and "addressed" not in v("nobody")
+
+
 # ── wait ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 BOARD = {"started": True, "daySchedule": {"due": False, "next": "veto competition"}}
 
@@ -283,7 +385,7 @@ def test_a_failed_reading_or_the_setting_off_leaves_every_word_gate_as_it_was(mo
     text = "I wait for a couple of hours"
     for outcome in ("fallback:error", "fallback:timeout", "fallback:empty"):
         assert dispose(text, read(P("talk"), outcome=outcome), eng) is False and ri.verdict("u") is None
-    monkeypatch.delenv("ORWELL_READING_CALL")
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
     assert dispose(text, read(P("talk")), eng) is False and ri.verdict("u") is None
     assert asyncio.run(ch.maybe_hang_out("u", BOARD, text)) is True and seen == [{"max_minutes": 120}]
     assert _summon("Alpha, come here", eng)["outcome"] == "comes" and eng.summoned == ["hg1"]

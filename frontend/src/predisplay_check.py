@@ -938,21 +938,21 @@ _DOUBLE_WORD_RE = re.compile(r"\b(?:(?:the|a|an|your|that|this|his|her|their)\s+
 _SINGLE_WORD_RE = re.compile(r"\b(?:single|twin)\s+beds?\b|\b(?:slim\s+)?singles\b", re.IGNORECASE)
 
 
-def bed_word_conflict(text: str, whereabouts: Any) -> Optional[str]:
+_NO_BED_RE = re.compile(r"(?:\bno|\bnot|\bnever|\bwithout|n['’]t)(?:\s+(?:a|an|any|one))?\s*$", re.IGNORECASE)
+
+
+def bed_word_conflict(text: str, whereabouts: Any, *, in_quote: bool = False) -> Optional[str]:
     """What the narration calls a bed the player's room does not have ("double" / "single"), or None. Needs the engine's bed layout for the room; without it nothing is checked."""
     try:
         lay = whereabouts.get("bedLayout") if isinstance(whereabouts, dict) else None
         if not text or not isinstance(lay, dict):
             return None
         singles, doubles = int(lay.get("singles") or 0), int(lay.get("doubles") or 0)
-        if doubles == 0:
-            m = _DOUBLE_WORD_RE.search(text)
-            if m:
-                return "double"
-        if singles == 0:
-            m = _SINGLE_WORD_RE.search(text)
-            if m:
-                return "single"
+        # ORW-1531: only the narration says what is in the room (a houseguest's king bed at home, a joke or "double meaning" is speech), and a denied bed is true
+        said = _outside_quotes(text, in_quote)
+        for word, none_here, rx in (("double", doubles == 0, _DOUBLE_WORD_RE), ("single", singles == 0, _SINGLE_WORD_RE)):
+            if none_here and any(not _NO_BED_RE.search(said[:m.start()]) for m in rx.finditer(said)):
+                return word
         return None
     except Exception:  # failsoft-ok: orw1150-bed-word (an unreadable check never holds narration)
         return None
@@ -1005,13 +1005,14 @@ def conflict_details(text: str, state: Any, *, zero_clocks: bool, in_quote: bool
             out.append(Conflict(FACT_ASLEEP, n))
         if zero_clocks:
             from src.zero_clocks import sentence_states_zero_clock_time_raw
-            if sentence_states_zero_clock_time_raw(text):
+            from src.one_check_rules.speech_clock import owns_speech
+            if sentence_states_zero_clock_time_raw(_outside_quotes(text, in_quote) if owns_speech() else text):  # ORW-1530: a live speech rule judges quoted time talk
                 out.append(Conflict(FACT_CLOCK, ""))
         if part_of_day_conflict(text, state.get("timeOfDay"), state.get("earlyMorning"), in_quote=in_quote):
             out.append(Conflict(FACT_PART_OF_DAY, str(state.get("timeOfDay") or "").replace("-", " ")))
         if time_jump_conflict(text, state.get("timeOfDay"), state.get("earlyMorning"), in_quote=in_quote):
             out.append(Conflict(FACT_TIME_JUMP, str(state.get("timeOfDay") or "").replace("-", " ")))
-        bw = bed_word_conflict(text, state.get("whereabouts"))
+        bw = bed_word_conflict(text, state.get("whereabouts"), in_quote=in_quote)
         if bw:
             out.append(Conflict(FACT_BED_WORD, bw))
         sr = sleeper_room_conflict(text, state, in_quote=in_quote)

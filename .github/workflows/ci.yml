@@ -1031,7 +1031,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2  # HEAD^1 is the base (main, in the PR merge ref): the baseline may only shrink against it
+          fetch-depth: 0  # HEAD^1 is the base (main, in the PR merge ref): the baseline may only shrink against it; the secret scan needs the PR's commits
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -1042,6 +1042,13 @@ jobs:
         run: |
           if git show HEAD^1:ci/backlog_baseline.json > "$RUNNER_TEMP/baseline-base.json" 2>/dev/null; then export BASELINE_BASE="$RUNNER_TEMP/baseline-base.json"; fi
           node ci/check_backlog_whole.mjs
+      # ORW-239: every commit this run brings is scanned for secrets (pinned scanner, checksum verified; values are never printed).
+      # A false alarm is excused on its own line with a `gitleaks:allow` comment.
+      - name: secret scan of the new commits
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: bash ci/secret-scan.sh
 
   # ── Unified required-check gate (deadlock-free on skip) ──────────────────────────
   #

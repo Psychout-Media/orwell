@@ -29,6 +29,9 @@ export const BRIEF_ABSENCES_MAX = 6;
 /** A change line names at most this many people, then "and N more". */
 export const BRIEF_NAMES_PER_LINE = 8;
 
+/** ORW-1330 (TC-7.6): OPEN BETWEEN, OPEN THREADS, ALREADY USED and WHAT YOU'VE LEARNED together stay under this; the open ledger takes what the other three leave. */
+export const TURN_FACTS_MAX_CHARS = 4000;
+
 /** The OPEN THREADS section holds at most this many lines. */
 export const BRIEF_THREADS_MAX = 6;
 
@@ -145,7 +148,7 @@ export function upcomingLine(ds: GameStateView["daySchedule"]): string | undefin
  * Build the brief for this turn, or `undefined` when there is nothing to brief (pre-game, the player out of the
  * house, no whereabouts). `req` carries only the FE's optional echoes; the facts come from `view`.
  */
-export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, canonSection?: (room: Room) => string | undefined, threadLines?: readonly string[], openLedgerSection?: (hereIds: readonly EntityId[]) => string | undefined, usedSection?: (hereIds: readonly EntityId[]) => string | undefined, doingNow?: (hereIds: readonly EntityId[], room: Room) => string | undefined, voicedMoves?: ReadonlyMap<EntityId, { dir: "in" | "out" }>): ShowBriefView | undefined {
+export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, canonSection?: (room: Room, hereIds: readonly EntityId[]) => string | undefined, threadLines?: readonly string[], openLedgerSection?: (hereIds: readonly EntityId[]) => string | undefined, usedSection?: (hereIds: readonly EntityId[]) => string | undefined, doingNow?: (hereIds: readonly EntityId[], room: Room) => string | undefined, voicedMoves?: ReadonlyMap<EntityId, { dir: "in" | "out" }>): ShowBriefView | undefined {
   if (!view.started || !view.player) return undefined;
   const wa = view.whereabouts;
   if (!wa || !isRoom(wa.room)) return undefined;
@@ -312,8 +315,8 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
     { id: "changed" as const, text: changed.join("\n") },
     { id: "established" as const, text: established.join("\n") },
   ];
-  // 4. CANON (ORW-223): what the narration already established about THIS room, only when something is recorded.
-  const canon = canonSection?.(wa.room);
+  // 4. CANON (ORW-223, ORW-1312): what the narration established about THIS room and what those here said of their own lives, only when something is recorded.
+  const canon = canonSection?.(wa.room, hereIds);
   if (canon) sections.push({ id: "canon" as const, text: canon });
   // 5. OPEN THREADS (ORW-223 slice 2): kind and status only, only when something is in motion.
   const threads = openThreadsSection(threadLines);

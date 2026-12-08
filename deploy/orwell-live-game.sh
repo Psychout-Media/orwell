@@ -19,7 +19,7 @@
 #
 # Tunables (env wins, then the ROOT-OWNED /etc/orwell/update-defer.conf, then data/.env, then default;
 # every value is clamped, so even a tampered data/.env cannot make the wait unbounded):
-#   ORWELL_UPDATE_IDLE_MINUTES       idle time that counts as "game over"   (default 30, 1..120)
+#   ORWELL_UPDATE_IDLE_MINUTES       idle time that counts as "game over"   (default 30, 10..120)
 #   ORWELL_UPDATE_MAX_DEFER_MINUTES  how long a deferral may last before it ALERTS (never before it restarts: ORW-1074) (default 240, 1..1440; data/.env may raise it only to 240, the root conf/env to 1440)
 #   ORWELL_UPDATE_DEFER_POLL_SECONDS re-check interval                      (default 60, 5..300)
 #   ORWELL_UPDATE_FORCE=1            skip the idle check (still waits, bounded, for an in-flight turn: ORW-406)
@@ -31,6 +31,7 @@
 # the ops-progress channel (data/ops/update-status.json) via the update_defer_notify hook.
 
 ORWELL_UPDATE_IDLE_MINUTES_DEFAULT=30
+ORWELL_UPDATE_IDLE_MINUTES_FLOOR=10   # ORW-1355: no caller can set it shorter than the time a player needs to read and answer (the owner's 10 minutes)
 ORWELL_UPDATE_MAX_DEFER_MINUTES_DEFAULT=240
 ORWELL_UPDATE_DEFER_POLL_SECONDS_DEFAULT=60
 ORWELL_UPDATE_ROOT_CONF="${ORWELL_UPDATE_ROOT_CONF:-/etc/orwell/update-defer.conf}"
@@ -71,6 +72,16 @@ update_defer_setting() {
   (( v < min )) && v="$min"
   (( v > max )) && v="$max"
   printf '%s' "$v"
+}
+
+# ORW-1355 item 5: where the value update_defer_setting uses for KEY came from, in words for the update log. Same order as above.
+# $1 key $2 env file
+update_defer_setting_source() {
+  local key="$1" envf="${2:-}" v="${!1:-}"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then printf "the caller's environment"; return; fi
+  if _ud_root_conf_ok && [[ "$(_ud_file_value "$key" "$ORWELL_UPDATE_ROOT_CONF")" =~ ^[0-9]+$ ]]; then printf '%s' "$ORWELL_UPDATE_ROOT_CONF"; return; fi
+  if [[ -n "$envf" && "$(_ud_file_value "$key" "$envf")" =~ ^[0-9]+$ ]]; then printf 'data/.env'; return; fi
+  printf 'the built-in default'
 }
 
 # ORW-1074: is a --force / ORWELL_UPDATE_FORCE=1 request HONORED? Only when a human is at a terminal (stdin is a tty), or
@@ -361,9 +372,11 @@ update_wait_for_idle_game() {
   local my_seq thr max poll start now waited idle verdict since until_ errs=0 last_log=-1 last_alert=-1 msg
   UPDATE_WAIT_DEFERRED=0; UPDATE_WAIT_OVERDUE=0
   UPDATE_LIVE_DB="$db"   # ORW-1475: remembered so the restart step re-checks for a cast against the same front-end database
+  [[ "${GAP:-0}" == "1" && "$force" != "1" ]] && echo "==> idle threshold: none (gap update: waits only for casting)"   # ORW-1355
   # ORW-1475: the GAP update (--gap) waits for no cast in progress, not for an idle game. A forced run skips every wait as before.
   if [[ "${GAP:-0}" == "1" && "$force" != "1" ]]; then update_wait_for_no_cast "$db" "$ops" "$envf"; return $?; fi
-  thr="$(update_defer_setting ORWELL_UPDATE_IDLE_MINUTES "$ORWELL_UPDATE_IDLE_MINUTES_DEFAULT" 1 120 "$envf")"
+  thr="$(update_defer_setting ORWELL_UPDATE_IDLE_MINUTES "$ORWELL_UPDATE_IDLE_MINUTES_DEFAULT" "$ORWELL_UPDATE_IDLE_MINUTES_FLOOR" 120 "$envf")"
+  echo "==> idle threshold: ${thr} min, set by $(update_defer_setting_source ORWELL_UPDATE_IDLE_MINUTES "$envf")"   # ORW-1355: on every run, not only after a wait
   max="$(update_defer_setting ORWELL_UPDATE_MAX_DEFER_MINUTES "$ORWELL_UPDATE_MAX_DEFER_MINUTES_DEFAULT" 1 1440 "$envf" 240)"
   poll="$(update_defer_setting ORWELL_UPDATE_DEFER_POLL_SECONDS "$ORWELL_UPDATE_DEFER_POLL_SECONDS_DEFAULT" 5 300 "$envf")"
   start="$(_update_defer_now)"

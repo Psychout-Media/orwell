@@ -39,7 +39,7 @@ const MOVE_CODES = new Set(["ambiguous-room", "unknown-room", "hoh-door"]);
 const SUMMON_OUTCOMES = new Set(["comes", "on-the-way", "not-coming"]);
 const SUMMON_CUE_SET = new Set<string>([...Object.values(SUMMON_CUES), SUMMON_ARRIVAL_CUE]);
 const TALK_OUTCOMES = new Set(["accepted", "declined", "occupied", "gathered", "ambiguous-room", "unknown-room"]);
-const JOIN_REFUSALS = new Set(["asleep", "private-talk"]);
+const JOIN_REFUSALS = new Set(["asleep"]);
 
 /** Every answer the game gave in this file: act, moment, what came back (the report prints it). */
 const ledger: Array<{ act: string; moment: string; kind: string }> = [];

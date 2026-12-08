@@ -46,11 +46,10 @@ const room = (sess: any, id: string) => sess.presence.get(id);
 const settle = (sess: any, m: string) => sess.settleWorld(open(m));
 
 describe("the summon rule (pure)", () => {
-  const free = { sameRoom: false, playerReachable: true, here: true, awake: true, heldByEvent: false, lockedTalk: false, refuses: false, near: false, visible: false, settled: false };
-  it("asleep, held, locked or refusing: not coming; free and near: comes; free and far: on the way", () => {
+  const free = { sameRoom: false, playerReachable: true, here: true, awake: true, heldByEvent: false, refuses: false, near: false, visible: false, settled: false };
+  it("asleep, held or refusing: not coming; free and near: comes; free and far: on the way", () => {
     expect(decideSummon({ ...free, awake: false })?.outcome).toBe("not-coming");
     expect(decideSummon({ ...free, heldByEvent: true })?.outcome).toBe("not-coming");
-    expect(decideSummon({ ...free, lockedTalk: true })?.outcome).toBe("not-coming");
     expect(decideSummon({ ...free, refuses: true, near: true })?.outcome).toBe("not-coming");
     expect(decideSummon({ ...free, here: false })?.outcome).toBe("not-coming");
     expect(decideSummon({ ...free, playerReachable: false })?.outcome).toBe("not-coming");
@@ -60,7 +59,7 @@ describe("the summon rule (pure)", () => {
     expect(decideSummon({ ...free, sameRoom: true })).toBeNull(); // the same room is the zones rule's
   });
   it("every cue is from the fixed table and names no room; the hidden reason never changes the words for someone out of sight", () => {
-    const reasons = [{ awake: false }, { heldByEvent: true }, { lockedTalk: true }, { refuses: true }, { here: false }];
+    const reasons = [{ awake: false }, { heldByEvent: true }, { refuses: true }, { here: false }];
     const far = reasons.map((r) => decideSummon({ ...free, ...r })!.cue);
     expect(new Set(far).size).toBe(1);
     expect(far[0]).toBe(SUMMON_CUES.noAnswer);
@@ -168,12 +167,12 @@ describe("TC-2.10 acceptance, engine", () => {
     expect(s.sess.summonHouseguest({ id: s.view, messageId: "m1" })).toEqual({ outcome: "not-coming", cue: SUMMON_CUES.asleepInView });
   });
 
-  it("a locked private talk with someone else: nobody walks in", async () => {
+  it("ORW-1523: a private talk with someone else keeps nobody out: the one called comes", async () => {
     const { sess, me, near, idle } = await turn(56, "s9-f");
     sess.live.talkHold = { npc: idle, room: room(sess, me), until: sess.absHour() + 2, private: true };
-    expect(sess.summonHouseguest({ id: near, messageId: "m1" }).outcome).toBe("not-coming");
+    expect(sess.summonHouseguest({ id: near, messageId: "m1" }).outcome).toBe("comes");
     settle(sess, "m1");
-    expect(room(sess, near)).toBe("lounge");
+    expect(room(sess, near)).toBe(room(sess, me));
   });
 
   it("a ceremony holds them", async () => {
@@ -203,15 +202,15 @@ describe("TC-2.10 acceptance, engine", () => {
     expect(sess.summonHouseguest({ id: idle, messageId: "plain" })).toBeNull();
   });
 
-  it("a retry of the same message returns the same answer and queues nothing twice; a second houseguest in one message is not summoned", async () => {
+  it("a retry of the same message returns the same answer and queues nothing twice; a second houseguest in one message gets their own answer (ORW-1520)", async () => {
     const { sess, near, far, me } = await turn(60, "s9-j");
     const a = sess.summonHouseguest({ id: near, messageId: "m1" });
     const before = JSON.stringify(sess.summonPending);
     expect(sess.summonHouseguest({ id: near, messageId: "m1" })).toEqual(a);
     expect(JSON.stringify(sess.summonPending)).toBe(before);
-    expect(sess.summonHouseguest({ id: far, messageId: "m1" })).toBeNull();
+    expect(sess.summonHouseguest({ id: far, messageId: "m1" }).outcome).toBe("on-the-way");
     settle(sess, "m1");
-    expect(room(sess, far)).not.toBe(room(sess, me)); // the second call changed nothing for them
+    expect(room(sess, far)).not.toBe(room(sess, me)); // across the house: still walking
     expect(room(sess, near)).toBe(room(sess, me));
   });
 
@@ -247,14 +246,15 @@ describe("review R fixes", () => {
     expect(JSON.stringify(sess.summonAnswerFor("m2"))).not.toMatch(anyRoom(sess));
   });
 
-  it("M2: promised and the player went to the diary room: retracted; and promised and still free: arrival, no retraction", async () => {
+  it("M2: promised and the player went to the diary room: held without a retraction (ORW-1519); and promised and still free: arrival, no retraction", async () => {
     const a = await turn(73, "s9-r4");
     a.sess.summonHouseguest({ id: a.far, messageId: "m1" });
     settle(a.sess, "m1");
     await a.mcp.callTool("noteMessage", open("m2"));
     a.sess.presence.set(a.me, "diary-room");
     settle(a.sess, "m2");
-    expect(a.sess.summonAnswerFor("m2")?.cue).toBe("does not come after all");
+    expect(a.sess.summonAnswerFor("m2")).toBeNull();
+    expect(a.sess.deferredMoveStats()).toMatchObject({ retried: 1, dropped: 0, pending: 1 });
     const b = await turn(73, "s9-r5");
     b.sess.summonHouseguest({ id: b.far, messageId: "m1" });
     settle(b.sess, "m1");

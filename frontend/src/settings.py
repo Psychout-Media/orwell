@@ -49,16 +49,20 @@ DEFAULT_SETTINGS = {
     # ORW-1235 (owner ruling 2026-12-01, "hold until checked"): a game turn's narrator prose is held server-side until the whole reply has passed the pre-display checks, then delivered
     # whole (nothing the player reads is later cut or swapped). ON by default; OFF streams prose as it is generated (the fallback, one step, read per turn).
     "game_hold_until_checked": True,
-    # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). OFF by default; it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop).
-    # ships-off: ORW-1249 the owner's go-live call.
-    "game_one_check": False,
+    # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). ON (go-live); it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop). False is the rollback.
+    "game_one_check": True,
+    # ORW-1249 go-live: every save writes the whole merged dict, so an install that saved anything before go-live holds `false` for the two switches. A file without this mark has those two
+    # `false` values dropped once (`_migrate_one_check_golive`); a `false` saved after go-live carries the mark and stands (the rollback).
+    "game_one_check_golive": True,
     # ORW-1249 C.2: the fact judge, one rule of the one check that asks the utility model which sentences the turn's facts contradict
-    # (module `one_check_rules.fact_judge`). OFF by default; it runs only inside the one check. Its critical-path wait in seconds, and
+    # (module `one_check_rules.fact_judge`). ON (go-live); it runs only inside the one check. Its critical-path wait in seconds, and
     # the share of judged turns on which it may ask for a rewrite (past it, its findings are only counted; an open question for Ryne).
-    # ships-off: ORW-1249 the owner's go-live call.
-    "game_one_check_judge": False,
+    "game_one_check_judge": True,
     "game_one_check_judge_timeout_s": 2.0,
     "game_one_check_judge_max_rewrite_rate": 0.05,
+    # ORW-1315 (TC-5.5): the one check also asks whether the reply contradicts what is already established (room details, own-life lines, open promises, public cards): one rewrite, never
+    # by itself the plain line; past the share above its findings are only counted (module `one_check_rules.canon_judge`). ON; it runs only inside the one check. False is the rollback.
+    "game_one_check_canon_judge": True,
     # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
     # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
     # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
@@ -74,13 +78,6 @@ DEFAULT_SETTINGS = {
     "act_first_enabled": True,
     # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). ON by default (ORW-1242); the env flag ORWELL_COMMIT_FROM_PLAN=0 turns it off.
     "commit_from_plan_enabled": True,
-    # #1782 — the veto-ceremony DECIDE→COMMIT→VOICE micro-call pipeline.
-    # OFF by default; this is the runtime KILL-SWITCH so the pipeline can be disabled
-    # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
-    # DECIDE micro-call dispatched), falling through to the existing NPC-veto-resolve
-    # or player-pending path, with zero behavior change.
-    # ships-off: ORW-1527 not built (#1782 placeholder: nothing reads this key); delete it or build the pipeline.
-    "act_commit_voice_veto_ceremony": False,
     # #764 - the animated background SOURCE behind the (pre-auth) login glass panel.
     # Cosmetic-only enum; the login page reads it via the PUBLIC GET
     # /api/auth/login-background. One of: gradient (default) | photo | particles | bundled.
@@ -99,13 +96,9 @@ DEFAULT_SETTINGS = {
     "login_particles_speed": 0.25,     # 0.05..1.2
     "login_particles_color": "",       # blank ⇒ default neutral white (client floor)
     "image_gen_enabled": True,
-    # #1936 (0070) — the off-screen society TEXTURE enrichment pays for up to MAX_SCENES_PER_TICK LLM calls
-    # per advance to voice hidden NPC-to-NPC scenes as prose that NO surface ever shows (the existing
-    # overhear/gossip pathways carry the engine's deterministic templates). OFF until the prose is routed
-    # into a player-visible surface (audit 2026-10-25 Tier 1 #10, option (b)). Presentation-only: no balance
-    # or game-state effect either way.
-    # ships-off: ORW-1526 the voiced prose reaching a player-visible surface.
-    "offscreen_texture_enrichment": False,
+    # 0070 / ORW-1526 — how an overheard off-screen scene SOUNDED: a model writes short nameless sound lines (four
+    # calls a season) that the engine attaches to real overhears. Presentation only: no outcome changes either way.
+    "offscreen_texture_enrichment": True,
     # OOB default image model (ORW-362, Kevin 2026-11-14): OpenAI GPT Image 2.6 Sunburst via OpenRouter's
     # Image API (POST /api/v1/images; see orwell_portraits._generate_via_openrouter_images). If that call
     # fails, the one portrait falls back to google/gemini-3.1-flash-image on /chat/completions. Rollback:
@@ -651,6 +644,14 @@ def world_first_startup_line() -> str:
     return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
 
 
+def scene_roster_claims_enabled() -> bool:
+    """ORW-1382: the scene breaker also reports the roster-and-claim-form contradictions (`src/scene_claims.py`). ON by default (built means on; a blind check reported 1 of 120 honest sentences). ``ORWELL_SCENE_ROSTER_CLAIMS=0|false|no|off``
+    turns it off, read per call; the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_SCENE_ROSTER_CLAIMS", "")).strip().lower() not in ("0", "false", "no", "off")
+
+
 def reground_withheld_enabled() -> bool:
     """ORW-1308 (TC-4.8): the storyteller is never told in the next turn that it got the last one wrong. When on, the queued next-turn correction notes (the RE-GROUND family) are still queued and logged, and drained as always, but
     NOT added to the prompt: the belt `desync-reground-withheld` counts them instead of `desync-reground-voiced`. Its OWN setting, OFF by default: it is the card's removal gate (one dev season with notes logged but not sent shows no rise in
@@ -661,11 +662,12 @@ def reground_withheld_enabled() -> bool:
 
 
 def reading_call_enabled() -> bool:
-    """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
-    passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
+    """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, ON by default (ORW-1300) and separate from world first. The wrong-commit target of at most 1 on the test sets is not yet met
+    and stays open on ORW-1300. ``ORWELL_READING_CALL=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
-    return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
+    raw = os.getenv("ORWELL_READING_CALL")
+    return raw is None or raw.strip().lower() not in _GAME_BUILD_FALSEY
 
 
 def overseer_escalate_alarm_enabled() -> bool:
@@ -677,7 +679,7 @@ def overseer_escalate_alarm_enabled() -> bool:
 
 
 def prose_toolless_enabled() -> bool:
-    """ORW-1298 (TC-3.10): the storyteller's prose request carries no state-changing tool, and a state-changing call it returns anyway is ignored and logged. Built means on: ON by default, but it engages only when world first AND the reading call are on, so it follows the reading call's own gate (98 percent, 1 wrong commit in 200). ``ORWELL_PROSE_TOOLLESS=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off.
+    """ORW-1298 (TC-3.10): the storyteller's prose request carries no state-changing tool the reading decides (the others stay until ORW-1541), and such a call it returns anyway is ignored and logged. Built means on: ON by default, but it engages only when world first AND the reading call are on, so it follows the reading call's own gate (98 percent, 1 wrong commit in 200). ``ORWELL_PROSE_TOOLLESS=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off.
     With no reading, nothing else would move the game, so it never stands without it."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
@@ -700,11 +702,12 @@ def without_felt_minutes_text(text: str) -> str:
 
 
 def record_texture_enabled() -> bool:
-    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing (ships-off: ORW-1317 the one recorder that replaces the three extractors; on today it would record beside them);
-    ``ORWELL_RECORD_TEXTURE=1|true|yes|on`` turns it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read per call so an operator can flip it without a restart."""
+    """ORW-1317 (TC-5.8): ONE recorder model call per shown reply carries the open texture (room canon, open ledger, a houseguest's own habits, the scene record) instead of one call each.
+    ON by default. ``ORWELL_RECORD_TEXTURE=0|false|no|off`` restores the separate calls, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off (so does
+    ``ORWELL_POST_TURN_PARALLEL=0``: the sections must be gathered together). Read per call so an operator can flip it without a restart."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
-    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() in ("1", "true", "yes", "on")
+    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() not in ("0", "false", "no", "off")
 
 
 def game_build_enabled() -> bool:
@@ -851,6 +854,7 @@ def load_settings() -> dict:
         if not isinstance(saved, dict):
             raise ValueError("settings must be an object")
         saved = _migrate_legacy_hard_max(saved)
+        saved = _migrate_one_check_golive(saved)
         merged = {**DEFAULT_SETTINGS, **saved}
     except (FileNotFoundError, PermissionError, json.JSONDecodeError, ValueError):
         merged = dict(DEFAULT_SETTINGS)
@@ -882,6 +886,25 @@ def _migrate_legacy_hard_max(saved: dict) -> dict:
         atomic_write_json(SETTINGS_FILE, migrated, indent=2)
     except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
         logger.debug("settings: could not persist hard_max migration: %s", e)
+    return migrated
+
+
+def _migrate_one_check_golive(saved: dict) -> dict:
+    """ORW-1249 one-time migration: drop the pre-go-live saved `false` of the one check and the fact judge (the old defaults, persisted by any save), so the shipped default applies.
+    Applied in memory always, written back once (best effort). The marker is written on the first load even with nothing to drop, so a `false` set later (the rollback, by hand or by
+    the admin route) is never dropped."""
+    if "game_one_check_golive" in saved:
+        return saved
+    stale = [k for k in ("game_one_check", "game_one_check_judge") if saved.get(k) is False]
+    migrated = {k: v for k, v in saved.items() if k not in stale}
+    migrated["game_one_check_golive"] = True
+    try:
+        from core.atomic_io import atomic_write_json
+        atomic_write_json(SETTINGS_FILE, migrated, indent=2)
+        if stale:
+            logger.warning("settings: the one check is live; dropped the saved pre-go-live values of %s", ", ".join(stale))
+    except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
+        logger.debug("settings: could not persist the one-check go-live migration: %s", e)
     return migrated
 
 

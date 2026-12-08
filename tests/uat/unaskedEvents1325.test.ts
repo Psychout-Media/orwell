@@ -3,6 +3,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { answerPending } from "../../features/support/answerPending";
+import { isEarlyMorning } from "../../src/engine/timeOfDay";
 
 /**
  * ORW-1325 (TC-6.8): things happen that nobody asked for, at the pace of a real house, and the storyteller picks which to bring forward first.
@@ -75,7 +76,7 @@ describe("unasked events reach the narrator at the pace of a real house (played 
         for (const it of items) kinds[it.kind] = (kinds[it.kind] ?? 0) + 1;
         const groups = new Set(mv.map((m) => (typeof m["groupId"] === "string" ? m["groupId"] : String(m["id"])))).size; // a group is voiced as one clause (the block's own rule)
         if (groups > maxPile) { maxPile = groups; pileTurn = i; }
-        if (items.length === 0) { quiet++; longest = Math.max(longest, quiet); } else quiet = 0;
+        if (items.length === 0) { if (!isEarlyMorning(s.live.nightDepth)) { quiet++; longest = Math.max(longest, quiet); } } else quiet = 0; // ORW-889: the player up before the house wakes has nobody to hand them anything
       }
       const days = [...byDay.entries()];
       const emptyDays = days.filter(([d, c]) => c === 0 && (msgsByDay.get(d) ?? 0) >= 12).map(([d]) => d);

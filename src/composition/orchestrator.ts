@@ -792,7 +792,16 @@ export class Orchestrator {
       const playerFacts = (candidate.knowledge?.knowledge?.[PLAYER] ?? [])
         .filter((f) => /^(told-by:|overheard:|gossip|surfaced)/.test(f.pathway))
         .map((f) => f.content);
-      const sanctioned = (c: string): boolean => playerFacts.some((f) => f.includes(c));
+      // ORW-792: words the player had BEFORE the hidden record was written tell them nothing new (an engine line that happens to repeat one they saw). Order decides, so the other direction (hidden first,
+      // then shown) is still a leak.
+      const saidFirst = (c: string): boolean => {
+        for (const e of candidate.events) {
+          if (e.hidden && e.content === c) return false;
+          if (!e.hidden && e.witnessSet.includes(PLAYER) && e.content.includes(c)) return true;
+        }
+        return false;
+      };
+      const sanctioned = (c: string): boolean => playerFacts.some((f) => f.includes(c)) || saidFirst(c);
       // ORW-832: one pass over the view for every hidden line at once (was one `view.includes` scan per line: hidden x view, both growing with the season); the same verdict.
       if ((hidden.length <= 12 ? hidden.filter((c) => c && view.includes(c)) : [...patternsFoundIn(view, hidden)]).some((c) => !sanctioned(c))) faults.push({ when, kind: "vault-leak" });
     }
@@ -990,15 +999,12 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     if (occupancy && room) {
       rollOverhears({
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
+        sounded: sandbox.session.overheardSound(s.event), // ORW-1526
+        gist: sandbox.session.overheardGist(s.event, room), // ORW-1526
         occupancy, knowledge: sandbox.engine.knowledge, rng,
-        ...(sandbox.session.privateTalkRoom() !== undefined ? { lockedRoom: sandbox.session.privateTalkRoom() } : {}), // S5 (TC-2.7): nothing is overheard from a private talk the game granted
       });
     }
   }
-  // 0070 — register this tick's scene ids with the session so `getOffscreenSceneSkeletons` returns
-  // the CURRENT batch (transient; refreshed every tick; the event store is the durable source).
-  sandbox.session.notifyOffscreenTick(scenes.map((s) => s.event.id));
-
   // 0087: decay every directed arc NOT fed this tick toward steady (the neglect cadence, mirroring 0026's
   // edge decay) — an unfed arc reverts to flat. Pure + no rng; a no-op when the trajectory layer is off.
   sandbox.session.decayUntouchedTrajectories(touchedTrajectories);

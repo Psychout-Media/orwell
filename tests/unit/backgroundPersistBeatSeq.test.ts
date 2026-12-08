@@ -62,40 +62,28 @@ describe("R-BND (#628) — background write-backs persist durably WITHOUT bumpin
     expect(sb.session.gameStatus().beatSeq).toBe(before + 1);
   });
 
-  it("R-BND-1: recordOffscreenSceneTexture (0070) leaves beatSeq unchanged and persists the texture", async () => {
+  it("R-BND-1: recordOffscreenSceneTexture (0070) leaves beatSeq unchanged and persists the lines", async () => {
     const user = "bg-texture";
-    const { sb, server, orch, reg, store } = wiredSandbox(user, 9102);
-    // Generate off-screen skeletons (up to a few ticks — a tick may yield none in edge phases).
-    let skeletons: { eventId: string }[] = [];
-    for (let i = 0; i < 4 && skeletons.length === 0; i++) {
-      orch.advance(user, "offscreen-tick");
-      // ORW-570: the player-channel skeleton read returns NO hidden scene any more, so the ids of this tick's off-screen scenes come from the engine's own registry (the write-back tool still takes an id).
-      skeletons = ((sb.session as unknown as { lastTickOffscreenIds: string[] }).lastTickOffscreenIds).map((eventId) => ({ eventId }));
-    }
-    expect(skeletons.length).toBeGreaterThan(0); // seeds above are known-good; roles only
+    const { sb, server, reg, store } = wiredSandbox(user, 9102);
     const before = sb.session.gameStatus().beatSeq;
     reg.snapshot(user); // prime the R3 cache: a broken invalidateSnapshot would serve this STALE copy below
     const savesBefore = store.saved.get(user)?.length ?? 0;
 
     const res = (await server.callTool("recordOffscreenSceneTexture", {
-      eventId: skeletons[0]!.eventId,
-      content: "R-BND-1 texture write-back",
+      tone: "hushed",
+      lines: ["two low voices, quickly hushed.", "a long whisper and a tight reply.", "murmuring that never quite carries."],
     })) as { ok: boolean };
     expect(res.ok).toBe(true);
 
-    // The closed-set counter did not move — a background prose enrichment is NOT a board beat.
+    // The closed-set counter did not move: a background write is NOT a board beat.
     expect(sb.session.gameStatus().beatSeq).toBe(before);
-    // The registry's CANONICAL export reflects the write: the texture write records no event, so the
-    // R3 cache key (rev + event count) only recomputes because the seam ran `invalidateSnapshot`.
     const regSnap = reg.snapshot(user);
-    expect(regSnap.textureOverrides?.[skeletons[0]!.eventId]).toBeDefined();
+    expect(regSnap.soundBank?.hushed).toBeDefined();
     expect(regSnap.beatSeq).toBe(before);
-    // And the blind save actually REACHED the durable store (saveUser ran — the write is not pending
-    // on some later unrelated commit).
     expect(store.saved.get(user)!.length).toBeGreaterThan(savesBefore);
     const durable = store.loadLatest(user)!;
-    expect(durable.textureOverrides?.[skeletons[0]!.eventId]).toBeDefined();
-    expect(durable.beatSeq).toBe(before); // the durably-saved counter matches the live one — no hidden bump
+    expect(durable.soundBank?.hushed).toBeDefined();
+    expect(durable.beatSeq).toBe(before);
   });
 
   it("R-BND-2: recordWorldSnapshot (0062 zeitgeist) leaves beatSeq unchanged and freezes the capture", async () => {

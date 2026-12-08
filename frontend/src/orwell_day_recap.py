@@ -15,7 +15,8 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 KIND = "day-recap"
-_MAX_LINES = 18
+_MAX_LINES = 60  # ORW-1559: a premiere night is 16 arrivals plus the rest; anything past this is counted, never silently dropped
+_MAX_CHARS = 400  # a whole cast's toast line fits
 _ORDER = ("arrival", "toast", "bed", "deal", "alliance", "strategy", "bond", "talk", "gossip", "clash", "betrayal", "ceremony", "overheard", "house", "moment", "scene")
 _LEAD = "The day plays back as you drift off."
 
@@ -43,12 +44,14 @@ def card_from_recap(rec) -> Optional[dict]:
     digest = []
     for d in rec.get("digest") or []:
         if isinstance(d, dict) and isinstance(d.get("text"), str) and d["text"].strip():
-            digest.append({"kind": str(d.get("kind") or "moment")[:24], "text": d["text"].strip()[:220]})
+            digest.append({"kind": str(d.get("kind") or "moment")[:24], "text": d["text"].strip()[:_MAX_CHARS]})
     if not digest:  # an older engine (no digest): the highlights and the scenes of the day, as plain moments
         digest = [{"kind": "moment", "text": str(t).strip()[:220]} for t in (rec.get("highlights") or []) if isinstance(t, str) and t.strip()]
         digest += [{"kind": "scene", "text": str(t).strip()[:220]} for t in (rec.get("yourDay") or []) if isinstance(t, str) and t.strip()]
     rank = {k: i for i, k in enumerate(_ORDER)}
-    digest = sorted(digest, key=lambda d: rank.get(d["kind"], len(_ORDER)))[:_MAX_LINES]  # stable: the order they happened within a kind
+    digest = sorted(digest, key=lambda d: rank.get(d["kind"], len(_ORDER)))  # stable: the order they happened within a kind
+    if len(digest) > _MAX_LINES:
+        digest = digest[:_MAX_LINES] + [{"kind": "moment", "text": f"And {len(digest) - _MAX_LINES} more moments"}]
     surfaced = [str(t).strip()[:220] for t in (rec.get("surfaced") or []) if isinstance(t, str) and t.strip()][:6]
     hk = rec.get("hook")
     hook = hk.get("framing").strip()[:220] if isinstance(hk, dict) and isinstance(hk.get("framing"), str) and hk["framing"].strip() else None

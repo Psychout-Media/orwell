@@ -382,8 +382,11 @@ def test_window_controls_are_circular_glass_discs():
     # min/close/dock become circular glass discs (icon-only).
     block = CSS[CSS.index("Apple Liquid Glass BUTTON SYSTEM"):]
     assert re.search(r"\.ow-controls button\s*\{[^}]*border-radius:\s*50%", block, re.S)
-    # >=44px hit region via an invisible ::after (WCAG 2.5.5).
-    assert re.search(r"\.ow-controls button::after\s*\{[^}]*width:\s*44px", block, re.S)
+    # The invisible ::after: with a mouse it is the discs' own pitch (ORW-1415: at 44px a click on Close hit
+    # Minimize); on touch the kit raises it to 44px at a 32px gap (WCAG 2.5.5, ORW-1405).
+    assert re.search(r"\.ow-controls button::after\s*\{[^}]*width:\s*20px", block, re.S)
+    kit = _read("static", "js", "orwellWindow.js")
+    assert re.search(r"\.ow-controls > button::after\s*\{\s*width:\s*44px;\s*height:\s*44px", kit)
 
 
 def test_prominent_actions_are_neutral_glass_not_accent():

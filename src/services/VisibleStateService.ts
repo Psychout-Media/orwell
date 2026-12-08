@@ -91,7 +91,7 @@ export class VisibleStateService {
         .map((e) => ({ ...e, content: scrub(e.content) })),
       knowledge: this.knowledge
         .knownTo(entity)
-        .map((k) => this.toPlayerKnowledge({ ...k, content: scrub(k.content) })),
+        .map((k) => this.toPlayerKnowledge({ ...k, content: scrub(k.content), ...(k.gist !== undefined ? { gist: scrub(k.gist) } : {}) })),
     };
   }
 

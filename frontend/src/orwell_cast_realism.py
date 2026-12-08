@@ -496,7 +496,7 @@ def climate_misfit(card: dict) -> list:
     """Words that do not fit the hometown's weather or coast: winter layers in a hot state, beach clothes in a cold or inland one."""
     cl = _fit()["climate"]
     state = hometown_state(card.get("hometown"))
-    city = str(card.get("hometown") or "").split(",")[0].strip()
+    city = str(card.get("hometown") or "").split(",")[0].strip().removeprefix("outside ")  # ORW-1012: weather and coast are the metro's
     phys = card.get("physicalCharacteristics") if isinstance(card.get("physicalCharacteristics"), dict) else {}
     text = field_text(card, "wardrobe") + " | " + str(phys.get("style") or "")
     bad = []

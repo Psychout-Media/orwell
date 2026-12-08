@@ -6910,11 +6910,15 @@ a.chat-link:hover {
 .provider-logo svg { width: 14px; height: 14px; display: block; }
 .provider-logo:hover { opacity: 1 !important; transform: scale(1.2); }
 
-/* Hide session menu button until hover — use width:0 so it doesn't steal space from text */
+/* Hide session menu button until hover or keyboard focus — use width:0 so it doesn't steal space from
+   text. ORW-1412: a finger has no hover, so on a touch screen of any width it is always drawn. */
 .list-item .hamburger { opacity: 0; width: 0; min-width: 0; overflow: hidden; padding: 0 !important; transition: opacity 0.15s, width 0.15s, padding 0.15s; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-.list-item:hover .hamburger { opacity: 1; width: 24px; min-width: 24px; padding: 0 4px !important; }
-@media (max-width: 768px) {
+.list-item:hover .hamburger,
+.list-item:focus-within .hamburger { opacity: 1; width: 24px; min-width: 24px; padding: 0 4px !important; }
+@media (max-width: 768px), (hover: none), (pointer: coarse) {
   .list-item .hamburger { opacity: 0.5; width: 28px; min-width: 28px; padding: 0 4px !important; }
+  .list-item:hover .hamburger,
+  .list-item:focus-within .hamburger { width: 28px; min-width: 28px; }
   .list-item .hamburger:active { opacity: 1; }
 }
 
@@ -18161,7 +18165,9 @@ body.theme-frosted .ow-controls .ow-dock::before { font-size: 11px; }
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-close::before,
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-min::before,
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-dock::before,
-body.theme-frosted .ow-controls button:focus-visible::before {
+body.theme-frosted .ow-controls .ow-close:focus-visible::before,
+body.theme-frosted .ow-controls .ow-min:focus-visible::before,
+body.theme-frosted .ow-controls .ow-dock:focus-visible::before {
   color: rgba(0,0,0,0.6);
 }
 /* FOCUSED window → colored lights (green dock dot only ever exists on dockable windows) */
@@ -18210,10 +18216,12 @@ body.theme-frosted .ow-controls button {
   opacity: .85;
   position: relative;
 }
-/* the >=44px hit region (invisible) — WCAG 2.5.5 without bloating the visible disc */
+/* The invisible hit region with a mouse: 20px, the discs' own pitch (12px disc + 8px gap), so neighbours abut.
+   ORW-1415: at 44px they overlapped, and a click on Close hit Minimize. Touch gets 44px at a 32px gap from
+   orwellWindow.js (ORW-1405). */
 body.theme-frosted .ow-controls button::after {
   content: ""; position: absolute; top: 50%; left: 50%;
-  width: 44px; height: 44px; transform: translate(-50%, -50%);
+  width: 20px; height: 20px; transform: translate(-50%, -50%);
 }
 body.theme-frosted .ow-controls button:hover,
 body.theme-frosted .ow-controls button:focus-visible {
@@ -19993,7 +20001,9 @@ body:not(.theme-frosted) .ow-controls .ow-dock::before { font-size: 11px; }
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-close::before,
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-min::before,
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-dock::before,
-body:not(.theme-frosted) .ow-controls button:focus-visible::before {
+body:not(.theme-frosted) .ow-controls .ow-close:focus-visible::before,
+body:not(.theme-frosted) .ow-controls .ow-min:focus-visible::before,
+body:not(.theme-frosted) .ow-controls .ow-dock:focus-visible::before {
   color: color-mix(in srgb, var(--fg, #fff) 75%, transparent);
 }
 /* Mirror the frosted rule: a disabled (non-dockable / non-minimizable) disc stays glyphless
@@ -21107,6 +21117,15 @@ body.theme-frosted .dropdown,
 body.theme-frosted .ow-popover {
   overflow: hidden;
 }
+/* ORW-1418 — a kit WINDOW floats over other text (the sidebar, the phone drawer, the chat), and the 0.60 fill over a 3px blur
+   let that text be read through it. Its backing is near-solid, so its own ink keeps one contrast whatever is under it (HIG Materials:
+   legibility never rests on translucency). Docked windows sit in the rail over the wallpaper and keep the glass above. Inside the
+   no-preference query, so Reduce Transparency stays fully solid. Derived from --ow-glass-opacity so Tinted stays the more opaque of
+   the two (alpha clamps at 1). */
+body.theme-frosted .ow-window:not(.ow-docked) {
+  background-color: rgba(255,255,255,calc(var(--ow-glass-opacity) + 0.33)) !important;
+  background-image: none !important;
+}
 }
 /* Text on the LIGHT glass must be DARK to stay legible (Apple light sidebar reads dark
    ink on light glass). adaptiveGlass.js stands down under the glass theme now, so the
@@ -21899,7 +21918,7 @@ body.glass-full .chat-input-bar::before {
 /* the sheet panel — bottom-anchored, rising to its detent height. */
 .ow-sheet {
   position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
-  z-index: 1201; width: 100%; max-width: 720px;
+  z-index: 1201; width: 100%; max-width: min(720px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px)));
   display: flex; flex-direction: column;
   border-top-left-radius: var(--ow-glass-radius, 20px);
   border-top-right-radius: var(--ow-glass-radius, 20px);
@@ -21989,7 +22008,7 @@ body.glass-full .chat-input-bar::before {
 /* ANCHORED (non-modal action-sheet) — the decision card lives here. */
 .ow-sheet.ow-sheet-anchored {
   position: relative; left: auto; bottom: auto; transform: none;
-  width: 100%; max-width: 760px; margin: 0 auto var(--space-2, .45rem);
+  width: 100%; max-width: min(760px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px))); margin: 0 auto var(--space-2, .45rem);
   height: auto !important; z-index: auto; pointer-events: auto;
   /* #1245 (VIS-1): this sheet mounts as a flex ITEM of #on-notice-zone (orwellNotice.js), a
      max-height-capped flex column with its OWN overflow-y:auto scroll. A flex item's automatic
@@ -22234,3 +22253,27 @@ button.ow-history-more {
 }
 
 body[data-zero-clocks] .role-timestamp:not(.role-timestamp-moment){display:none}
+
+/* ORW-1412: what :hover reveals, the keyboard and a finger reach too (lint: test_orw1412_hover_reveal.py). */
+.folder-delete-btn:focus-visible,
+.folder-rename-btn:focus-visible,
+.msg .copy-btn:focus-visible,
+pre .copy-code:focus-visible,
+pre .edit-code:focus-visible,
+pre .use-code:focus-visible,
+pre .run-code:focus-visible,
+.user-template-delete:focus-visible,
+.memory-item:focus-within .memory-item-actions,
+.memory-pinned:focus-within .memory-item-actions .memory-item-btn:not(.pin),
+#email-compose-btn:focus-visible,
+#library-new-doc-btn:focus-visible { opacity: 1; }
+.rail-new-chat:focus-visible::after { opacity: 1; transform: translateY(-50%) translateX(0); }
+.list-item-plus-btn:focus-visible .list-item-plus-label { opacity: 1; transform: translateY(-50%) translateX(0); }
+@media (hover: none) {
+  pre .use-code,
+  .user-template-card .user-template-delete,
+  .memory-item .memory-item-actions,
+  .memory-pinned .memory-item-actions .memory-item-btn:not(.pin),
+  #email-compose-btn,
+  #library-new-doc-btn { opacity: 0.7; }
+}

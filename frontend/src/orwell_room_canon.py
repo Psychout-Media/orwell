@@ -166,7 +166,7 @@ async def capture_room_canon(narration: str, room_id: Optional[str], llm: LlmFn,
         return 0
 
 
-async def after_turn(narration: str, owner, endpoint_url, model, headers) -> int:
+async def after_turn(narration: str, owner, endpoint_url, model, headers, llm: Optional[LlmFn] = None) -> int:
     """The live hook (called from the agent loop's end-of-turn banking). Off when the Show Brief is off."""
     try:
         from src.orwell_show_brief import show_brief_enabled
@@ -191,7 +191,10 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers) -> int
                                         call_class="utility-extraction", user=(owner or "default"))
 
         async def _write(payload: dict) -> dict:
-            return await _oe.record_room_canon(payload["roomId"], payload["feature"], user=owner, contradicts=payload.get("contradicts"))
+            res = await _oe.record_room_canon(payload["roomId"], payload["feature"], user=owner, contradicts=payload.get("contradicts"))
+            from src import orwell_sync_ledger  # ORW-1311: the readout's room-detail numbers (names and counts only; note_counter never raises)
+            orwell_sync_ledger.note_counter(owner, "canon-recorded" if isinstance(res, dict) and res.get("accepted") is True else "canon-refused")
+            return res
 
         est = []
         if isinstance(room_id, str) and room_id:
@@ -200,7 +203,7 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers) -> int
                 est = got.get("entries") if isinstance(got, dict) and isinstance(got.get("entries"), list) else []
             except Exception as e:  # failsoft-ok: without the list the extraction judges nothing as a contradiction, as before
                 logger.debug(f"[room-canon] established list skipped: {e}")
-        return await capture_room_canon(narration, room_id, _llm, _write, est)
+        return await capture_room_canon(narration, room_id, llm or _llm, _write, est)
     except Exception as e:
         logger.debug(f"[room-canon] hook skipped: {e}")
         try:

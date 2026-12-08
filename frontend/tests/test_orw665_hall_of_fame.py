@@ -59,11 +59,11 @@ def test_route_returns_public_facts_newest_first_and_drops_everything_else(clien
     assert s["worstBetrayal"] == {"kind": "betrayal", "actor": "HOH", "subject": "Player"}
 
 
-def test_route_is_an_empty_hall_with_no_game_or_any_failure(client, monkeypatch):
+def test_route_is_an_empty_hall_with_no_game_and_a_marked_one_when_the_read_fails(client, monkeypatch):
     _stub(monkeypatch, exc=orwell_engine.EngineToolError("no active game for this user"))
     assert client.get("/api/orwell/hall-of-fame").json() == {"seasons": []}
     _stub(monkeypatch, exc=RuntimeError("boom"))
-    assert client.get("/api/orwell/hall-of-fame").json() == {"seasons": []}
+    assert client.get("/api/orwell/hall-of-fame").json() == {"seasons": [], "unavailable": True}  # ORW-1417
     _stub(monkeypatch, view=None)
     assert client.get("/api/orwell/hall-of-fame").json() == {"seasons": []}
 

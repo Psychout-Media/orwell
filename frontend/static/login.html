@@ -826,7 +826,7 @@ if (window.visualViewport) {
       document.body.classList.add('kbd-open');
       // Keep the active input visible without jumping the whole card to the top
       if (document.activeElement && document.activeElement.tagName === 'INPUT') {
-        document.activeElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        document.activeElement.scrollIntoView({ behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : 'auto', block: 'center' });
       }
     } else {
       document.body.classList.remove('kbd-open');
@@ -834,6 +834,7 @@ if (window.visualViewport) {
   });
 }
 </script>
+<script type="module" nonce="{{CSP_NONCE}}" src="/static/js/orwellMotion.js"></script>  <!-- ORW-1414: Reduce Motion for script-driven scrolls -->
 <script type="module" nonce="{{CSP_NONCE}}" src="/static/js/login_bg.js"></script>
 <script type="module" nonce="{{CSP_NONCE}}" src="/static/js/eyeBlink.js"></script>  <!-- #801: randomized ~7-10s hero-eye blink (shared w/ in-app hero) -->
 </body>

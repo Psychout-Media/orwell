@@ -180,6 +180,8 @@ def test_dossier_and_knowledge_windows_fit_viewport(_app, vw, vh):
         if opened:
             page.wait_for_selector("#orwell-memory", timeout=15000)
             page.wait_for_timeout(400)
+            # ORW-1551: on a phone it slides up as a sheet; a slow frame was measured still below the screen.
+            page.wait_for_function("() => { const e = document.getElementById('orwell-memory'); return !e.classList.contains('ow-anim-sheet-in') && e.getAnimations().length === 0; }", timeout=10000)
             _check(page.evaluate(_MEASURE, "orwell-memory"), f"knowledge {vw}x{vh}")
         browser.close()
 

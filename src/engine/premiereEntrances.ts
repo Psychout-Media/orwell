@@ -94,6 +94,11 @@ export function nextToastRelease(all: readonly string[], spoke: readonly string[
   return out;
 }
 
+/** ORW-1573: everyone whose toast the player has had: released by the engine, or shown by a delivered reply before their release. Neither is ever released again. */
+export function toastDone(pe: { spoke: readonly string[]; toastShown?: readonly string[] }): string[] {
+  return pe.toastShown?.length ? [...pe.spoke, ...pe.toastShown.filter((x) => !pe.spoke.includes(x))] : [...pe.spoke];
+}
+
 /** Host first, then the entrance order (the player's slot stays in the list as a marker). */
 export function toastSpeakers(order: readonly string[]): string[] {
   return ["host", ...order];

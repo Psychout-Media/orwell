@@ -217,8 +217,7 @@ import { onNarrowChange } from './platform.js';
     try {
       const input = document.getElementById("message");
       if (!input) return;
-      const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      input.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+      input.scrollIntoView({ block: "center", behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : "auto" });
       input.focus();
     } catch (_) {}
   }
@@ -325,6 +324,8 @@ import { onNarrowChange } from './platform.js';
         /* An author display:flex overrides the UA [hidden]{display:none}, so pin the hidden state
            explicitly — an empty strip (no premiere / no cards) must not render as a blank flex row. */
         #orwell-status .os-prem-strip[hidden] { display: none !important; }
+        /* ORW-1004: above phone width the strip wraps, so all sixteen faces show: on a TV a mouse wheel cannot move a sideways strip, and nine faces sat past its edge. */
+        @media (min-width: 769px) { #orwell-status .os-prem-strip { flex-wrap: wrap; overflow: visible; } }
         #orwell-status .os-prem-strip::-webkit-scrollbar { height: 5px; }
         #orwell-status .os-prem-strip::-webkit-scrollbar-track { background: transparent; }
         #orwell-status .os-prem-strip::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 999px; }

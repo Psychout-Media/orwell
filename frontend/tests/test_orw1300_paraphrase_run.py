@@ -1,4 +1,4 @@
-"""ORW-1300: one ops trigger runs the labelled corpus and the 80 paraphrases inside the app (stubbed model here; no real calls)."""
+"""ORW-1300: one ops trigger runs the labelled corpus and the 140 paraphrases inside the app (stubbed model here; no real calls)."""
 import asyncio
 import collections
 import json
@@ -6,18 +6,19 @@ import json
 from src import reading_corpus_run as rcr
 
 
-def test_the_paraphrase_set_is_ten_wordings_of_eight_intents():
+def test_the_paraphrase_set_is_ten_wordings_of_fourteen_intents():
     rows = rcr.paraphrase_rows()
-    assert sorted(collections.Counter(r["intent"] for r in rows).values()) == [10] * 8
-    assert len({r["text"] for r in rows}) == 80
+    assert sorted(collections.Counter(r["intent"] for r in rows).values()) == [10] * 14
+    assert len({r["text"] for r in rows}) == 140
     assert all(r["acts"][0]["kind"] for r in rows)
 
 
 def test_one_trigger_gives_both_answers_with_no_message_text(tmp_path, monkeypatch):
     seen = []
 
-    async def fake_run(limit=0, *, call=None, rows=None):
+    async def fake_run(limit=0, *, call=None, rows=None, model_override=None, confirm=False, baseline=False):
         seen.append(None if rows is None else len(rows))
+        assert model_override is None and confirm is False and baseline is False  # an empty trigger file changes nothing
         return {"n": len(rows or [])}
 
     monkeypatch.setattr(rcr, "run", fake_run)
@@ -25,7 +26,7 @@ def test_one_trigger_gives_both_answers_with_no_message_text(tmp_path, monkeypat
     assert seen == []
     (tmp_path / rcr.PARAPHRASE_FLAG).write_text("")
     assert asyncio.run(rcr.serve_paraphrase_flag(str(tmp_path))) is True
-    assert seen == [None, 80]
+    assert seen == [None, 140]
     assert not (tmp_path / rcr.PARAPHRASE_FLAG).exists()  # one request, one run
     out = json.loads((tmp_path / rcr.PARAPHRASE_RESULT).read_text())
     assert set(out) >= {"pass", "corpus", "paraphrases", "finishedAt"} and out["pass"] is False

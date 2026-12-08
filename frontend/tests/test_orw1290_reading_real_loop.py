@@ -25,18 +25,9 @@ def stack_rd():
     prior = {k: os.environ.get(k) for k in ("ORWELL_WORLD_FIRST", "ORWELL_READING_CALL")}
     os.environ["ORWELL_WORLD_FIRST"] = "1"
     os.environ["ORWELL_READING_CALL"] = "1"
-    auth_json = pathlib.Path(m03.FRONTEND) / "data" / "auth.json"
-    aside = auth_json.with_name("auth.json.rd-aside")
-    had = auth_json.exists()
-    if had:
-        auth_json.replace(aside)
     try:
         yield from m03._boot_stack(auth_user="rd1290")
     finally:
-        if auth_json.exists():
-            auth_json.unlink()
-        if had:
-            aside.replace(auth_json)
         for k, v in prior.items():
             if v is None:
                 os.environ.pop(k, None)
@@ -75,7 +66,7 @@ def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_
     log = pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace")
     assert log.count("[reading-dispose] acts=['moveTo']") == 1, "the reading must dispose the move exactly once"
     narrator = [json.dumps(q) for q in STUB.requests[req_before:] if q.get("stream")]
-    assert narrator and any("BLOCKED by the game" in q for q in narrator), "the narrator was not told the move was refused"
+    assert narrator and any("did NOT get into the bedroom a" in q for q in narrator), "the narrator was not told the move was refused"
 
 
 def test_a_wait_in_words_no_gate_knows_reaches_the_engines_hang_out_through_the_real_turn(stack_rd):

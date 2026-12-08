@@ -159,7 +159,7 @@ _TURN_SEQ = itertools.count(1)
 BUMPING_WRITES = frozenset({
     "noteMessage", "recordInteraction", "moveTo", "moveHouseguest", "markHouseguestMet", "recordImageBeat", "makeDeal", "diaryRoom",
     "confide", "exposeSecret", "tradeSecret", "surfaceInformationTo", "turnIn", "advanceGame", "updateCasting", "resolvePlayerMove", "searchForHouseguest",
-    "accuseTie", "callInFavor", "askToTalkAlone", "confront", "askJuror", "submitDecision", "hangOut", "nap", "requestSelfEviction", "cancelSelfEviction",
+    "accuseTie", "callInFavor", "askToTalkAlone", "askForPrivacy", "disposeAsk", "confront", "askJuror", "submitDecision", "hangOut", "nap", "requestSelfEviction", "cancelSelfEviction",
     "raiseSpectatorChoice", "formAlliance", "joinAlliance", "createCharacter", "preSeedCast", "recordCastGenesis", "advanceToFinale",
     "runCompetition",
     "settleWorld",  # ORW-1247 (world first): applies the turn's moves and the freeze, persists
@@ -171,7 +171,7 @@ BUMPING_WRITES = frozenset({
 NON_BUMPING_WRITES = frozenset({
     # ORW-1294: `disposePromise` writes the player's typed promise into the open ledger (the same writer as recordOpenLedger / recordPromiseTerm); it commits nothing and bumps no beat
     "disposePromise",
-    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordNpcTraits",
+    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordToastsShown", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordCardRepair", "recordNpcTraits",
     "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "recordAllianceName", "recordWorldSnapshot", "recordCastProfile", "recordCastIdentity",
     "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture", "noteReplyDelivered",
     # ORW-1189: FE bookkeeping at the end of a turn; marks the told competition exits on the live competition, no commit and no beatSeq bump
@@ -862,6 +862,22 @@ def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
         pass
 
 
+#: ORW-1299: the after-the-reply extractors of closed facts that the card retires, by the name each counts under when it commits (`claim-commit:<tool>` besides).
+POST_REPLY_EXTRACTORS = frozenset({"auto-move-player", "auto-record-deal", "auto-record-deal-renewal", "auto-answer-deal-offer", "auto-alliance", "auto-talk-alone",
+                                   "auto-confide", "auto-expose-secret", "auto-trade-secret", "auto-record-promise"})
+
+
+def _note_reading_misses(counters: dict, belts: dict) -> None:
+    """ORW-1299's removal gate, measured while the extractors still act: on a turn the reading call read (a call, and no fallback), count the turn, and each commit an extractor still
+    had to make as ``reading-missed:<name>`` (to be reviewed by hand). Names and counts only."""
+    if not counters.get("reading-calls") or counters.get("reading-fallback"):
+        return
+    counters["reading-turns-read"] = 1
+    for name, n in belts.items():
+        if name in POST_REPLY_EXTRACTORS or name.startswith("claim-commit:"):
+            counters[f"reading-missed:{name}"] = n
+
+
 def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any = 1, chars: Any = 0) -> None:
     """ORW-1061: one applied guard drop into the audit ring (names and small numbers only). Never raises."""
     try:
@@ -1229,6 +1245,7 @@ def record_turn(
         merged_counters = _clean_belt_map(counters)
         for _cn, _cc in drained_counters.items():
             merged_counters[_cn] = merged_counters.get(_cn, 0) + _cc
+        _note_reading_misses(merged_counters, merged_belts)
         entry["counters"] = merged_counters  # ORW-1252: measurements, apart from beltsFired
         try:  # ORW-1259: the cut ledger's counts for this owner since the last row ({rule: {cuts, chars}}; rule names and numbers only)
             from src import guard_cuts as _gc

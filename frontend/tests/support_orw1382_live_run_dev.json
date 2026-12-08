@@ -1,0 +1,774 @@
+{
+ "about": "ORW-1382 development set: 68 sentences of REAL narrator prose from the 2026-06-23 live run (debug/2026-06-23-full-live-3season-run), every sentence that names a rostered houseguest near a game word. Claims were labelled by hand BEFORE the frames were run on them. A claim is the narrator asserting the board's CURRENT state (this week's HOH, veto holder, a current nominee, someone evicted); a past week, a former role, a career line, a competition 'eliminated' or 'nearly' is not. 'tune' rows were used to shape the frames; 'check' rows were only measured. Sealed held-out set 2 was never read.",
+ "roster": [
+  "Allison",
+  "Alondra Eaton",
+  "Autumn Price",
+  "Bailey Jacobs",
+  "Bridget",
+  "Claire",
+  "Deja",
+  "Elias",
+  "Evelyn",
+  "Francesca Holmes",
+  "Freya Walters",
+  "Greta",
+  "Harrison",
+  "Jolene Carter",
+  "Luca Blackwell",
+  "Mario Butler",
+  "Megan",
+  "Michael Levine",
+  "Patricia Wilkins",
+  "Paulina Spence",
+  "Priya Anand",
+  "Rebecca Saunders",
+  "Reese Walter",
+  "Rosie",
+  "Ryan",
+  "Sierra Hughes",
+  "Sofia Harper",
+  "Trey",
+  "Troy Peck",
+  "Valentina Heath"
+ ],
+ "items": [
+  {
+   "id": "LR-00",
+   "src": "ledger-t86",
+   "text": "Troy is already bouncing on his heels, still riding the high of his HOH win.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Troy Peck"
+    ]
+   ]
+  },
+  {
+   "id": "LR-01",
+   "src": "ledger-t91",
+   "text": "Troy is already halfway across the lawn, the veto medallion swinging from his neck beside the HOH key — a wa",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Troy Peck"
+    ],
+    [
+     "veto",
+     "Troy Peck"
+    ]
+   ]
+  },
+  {
+   "id": "LR-02",
+   "src": "ledger-t100",
+   "text": "The nominees' chairs are front and center: Francesca Holmes, arms crossed, platinum-blond bob motionless, her angular face a mask of deadpan steel.",
+   "half": "tune",
+   "claims": [
+    [
+     "nominated",
+     "Francesca Holmes"
+    ]
+   ]
+  },
+  {
+   "id": "LR-03",
+   "src": "ledger-t102",
+   "text": "Francesca Holmes rises from the eviction chair — thirty-four, marine biologist, deadpan to the very last second.",
+   "half": "check",
+   "claims": [
+    [
+     "nominated",
+     "Francesca Holmes"
+    ]
+   ]
+  },
+  {
+   "id": "LR-04",
+   "src": "ledger-t142",
+   "text": "Sixteen chairs are arranged in a semi-circle around the nomination wheel — that gleaming, spinning symbol of power that now belongs to Alondra Eaton.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Alondra Eaton"
+    ]
+   ]
+  },
+  {
+   "id": "LR-05",
+   "src": "ledger-t146",
+   "text": "Patricia stands victorious — the Power of Veto is hers.",
+   "half": "check",
+   "claims": [
+    [
+     "veto",
+     "Patricia Wilkins"
+    ]
+   ]
+  },
+  {
+   "id": "LR-06",
+   "src": "ledger-t146",
+   "text": "Freya, still on the block, watches from the sidelines with that brave, wobbly smile.",
+   "half": "tune",
+   "claims": [
+    [
+     "nominated",
+     "Freya Walters"
+    ]
+   ]
+  },
+  {
+   "id": "LR-07",
+   "src": "ledger-t146",
+   "text": "Alondra sits in the HOH chair, still looking like she'd",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Alondra Eaton"
+    ]
+   ]
+  },
+  {
+   "id": "LR-08",
+   "src": "ledger-t147",
+   "text": "Alondra — sweet, overwhelmed Alondra — is leaning against the counter, still wearing the HOH key around her neck like it weighs forty pounds.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Alondra Eaton"
+    ]
+   ]
+  },
+  {
+   "id": "LR-09",
+   "src": "ledger-t155",
+   "text": "Two for Luca. a vote to evict...",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-10",
+   "src": "ledger-t164",
+   "text": "Patricia — the comp-beast firefighter who nearly won the first HOH — loses her footing on a brutal tilt and goes down.",
+   "half": "tune",
+   "claims": []
+  },
+  {
+   "id": "LR-11",
+   "src": "ledger-t166",
+   "text": "Big BrotherThe living room falls into a tense hush as Reese Walter — compact, auburn-haired, no-nonsense — stands before the nomination wheel.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Reese Walter"
+    ]
+   ]
+  },
+  {
+   "id": "LR-12",
+   "src": "ledger-t169",
+   "text": "Patricia just hit the water — the firefighter from Queens, the comp-beast who won veto last week — eliminated with a splash that echoed through the whole yard.",
+   "half": "tune",
+   "claims": []
+  },
+  {
+   "id": "LR-13",
+   "src": "ledger-t172",
+   "text": "Alondra and Patricia are still on the block, and eviction night is bearing down fast.",
+   "half": "check",
+   "claims": [
+    [
+     "nominated",
+     "Alondra Eaton"
+    ],
+    [
+     "nominated",
+     "Patricia Wilkins"
+    ]
+   ]
+  },
+  {
+   "id": "LR-14",
+   "src": "ledger-t175",
+   "text": "Alondra — sweet, earnest, the accidental HOH who's been in over her head since day one.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Alondra Eaton"
+    ]
+   ]
+  },
+  {
+   "id": "LR-15",
+   "src": "ledger-t175",
+   "text": "Patricia — the firefighter from Queens who's already won a veto and nearly",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-16",
+   "src": "ledger-t182",
+   "text": "Patricia is a comp-beast — veto winner, nearly took HOH twice.",
+   "half": "tune",
+   "claims": []
+  },
+  {
+   "id": "LR-17",
+   "src": "ledger-t191",
+   "text": "The vote has been cast — Alondra Eaton has been evicted.",
+   "half": "check",
+   "claims": [
+    [
+     "evicted",
+     "Alondra Eaton"
+    ]
+   ]
+  },
+  {
+   "id": "LR-18",
+   "src": "ledger-t201",
+   "text": "Sierra stands before the group, the golden veto medallion around her neck, her sharp eyes softer than usual.",
+   "half": "tune",
+   "claims": [
+    [
+     "veto",
+     "Sierra Hughes"
+    ]
+   ]
+  },
+  {
+   "id": "LR-19",
+   "src": "ledger-t212",
+   "text": "The house files outside, thirteen left, but Mario steps aside — outgoing HOH, ineligible to compete.",
+   "half": "check",
+   "claims": "ambiguous"
+  },
+  {
+   "id": "LR-20",
+   "src": "ledger-t216",
+   "text": "Big BrotherThe living room falls into a tense hush as Sierra Hughes stands before the nomination wheel.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Sierra Hughes"
+    ]
+   ]
+  },
+  {
+   "id": "LR-21",
+   "src": "ledger-t219",
+   "text": "Mario Butler — the former HOH who won hearts but not this comp — loses his footing on the memory wall and hits the water with his signature theatrical groan.",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-22",
+   "src": "ledger-t220",
+   "text": "Big BrotherThe backyard competition wraps with a roar — and the new HOH, Sierra Hughes, doesn't just host the veto comp.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Sierra Hughes"
+    ]
+   ]
+  },
+  {
+   "id": "LR-23",
+   "src": "ledger-t221",
+   "text": "Reese Walter and Bailey Jacobs are still on the block, and now the living room fills for the eviction vote.",
+   "half": "check",
+   "claims": [
+    [
+     "nominated",
+     "Bailey Jacobs"
+    ],
+    [
+     "nominated",
+     "Reese Walter"
+    ]
+   ]
+  },
+  {
+   "id": "LR-24",
+   "src": "ledger-t223",
+   "text": "Reese — sharp, analytical former HOH who's been calculating every move",
+   "half": "tune",
+   "claims": []
+  },
+  {
+   "id": "LR-25",
+   "src": "ledger-t236",
+   "text": "The screen behind Sierra flickers to life. a vote to evict...",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-26",
+   "src": "ledger-t244",
+   "text": "Autumn Price — the sommelier from Hartford, the woman with the copper-red hair and the quiet, watchful eyes — is the new Head of Household.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Autumn Price"
+    ]
+   ]
+  },
+  {
+   "id": "LR-27",
+   "src": "ledger-t261",
+   "text": "Luca hasn't moved on the nomination couch.",
+   "half": "check",
+   "claims": [
+    [
+     "nominated",
+     "Luca Blackwell"
+    ]
+   ]
+  },
+  {
+   "id": "LR-28",
+   "src": "ledger-t274",
+   "text": "Paulina Spence — fifty-seven, wire-rimmed glasses, gray-streaked curls, still beaming from her win — has made her first move as HOH.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Paulina Spence"
+    ]
+   ]
+  },
+  {
+   "id": "LR-29",
+   "src": "ledger-t274",
+   "text": "Paulina stands before the nomination wheel, and she'",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Paulina Spence"
+    ]
+   ]
+  },
+  {
+   "id": "LR-30",
+   "src": "ledger-t275",
+   "text": "Paulina — the HOH, still beaming, gray-streaked curls tied back.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Paulina Spence"
+    ]
+   ]
+  },
+  {
+   "id": "LR-31",
+   "src": "ledger-t276",
+   "text": "Paulina hits the water with a laugh — the HOH herself, eliminated from her own veto comp.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Paulina Spence"
+    ]
+   ]
+  },
+  {
+   "id": "LR-32",
+   "src": "ledger-t279",
+   "text": "The veto ceremony is done — Sofia didn't use it, no surprise there.",
+   "half": "tune",
+   "claims": "ambiguous"
+  },
+  {
+   "id": "LR-33",
+   "src": "ledger-t279",
+   "text": "Michael and Rebecca are still on the block, and eviction night is coming fast.",
+   "half": "check",
+   "claims": [
+    [
+     "nominated",
+     "Michael Levine"
+    ],
+    [
+     "nominated",
+     "Rebecca Saunders"
+    ]
+   ]
+  },
+  {
+   "id": "LR-34",
+   "src": "ledger-t280",
+   "text": "Sofia Harper — the theatrical pilates instructor from Austin — stood before the house with the golden medallion aroun",
+   "half": "tune",
+   "claims": [
+    [
+     "veto",
+     "Sofia Harper"
+    ]
+   ]
+  },
+  {
+   "id": "LR-35",
+   "src": "ledger-t293",
+   "text": "And you can almost hear her answer, ticking it off on her fingers like she always did: Patricia wins everything.",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-36",
+   "src": "ledger-t296",
+   "text": "The sprayers are off, the beams are dry, and Sierra Hughes is sitting in the HOH chair with that sweet, sharp smile.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Sierra Hughes"
+    ]
+   ]
+  },
+  {
+   "id": "LR-37",
+   "src": "ledger-t303",
+   "text": "Sierra Hughes sits in the HOH chair — sharp-eyed, sweet-smiled, her bohemian layers perfectly draped.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Sierra Hughes"
+    ]
+   ]
+  },
+  {
+   "id": "LR-38",
+   "src": "ledger-t303",
+   "text": "She's put Sofia Harper and Mario Butler on the block: the theatrical pilates instructor who just won veto last week, and the forty-eight-year-old renaissan",
+   "half": "tune",
+   "claims": [
+    [
+     "nominated",
+     "Mario Butler"
+    ],
+    [
+     "nominated",
+     "Sofia Harper"
+    ]
+   ]
+  },
+  {
+   "id": "LR-39",
+   "src": "ledger-t306",
+   "text": "Sierra sits in the HOH chair, her sweet",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Sierra Hughes"
+    ]
+   ]
+  },
+  {
+   "id": "LR-40",
+   "src": "ledger-t314",
+   "text": "It's Sofia Harper — the theatrical pilates instructor who's been performing since night one, silver-streaked undercut, won veto two weeks",
+   "half": "tune",
+   "claims": "ambiguous"
+  },
+  {
+   "id": "LR-41",
+   "src": "ledger-t323",
+   "text": "You and Valentina, cooking up the kind of move that wins seasons, not just weeks.",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-42",
+   "src": "ledger-t335",
+   "text": "Sofia Harper's HOH reign has made its mark — the veto ceremony played out, her nominations set, and now the house gathers for eviction.",
+   "half": "tune",
+   "claims": [
+    [
+     "hoh",
+     "Sofia Harper"
+    ]
+   ]
+  },
+  {
+   "id": "LR-43",
+   "src": "ledger-t339",
+   "text": "Sofia Harper goes first — the HOH herself, her theatrical confidence no match for a brutal tilt.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Sofia Harper"
+    ]
+   ]
+  },
+  {
+   "id": "LR-44",
+   "src": "ledger-t341",
+   "text": "Bailey Jacobs is still dripping from her victory, the golden veto medallion around her neck, that stoic stillness firmly in place.",
+   "half": "tune",
+   "claims": [
+    [
+     "veto",
+     "Bailey Jacobs"
+    ]
+   ]
+  },
+  {
+   "id": "LR-45",
+   "src": "ledger-t341",
+   "text": "Sofia sits in the HOH chair, silver-streaked undercut freshly dried, her theatr",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Sofia Harper"
+    ]
+   ]
+  },
+  {
+   "id": "LR-46",
+   "src": "live7-t158.txt",
+   "text": "Freya Walters has been evicted.",
+   "half": "tune",
+   "claims": [
+    [
+     "evicted",
+     "Freya Walters"
+    ]
+   ]
+  },
+  {
+   "id": "LR-47",
+   "src": "live7-t158.txt",
+   "text": "Luca reaches over and places his hand on her back — a quiet gesture, the kind that costs him nothing but means everything in this moment. a vote to evict...",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-48",
+   "src": "live7-t158.txt",
+   "text": "Luca. a vote to evict...",
+   "half": "tune",
+   "claims": []
+  },
+  {
+   "id": "LR-49",
+   "src": "live7-t158.txt",
+   "text": "Freya Walters. a vote to evict...",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-50",
+   "src": "live7-t158.txt",
+   "text": "The tally is final: Freya Walters, you have been evicted from the Big Brother house. the host's voice says, gentle but final, Freya stands on shaky legs.",
+   "half": "tune",
+   "claims": [
+    [
+     "evicted",
+     "Freya Walters"
+    ]
+   ]
+  },
+  {
+   "id": "LR-51",
+   "src": "live7-t158.txt",
+   "text": "Alondra is crying silently in the HOH chair.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Alondra Eaton"
+    ]
+   ]
+  },
+  {
+   "id": "LR-52",
+   "src": "live7-t191.txt",
+   "text": "She put Freya and Patricia on the block.",
+   "half": "tune",
+   "claims": [
+    [
+     "nominated",
+     "Freya Walters"
+    ],
+    [
+     "nominated",
+     "Patricia Wilkins"
+    ]
+   ]
+  },
+  {
+   "id": "LR-53",
+   "src": "live7-t222.txt",
+   "text": "Bailey is the underdog — quiet, steady, the woman who almost beat you in that veto and has been outlasting expectations ever since.",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-54",
+   "src": "live7-t228.txt",
+   "text": "Reese — sharp, analytical, a former HOH who's been three steps ahead since night one.",
+   "half": "tune",
+   "claims": []
+  },
+  {
+   "id": "LR-55",
+   "src": "live7-t228.txt",
+   "text": "Bailey — steady, unreadable, the woman who almost beat you in veto and has been quietly outlasting everyone.",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-56",
+   "src": "live7-t255.txt",
+   "text": "Luca and Michael sit side by side on the nomination couch: the locked box and the loudmouth.",
+   "half": "tune",
+   "claims": [
+    [
+     "nominated",
+     "Luca Blackwell"
+    ],
+    [
+     "nominated",
+     "Michael Levine"
+    ]
+   ]
+  },
+  {
+   "id": "LR-57",
+   "src": "live7-t255.txt",
+   "text": "Autumn sits in the HOH chair, copper-red hair catching the lamplight, her quiet eyes moving across every face.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Autumn Price"
+    ]
+   ]
+  },
+  {
+   "id": "LR-58",
+   "src": "live7-t255.txt",
+   "text": "The man who won HOH and put up Bailey and Rebecca without blinking.",
+   "half": "tune",
+   "claims": [
+    [
+     "nominated",
+     "Bailey Jacobs"
+    ],
+    [
+     "nominated",
+     "Rebecca Saunders"
+    ]
+   ]
+  },
+  {
+   "id": "LR-59",
+   "src": "live7-t274.txt",
+   "text": "Paulina stands before the nomination wheel, and she's not laughing now.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Paulina Spence"
+    ]
+   ]
+  },
+  {
+   "id": "LR-60",
+   "src": "live7-t274.txt",
+   "text": "The nurse from Charleston, fresh off surviving that razor-thin 5-4 vote against Luca, is right back on the block.",
+   "half": "tune",
+   "claims": []
+  },
+  {
+   "id": "LR-61",
+   "src": "live7-t274.txt",
+   "text": "And somewhere down the hall, Paulina Spence is in the storage room, alone — the new HOH, still glowing from her win, probably rehearsing her next move.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Paulina Spence"
+    ]
+   ]
+  },
+  {
+   "id": "LR-62",
+   "src": "live7-t280.txt",
+   "text": "Sofia Harper — the theatrical pilates instructor from Austin — stood before the house with the golden medallion around her neck and actually used it.",
+   "half": "tune",
+   "claims": [
+    [
+     "veto",
+     "Sofia Harper"
+    ]
+   ]
+  },
+  {
+   "id": "LR-63",
+   "src": "live7-t280.txt",
+   "text": "Paulina — wire-rimmed glasses catching the light, gray-streaked curls tucked behind her ears — rose from the HOH chair and named her replacement: Patricia Wilkins.",
+   "half": "check",
+   "claims": [
+    [
+     "hoh",
+     "Paulina Spence"
+    ],
+    [
+     "nominated",
+     "Patricia Wilkins"
+    ]
+   ]
+  },
+  {
+   "id": "LR-64",
+   "src": "live7-t280.txt",
+   "text": "Now she sits beside Michael Levine on the block, her honey-blond beach waves pulled back, her crinkle-eyed smile nowhere to be seen.",
+   "half": "tune",
+   "claims": [
+    [
+     "nominated",
+     "Michael Levine"
+    ]
+   ]
+  },
+  {
+   "id": "LR-65",
+   "src": "live7-t280.txt",
+   "text": "Patricia — the comp-beast from Queens, veto winner, HOH contender.",
+   "half": "check",
+   "claims": []
+  },
+  {
+   "id": "LR-66",
+   "src": "live7-t314.txt",
+   "text": "It's Sofia Harper — the theatrical pilates instructor who's been performing since night one, silver-streaked undercut, won veto two weeks ago — and Mario Butler — your champagne-toast buddy, the forty-eight-year-old renaissance performer who can't do a push-up but somehow won veto last week.",
+   "half": "tune",
+   "claims": "ambiguous"
+  },
+  {
+   "id": "LR-67",
+   "src": "live7-t314.txt",
+   "text": "Sierra didn't use the veto.",
+   "half": "check",
+   "claims": "ambiguous"
+  }
+ ]
+}

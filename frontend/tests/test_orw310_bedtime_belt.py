@@ -63,6 +63,12 @@ NEGATIVES = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
 @pytest.mark.parametrize("text", POSITIVES)
 def test_clear_bedtime_declarations_are_detected(text):
     from src.agent_loop import _player_means_going_to_bed

@@ -22,7 +22,7 @@ describe("TC-0 records", () => {
     expect(h).toContain("ADR 0023");
     expect(h).toContain("visible exit");
   });
-  it("1262: the private-talk lock's comment cites 0023", () => {
+  it("1262: the private-talk comment cites 0023 (the lock itself is rejected, ORW-1523)", () => {
     expect(read("src/engine/talkAlone.ts").slice(0, 1200)).toContain("ADR 0023 amendment 3");
   });
   it("1265: the champagne circle doc cites ORW-1131 and its toast batch is the number in code", () => {

@@ -186,6 +186,32 @@ def test_the_re_check_of_a_rewrite_is_neither_counted_as_a_turn_nor_let_through_
 
 # -- go-live: what acts --------------------------------------------------------------------------------------------------------------
 
+def test_shipped_defaults_the_check_and_the_judge_are_on_and_only_the_go_live_rules_act():
+    from src.one_check_rules import register_all
+    from src.settings import DEFAULT_SETTINGS
+    assert DEFAULT_SETTINGS["game_one_check"] is True and DEFAULT_SETTINGS["game_one_check_judge"] is True
+    assert DEFAULT_SETTINGS["game_one_check_no_stitch"] is False
+    register_all()
+    acting = {r for r in one_check.registered_rules() if one_check.rule_mode(r) != one_check.MODE_COUNT}
+    assert acting == {"fact-judge", "scene-breaker", "canon-judge"}  # ORW-1315: the texture judge asks for one rewrite, outside the go-live list
+
+
+@pytest.mark.parametrize("saved,want", [
+    ({"game_one_check": False, "game_one_check_judge": False, "default_model": "probe"}, True),  # saved before go-live: the old defaults, dropped
+    ({"game_one_check": False, "game_one_check_judge": False, "game_one_check_golive": True}, False),  # saved after: the rollback stands
+])
+def test_an_install_that_saved_the_old_defaults_still_goes_live(tmp_path, monkeypatch, saved, want):
+    from src import settings as st
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(saved))
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    monkeypatch.setattr(st, "_settings_cache", None)
+    got = st.load_settings()
+    assert got["game_one_check"] is want and got["game_one_check_judge"] is want
+    assert json.loads(path.read_text()).get("game_one_check_golive") is True
+    monkeypatch.setattr(st, "_settings_cache", None)
+
+
 def test_a_promoted_must_voice_keeps_its_once_mode(monkeypatch):
     monkeypatch.setattr(one_check, "go_live_rules", lambda: ("must-voice",))
     assert one_check.rule_mode("must-voice") == one_check.MODE_ONCE

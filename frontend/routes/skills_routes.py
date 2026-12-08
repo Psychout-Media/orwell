@@ -1016,8 +1016,8 @@ def _resolve_audit_models(owner=None):
 
     teacher = None
     try:
-        from src.settings import get_setting
-        if get_setting("teacher_enabled", False):
+        from src.settings import get_setting, game_build_enabled
+        if not game_build_enabled() and get_setting("teacher_enabled", False):  # ORW-1529: not in the game build
             spec = (get_setting("teacher_model", "") or "").strip()
             if spec:
                 from src.ai_interaction import _resolve_model

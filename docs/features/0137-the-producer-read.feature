@@ -1,4 +1,5 @@
-# Wired into cucumber.cjs by ORW-300 (steps in features/step_definitions/producer_read.steps.ts); also gated by unit tests (see the design note). Feature 0137 - The Producer Read. Roles only.
+# Feature 0137 - The Producer Read. Roles only.
+# spec-only: retired, kept as history (ORW-1330 / TC-7.6, 2026-12-07: the THE EXCHANGE line is removed); not wired into the BDD gate.
 
 Feature: The Producer Read
 

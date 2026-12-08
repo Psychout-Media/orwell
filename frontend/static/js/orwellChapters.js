@@ -279,7 +279,7 @@ export function weekChapterCardHtml(md, esc) {
   return parts.join('');
 }
 
-const DAY_RECAP_KIND_LABEL = { arrival: 'Arrivals', toast: 'The toast', bed: 'Your bed', deal: 'Deals', alliance: 'Alliances', strategy: 'Game talk', bond: 'Closer', talk: 'Conversations', gossip: 'Whispers', clash: 'Clashes', betrayal: 'Betrayals', ceremony: 'The house', overheard: 'Overheard', house: 'Around the house', moment: 'The day', scene: 'The day' };
+const DAY_RECAP_KIND_LABEL = { arrival: 'Arrivals', toast: 'The toast', bed: 'Your bed', deal: 'Deals', alliance: 'Alliances', strategy: 'Conversations', bond: 'Conversations', talk: 'Conversations', gossip: 'Conversations', clash: 'Conversations', betrayal: 'Betrayals', ceremony: 'The house', overheard: 'Overheard', house: 'Around the house', moment: 'The day', scene: 'The day' };
 
 /** ORW-1165: the "Day N in review" card (metadata {kind:'day-recap', day, recap:{digest:[{kind,text}], surfaced:[string], hook:string|null}}). Lines are grouped by kind; Vault-free strings only; `esc` escapes. */
 export function dayRecapCardHtml(md, esc) {

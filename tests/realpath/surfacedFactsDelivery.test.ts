@@ -121,11 +121,11 @@ describe("#1789 - telephone-game provenance word on surfaced gossip (hops>=2), p
 
   it("hops=1 with drift ON - no provenance word (below the threshold)", async () => {
     const hop1 = (s: Stop) => windowOf(s).find((f) => f.hops === 1);
-    const at = await firstStop((s) => hop1(s) !== undefined, wfScan(HINT));
+    const at = await firstStop((s) => hop1(s) !== undefined, wfScan(1)); // seed 3 now plays a whole season without a one-hop fact before the scan moves on (over a minute): try seed 1 first
     at.sess.setGossipDriftEnabled(true);
     const block = playerBlock(prompt(at));
     expect(block).toContain(`  - ${text(at, hop1(at)!)}`);
-  }, 120_000);
+  }, 300_000); // a played-season scan: a loaded CI runner went past 120 s twice in the merge queue
 
   it("the guidance line only appears when at least one fact in the window has hops>=2", async () => {
     const at = await firstStop((s) => windowOf(s).length > 0 && hops2(s) === undefined, wfScan(HINT));

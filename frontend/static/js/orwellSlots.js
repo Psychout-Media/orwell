@@ -84,6 +84,11 @@
   // Inset left-anchored slots past the sidebar's LIVE right edge instead of hardcoding 240px, so
   // it tracks a resized/collapsed rail; fall back to 14 when there's no docked rail (the slot
   // engine already stands down under 768px, where the sidebar is a drawer, so this only runs wide).
+  // ORW-1413: the safe area (platform.js reads the --safe-* tokens); zeros without it.
+  function safe() {
+    return (window.orwellSafeInsets && window.orwellSafeInsets()) || { top: 0, right: 0, bottom: 0, left: 0 };
+  }
+
   function leftBase() {
     try {
       const sb = document.getElementById("sidebar");
@@ -95,7 +100,7 @@
         if (shown && r.left <= 1 && r.right > 14) return Math.round(r.right) + GAP;
       }
     } catch (_) {}
-    return 14;
+    return 14 + safe().left;
   }
 
   // ORW-1466: the mirror of leftBase() for right-anchored slots. A docked right rail (#gadget-rail, e.g. the Cast panel docked
@@ -103,7 +108,7 @@
   // tile it was opened from. Clear the rail's LIVE left edge instead, so a right-slot window sits beside the rail - when there
   // is room to the left of it (the window then stays right of the left sidebar); otherwise the old right-margin anchor.
   function rightBase(w) {
-    const bare = window.innerWidth - 14 - w;
+    const bare = window.innerWidth - 14 - safe().right - w;
     try {
       const rail = document.getElementById("gadget-rail");
       if (rail) {
@@ -211,12 +216,12 @@
         if (!visible(el)) continue;
         // ORW-993: a stacked narrow window may only use the room left under the header and the
         // windows above it, so its body scrolls inside it instead of running off the bottom.
-        const room = Math.max(120, Math.floor(window.innerHeight - cursor - 8));
+        const room = Math.max(120, Math.floor(window.innerHeight - safe().bottom - cursor - 8));
         if (Number.isFinite(parseFloat(el.style.height))) { if (parseFloat(el.style.height) > room) setStyle(el, "height", room + "px"); }
         else setMaxH(el, room);
         setStyle(el, "position", "fixed");
-        setStyle(el, "left", "0px");
-        setStyle(el, "right", "0px");
+        setStyle(el, "left", safe().left + "px");
+        setStyle(el, "right", safe().right + "px");
         setStyle(el, "top", cursor + "px");
         setStyle(el, "bottom", "auto");
         setStyle(el, "transform", "none");
@@ -231,7 +236,7 @@
   // account bar (.sidebar-user-bar: avatar, name, settings) - is not covered by a floating window, so
   // the floor rises to that bar's top edge. Kit windows previously ran over it on a tall screen.
   function visibleBottom(left, w) {
-    let bottom = window.innerHeight;
+    let bottom = window.innerHeight - safe().bottom;
     try {
       const bar = document.querySelector(".sidebar-user-bar");
       if (bar) {
@@ -254,13 +259,15 @@
     // #758: the top floor is the banner inset + the 4px margin, never bare 4px — a clamped panel
     // can never be pulled up UNDER a top system-banner. The bottom edge is unchanged, so a tall
     // panel COMPRESSES into [inset+4, innerHeight-4] rather than overrunning the banner.
-    const topFloor = 4 + bannerInset();
-    const maxLeft = window.innerWidth - w - 4;
+    const s = safe();
+    const topFloor = 4 + s.top + bannerInset();
+    const minLeft = 4 + s.left;
+    const maxLeft = window.innerWidth - s.right - w - 4;
     const floorY = visibleBottom(left, w);  // ORW-993: viewport bottom, or the account bar's top
     const maxTop = floorY - h - 4;
     return {
-      left: maxLeft >= 4 ? Math.max(4, Math.min(maxLeft, left))
-        : Math.max(4, Math.min(window.innerWidth - 60 - 4, left)),       // wider than viewport
+      left: maxLeft >= minLeft ? Math.max(minLeft, Math.min(maxLeft, left))
+        : Math.max(minLeft, Math.min(window.innerWidth - 60 - 4, left)),       // wider than viewport
       top: maxTop >= topFloor ? Math.max(topFloor, Math.min(maxTop, top))
         : Math.max(topFloor, Math.min(floorY - Math.min(h, 200) - 4, top)),  // taller than viewport
     };
@@ -283,7 +290,7 @@
   function fitHeight(el, name, w) {
     const base = name.endsWith("right") ? rightBase(w)
       : name.endsWith("left") ? leftBase() : (window.innerWidth - w) / 2;
-    const cap = Math.max(120, Math.floor(visibleBottom(base, w) - (4 + bannerInset()) - 4));
+    const cap = Math.max(120, Math.floor(visibleBottom(base, w) - (4 + safe().top + bannerInset()) - 4));
     const explicit = parseFloat(el.style.height);
     if (Number.isFinite(explicit)) {
       if (explicit > cap) setStyle(el, "height", cap + "px");   // a resized window that no longer fits

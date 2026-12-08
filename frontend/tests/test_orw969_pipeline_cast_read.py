@@ -248,6 +248,7 @@ def test_no_route_and_no_narrator_surface_references_the_read():
     """Static wall: only the casting module and the engine client name it; no route, no tool schema, no tool dispatch."""
     hits = {p.relative_to(_FE).as_posix() for sub in ("src", "routes") for p in (_FE / sub).rglob("*.py")
             if "pipelineCast" in p.read_text("utf-8", "ignore") or "pipeline_cast" in p.read_text("utf-8", "ignore")}
-    assert hits == {"src/orwell_engine.py", "src/engine_read_cache.py", "src/orwell_cast_authoring.py", "src/orwell_npc_minds_words.py"}, hits
+    assert hits == {"src/cast_speaker_guard.py",  # ORW-1558: reads the NAMES only, to judge a speaker line; none of them is sent to the narrator or the browser
+                    "src/orwell_engine.py", "src/engine_read_cache.py", "src/orwell_cast_authoring.py", "src/orwell_npc_minds_words.py"}, hits
     assert "pipelineCast" not in (_FE / "src" / "tool_schemas.py").read_text("utf-8"), "the narrator has no schema for it"
     assert "pipelineCast" not in (_FE / "src" / "tool_execution.py").read_text("utf-8")

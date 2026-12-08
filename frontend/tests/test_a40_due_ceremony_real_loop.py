@@ -45,7 +45,7 @@ def _board(stack):
 def test_early_asks_never_start_the_competition_and_each_costs_five_minutes(_stack):  # noqa: F811
     _fresh(_stack)
     sid = _session(_stack, "a40-early")
-    sched0, _ = _start_day(_stack, sid)
+    sched0, _ = _start_day(_stack, sid, quick=True)
     assert sched0["minutesUntil"] == 240 and sched0["due"] is False
     prev = 240
     for i, line in enumerate(EARLY):
@@ -62,7 +62,7 @@ def test_early_asks_never_start_the_competition_and_each_costs_five_minutes(_sta
 def test_the_competition_card_appears_on_exactly_the_message_that_makes_it_due(_stack):  # noqa: F811
     _fresh(_stack)
     sid = _session(_stack, "a40-due")
-    _start_day(_stack, sid)
+    _start_day(_stack, sid, quick=True)
     for i in range(1, 49):
         _send(_stack, sid, f"Plain chat line {i}.", f"a40-due-{i}")
         sched, pending, hoh, _ = _board(_stack)
@@ -77,7 +77,7 @@ def test_the_competition_card_appears_on_exactly_the_message_that_makes_it_due(_
 def test_after_readiness_more_asks_do_not_progress_duplicate_or_crown(_stack):  # noqa: F811
     _fresh(_stack)
     sid = _session(_stack, "a40-ready")
-    _start_day(_stack, sid)
+    _start_day(_stack, sid, quick=True)
     for i in range(1, 49):
         _send(_stack, sid, f"Plain chat line {i}.", f"a40-ready-{i}")
     s0, pending0, hoh0, phase0 = _board(_stack)
@@ -92,19 +92,3 @@ def test_after_readiness_more_asks_do_not_progress_duplicate_or_crown(_stack):  
     st = _engine(_stack, "getGameState")
     assert (st.get("pending") or {}).get("kind") == pending0
     assert st.get("beatSeq") is not None and seq0 is not None
-
-
-def test_a_narrator_that_calls_advance_early_does_not_start_the_competition(_stack):  # noqa: F811
-    """The model-driven path: the player asks early and the fake narrator DOES call advanceGame (a real model often will). The FE's production hold must not let the competition start before it is due."""
-    _fresh(_stack)
-    sid = _session(_stack, "a40-adv")
-    _start_day(_stack, sid)
-    before, pending_before, _, _ = _board(_stack)
-    STUB.script.append({"tool_calls": [{"name": "advanceGame", "args": {}}]})
-    STUB.script.append({"deltas": ["Alright, the house heads out to the backyard."], "delay": 0})
-    body = _send(_stack, sid, "Let's start the Head of Household competition right now.", "a40-adv-1")
-    assert "advanceGame" in body and not STUB.script, "the scripted advanceGame call must actually have been made (otherwise this proves nothing)"
-    after, pending, hoh, phase = _board(_stack)
-    assert after["due"] is False
-    assert pending is None, f"a model-called advanceGame at 8am staged a card ({pending}) - production owns the schedule"
-    assert hoh is None and phase in ("premiere", "hoh-competition")

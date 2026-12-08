@@ -31,6 +31,7 @@ def _env(monkeypatch):
     ch._GAME_WAS_ACTIVE.clear()
     ch._SESSION_GAME_FRAMED.clear()
     monkeypatch.setattr(importlib.import_module("src.zero_clocks"), "zero_clocks_on", lambda: False)  # the fixture must not depend on the machine's own setting
+    importlib.import_module("src.reading_turn").put(OWNER, "m", {"outcome": "read"})  # ORW-1553: toolless follows this turn's reading; these frames are of a read turn
     oe._DEAL_PITCH.clear()  # ORW-1291: another file's reading turn for the same user must not leave `dealPitch` on the fixed request fixture
     wft.clear(SID, OWNER)
     yield
@@ -156,7 +157,7 @@ def test_on_settle_runs_once_after_the_pre_narrator_writes_right_before_the_brie
     assert names.index("settle_world") < names.index("frame_briefing") < names.index("get_moment_prompt")
     # the board is read again after the settle, so the briefing is built from the settled world (TC-2.1 crit 1: the tick that moved Ida Vance out shows in THIS turn)
     assert briefing_boards == [[]]
-    assert eng.prompt_kwargs == [{"world_first": True, "snapshot_id": "6:m1"}]
+    assert eng.prompt_kwargs == [{"world_first": True, "snapshot_id": "6:m1", "prose_toolless": True}]
     assert _sid() == "6:m1" and True
 
 
@@ -173,7 +174,7 @@ def test_on_a_failed_settle_leaves_the_turn_as_without_the_setting_except_the_op
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
     eng = Engine(monkeypatch, settle=False)
     _frame(player_msg="hi", world_first_message_id="m3")
-    assert eng.prompt_kwargs == [{"world_first": True}], "no snapshot id is sent when there is none"
+    assert eng.prompt_kwargs == [{"world_first": True, "prose_toolless": True}], "no snapshot id is sent when there is none"
     assert _sid() is None and wft.facts_for_owner(OWNER) is None
     assert eng.names().count("get_game_state") == 1, "no re-read when nothing settled"
 
@@ -347,7 +348,7 @@ def test_an_empty_snapshot_id_is_no_snapshot_this_turn(monkeypatch, reason):
 
     monkeypatch.setattr(oe, "settle_world", empty)
     _frame(player_msg="hi", world_first_message_id="m7")
-    assert eng.prompt_kwargs == [{"world_first": True}]
+    assert eng.prompt_kwargs == [{"world_first": True, "prose_toolless": True}]
     assert _sid() is None and "turn_facts" not in eng.names()
 
 
@@ -428,5 +429,5 @@ def test_on_a_settle_that_fails_twice_gives_up_after_one_retry(monkeypatch):
     before = wft.SETTLE_STATS["failed"]
     _frame(player_msg="hi", world_first_message_id="m8")
     assert [d for c, d in eng.log if c == "settle_world"] == ["m8", "m8"]
-    assert _sid() is None and eng.prompt_kwargs == [{"world_first": True}]
+    assert _sid() is None and eng.prompt_kwargs == [{"world_first": True, "prose_toolless": True}]
     assert wft.SETTLE_STATS["failed"] == before + 1

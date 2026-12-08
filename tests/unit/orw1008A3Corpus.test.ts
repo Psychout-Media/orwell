@@ -18,7 +18,7 @@ const themed = [...themedRoomAliases("ocean-depths"), ["palmetto room", "bedroom
 const list = (xs: string[]) => { if (process.env.ORW1008_LIST) console.log(xs.join("\n")); };
 
 // the measured ceilings (misreads allowed); lower them as each slice lands
-export const CEILING = { move: 0, person: 0, bed: 0, probes: 0 }; // every row passes; rows whose answer is a product rule are in needs-ryne.txt // A3 baseline on main: move 76, person 129, bed 19, probes 88. What is left is mostly rows where the corpus and the probes disagree (sprint/dash/come), the person parser (the engine matches its phrase to the roster, so a stray phrase moves nobody), and themed names the season does not have
+export const CEILING = { move: 0, person: 0, bed: 0, probes: 0 }; // every row passes. ORW-1347: the last open rows (a place by nickname or part, a bare bedroom, go see a room by a short word, a passed-on bed request) get no phrase rows: the reading call reads them by meaning and asks when unsettled // A3 baseline on main: move 76, person 129, bed 19, probes 88. What is left is mostly rows where the corpus and the probes disagree (sprint/dash/come), the person parser (the engine matches its phrase to the roster, so a stray phrase moves nobody), and themed names the season does not have
 
 describe("ORW-1008 audit A3 corpus", () => {
   it("move parser: misreads on the corpus", () => {

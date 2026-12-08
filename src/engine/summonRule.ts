@@ -1,6 +1,6 @@
 /**
  * World first (ORW-1247, slice S9 / TC-2.10): the summon rule, pure. When the player calls a houseguest who is in ANOTHER room, the engine decides whether they come. The decision reads only facts the adapter hands in
- * (awake, in the house, held by a ceremony, in a locked private talk, refusing by their own state, how far); the words the player is told come from the fixed `SUMMON_CUES` and say only what the player could see or hear:
+ * (awake, in the house, held by a ceremony, refusing by their own state, how far); the words the player is told come from the fixed `SUMMON_CUES` and say only what the player could see or hear:
  * the hidden reason (asleep, busy, refusing) never changes the words for someone out of sight, and no cue names a room (a room appears only as a `lead` the adapter adds when the player watched the houseguest go).
  * The same room, another zone, is the zones rule's (joinConversation, rules A to I), not this one. No state, no rng, no I/O.
  */
@@ -19,8 +19,6 @@ export interface SummonFacts {
   awake: boolean;
   /** A ceremony or other whole-house event holds everyone. */
   heldByEvent: boolean;
-  /** The player is in a locked private talk with someone else: nobody walks into that room. */
-  lockedTalk: boolean;
   /** Their own state declines (the existing talk-alone consent read). Only asked when everything else says they are free. */
   refuses: boolean;
   /** Next door or in view: they hear and can be there this turn. */
@@ -52,7 +50,7 @@ export const SUMMON_ARRIVAL_CUE = "comes over when you call";
 export function decideSummon(f: SummonFacts): { outcome: SummonKind; cue: string } | null {
   if (f.sameRoom) return null;
   const notComing = (): { outcome: SummonKind; cue: string } => ({ outcome: "not-coming", cue: f.visible ? (f.awake ? SUMMON_CUES.staysPut : SUMMON_CUES.asleepInView) : SUMMON_CUES.noAnswer });
-  if (!f.here || !f.playerReachable || !f.awake || f.heldByEvent || f.lockedTalk || f.refuses) return notComing();
+  if (!f.here || !f.playerReachable || !f.awake || f.heldByEvent || f.refuses) return notComing();
   if (f.near && !f.settled) return { outcome: "comes", cue: SUMMON_ARRIVAL_CUE };
   return { outcome: "on-the-way", cue: SUMMON_CUES.onTheWay };
 }

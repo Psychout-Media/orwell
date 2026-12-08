@@ -1,7 +1,7 @@
 import type { ConfidenceDecision } from "./confidence";
 import type { DisclosureTier } from "./confidenceConstants";
 import { disclosureMotive, type ConfidenceSignals } from "./confidence";
-import { disclosureDecision, type Disclosure, type Spin } from "./disclosure";
+import { disclosureDecision, type Disclosure, type DisclosureInput, type Spin } from "./disclosure";
 import { CUNNING, LEAKY } from "./copresenceSpread";
 import type { StrategyStyle, HiddenElementKind } from "./characterFactory";
 import { severityOf } from "./leverage";
@@ -72,15 +72,18 @@ export function confideRisk(kind: HiddenElementKind | undefined): number {
 }
 
 /** The same routing with the spin the holder's cunning allows on a share (ORW-685): `truthful` = told straight; `spun` / `lie` = told with a slant. */
-export function routeDisclosureFull(c: RouteCtx): { decision: Disclosure; spin?: Spin } {
+export function routeDisclosureFull(c: RouteCtx): { decision: Disclosure; spin?: Spin } { return disclosureDecision(disclosureInputOf(c)); }
+
+/** The holder's-choice inputs a route is decided from (ORW-1293: `secretAskAnswer` takes the same ones). */
+export function disclosureInputOf(c: RouteCtx): DisclosureInput {
   const vol = c.volatility ?? 0.3;
-  return disclosureDecision({
+  return {
     motive: disclosureMotive(c.signals),
     holderTrustsListener: c.signals.npcTrust, listenerTrustsHolder: c.signals.playerTrust,
     risk: c.risk, audience: Math.max(0, c.audience), pressure: c.pressure,
     leakiness: (c.style ? LEAKY[c.style] ?? 0.3 : 0.3) + 0.2 * vol,
     cunning: c.style ? CUNNING[c.style] ?? 0.3 : 0.3, rattled: Math.max(0, vol - 0.5) * 2, roll: c.roll,
-  });
+  };
 }
 
 /** Apply the routed decision to an already-eligible confide result: share => confirm (unchanged); slip => confirm, recorded as a `slip`; hold => the press is deflected. */

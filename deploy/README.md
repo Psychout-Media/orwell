@@ -409,7 +409,7 @@ priority order — and never silently 403s on `systemctl`:
    it), the endpoint just drops the existence-only flag above and the root path unit runs the
    script. **The web tier holds zero privilege; nothing extra is required.**
 **Live-game guard (ORW-1074).** An update waits until no player message has arrived for
-`ORWELL_UPDATE_IDLE_MINUTES` (default 30), however long that takes, then runs once (queued runs
+`ORWELL_UPDATE_IDLE_MINUTES` (default 30, never below 10 whoever sets it), however long that takes, then runs once (queued runs
 coalesce: the first to proceed supersedes the rest). `ORWELL_UPDATE_MAX_DEFER_MINUTES` (default
 240) only raises an alert (log, `/run/orwell/update-deferred`, the web Update page); it never
 restarts a live game. `orwell-update.sh --force` skips the wait only when a human runs it at a
