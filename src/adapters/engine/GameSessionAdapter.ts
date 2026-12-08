@@ -9183,7 +9183,7 @@ export class GameSessionAdapter implements GameSession {
   }
 
   // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
-  // ORW-1523 - a private talk has no lock
+  // ORW-1523 - a private talk has no lock (decision record 0023, "Rulings since acceptance")
   // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
   /** What the partner asked of someone who walked in, stamped with the player turn whose reply tells it (memory-only; the event record keeps it). */
   private talkAsked: Array<{ turn: number; id: EntityId; left: boolean }> = [];
