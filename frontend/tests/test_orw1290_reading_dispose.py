@@ -100,7 +100,7 @@ def test_a_refused_move_is_an_outcome_the_narrator_is_told(monkeypatch):
     ok, _ = run("go to the kitchen", read(P("move", room="kitchen")))
     assert ok is True and moved == ["kitchen"]
     st = af.take_stash("u")
-    assert st["blocked"] and any("BLOCKED" in n for n in st["notes"])
+    assert st["blocked"] and any("did NOT get into the kitchen" in n for n in st["notes"])
 
 
 def test_a_search_goes_to_the_engine_by_name(monkeypatch):

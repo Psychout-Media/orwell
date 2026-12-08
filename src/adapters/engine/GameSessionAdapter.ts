@@ -9734,6 +9734,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1524: a locked bedroom door answers as a door, whatever else is going on.
     const tried = resolveRoom(room, here, this.themedAliases());
     const triedRooms = tried.kind === "ok" ? [tried.room] : tried.kind === "ambiguous" ? tried.candidates : [];
+    if (triedRooms.some((r) => this.bedroomLocked(r))) this.closeSpentCircle(); // ORW-1560
     if (triedRooms.length > 0 && triedRooms.every((r) => this.bedroomLocked(r) && r !== here)) {
       const w = this.whereabouts();
       return w ? { ...w, moveRefused: { reason: "bedroom-locked", asked: String(room).slice(0, 80), detail: BEDROOM_LOCKED_DETAIL } } : w;
@@ -10860,7 +10861,13 @@ export class GameSessionAdapter implements GameSession {
     for (const [id] of due) {
       const playerBedded = beds.owner[PLAYER] !== undefined;
       const bed = this.claimNpcBed(beds, id, living, (b) => playerBedded || claimKeepsFloor(this.freeByRoom(beds, living), roomOfBed(b)));
-      if (bed) br.log.push({ tick, who: id, room: roomOfBed(bed) });
+      if (bed) {
+        br.log.push({ tick, who: id, room: roomOfBed(bed) });
+        // ORW-1565: they reached the bed to claim it, so they are in that room (a game a person is playing; never the player, never into a locked door).
+        // ORW-1194: whoever is in a talk with the player stays in it (the bed is theirs; they walk later), and nobody is walked into a room the player kept to themselves.
+        const room = roomOfBed(bed);
+        if (s.playedGame === true && this.talkHoldNow()?.npc !== id && !this.roomKeptFrom(id, room)) this.engineMoveNpc(id, room, { category: "show-pacing", source: "bed-rush" }, { atOnce: true });
+      }
     }
     // Anyone living with no plan (a late arrival to the house) just takes what is left once the player has a bed.
     this.settleBedRush();
@@ -11625,6 +11632,20 @@ export class GameSessionAdapter implements GameSession {
    * `ceil(speakers / TOAST_BATCH) + 1` messages is the longest a narrator that follows the flow can need; +2 more is slack for a message that is only talk. With no staged toast (the legacy circle, or the tour's
    * call) the circle is one scene: 4 messages. The release is the same close advanceGame makes (stage done where staged, `champagneCircle = "done"`), so the bedrooms open and the house moves again.
    */
+  /** ORW-1560: every toast is done and the player is heading for a bedroom: the circle is over, so it closes now (the same close advanceGame makes) instead of refusing the walk until the next message. */
+  private closeSpentCircle(): void {
+    const s = this.live;
+    const pe = s?.premiereEntrance;
+    if (!s || s.champagneCircle !== "gathered" || !pe || pe.stage !== "toast") return;
+    const speakers = toastSpeakers(pe.order);
+    if (!speakers.every((x) => pe.spoke.includes(x))) return;
+    pe.stage = "done";
+    s.champagneCircle = "done";
+    this.circleWalkIns = null;
+    this.circleMessages = 0; this.circleToastsDoneSeen = false; this.circleSpokeSeen = 0;
+    this.persist();
+  }
+
   private releaseStuckCircle(): void {
     const s = this.live;
     if (!s || s.champagneCircle !== "gathered") { this.circleMessages = 0; this.circleToastsDoneSeen = false; this.circleSpokeSeen = 0; return; }

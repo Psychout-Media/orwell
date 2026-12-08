@@ -66,7 +66,7 @@ def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_
     log = pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace")
     assert log.count("[reading-dispose] acts=['moveTo']") == 1, "the reading must dispose the move exactly once"
     narrator = [json.dumps(q) for q in STUB.requests[req_before:] if q.get("stream")]
-    assert narrator and any("BLOCKED by the game" in q for q in narrator), "the narrator was not told the move was refused"
+    assert narrator and any("did NOT get into the bedroom a" in q for q in narrator), "the narrator was not told the move was refused"
 
 
 def test_a_wait_in_words_no_gate_knows_reaches_the_engines_hang_out_through_the_real_turn(stack_rd):
