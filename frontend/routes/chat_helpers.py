@@ -11730,7 +11730,8 @@ async def apply_game_framing(
                 _wf_sid = await _wft.settle_for_turn(user, session_id, world_first_message_id)
             else:
                 _wft.clear(session_id, user)  # a turn that announced no message (a vote beat, a casting turn) never reads the last turn's snapshot
-            _wf_kw = {"world_first": True, **({"snapshot_id": _wf_sid} if _wf_sid else {})}
+            from src.settings import prose_toolless_enabled as _toolless_on
+            _wf_kw = {"world_first": True, **({"snapshot_id": _wf_sid} if _wf_sid else {}), **({"prose_toolless": True} if _toolless_on() else {})}
             if _wf_sid:
                 game_state = (await orwell_engine.get_game_state(user=user)) or game_state
                 _refresh_beat_seq(user, game_state)
