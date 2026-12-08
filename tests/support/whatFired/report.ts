@@ -38,7 +38,8 @@ export interface FlagRow { envKey: string; source: string; defaultOn: boolean; v
 export interface Summary {
   date: string;
   seeds: number[];
-  seasons: Array<{ seed: number; stopped: string; messages: number; week: number; events: number }>;
+  /** `playerWeeks` (ORW-1575): the game week the player was evicted in, or the week the run ended when they never were (`playerStayed`); late-game features are measured with the player only that far */
+  seasons: Array<{ seed: number; stopped: string; messages: number; week: number; events: number; playerWeeks: number; playerStayed: boolean; active: boolean }>;
   flags: FlagRow[];
   specs: Array<{ id: string; title: string; flags: string[]; verdict: FlagVerdict | "no-flag" }>;
   themes: Array<{ theme: string; flags: number; zero: string[] }>;
@@ -108,7 +109,7 @@ export function buildSummary(inp: Inputs): Summary {
   return {
     date: inp.date,
     seeds: rs.map((r) => r.seed),
-    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: Object.values(r.eventTypes).reduce((a, b) => a + b, 0) })),
+    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: Object.values(r.eventTypes).reduce((a, b) => a + b, 0), playerWeeks: r.playerOutWeek ?? r.week, playerStayed: r.playerOutWeek === undefined, active: r.active === true })),
     flags, specs, themes,
     eventTypes: ev.map((e) => ({ type: e.k, perSeason: e.perSeason, seasons: e.seasons })),
     houseLifeActions: hl.map((e) => ({ action: e.k, perSeason: e.perSeason, seasons: e.seasons })),
@@ -159,6 +160,8 @@ export function renderMarkdown(s: Summary, d: Diff): string {
   const L: string[] = [];
   const zero = s.flags.filter((f) => f.verdict === "ZERO"), fires = s.flags.filter((f) => f.verdict === "fires"), nm = s.flags.filter((f) => f.verdict === "not-measured");
   L.push(`# What fired report ${s.date}`, "", `Played seasons: ${s.seasons.length} (seeds ${s.seeds.join(", ")}); a scripted player, no model calls. Flags discovered: ${s.flags.length} (fires ${fires.length}, ZERO ${zero.length}, not measured ${nm.length}).`, "");
+  const weeks = s.seasons.map((x) => x.playerWeeks);
+  L.push(`Weeks with the player per seed: ${s.seasons.map((x) => `${x.seed}: ${x.playerWeeks}${x.playerStayed ? " (never evicted)" : ""}${x.active ? " [social]" : ""}`).join(", ")}. Range ${weeks.length ? `${Math.min(...weeks)}-${Math.max(...weeks)}` : "-"}.`, "");
   L.push("## Diff against the last report", "");
   const dl = (t: string, xs: string[]): void => { L.push(`- ${t}: ${xs.length ? xs.join("; ") : "none"}`); };
   dl("new zeros (built but never fired)", d.newZeros); dl("zeros that now fire", d.clearedZeros); dl("new faults", d.newFaults); dl("new crashes", d.newCrashes); dl("new loops or stalls", d.newLoops); dl("new restart differences", d.newRestartDifferences); dl("event types that stopped appearing", d.vanishedEventTypes); dl("state keys newly never populated", d.newEmptyStateKeys);
