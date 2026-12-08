@@ -21854,6 +21854,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.live.finished || playerHasLeft(this.live, PLAYER)) return refuse("no-game");
     if (!this.perConversationClockLive()) return refuse("clock-off");
     if (this.live.pending) return refuse("pending-decision");
+    if (!this.scheduleGateBypass && this.live.playedGame === true && this.live.premiereEntrance?.stage === "toast") return refuse("clock-off"); // ORW-1557: the champagne circle is under way; no time is skipped past it
     return this.inOneCommit(() => {
       const live = this.live!;
       const n = (live.hangOutCount ?? 0) + 1;
@@ -21892,6 +21893,12 @@ export class GameSessionAdapter implements GameSession {
           statedMinutes = statedMinutes === null ? m : Math.min(statedMinutes, m);
           untilEventCap = HANGOUT.maxUntilEventMinutes;
         }
+      }
+      // ORW-1557: during the premiere's entrances the next thing that happens is the next arrival, so no wait runs past it (without this, "until everyone is in" ran to tomorrow's competition).
+      if (this.productionPaced()) {
+        const toArrival = Math.max(1, (live.premiereEntrance!.nextAt ?? this.productionMinute() + PREMIERE_ARRIVAL_EVERY_MINUTES) - this.productionMinute());
+        statedMinutes = statedMinutes === null ? toArrival : Math.min(statedMinutes, toArrival);
+        untilEventCap = undefined;
       }
       // ORW-920 (Ryne's ruling): a STATED wait ("until 9am", "for an hour", "the rest of the afternoon") is interrupted ONLY by something actually due - a ceremony/comp call (event-due), bedtime, or a houseguest whose own
       // desire clock has crossed its threshold (a real reason to approach). No per-beat dice (a random production pull, a random sighting, the flat approach roll) and no rate knob. An open-ended hang-out keeps them.
@@ -21982,6 +21989,11 @@ export class GameSessionAdapter implements GameSession {
         ...(untilEventCap !== undefined ? { capMinutes: untilEventCap } : {}),
       });
       const hour = live.nightDepth ?? WAKE_HOUR;
+      this.hangOutSkipStepAt = hour;
+      this.hangOutPendingHours = result.minutes / 60;
+      const walkedIn = this.releaseProductionDue().map((e) => e.detail as { arriver?: { id: EntityId; name: string }; playerEntrance?: boolean } | undefined) // ORW-1524: a wait spends game minutes, so whoever fell due in them walks in
+        .flatMap((d) => (d?.arriver && !d.playerEntrance && this.presence?.get(d.arriver.id) === this.presence?.get(PLAYER) ? [d.arriver.name] : [])); // only someone placed in the player's room "comes into the room"
+      if (walkedIn.length) { result.stopReason = "observed"; result.detail = { kind: "someone-entered", who: walkedIn }; } // ORW-1557: that arrival IS the stop; never "nobody came over"
       const stopLine = hangOutStopLine(result);
       // ORW-22: the stops that had no witnessed record (approach / pulled / bedtime) get one - public and content-free, so the player-visible record shows EVERY stop (observed records itself in its probe; event-due is the ceremony's own record).
       if (result.stopReason === "npc-approach" || result.stopReason === "pulled" || result.stopReason === "bedtime") this.onPlayerEvent?.(stopLine, [PLAYER], "house-event");
@@ -21989,9 +22001,6 @@ export class GameSessionAdapter implements GameSession {
         n, day, hour, beats: result.beats, minutes: result.minutes, stopReason: result.stopReason,
         ...(result.detail ? { detail: result.detail as Record<string, unknown> } : {}),
       });
-      this.hangOutSkipStepAt = hour;
-      this.hangOutPendingHours = result.minutes / 60;
-      this.releaseProductionDue(); // ORW-1524: a wait spends game minutes, so whoever fell due in them walks in
       this.persist();
       // ORW-1067: a maxBeats the engine changed (floored, raised to 1, capped at the maximum, or not a number) is REPORTED with the value applied, never silently clamped.
       let clamp: { clamped: true; maxBeatsAsked?: number; maxBeatsApplied: number } | null = null;
