@@ -165,13 +165,16 @@ def test_a_key_press_shows_the_rest_of_the_reply_at_once(_stack, vw, vh, dsf, to
         tag, LONG_REPLY = f"lg{vw}x", _reply(f"lg{vw}x", LONG_WORDS)
         last = f"{tag}{LONG_WORDS - 1:03d}"
         STUB.script.append({"deltas": [LONG_REPLY], "delay": 0})
-        _type_send(page, "Sit and watch the hall.")
-        page.wait_for_function("(tg) => window.__snaps.some(s => s.text.startsWith(tg) && s.text.length < 1500)", arg=tag, timeout=60000)  # the reveal is under way
-        pressed = page.evaluate("() => performance.now()")
+        # ORW-1555: on the driven clock too. A starved runner jumped the wall-clock reveal past 1500 characters in one paint, so "under way" was never seen.
+        _send_on_a_driven_clock(page, "Sit and watch the hall.")
+        end_by = time.time() + 90
+        while not page.evaluate("(tg) => window.__snaps.some(s => s.text.startsWith(tg) && s.text.length < 1500)", tag):  # the reveal is under way
+            assert time.time() < end_by, f"{vw}x{vh}: the reveal never started"
+            page.clock.run_for(TICK_MS)
+        seen = page.evaluate("() => window.__snaps.length")  # by position: the page clock stands still across the key press
         page.keyboard.press("Shift")
-        _settled(page, last)
-        snaps = [s for s in page.evaluate("() => window.__snaps") if s["text"].startswith(tag)]
-        after = list(dict.fromkeys(_norm(s["text"]) for s in snaps if s["t"] > pressed))
+        _settled_on_the_driven_clock(page, last)
+        after = list(dict.fromkeys(_norm(s["text"]) for s in page.evaluate("() => window.__snaps")[seen:] if s["text"].startswith(tag)))
         full = _norm(LONG_REPLY)
         assert all(full.startswith(a) for a in after), "a painted state after the skip is not a prefix of the reply"
         # without the skip the reveal runs ~2.5 s (many steps); with it, at most the paint already in flight, then the whole reply
