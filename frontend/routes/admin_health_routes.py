@@ -2231,6 +2231,32 @@ def setup_admin_health_routes() -> APIRouter:
             require_admin(request)
         return _season_section()
 
+    @router.get("/fe-state")
+    async def admin_fe_state(request: Request):
+        """ORW-1475: what an in-place update's slot manager asks this front end: standby or promoted, how many turns (and their after-reply work) are running right now, and how long
+        since cast or photo work last ran. Counts and ages only, no content. Direct loopback only, else the admin check (like /season-holds)."""
+        from core.middleware import is_trusted_loopback
+        if not is_trusted_loopback(request):
+            require_admin(request)
+        from src import fe_standby, turn_inflight
+        out = dict(fe_standby.STATE.as_dict())
+        out["turnsInFlight"] = turn_inflight.current_total()
+        out["instance"] = fe_standby.instance_id()
+        out["castActivityAgeS"] = None
+        try:
+            import os as _os
+            import time as _time
+            from src.orwell_prewarm import activity_marker_path
+            out["castActivityAgeS"] = max(0, int(_time.time() - _os.path.getmtime(activity_marker_path())))
+        except OSError:
+            pass
+        try:
+            from src.orwell_version import get_build
+            out["build"] = get_build()
+        except Exception:  # failsoft-ok: the build word is a convenience in this report
+            out["build"] = ""
+        return out
+
     @router.get("/cast-open-faults")
     async def admin_cast_open_faults(request: Request):
         """ORW-1470: casting steps still open (a substitute stands; the real step is on the retry list or gave up at its cap), for ``deploy/orwell-doctor.sh``.

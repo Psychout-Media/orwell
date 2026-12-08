@@ -840,7 +840,7 @@ async def ws_session(websocket: WebSocket) -> None:
             _held_until = _turn_inflight.check_and_admit(_adm_key)
             if _held_until is not None:
                 await send({"t": "error", "ch": "chat", "cid": cid,
-                            "d": {"code": "update-holding", "retryAfterMs": _turn_inflight.HOLD_RETRY_AFTER_MS, "untilMs": int(_held_until * 1000)}})
+                            "d": {"code": "update-holding", "retryAfterMs": _turn_inflight.hold_retry_ms(), "untilMs": int(_held_until * 1000)}})
                 return
             # ORW-491: the admission is handed to the queued run. It stays counted for as long as that run is alive (a turn queued behind a long one outlives the TTL), whatever
             # key it was admitted under, and is released by the run's own end on every path (finished, failed, cancelled while queued, session delete). The registration

@@ -416,6 +416,13 @@ restarts a live game. `orwell-update.sh --force` skips the wait only when a huma
 terminal (`ssh -t`); from a script, bot or `ssh` without a tty it is ignored and the run waits
 like any other. The web Update page's force button, `--rollback` and `REF=` still work.
 
+**In-place update pieces (ORW-1475, dormant until the slot layout is installed).** `frontend/orwell_serve.py` runs in place of `uvicorn app:app` with the same flags. With
+`ORWELL_FE_HANDOVER_DIR` set, the live front end answers a unix socket there that gives a duplicate of the public listening socket (and retires on request). A **standby** front end
+(`ORWELL_FE_STANDBY=1`, `ORWELL_FE_INSTANCE=<name>`, a private `--port`) runs none of the once-per-system start-up work (scheduler, season-checklist resume, portrait sweeps, bg monitor,
+incognito purge) until the promote flag `<ORWELL_RUN_DIR>/promote-<instance>` appears; it then runs that work, takes the public socket (no refused connection: the listen queue stays) and
+the old front end retires. Each instance writes its own `turns-in-flight.<instance>` count so two front ends never overwrite each other's; `GET /api/admin/fe-state` (direct loopback only)
+reports standby/promoted, turns in flight and the cast-activity age. The turn-hold file may carry `retry_ms=<ms>` (500 to 5000) so the page re-sends a refused turn quickly.
+
 **The gap update (ORW-1475).** `orwell-update.sh --gap` (or `ORWELL_UPDATE_GAP=1`, forwarded over the
 host bridge) drops the "quiet for N minutes" wait. In a running game the swap goes in the gap between
 turns at once: new turns are held, the turn in flight finishes, the services restart, the new build
