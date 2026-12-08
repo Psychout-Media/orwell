@@ -1220,13 +1220,9 @@ async def _startup_event():
     except Exception as _e:
         logger.debug("LLM I/O ring seed skipped: %s", _e)
     # ORW-202: restore the narrator's pacing / re-ground bookkeeping a restart used to drop (empty stores only; fail-soft).
-    try:
-        from src import belt_state_persist
-        _restored = belt_state_persist.restore()
-        if _restored:
-            logger.info("belt state restored: %d entr(ies)", _restored)
-    except Exception as _e:  # failsoft-ok: a missing/corrupt file must never block startup
-        logger.debug("belt-state restore skipped: %s", _e)
+    from src import fe_standby as _fe_standby
+    if not _fe_standby.standby_enabled():   # ORW-1475: a standby restores at promotion, after the live front end's last save
+        _restore_belt_state()
     # PO ruling 2026-11-02: DeepSeek's own API is the new-install default. A keyed, endpoint-less
     # first boot creates the endpoint from DEEPSEEK_API_KEY (no-op otherwise; never touches existing).
     try:
@@ -1238,7 +1234,6 @@ async def _startup_event():
     except Exception as _e:
         logger.warning("DeepSeek endpoint seed skipped (fail-open): %s", _e)
     webhook_manager.set_loop(asyncio.get_running_loop())
-    from src import fe_standby as _fe_standby
     if _fe_standby.standby_enabled():
         # ORW-1475: a standby front end (the new build, waiting beside the live one) does none of the once-per-system startup work until it is promoted.
         _fe_standby.STATE.standby = True
@@ -1249,9 +1244,31 @@ async def _startup_event():
     await _startup_activate()
 
 
+def _restore_belt_state():
+    try:
+        from src import belt_state_persist
+        _restored = belt_state_persist.restore()
+        if _restored:
+            logger.info("belt state restored: %d entr(ies)", _restored)
+    except Exception as _e:  # failsoft-ok: a missing/corrupt file must never block startup
+        logger.debug("belt-state restore skipped: %s", _e)
+
+
+def _reload_after_standby():
+    """ORW-1475: a promoted standby read these at ITS start, and the front end it replaces has served players since: read them again (a failure fails the promotion, and the old front end keeps serving)."""
+    auth_manager._load()
+    auth_manager._load_sessions()
+    session_manager.sessions.clear()
+    session_manager.load_sessions()
+    _restore_belt_state()
+
+
 async def _startup_activate():
     """The startup work that must run in exactly one process: a normal boot runs it at once; a standby front end runs it when it is promoted (ORW-1475)."""
     global upload_cleanup_task
+    from src import fe_standby as _fe_standby
+    if _fe_standby.STATE.promoted:
+        _reload_after_standby()
     # Wipe any leftover incognito sessions from previous process — they're
     # ephemeral by design and must not survive a restart.
     try:

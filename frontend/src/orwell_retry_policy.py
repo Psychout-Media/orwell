@@ -571,3 +571,8 @@ def start_worker() -> Optional["asyncio.Task"]:
         return asyncio.get_running_loop().create_task(run_forever())
     except RuntimeError:
         return None
+
+
+def running_count() -> int:
+    """ORW-1475: retry-list attempts running in THIS process right now (an in-place update waits for none before it switches)."""
+    return len(_ACTIVE)
