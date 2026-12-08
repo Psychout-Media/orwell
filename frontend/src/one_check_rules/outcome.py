@@ -62,7 +62,7 @@ def nominee_hits(text: str, snap: dict, ctx):
     noms, active = sig.get("nomNames") or [], sig.get("activeNames") or []
     if len(noms) < 2 or not active:
         return []
-    return [one_check.Hit(i, (off, off + len(s)), s.strip(), key="nominees", source=("ceremony",)) for i, off, s in cand if ch._sentence_names_wrong_nominee(s, noms, active)]
+    return [one_check.Hit(i, (off, off + len(s)), s.strip(), key="nominees", source=("ceremony",)) for i, off, s in cand if ch._sentence_names_wrong_nominee(s, noms, active, sig.get("hohName"))]
 
 
 def defers_to_check(rule: str) -> bool:

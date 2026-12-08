@@ -42,7 +42,7 @@ def met_hits(text, snap, ctx):
         return []
     out = []
     for n, off, s in _sentences(text):
-        if ch._MET_EVERYONE_RE.search(s):
+        if ch._claims_met_everyone(s):
             out.append(one_check.Hit(n, (off, off + len(s)), s.strip(), source=("premiere",)))
     return out
 

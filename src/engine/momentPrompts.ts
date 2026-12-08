@@ -2339,6 +2339,8 @@ export interface GatedLeverFlags {
   npcTells?: boolean;
   /** ORW-1247 (world first, S2): the front end opted this turn in; the base prompt stops inviting `feltMinutes` (time passes by the engine's own steps, never by what the narrator proposes). Absent/false => byte-identical. */
   worldFirst?: boolean;
+  /** ORW-1328 (TC-7.4): the front end's narrator request holds none of the reading-owned tools (ORW-1298), so the standing instructions drop what only told it how to call them. Absent/false => byte-identical. */
+  proseToolless?: boolean;
   /** A54 (ORWELL_NPC_MEMORY_SPEECH): add the instruction to use `rememberedAboutYou` / `bringUp`. Absent/false => byte-identical. */
   npcMemorySpeech?: boolean;
   /** ORW-317 (ORW_GOAL_MOOD): add the instruction that a voice's `moodCause` is the ONLY reason they may give for their mood. Absent/false => byte-identical. */
@@ -2435,6 +2437,52 @@ function withoutConfrontMisfire(base: string): string {
     /^    you never invent the outcome\. On \{ landed: true \} play the confrontation as the player expects; on\n    \{ landed: false \} it misfired[\s\S]*?one they witnessed themselves will not\.$/m,
     "    you never invent the outcome — play the confrontation as the player expects and voice the confronted houseguest's genuine reaction.",
   );
+}
+
+/** ORW-1328 (TC-7.4): the levers the reading call decides, which the front end takes out of the narrator's request (`NARRATOR_READING_OWNED_TOOLS` in frontend/src/agent_tools.py; a test pins the two lists as one). */
+export const READING_OWNED_LEVERS = [
+  "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
+  "makeDeal", "callInFavor", "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",
+] as const;
+
+/** Each passage that tells the narrator to call one of those levers, and what stands in its place. A passage that no longer matches fails the ORW-1328 test. */
+const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/until you have CALLED for\nit and received it: runCompetition[\s\S]*?to resolve\nthe beat\./, "until the game has handed it to you."],
+  [/  · runCompetition only PREVIEWS the winner — it locks NOTHING in\.[\s\S]*?and it may well be someone else\./, [
+    "  · runCompetition only PREVIEWS the winner — it locks NOTHING in. A result is official, and a new week exists, only",
+    "    when the game hands it to you: voice that ONE beat, then let the day be played (a `day-break` is the night passing).",
+    "    NEVER announce a new Head of Household, new nominees, or ANY next-week result — ABOVE ALL the PLAYER winning —",
+    "    before the game has handed it to you.",
+  ].join("\n")],
+  [/until the player has authored the goodbye and you have advanced\./, "until the player has authored the goodbye and the game has moved on."],
+  [/\(an advanceGame beat, the clock\n/, "(a beat it hands you, the clock\n"],
+  [/glide naturally into the next real beat and advance the game\./, "glide naturally toward the next real beat."],
+  [/tee up the next beat and call advanceGame\./, "tee up the next beat."],
+  [/commits only when advanceGame resolves the beat/, "commits only when the game resolves the beat"],
+  [/ when the player presses, confide\./, ""],
+  [/ For a\n    STANDING deal sweetened by a secret[\s\S]*?The GAME owns whether the pressure lands\./, ""],
+  [/ Use\s+makeDeal when a promise is struck\./, ""],
+  [/; askToTalkAlone gives it; askForPrivacy asks others out\./, "."],
+  [/`day-break` or `turnIn` result/, "`day-break` or bedtime result"],
+  [/heads to bed \(turnIn\)/, "heads to bed"],
+];
+
+/** The rules those passages carried that still bind a narrator with no such lever (no phantom board claim, nothing said about why or whether something was true). */
+const THE_GAME_ACTS_BLOCK = [
+  "THE GAME ACTS ON WHAT THE PLAYER DOES (this game): the game itself runs the weekly beats and records the player's walking, searching, bed and naps, private words, deals, favors, alliances, confiding, confronting and",
+  "accusing. You have no lever for any of these, and any line telling you to call one does not apply to you. Voice only what the game hands you:",
+  "  · Never narrate a competition, ceremony or vote it has not run, the player somewhere it has not moved them (they are never relocated on their own), a deal struck, an alliance formed or joined, or privacy it did not give.",
+  "  · A houseguest in `gameStatus.alliancePitches` may make the offer, in their own manner; the player is not in until the game says so.",
+  "  · A confidence: voice only the content handed to you, never say its tier or whether it is true; a refusal is a deflection. Never invent a confession.",
+  "  · A confrontation that misfired: their genuine hurt or defensive reaction; never say the player's information was wrong, or why.",
+  "  · A favor refused: brushed off, never why. A pre-show tie: never confirm one yourself; a wrong guess carries no tell and no reason.",
+].join("\n");
+
+function withoutReadingOwnedLevers(base: string): string {
+  let out = base;
+  for (const lever of READING_OWNED_LEVERS) out = withoutLeverBullet(out, lever);
+  for (const [passage, instead] of READING_OWNED_PASSAGES) out = out.replace(passage, () => instead);
+  return out + "\n\n" + THE_GAME_ACTS_BLOCK;
 }
 
 /** Remove one `  • <lever> — …` glossary bullet (through the line before the next bullet) from the base prompt. */
@@ -2773,7 +2821,9 @@ export function buildSystemPrompt(
   if (levers?.dodging === true) base = withDodgingInstruction(base);
   if (levers?.askSource === true) base = withAskSourceInstruction(base);
   if (levers?.confrontMisfire === false) base = withoutConfrontMisfire(base);
-  if (levers?.worldFirst === true) base = withoutAdvanceLever(withoutFeltMinutes(base));
+  if (levers?.worldFirst === true) base = withoutFeltMinutes(base);
+  if (levers?.proseToolless === true) base = withoutReadingOwnedLevers(base); // ORW-1328: its block covers advanceGame, so the appended override is not needed
+  else if (levers?.worldFirst === true) base = withoutAdvanceLever(base);
   const gate = uncommittedCeremonyGate(moment, view);
   return [
     base,

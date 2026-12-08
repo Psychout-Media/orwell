@@ -3,11 +3,11 @@
 import { writeFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkRepo, ruleLines, fingerprint, RULES_FILE } from "./narrator_rules.mjs";
+import { checkRepo, ruleLines, fingerprint, allSections, RULES_FILE } from "./narrator_rules.mjs";
 
 const root = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 if (process.argv.includes("--write-baseline")) {
-  const lines = ruleLines(readFileSync(resolve(root, RULES_FILE), "utf8")).filter((l) => l.trim()).map(fingerprint);
+  const lines = [...ruleLines(readFileSync(resolve(root, RULES_FILE), "utf8")), ...allSections(root).flatMap((s) => s.lines)].filter((l) => l.trim()).map(fingerprint);
   writeFileSync(resolve(root, "ci", "narrator_rules_baseline.json"), JSON.stringify({ about: "ORW-1329: fingerprints of the narrator rule lines that existed when the rule-needs-a-test check landed. Never add to it: a new rule goes in narrator_rules_manifest.json with its test.", lines: [...new Set(lines)].sort() }, null, 1) + "\n");
   console.log(`baseline written: ${lines.length} lines`);
   process.exit(0);
