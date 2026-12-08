@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { playUntil, learned } from "./playedSeason";
+import { firstStop, wfScan, learned } from "./playedSeason";
 import { isMateriallyDistorted } from "../../src/domain/beliefReliability";
 import { PLAYER } from "../../src/domain/ids";
 
@@ -14,7 +14,7 @@ describe("a misfired confrontation leaves the scene in the record (played)", () 
     // a fact about a living houseguest, or one with no recorded subject (confront then takes any houseguest in the room: ORW-1101)
     const inRoom = (s: any): string | undefined => (s.sess.livingIds() as string[]).find((id) => id !== PLAYER && s.sess.presence.get(id) === s.sess.presence.get(PLAYER));
     const distorted = (s: any) => learned(s).find((f: any) => f.pathway !== "witnessed" && isMateriallyDistorted(f) && (f.subject ? living(s, f.subject) : !!inRoom(s)));
-    const at = await playUntil(3, (s) => !s.sess.getGameState().pending && !!distorted(s), { user: "wf-1121", maxMessages: 2000, survive: true });
+    const at = await firstStop((s) => !s.sess.getGameState().pending && !!distorted(s), wfScan(3), { maxMessages: 2000, survive: true }); // ORW-880: any season that reaches it (ORW-48 moved seed 3)
     const fact: any = distorted(at)!;
     const npc: string = fact.subject ?? inRoom(at)!;
     const room = at.sess.presence.get(npc);

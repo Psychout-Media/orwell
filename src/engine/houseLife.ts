@@ -255,6 +255,8 @@ export interface HourView {
   /** ORW-622 (mixed relationships): the holder's grudge strand toward each houseguest (0..1), from the bond record. Rubs at dinner even when they are warm. Absent = byte-identical. */
   rivalry?: ReadonlyMap<EntityId, number>;
   threat: ReadonlyMap<EntityId, number>;
+  /** ORW-48: how many times the holder has already had it out over chores with each houseguest. A sore pair comes back to it; a pair whose reads recovered does not. Absent = byte-identical. */
+  feud?: ReadonlyMap<EntityId, number>;
   /** Alliance mates now. */
   mates: readonly EntityId[];
   /** This week's HOH and nominees (public board). */
@@ -345,6 +347,10 @@ export interface PlannedAction {
   /** 0207 A1: this step is a houseguest seeking out someone they are drawn to (engine-only; when that someone is the player it is an approach through the desire clock's own path). */
   drawn?: boolean;
 }
+
+/** ORW-48: what an old quarrel adds, per earlier clash (capped), to the chance of having it out again; and the pull toward the one it is with. */
+export const FEUD = { perClash: 0.8, cap: 3, pull: 0.15 } as const;
+const feudHeat = (v: HourView, other: EntityId): number => 1 + FEUD.perClash * Math.min(FEUD.cap, v.feud?.get(other) ?? 0);
 
 /** ORW-324: how quick this houseguest is to direct friction (0..1), by archetype. A hothead clashes, a peacemaker almost never. */
 export function temperOf(c: AgendaCharacter): number {
@@ -670,16 +676,16 @@ function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): Pla
         ? v.bedPartner
         : byScore(roomies, (p) => (v.affinity.get(p) ?? 0.4) + roll(`roomie:${p}`) * 0.3)[0]!;
       const sore = Math.max(Math.max(0, HOUSE_LIFE.frictionAffinity - (v.affinity.get(mate) ?? 0.4)) / HOUSE_LIFE.frictionAffinity, v.rivalry?.get(mate) ?? 0); // ORW-622: a grudge strand rubs too
-      const rub = sore > 0 && roll("roomie-friction") < HOUSE_LIFE.frictionChance * cConflict * (0.5 + sore) * (0.5 + temperOf(v.character)) * (1 + Math.max(0, 0.5 - v.emotional) * 2);
+      const rub = sore > 0 && roll("roomie-friction") < HOUSE_LIFE.frictionChance * feudHeat(v, mate) * cConflict * (0.5 + sore) * (0.5 + temperOf(v.character)) * (1 + Math.max(0, 0.5 - v.emotional) * 2);
       return finish({ kind: rub ? "chore-fight" : v.timeOfDay === "late-night" || roll("roomie-talk") < 0.7 ? "bed-talk" : "homesick-talk", with: [mate], place: v.bedroom });
     }
   }
-  const partner = byScore(here, (p) => (v.affinity.get(p) ?? 0.4) + roll(`who:${p}`) * 0.3 + (v.kindred?.has(p) ? TERRITORY.PARTNER_PULL : 0) + (v.attract ? seekPull(v.attract.get(p) ?? 0) : 0))[0]; // ORW-561: a mild pull toward people who share your top room (no extra draw)
+  const partner = byScore(here, (p) => (v.affinity.get(p) ?? 0.4) + roll(`who:${p}`) * 0.3 + (v.kindred?.has(p) ? TERRITORY.PARTNER_PULL : 0) + (v.attract ? seekPull(v.attract.get(p) ?? 0) : 0) + ((v.affinity.get(p) ?? 0.4) < HOUSE_LIFE.frictionAffinity && v.feud?.get(p) ? FEUD.pull : 0))[0]; // ORW-561: a mild pull toward people who share your top room (no extra draw)
   if (!partner) return finish({ kind: v.timeOfDay === "late-night" || v.timeOfDay === "night" ? "mull" : "nap", with: [], ...(v.bedroom && v.timeOfDay !== "late-night" && v.timeOfDay !== "night" ? { place: v.bedroom } : {}) });
   // ORW-324: friction is not only between enemies. Mild dislike plus a short temper or a bad mood is enough for a chore fight.
   // ORW-622: a grudge strand rubs at dinner even with someone they are warm toward (a pact can still protect them at the vote).
   const dislike = Math.max(Math.max(0, HOUSE_LIFE.frictionAffinity - (v.affinity.get(partner) ?? 0.4)) / HOUSE_LIFE.frictionAffinity, v.rivalry?.get(partner) ?? 0);
-  const friction = dislike > 0 && roll("friction") < HOUSE_LIFE.frictionChance * cConflict * (0.5 + dislike) * (0.5 + temperOf(v.character)) * (1 + Math.max(0, 0.5 - v.emotional) * 2);
+  const friction = dislike > 0 && roll("friction") < HOUSE_LIFE.frictionChance * feudHeat(v, partner) * cConflict * (0.5 + dislike) * (0.5 + temperOf(v.character)) * (1 + Math.max(0, 0.5 - v.emotional) * 2);
   // ORW-324: talking about whoever isn't in the room is half of Big Brother downtime (the house's ordinary gossip, not a scheme).
   const absent = [...v.threat.keys()].filter((p) => p !== partner && roomOf(v, p) !== v.room).sort((a, b) => (v.threat.get(b) ?? 0) - (v.threat.get(a) ?? 0) || a.localeCompare(b));
   if (!friction && absent.length > 0 && v.timeOfDay !== "late-night" && roll("gossip") < HOUSE_LIFE.gossipChance * cGossip * (v.timeOfDay === "night" ? 0.6 : 1)) {
