@@ -229,6 +229,12 @@ def test_only_the_players_own_pledge_is_a_promise():
     assert item["promise"]["required"] == ["what", "voiced"]
 
 
+def test_a_promise_to_keep_quiet_is_the_reassurance_of_confide():
+    got = _read(kind="promise", promise={"what": "keep-quiet", "voiced": "pledge"})
+    assert got["kind"] == "confide" and "promise" not in got and got["targets"]["ids"] == ["npc:1"]
+    assert _read(kind="promise", sure=False, promise={"what": "keep-quiet", "voiced": "pledge"})["kind"] == "talk"
+
+
 def test_a_bare_yes_to_an_offer_proposes_nothing():
     yes = {"kind": "pitch", "awaitsYes": False, "dealKind": "safety"}
     assert [p["kind"] for p in _all(yes)] == ["talk"] and "dealKind" not in _all(yes)[0]
