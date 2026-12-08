@@ -13,8 +13,45 @@ def rows() -> list:
         return json.load(fh)["rows"]
 
 
+def _after_lead_in(proposals: list, row: dict) -> list:
+    """The reading less any leading proposal that changes nothing the engine does (`reading_dispose`, `reading_intents`): plain talk, or an "other" that only carries a stated wait (the wait is read from
+    whichever proposal holds it, and is scored by `field_scores`). Never for a labelled advance: the engine passes the beat only when EVERY proposal is an advance."""
+    want = row["acts"][0]["kind"]
+    rest = list(proposals)
+    while len(rest) > 1 and want != "advance":
+        p = rest[0]
+        if (p.get("kind") == "talk" and want != "talk") or (p.get("kind") == "other" and want != "other" and "wait" in p and "wait" in row):
+            rest = rest[1:]
+        else:
+            break
+    return rest
+
+
+def _held_advance(proposals: list, row: dict) -> bool:
+    """A bare advance read beside anything else: the engine does not pass the beat (`reading_intents.put`)."""
+    return [a["kind"] for a in row["acts"]] == ["advance"] and any(p.get("kind") != "advance" for p in proposals)
+
+
+def judged(proposals: list, row: dict):
+    """For a row read wrong: the proposal to judge as a wrong commit, or None when none can be. Plain talk ahead of a wrong act does not hide it; a later labelled act reached past a lead-in is not wrong,
+    and neither is a labelled advance that only fails to fire."""
+    if not proposals:
+        return None
+    p = _after_lead_in(proposals, row)[0]
+    room = (p.get("targets") or {}).get("room")
+    if p is not proposals[0] and any(a["kind"] == p.get("kind") and a.get("room") in (None, room) for a in row["acts"]):
+        return None
+    return None if p.get("kind") == "advance" and row["acts"][0]["kind"] == "advance" else p
+
+
 def first_matches(proposals: list, row: dict) -> bool:
-    """Does the first proposal agree with the label's first act: the same kind, and the same room when the label names one?"""
+    """Does the reading's first act agree with the label's first act: the same kind, and the same room when the label names one? A lead-in the engine does nothing with may come first."""
+    if _held_advance(proposals, row):
+        return False
+    return _matches(proposals, row) or _matches(_after_lead_in(proposals, row), row)
+
+
+def _matches(proposals: list, row: dict) -> bool:
     want = row["acts"][0]
     if want["kind"] == "invite-along":  # the player moving with a companion: scored by who the reading says goes where, in whichever shape it says it
         for p in proposals:
@@ -25,6 +62,10 @@ def first_matches(proposals: list, row: dict) -> bool:
     got = proposals[0] if proposals else {"kind": "talk", "targets": {}}
     if want["kind"] == "move" and want.get("room") == (row.get("here") or HERE) and got.get("kind") != "move":  # a walk into the room the player is already in changes nothing: the next act may lead
         return got.get("kind") == (row["acts"][1]["kind"] if len(row["acts"]) > 1 else "talk")
+    if want["kind"] == "move" and got.get("kind") == "call-over" and any(a["kind"] == "call-over" for a in row["acts"]):  # asking them along to another room walks the player there too (`escort_commit`)
+        t = got.get("targets") or {}
+        if t.get("ids") and want.get("room") and want["room"] != (row.get("here") or HERE) and t.get("room") == want["room"]:
+            return True
     if got.get("kind") != want["kind"]:
         return False
     return want.get("room") is None or (got.get("targets") or {}).get("room") == want["room"]
@@ -38,7 +79,7 @@ def score(read) -> dict:
         props = read(r)
         ok = first_matches(props, r)
         correct += ok
-        if not ok and props and props[0].get("kind") in COMMITTING:
+        if not ok and (judged(props, r) or {}).get("kind") in COMMITTING:
             wrong += 1
     return {"n": len(rs), "correct": correct, "rate": correct / len(rs), "wrongCommits": wrong}
 

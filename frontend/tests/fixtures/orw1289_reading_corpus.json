@@ -226,7 +226,7 @@
    ],
    "acts": [
     {
-     "kind": "call-over"
+     "kind": "ask"
     }
    ]
   },
@@ -1182,7 +1182,7 @@
    "wait": "either",
    "acts": [
     {
-     "kind": "pitch"
+     "kind": "talk"
     }
    ]
   },
@@ -1543,7 +1543,7 @@
    "wait": {"untilEvent": true},
    "acts": [
     {
-     "kind": "ask"
+     "kind": "talk"
     }
    ]
   },

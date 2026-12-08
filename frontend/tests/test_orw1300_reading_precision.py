@@ -244,3 +244,43 @@ def test_how_a_wait_ends_decides_what_is_kept():
     assert _read(kind="other", wait={**wait, "ends": "event"})["wait"] == {"untilEvent": True}
     assert "wait" not in _read(kind="other", wait={**wait, "ends": "not-waiting", "event": "nominations"})
     assert _read(kind="other", wait={"passesTime": True, "ends": "length", "minutes": 30})["wait"] == {"minutes": 30}
+
+
+def _p(kind, room=None, ids=(), **more):
+    return {"kind": kind, "targets": {"ids": list(ids), "room": room}, **more}
+
+
+def test_a_lead_in_the_engine_does_nothing_with_does_not_spoil_a_row():
+    """ORW-1300: talk ahead of a move or search commits the same thing, so the row is right; it never hides a wrong act, and it does stop a bare advance."""
+    import _reading_corpus as corpus
+
+    move = {"acts": [{"kind": "move", "room": "kitchen"}]}
+    assert corpus.first_matches([_p("talk"), _p("move", "kitchen")], move)
+    assert not corpus.first_matches([_p("talk"), _p("move", "backyard")], move)
+    assert corpus.judged([_p("talk"), _p("move", "backyard")], move)["kind"] == "move"
+    assert corpus.judged([_p("talk"), _p("move", "kitchen")], {"acts": [{"kind": "promise"}, {"kind": "move", "room": "kitchen"}]}) is None
+    search = {"acts": [{"kind": "search"}], "wait": {"clock": 11}}
+    assert corpus.first_matches([_p("talk"), _p("other", wait={"clock": 11.0}), _p("search")], search)
+    assert not corpus.first_matches([_p("other"), _p("search")], search)
+    bare = {"acts": [{"kind": "advance"}]}
+    for read in ([_p("talk"), _p("advance")], [_p("advance"), _p("talk")]):
+        assert not corpus.first_matches(read, bare) and (corpus.judged(read, bare) or {}).get("kind") != "advance"
+
+
+def test_asking_someone_along_is_the_players_own_walk():
+    import _reading_corpus as corpus
+
+    row = {"acts": [{"kind": "move", "room": "kitchen"}, {"kind": "call-over"}]}
+    assert corpus.first_matches([_p("call-over", "kitchen", ["npc:1"])], row)
+    assert not corpus.first_matches([_p("call-over", "kitchen", ["npc:1"])], {"acts": [{"kind": "move", "room": "kitchen"}]})  # nobody was to be asked
+    assert not corpus.first_matches([_p("call-over", "kitchen")], row)
+
+
+def test_a_wrong_act_behind_talk_is_a_wrong_commit():
+    import _reading_corpus as corpus
+    from src import reading_corpus_run as run_mod
+
+    rows = [{"acts": [{"kind": "pitch"}]}]
+    read = [[_p("talk"), _p("move", "kitchen")]]
+    got = run_mod._wrong_commits(rows, read, corpus.field_scores(rows, read), corpus, corpus.COMMITTING)
+    assert [(x["row"], x["act"], x["why"]) for x in got] == [(0, "move", ["kind"])]
