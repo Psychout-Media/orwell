@@ -73,6 +73,16 @@ update_defer_setting() {
   printf '%s' "$v"
 }
 
+# ORW-1355 item 5: where the value update_defer_setting uses for KEY came from, in words for the update log. Same order as above.
+# $1 key $2 env file
+update_defer_setting_source() {
+  local key="$1" envf="${2:-}" v="${!1:-}"
+  if [[ "$v" =~ ^[0-9]+$ ]]; then printf "the caller's environment"; return; fi
+  if _ud_root_conf_ok && [[ "$(_ud_file_value "$key" "$ORWELL_UPDATE_ROOT_CONF")" =~ ^[0-9]+$ ]]; then printf '%s' "$ORWELL_UPDATE_ROOT_CONF"; return; fi
+  if [[ -n "$envf" && "$(_ud_file_value "$key" "$envf")" =~ ^[0-9]+$ ]]; then printf 'data/.env'; return; fi
+  printf 'the built-in default'
+}
+
 # ORW-1074: is a --force / ORWELL_UPDATE_FORCE=1 request HONORED? Only when a human is at a terminal (stdin is a tty), or
 # the host bridge that already had the human's terminal forwarded it (ORWELL_UPDATE_FORCE_FROM_TTY=1, set only by this
 # script's own forwarding). An automated caller (ssh without a tty from a merge/deploy bot, cron, an agent) that passes
@@ -362,8 +372,9 @@ update_wait_for_idle_game() {
   UPDATE_WAIT_DEFERRED=0; UPDATE_WAIT_OVERDUE=0
   UPDATE_LIVE_DB="$db"   # ORW-1475: remembered so the restart step re-checks for a cast against the same front-end database
   # ORW-1475: the GAP update (--gap) waits for no cast in progress, not for an idle game. A forced run skips every wait as before.
-  if [[ "${GAP:-0}" == "1" && "$force" != "1" ]]; then update_wait_for_no_cast "$db" "$ops" "$envf"; return $?; fi
+  if [[ "${GAP:-0}" == "1" && "$force" != "1" ]]; then echo "==> idle threshold: none (gap update: waits only for casting)"; update_wait_for_no_cast "$db" "$ops" "$envf"; return $?; fi
   thr="$(update_defer_setting ORWELL_UPDATE_IDLE_MINUTES "$ORWELL_UPDATE_IDLE_MINUTES_DEFAULT" 1 120 "$envf")"
+  echo "==> idle threshold: ${thr} min, set by $(update_defer_setting_source ORWELL_UPDATE_IDLE_MINUTES "$envf")"   # ORW-1355: on every run, not only after a wait
   max="$(update_defer_setting ORWELL_UPDATE_MAX_DEFER_MINUTES "$ORWELL_UPDATE_MAX_DEFER_MINUTES_DEFAULT" 1 1440 "$envf" 240)"
   poll="$(update_defer_setting ORWELL_UPDATE_DEFER_POLL_SECONDS "$ORWELL_UPDATE_DEFER_POLL_SECONDS_DEFAULT" 5 300 "$envf")"
   start="$(_update_defer_now)"
