@@ -5704,6 +5704,20 @@ async def do_request_self_eviction(content: str, owner: Optional[str] = None) ->
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
+async def _with_wake_place(res, owner):
+    """ORW-1560: a night that ran says where the player slept and wakes, so the morning is not narrated in the room they last walked to. A held bedtime changes nothing."""
+    if not isinstance(res, dict) or res.get("held"):
+        return res
+    try:
+        from src import orwell_engine
+        room = (await orwell_engine.whereabouts(user=owner) or {}).get("room")
+    except Exception:  # failsoft-ok: the night stands; the narrator still has its own read of the room
+        return res
+    if not room:
+        return res
+    return {**res, "wakeNote": f"The player slept in the {str(room).replace('-', ' ')} and wakes there. Open the morning in that room, not where they were before bed."}
+
+
 async def do_turn_in(content: str, owner: Optional[str] = None) -> Dict:
     # ADR 0006 (#1385): the player's bedtime lever. The ENGINE ends the night and folds the hidden,
     # bounded rest penalty (the FE never authors the sleep effect — the Vault Wall + the
@@ -5740,6 +5754,7 @@ async def do_turn_in(content: str, owner: Optional[str] = None) -> Dict:
             # else: the retry LANDED — fall through to the shared post-turnIn handling below.
         await _refresh_after_model_progression(owner, res)  # CON-3: keep last-seen beatSeq fresh (turnIn mutates)
         orwell_engine.remember_pending(res, user=owner)     # D3/E66: any pending survives a reload (no-op if none)
+        res = await _with_wake_place(res, owner)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
