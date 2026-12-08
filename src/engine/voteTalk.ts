@@ -30,7 +30,9 @@ export const VOTE_TALK = {
   lieCandor: 0.15,
   /** The ceiling no combination of the above passes: most tellings stay honest. */
   lieMax: 0.8,
-  /** How many tellings one speaker makes per eviction. */
+  /** ORW-46: a houseguest who liked the evictee at least this much, and did not vote them out, goes round asking the voters how they voted. */
+  askAroundLiking: 0.7,
+  /** How many tellings one speaker makes per eviction (being asked by the evictee's friend is a separate answer). */
   maxPerSpeaker: 1,
   /** The listener is drawn from this many of the speaker's closest houseguests (by the listener's liking of the speaker); the player is one of the candidates (ORW-613). */
   listenerPool: 3,
