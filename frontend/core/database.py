@@ -1993,46 +1993,58 @@ def _migrate_chat_messages_fts():
                 role UNINDEXED
             );
 
-            CREATE TRIGGER IF NOT EXISTS chat_messages_fts_ai
+            -- ORW-174: message_id is UNINDEXED in the search index, so finding a message's row there by id read the WHOLE index. This map holds each message's row number in the index, so an edit or a delete
+            -- goes straight to it. Triggers are dropped first so an existing database picks up these definitions (IF NOT EXISTS would keep the old ones).
+            CREATE TABLE IF NOT EXISTS chat_messages_fts_map(message_id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL);
+
+            DROP TRIGGER IF EXISTS chat_messages_fts_ai;
+            CREATE TRIGGER chat_messages_fts_ai
             AFTER INSERT ON chat_messages BEGIN
                 INSERT INTO chat_messages_fts(content, message_id, session_id, role)
                 VALUES (COALESCE(new.content, ''), new.id, new.session_id, new.role);
+                INSERT OR REPLACE INTO chat_messages_fts_map(message_id, fts_rowid) VALUES (new.id, last_insert_rowid());
             END;
 
-            CREATE TRIGGER IF NOT EXISTS chat_messages_fts_ad
+            DROP TRIGGER IF EXISTS chat_messages_fts_ad;
+            CREATE TRIGGER chat_messages_fts_ad
             AFTER DELETE ON chat_messages BEGIN
-                DELETE FROM chat_messages_fts WHERE message_id = old.id;
+                DELETE FROM chat_messages_fts WHERE rowid = (SELECT fts_rowid FROM chat_messages_fts_map WHERE message_id = old.id);
+                DELETE FROM chat_messages_fts_map WHERE message_id = old.id;
             END;
 
-            -- ORW-174: the delete below scans the whole index (message_id is UNINDEXED), and this trigger used to fire for EVERY update of a message row (mark_message_phase touches one each game turn). It now
-            -- fires only when an indexed value actually changed. Dropped first so an existing database picks up the narrower definition (IF NOT EXISTS would keep the old one).
+            -- fires only when an indexed value actually changed (mark_message_phase touches a message row each game turn)
             DROP TRIGGER IF EXISTS chat_messages_fts_au;
             CREATE TRIGGER chat_messages_fts_au
             AFTER UPDATE OF content, session_id, role ON chat_messages
             WHEN old.content IS NOT new.content OR old.session_id IS NOT new.session_id OR old.role IS NOT new.role
             BEGIN
-                DELETE FROM chat_messages_fts WHERE message_id = old.id;
+                DELETE FROM chat_messages_fts WHERE rowid = (SELECT fts_rowid FROM chat_messages_fts_map WHERE message_id = old.id);
                 INSERT INTO chat_messages_fts(content, message_id, session_id, role)
                 VALUES (COALESCE(new.content, ''), new.id, new.session_id, new.role);
+                INSERT OR REPLACE INTO chat_messages_fts_map(message_id, fts_rowid) VALUES (new.id, last_insert_rowid());
             END;
             """
         )
-        # ORW-170: the backfill below probes the FTS table once PER MESSAGE with message_id UNINDEXED (a full index scan each), i.e. O(messages x index rows) on EVERY boot. The triggers keep the two in
-        # step, so in the normal case the row counts already match and there is nothing to backfill: compare the counts (one scan each) and only run the backfill when the index is short.
-        n_msgs = conn.execute("SELECT count(*) FROM chat_messages").fetchone()[0]
+        # The map must name every index row (an older database, or one an older release wrote to after this one): one pass to check, rebuilt only when it does not.
         n_fts = conn.execute("SELECT count(*) FROM chat_messages_fts").fetchone()[0]
+        n_mapped = conn.execute(
+            "SELECT count(*) FROM chat_messages_fts f JOIN chat_messages_fts_map m ON m.message_id = f.message_id AND m.fts_rowid = f.rowid"
+        ).fetchone()[0]
+        if n_mapped != n_fts or conn.execute("SELECT count(*) FROM chat_messages_fts_map").fetchone()[0] != n_fts:
+            conn.execute("DELETE FROM chat_messages_fts_map")
+            conn.execute("INSERT OR REPLACE INTO chat_messages_fts_map(message_id, fts_rowid) SELECT message_id, rowid FROM chat_messages_fts")
+        # ORW-170: backfill only when the index is short (the triggers keep the two in step).
+        n_msgs = conn.execute("SELECT count(*) FROM chat_messages").fetchone()[0]
         if n_fts < n_msgs:
             conn.execute(
                 """
                 INSERT INTO chat_messages_fts(content, message_id, session_id, role)
                 SELECT COALESCE(cm.content, ''), cm.id, cm.session_id, cm.role
                 FROM chat_messages cm
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM chat_messages_fts fts
-                    WHERE fts.message_id = cm.id
-                )
+                WHERE NOT EXISTS (SELECT 1 FROM chat_messages_fts_map m WHERE m.message_id = cm.id)
                 """
             )
+            conn.execute("INSERT OR REPLACE INTO chat_messages_fts_map(message_id, fts_rowid) SELECT message_id, rowid FROM chat_messages_fts")
         conn.commit()
     except Exception as e:
         logging.getLogger(__name__).warning(f"chat_messages FTS migration failed: {e}")
