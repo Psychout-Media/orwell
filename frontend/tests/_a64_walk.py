@@ -217,15 +217,15 @@ def _assert_the_eviction_landed(obs):
 _PATHS = {"vote": ("votes",), "block": ("on-the-block", "evicted")}
 
 
-def _walk_seeded_week(stack, seeds, want, label, stop_at_eviction_ceremony=False):
+def _walk_seeded_week(stack, seeds, want, label, stop_at_eviction_ceremony=False, quick_day1=False):
     """Walk week 1 on the first of `seeds` whose season takes the wanted path ("vote": the player keeps their eviction vote; "block": an NPC HOH puts the player on the block); returns
     (sid, obs). A seed is dropped only for a legitimate other path, and its partial walk must still honour the clock. A voter whose eviction ran without their card is a BUG, so it fails
-    here as one - never as "re-pick the seeds"."""
+    here as one - never as "re-pick the seeds". `quick_day1`: Day 1 is only staging for the caller (see `_start_day`)."""
     for seed in seeds:
         season_scope(f"{label}-{seed}")  # each season's lines are its own (the server never runs a repeated id, ORW-1223)
         _fresh(stack, seed)
         sid = _session(stack, f"{label}-{seed}")
-        _start_day(stack, sid)
+        _start_day(stack, sid, quick=quick_day1)
         if want == "block":
             _turn_the_house(stack, seed)
         obs = _walk_week_one(stack, sid, want=want, stop_at_eviction_ceremony=stop_at_eviction_ceremony)

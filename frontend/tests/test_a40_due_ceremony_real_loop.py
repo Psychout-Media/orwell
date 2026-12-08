@@ -45,7 +45,7 @@ def _board(stack):
 def test_early_asks_never_start_the_competition_and_each_costs_five_minutes(_stack):  # noqa: F811
     _fresh(_stack)
     sid = _session(_stack, "a40-early")
-    sched0, _ = _start_day(_stack, sid)
+    sched0, _ = _start_day(_stack, sid, quick=True)
     assert sched0["minutesUntil"] == 240 and sched0["due"] is False
     prev = 240
     for i, line in enumerate(EARLY):
@@ -62,7 +62,7 @@ def test_early_asks_never_start_the_competition_and_each_costs_five_minutes(_sta
 def test_the_competition_card_appears_on_exactly_the_message_that_makes_it_due(_stack):  # noqa: F811
     _fresh(_stack)
     sid = _session(_stack, "a40-due")
-    _start_day(_stack, sid)
+    _start_day(_stack, sid, quick=True)
     for i in range(1, 49):
         _send(_stack, sid, f"Plain chat line {i}.", f"a40-due-{i}")
         sched, pending, hoh, _ = _board(_stack)
@@ -77,7 +77,7 @@ def test_the_competition_card_appears_on_exactly_the_message_that_makes_it_due(_
 def test_after_readiness_more_asks_do_not_progress_duplicate_or_crown(_stack):  # noqa: F811
     _fresh(_stack)
     sid = _session(_stack, "a40-ready")
-    _start_day(_stack, sid)
+    _start_day(_stack, sid, quick=True)
     for i in range(1, 49):
         _send(_stack, sid, f"Plain chat line {i}.", f"a40-ready-{i}")
     s0, pending0, hoh0, phase0 = _board(_stack)
