@@ -862,6 +862,22 @@ def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
         pass
 
 
+#: ORW-1299: the after-the-reply extractors of closed facts that the card retires, by the name each counts under when it commits (`claim-commit:<tool>` besides).
+POST_REPLY_EXTRACTORS = frozenset({"auto-move-player", "auto-record-deal", "auto-record-deal-renewal", "auto-answer-deal-offer", "auto-alliance", "auto-talk-alone",
+                                   "auto-confide", "auto-expose-secret", "auto-trade-secret"})
+
+
+def _note_reading_misses(counters: dict, belts: dict) -> None:
+    """ORW-1299's removal gate, measured while the extractors still act: on a turn the reading call read (a call, and no fallback), count the turn, and each commit an extractor still
+    had to make as ``reading-missed:<name>`` (to be reviewed by hand). Names and counts only."""
+    if not counters.get("reading-calls") or counters.get("reading-fallback"):
+        return
+    counters["reading-turns-read"] = 1
+    for name, n in belts.items():
+        if name in POST_REPLY_EXTRACTORS or name.startswith("claim-commit:"):
+            counters[f"reading-missed:{name}"] = n
+
+
 def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any = 1, chars: Any = 0) -> None:
     """ORW-1061: one applied guard drop into the audit ring (names and small numbers only). Never raises."""
     try:
@@ -1229,6 +1245,7 @@ def record_turn(
         merged_counters = _clean_belt_map(counters)
         for _cn, _cc in drained_counters.items():
             merged_counters[_cn] = merged_counters.get(_cn, 0) + _cc
+        _note_reading_misses(merged_counters, merged_belts)
         entry["counters"] = merged_counters  # ORW-1252: measurements, apart from beltsFired
         try:  # ORW-1259: the cut ledger's counts for this owner since the last row ({rule: {cuts, chars}}; rule names and numbers only)
             from src import guard_cuts as _gc
