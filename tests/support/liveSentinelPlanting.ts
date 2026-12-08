@@ -186,6 +186,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "askForPrivacy": return {}; // ORW-1523: who left and who stayed only
     case "disposeAsk": return { npcId: npc(1), topic: "secret", subject: npc(2) }; // ORW-1293: a receipt (outcome code) only
     case "disposePromise": return { what: "no-nominate", to: [npc(1)] }; // ORW-1294: a receipt (outcome code, kind, the names in earshot); the promise it records is the engine's own
+    case "recordHeldAssurance": return { from: npc(1), kind: "safe" }; // ORW-1313: a bare status result
     // 0129 slice 3: a juror id (the engine returns null while no jury exists; the per-beat sweep below asks every REAL juror).
     case "askJuror": return { jurorId: npc(1) };
     // 0095: accuse a pair of a prior connection. The sweep plants no seeded tie between npc(1)/npc(2),

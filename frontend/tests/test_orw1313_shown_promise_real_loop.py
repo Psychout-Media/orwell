@@ -13,7 +13,13 @@ from test_one_check_wired import _on, _rw  # noqa: F401  (the registry reset fix
 from test_one_check_wired_review import _drive2
 from test_orw1235_whole_reply import _PHANTOM
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("converted_rules_promoted")]
+
+@pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
 
 TAL, ANA = "Tal Moss", "Ana Reed"
 T_ID, A_ID = "npc:1", "npc:2"  # canonical ids: the tool resolves anything else against the house
