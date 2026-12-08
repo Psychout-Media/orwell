@@ -21918,7 +21918,8 @@ export class GameSessionAdapter implements GameSession {
       const bareNext = req.bareNext === true;
       if ((req.untilEvent === true || bareNext) && statedMinutes === null) { // a player-stated length, band or clock time keeps its own (3 h) bound
         const hrs = hoursUntilDue(live);
-        if (hrs !== null && hrs > 1e-6) {
+        // ORW-1584: when the next scheduled thing is TOMORROW, waiting for a call does not run the rest of the day to bedtime (the player owns their bedtime): it is the ordinary hang-out.
+        if (hrs !== null && hrs > 1e-6 && (bareNext || !dueTomorrow(live))) {
           const m = Math.min(hrs * 60 + 2, HANGOUT.maxUntilEventMinutes); // two minutes of slack: every beat is clamped to the event, so the wait ends ON it, never a float remainder short of it
           statedMinutes = statedMinutes === null ? m : Math.min(statedMinutes, m);
           untilEventCap = HANGOUT.maxUntilEventMinutes;
