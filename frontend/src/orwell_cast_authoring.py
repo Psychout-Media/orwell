@@ -3988,6 +3988,8 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             # holding-store look write, and a live write would put next-season sheets on the running season's cards.
             if look_write_fn is not None:
                 await fit_audit_pass(list(authored_cards.values()), llm_fn, look_write_fn, owner=user)  # ORW-480: the cast-level look-fits-life audit
+                from src import orwell_card_repair as _CR
+                await _CR.note_fit_audited(user)  # ORW-1490: this season does not need the dealt-season audit
                 try:  # ORW-563: ONE batched believability judgement per cast (a far outlier is re-picked and its clothes rewritten)
                     from src import orwell_cast_believability as _B
                     _taken = {str(c.get("presentation") or "") for c in (cast or []) if isinstance(c, dict)} - {""}
