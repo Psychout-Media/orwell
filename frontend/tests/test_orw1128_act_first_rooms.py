@@ -131,3 +131,9 @@ def test_move_tool_is_restored_when_act_first_committed_nothing(monkeypatch):
     assert al._restore_move_tools_for_act_first(narrowed, "u") == narrowed  # act-first moved them: nothing to restore
     af.take_stash("u")
     assert al._restore_move_tools_for_act_first(narrowed, "u", {"moveTo"}) == narrowed  # a deliberate disable is respected
+
+
+def test_a_themed_bedroom_said_in_full_moves_on_noAction():
+    # ORW-1081: the engine's names read "the mirage bedroom"; the word "bedroom" in it is not a plain name of bedroom C
+    full = dict(NAMES, **{"bedroom-c": "the mirage bedroom"})
+    assert run("Let's check out the mirage bedroom.", NOACT, names=full)["acts"] == [("moveTo", {"room": "bedroom-c"})]

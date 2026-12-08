@@ -714,7 +714,7 @@ def plain_acts(text: str, rooms, ctx: dict) -> list:
     elif o["moveTo"] and _LOOK_VERB.search(out) and _BEDROOMS_GENERIC.search(out) and not bednamed and first_bed and here not in BEDROOMS:
         acts.append(("moveTo", {"room": first_bed}))  # 'go look at the different bedrooms'
     elif (o["moveTo"] and _VISIT.search(out) and len(named) == 1 and named[0] in present and named[0] != here
-          and not grounded(named[0], out, None)):  # only a room said by its THEMED name: a plain name ('the kitchen') is the model's call, and the engine's own parser backs it up
+          and not (grounded_strict if named[0] in BEDROOMS else grounded)(named[0], out, None)):  # only a room said by its THEMED name: a plain name ('the kitchen') is the model's call, and the engine's own parser backs it up. ORW-1081: the word "bedroom" in "the mirage bedroom" is no plain name of bedroom C
         acts.append(("moveTo", {"room": named[0]}))
     return acts[:MAX_ACTS]
 

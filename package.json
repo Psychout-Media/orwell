@@ -35,6 +35,7 @@
     "test:heavy:jury-reweight": "vitest run tests/property/juryReachShowrunnerReweight.property.test.ts",
     "test:heavy:gradient-reweight": "vitest run tests/property/calibrationGradientShowrunnerReweight.property.test.ts",
     "test:heavy:uat-reweight": "vitest run tests/uat/fullGameUat.reweight.test.ts",
+    "test:smoke:premiere": "npm run build && vitest run tests/realpath/premiereSmoke1081.test.ts && cd frontend && python -m pytest tests/test_orw1081_act_first_premiere_smoke.py -q",
     "test:watch": "vitest",
     "test:bdd": "NODE_OPTIONS='--import tsx' cucumber-js",
     "test:bdd:shard": "node ci/bdd-shard.mjs",
