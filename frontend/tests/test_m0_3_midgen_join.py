@@ -676,7 +676,6 @@ def _type_send(page, text):
     page.keyboard.press("Enter")
 
 
-@pytest.mark.quarantine(card="ORW-1392", added="2026-12-05")  # ORW-1392: the held-reply socket race is back on the browser shard under CI load (main 14:54Z and 15:02Z, #3975 14:31Z); the same code passed at 14:53Z and 15:34Z
 @pytest.mark.flaky(reruns=0)
 def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
     """ORW-1235 (REVIEW-U): the player sends (one spinner, never two, while the reply is held), reloads during the hold (the window is now an OBSERVER of its
@@ -746,7 +745,6 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
         release.set()
 
 
-@pytest.mark.quarantine(card="ORW-1392", added="2026-12-05")  # ORW-1392: the held-reply socket race is back on the browser shard under CI load (main 14:54Z and 15:02Z, #3975 14:31Z); the same code passed at 14:53Z and 15:34Z
 @pytest.mark.flaky(reruns=0)
 def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
     """ORW-1235: the player sends, presses Stop while the reply is held, and sends again at once. The stopped run's end-of-run signal must not settle the NEW
@@ -814,7 +812,6 @@ _SLOW_SOCKET = """(() => { const W = window.WebSocket;
   Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }); window.WebSocket.prototype = W.prototype; })();"""
 
 
-@pytest.mark.quarantine(card="ORW-1392", added="2026-12-05")  # ORW-1392: the held-reply socket race is back on the browser shard under CI load (main 14:54Z and 15:02Z, #3975 14:31Z); the same code passed at 14:53Z and 15:34Z
 @pytest.mark.flaky(reruns=0)
 def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
     """ORW-1388: reload while the reply is held, with the socket answering after the page has already asked the server over HTTP whether a reply is being
@@ -881,7 +878,6 @@ def _wait_stub_took(entry):
     assert not any(e is entry for e in STUB.script), "the turn never reached the narrator"
 
 
-@pytest.mark.quarantine(card="ORW-1392", added="2026-12-05")  # ORW-1392: the held-reply socket race is back on the browser shard under CI load (main 14:54Z and 15:02Z, #3975 14:31Z); the same code passed at 14:53Z and 15:34Z
 @pytest.mark.flaky(reruns=0)
 def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
     """ORW-1379: while its reply is held the SENDING window's button stays Stop; a late end-of-run signal of an older run changes nothing; pressing Stop
@@ -930,8 +926,14 @@ def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
             gate.set()
             STUB.script.append({"deltas": ["ownstop-next."], "delay": 0})
             _type_send(page, "Go and make some tea.")
-            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('ownstop-next'))",
-                                   timeout=60000)
+            try:
+                page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('ownstop-next'))",
+                                       timeout=60000)
+            except Exception:  # ORW-1392: this wait failed twice on the CI shard with nothing but "Timeout", so a recurrence names where the turn stopped
+                with open(_stack["fe_log"], encoding="utf-8", errors="replace") as fh:
+                    tail = [ln[:200] for ln in fh.read().splitlines() if "agent-run" in ln or "ownstop" in ln or "held-reply" in ln][-20:]
+                raise AssertionError(f"the turn after Stop never landed: {page.evaluate(_HELD_SAMPLE_JS)['bodies'][-3:]} live={page.evaluate(_LIVE_JS)} "
+                                     f"stub_left={[e.get('deltas') for e in STUB.script]}\n" + "\n".join(tail))
             page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
             assert "ownstop-00" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "a stopped held reply is never shown"
             browser.close()
