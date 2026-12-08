@@ -16,7 +16,7 @@
 > byte-identical with trajectories alone disabled; (2) recency window 4 folds, momentum building per
 > consistent fold and **spiking on betrayal**, decaying at the 0026 neglect cadence; (3) a tight,
 > momentum-scaled tilt cap (≤60% of a nature's own weight at full momentum) so off-arc beats stay
-> possible (criterion 2); (4) **`NPC→player` trajectories: keyed, but NOT fed today** — the directed `recordTrajectoryFold` keys any `a→b` pair, the player included, but only off-screen NPC↔NPC scenes call it (`src/composition/orchestrator.ts`); player-witnessed scenes do not update trajectories, so an NPC→player arc stays at `steady` until that feed is built (deferred; carded as ORW-336). Engine-computed, behavior-only, never
+> possible (criterion 2); (4) **`NPC→player` momentum: built (ORW-336)**, with its own rule (see "Momentum toward the player" below). Engine-computed, behavior-only, never
 > shown; the player's read
 > of any NPC stays purely human-driven; (5) trajectories do **not** feed 0086 drives yet (a later pass —
 > this feature only exposes the layer).
@@ -122,6 +122,22 @@ This feature lives almost entirely in the **closed set**, with one careful seam 
 A trajectory therefore **never widens what the LLM may magnitude.** Widening what the model may
 *propose* about a scene's shape (open-set interpretation) feeds the trajectory's *direction* only;
 the trajectory's *strength* is engine-owned, exactly as `rel.applyDirected` magnitude is today.
+
+## Momentum toward the player (ORW-336)
+
+A scene with the player moves that houseguest's hidden momentum toward the player, in played games. The owner's shape (2026-11-15): it must not polarize, an
+apology or an intimate moment can turn it, and it fades. It has its own rule, separate from the off-screen arcs above (`PLAYER_ARC`, `src/engine/trajectoryConstants.ts`):
+
+| Property | Rule |
+|---|---|
+| Who it reaches | The player's act: the houseguests the descriptor names, else those it was aimed at or who took part (never a bystander). A houseguest's act aimed at the player, or one on one: that houseguest. A truthful confidence to the player counts too. |
+| Direction | The proposed consequence directions, else the scene kind. Emphasis is never read. |
+| Does not polarize | Ceiling 0.5, each build closes only part of the room left, and an arc builds once between two off-screen ticks (a long conversation counts once). |
+| Turns | A scene the other way shrinks the arc to 40%, so no single scene flips it. A confidence, showmance moment or accepted retraction ends a cooling arc at once. A betrayal ends a warm one and starts one small step cold. |
+| Fades | 15% on every off-screen tick and every overnight settling step; gone below 0.08. |
+| Effect | Leans who comes to find the player and, a little, where the houseguest goes. It never turns a seek into an avoid, and writes no trust, affinity or threat. |
+
+Gate: `tests/uat/realPathMomentum.test.ts` (a played season) and `tests/unit/playerMomentum0087.test.ts`.
 
 ## Vault-safe by construction (mandate #2 — symmetric for player AND admin)
 
@@ -249,7 +265,7 @@ deepens over the game, never thins.
    behavior trajectory (an NPC's arc *toward the player* warming/souring over weeks, surfaced only as
    that NPC's tone). Recommended: yes for `NPC→player` (engine-computed, behavior-only, never shown —
    the 0086 rule); the *player's* read of any NPC stays purely human-driven (never engine-modeled).
-   **Resolved at build: keyed but NOT fed; the `NPC→player` feed is deferred** (see the status note at the top). (ORW-336)
+   **Resolved: built** (ORW-336; see "Momentum toward the player").
 5. **Cross-feature: trajectories feeding drives (0086).** A souring `A→B` trajectory is a natural
    seed for `A`'s `target` drive against `B` (the arc *is* the grudge forming). Recommend: 0087
    exposes the trajectory; a later pass lets 0086 consume it — keep this feature to the trajectory

@@ -85,6 +85,22 @@ Feature: 0087 — Relationship trajectories (a bond that warms or curdles, with 
       When the trajectory is derived twice
       Then the phase and momentum are identical both times
 
+  Rule: Momentum toward the player does not polarize, can turn, and fades (ORW-336)
+
+    Scenario: A long run of cold scenes with the player stays bounded
+      Given a houseguest the player keeps being cold to across many separate moments
+      Then the houseguest's momentum toward the player is cooling and never stronger than half
+
+    Scenario: A confidence turns a cold arc at once
+      Given a houseguest the player keeps being cold to across many separate moments
+      When the player confides in that houseguest
+      Then the houseguest's momentum toward the player is flat
+
+    Scenario: Left alone it fades
+      Given a houseguest the player keeps being cold to across many separate moments
+      When twelve off-screen ticks pass with no scene between them
+      Then the houseguest's momentum toward the player is flat
+
   Rule: Momentum persists and never degrades
 
     Scenario: A restored game resumes mid-arc

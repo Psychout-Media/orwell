@@ -11,8 +11,10 @@ import { InMemoryEventStore } from "../../src/adapters/inmemory/InMemoryEventSto
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import type { RandomnessSource } from "../../src/ports/RandomnessSource";
 import {
-  deriveTrajectory, STEADY, type FoldSignal, type Trajectory,
+  deriveTrajectory, STEADY, playerArcSigned, type FoldSignal, type Trajectory,
 } from "../../src/engine/trajectory";
+import { GameSessionRegistry } from "../../src/composition/registry";
+import { PLAYER } from "../../src/domain/ids";
 import { TRAJECTORY_CONSTANTS as TC } from "../../src/engine/trajectoryConstants";
 import { RELATIONSHIP_CONSTANTS } from "../../src/engine/relationshipConstants";
 import type { InteractionType } from "../../src/engine/relationships";
@@ -400,3 +402,33 @@ Then("a save written before this feature loads at a steady phase with no error",
   assert.doesNotThrow(() => revived.restore(snap));
   assert.deepEqual(revived.trajectoryOf(tw(this).twA!, tw(this).twB!), STEADY, "a pre-0087 save resumes at steady");
 });
+
+// ─── ORW-336: momentum toward the player ────────────────────────────────────────────────────────
+interface PlayerArcWorld { sb: ReturnType<GameSessionRegistry["sandboxFor"]>; npc: EntityId; said: number }
+const pa = (w: BbWorld): PlayerArcWorld => (w as unknown as { playerArc: PlayerArcWorld }).playerArc;
+const towardPlayer = (w: BbWorld): number => playerArcSigned(pa(w).sb.session.trajectoryOf(pa(w).npc, PLAYER));
+const tick = (w: BbWorld): void => pa(w).sb.session.decayUntouchedTrajectories(new Set());
+function say(w: BbWorld, extra: { consequence?: { edges: Array<{ toward: EntityId; direction: "cooler" }> }; kind?: string; ownSecret?: true }): void {
+  const s = pa(w);
+  s.sb.commands.recordInteraction({ initiator: PLAYER, witnessSet: [PLAYER, s.npc], toward: [s.npc], content: `word ${s.said++}`, ...extra });
+}
+
+Given("a houseguest the player keeps being cold to across many separate moments", function (this: BbWorld) {
+  const sb = new GameSessionRegistry().sandboxFor("player-momentum");
+  sb.session.createCharacter({ playerName: "The Player", seed: 7 });
+  sb.session.advanceGame(); sb.session.advanceGame();
+  (sb.session as unknown as { live: { playedGame?: boolean } }).live.playedGame = true;
+  sb.commands.setPresenceProvider(() => null);
+  const who = sb.session.livingIds().find((i) => i !== PLAYER)!;
+  (this as unknown as { playerArc: PlayerArcWorld }).playerArc = { sb, npc: who, said: 0 };
+  for (let i = 0; i < 20; i++) { say(this, { consequence: { edges: [{ toward: who, direction: "cooler" }] } }); tick(this); }
+});
+Then("the houseguest's momentum toward the player is cooling and never stronger than half", function (this: BbWorld) {
+  assert.ok(towardPlayer(this) < -0.2 && towardPlayer(this) >= -0.5, `got ${towardPlayer(this)}`);
+});
+When("the player confides in that houseguest", function (this: BbWorld) { say(this, { kind: "bonding", ownSecret: true }); });
+When("twelve off-screen ticks pass with no scene between them", function (this: BbWorld) {
+  assert.ok(towardPlayer(this) < 0, "there is an arc to fade");
+  for (let i = 0; i < 12; i++) tick(this);
+});
+Then("the houseguest's momentum toward the player is flat", function (this: BbWorld) { assert.equal(towardPlayer(this), 0); });

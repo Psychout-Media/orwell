@@ -94,3 +94,14 @@ export const TRAJECTORY_CONSTANTS: TrajectoryConstants = {
     steady: {},
   },
 };
+
+/**
+ * ORW-336: a houseguest's MOMENTUM toward the PLAYER. Its own numbers and its own step rule (the off-screen NPC-to-NPC arcs above are untouched).
+ * The owner's shape (2026-11-15): it must not polarize, an apology or an intimate moment can turn it, and it fades.
+ *  - `cap`: the ceiling. Each scene closes only part of the way to it (`step` x the room left), so a long run approaches it and never sits on it.
+ *  - `step`: what the first scene in a direction is worth. An arc builds only once between two off-screen ticks.
+ *  - `opposeKeep`: what is left after a scene the other way (it takes wind out of the arc; it never flips it in one go).
+ *  - `fade`: the share lost on every off-screen tick (about one per 1.5 game hours), fed or not. Below `floor` the arc is gone.
+ *  - `minMomentum` / `gain`: from this size the arc bends movement, by at most `gain x cap` of a pull.
+ */
+export const PLAYER_ARC = { cap: 0.5, step: 0.15, opposeKeep: 0.4, fade: 0.15, floor: 0.08, minMomentum: 0.1, gain: 0.6 } as const;
