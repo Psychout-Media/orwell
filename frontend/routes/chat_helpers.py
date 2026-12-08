@@ -5840,6 +5840,11 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     roster = set(facts.get("in_view") or ()) | set(facts.get("active_offscene") or ()) | set(facts.get("evicted") or ())
     first_counts = _first_name_counts(roster)
     alt_facts = _presence_facts(alt_state, user) if isinstance(alt_state, dict) else None
+    # The turn that ENDS a house event (12-08 practice week): the engine releases the whole house at once, while the reply is still telling the finish with everyone there. Whoever was gathered when
+    # the player sent the message is accepted too, so the finish is not cut line by line.
+    _w0 = _TURN_WHEREABOUTS.get(user or "")
+    if alt_facts is None and isinstance(state, dict) and isinstance(_w0, dict) and _w0.get("houseEvent"):
+        alt_facts = _presence_facts({**state, "whereabouts": _w0}, user)
     if alt_facts:
         _alt_roster = roster | set(alt_facts["in_view"]) | set(alt_facts["active_offscene"]) | set(alt_facts["evicted"])
         _alt_counts = _first_name_counts(_alt_roster)
