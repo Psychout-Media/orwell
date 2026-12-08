@@ -254,7 +254,9 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const p = r?.pending as PendingDecision | null | undefined;
     if (!p) { lastPendingKey = ""; repeats = 0; return; }
     rec.pendingKinds[p.kind] = (rec.pendingKinds[p.kind] ?? 0) + 1;
-    const key = `${p.kind}|${r.status?.week ?? ""}|${(p.options ?? []).map((o) => o.id).join(",")}`;
+    // ORW-1562: every watch step of a staged ceremony is its own `ceremony-step` card, so the step is part of what makes it "the same card again".
+    const c = (p.kind as string) === "ceremony-step" ? sess().live?.ceremony : undefined;
+    const key = `${p.kind}|${r.status?.week ?? ""}|${(p.options ?? []).map((o) => o.id).join(",")}${c ? `|${c.kind}:${c.at}` : ""}`;
     if (key === lastPendingKey) { repeats++; rec.pendingRepeats[p.kind] = Math.max(rec.pendingRepeats[p.kind] ?? 0, repeats); } else { lastPendingKey = key; repeats = 0; }
     if ((p.kind as string) === "ceremony-step") { await must("advanceGame", {}, msg); return; }
     const veto = p.kind === "veto-decision" || rnd() < 0.4 ? "always-use-veto" : "never-use-veto"; // a player on the block (or holding the veto) uses it // a varied player: sometimes uses the veto
