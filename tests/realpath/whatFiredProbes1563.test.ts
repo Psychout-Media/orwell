@@ -8,7 +8,7 @@ import { playSeason, LEVER_PROBES } from "../support/whatFired/player";
 describe("ORW-1563 REAL PATH: the what-fired player reaches the late-game levers early", () => {
   it("pitches deals, accuses a tie and makes public claims before the week its late moves begin", async () => {
     const want = (n: string): number => LEVER_PROBES.filter((m) => m === n).length;
-    const r = await playSeason({ seed: 1, maxMessages: 2000, survive: true, probeLevers: true, narratorView: false, watch: async ({ sess }) => (sess.live?.week ?? 0) >= 4 });
+    const r = await playSeason({ seed: 1, user: "orw1563-probes", maxMessages: 2000, survive: true, probeLevers: true, narratorView: false, watch: async ({ sess }) => (sess.live?.week ?? 0) >= 4 });
     expect(r.crashes).toEqual([]);
     for (const move of ["makeDeal", "accuseTie", "exposeSecret"]) expect(r.tried[move] ?? 0, move).toBeGreaterThanOrEqual(want(move));
   }, 900_000);
