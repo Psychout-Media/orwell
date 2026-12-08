@@ -64,11 +64,12 @@ def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> l
     """Every row behind the wrong-commit count and why: the first act's kind, an invented or wrong wait, or an invented room. Row numbers and typed fields only, never text."""
     out: list = []
     for i, (row, props) in enumerate(zip(rows, readings)):
-        why = ["kind"] if not corpus.first_matches(props, row) and props and _would_commit(props[0], gated) else []
+        act = corpus.judged(props, row)
+        why = ["kind"] if not corpus.first_matches(props, row) and act and _would_commit(act, gated) else []
         why += [name for name, hit in (("wait-invented", i in fields["wait"]["invented"]), ("wait-wrong", i in fields["wait"]["wrong"]), ("room-invented", i in fields["callRoomInvented"])) if hit]
         if why:
-            out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "why": why, "harm": _harm([p["kind"] for p in props], why),
-                        **({"wantRoom": row["acts"][0]["room"], "gotRoom": ((props[0].get("targets") or {}).get("room") if props else None)} if row["acts"][0].get("room") else {}),
+            out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "act": (act or {}).get("kind"), "why": why, "harm": _harm([act["kind"]] if act else [p["kind"] for p in props], why),
+                        **({"wantRoom": row["acts"][0]["room"], "gotRoom": ((act or {}).get("targets") or {}).get("room")} if row["acts"][0].get("room") else {}),
                         **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {})})
     return out
 
@@ -152,13 +153,14 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
             first_error = first_error or r["error"]
             errors[r["error"]] = errors.get(r["error"], 0) + 1
         ok = corpus.first_matches(props, row)
+        act = corpus.judged(props, row)
         correct += ok
         if not ok:
             misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"],
                            **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {}),
                            "read": [p["kind"] for p in props]})  # what the model meant but would not vouch for
-            wrong += bool(props and _would_commit(props[0], gated))
-        if i in fields["commits"] and (ok or not (props and _would_commit(props[0], gated))):
+            wrong += bool(act and _would_commit(act, gated))
+        if i in fields["commits"] and (ok or not (act and _would_commit(act, gated))):
             wrong += 1  # ORW-1521: an invented or wrong-length wait, or an invented room, changes the game too (a row counts once)
     wrong_commits = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
     by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
@@ -174,7 +176,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
     moved = [i for i, row in enumerate(rows) if row["acts"][0]["kind"] in reading_baseline.MOVEMENT_KINDS]
     wrong_rows = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
     return {"baseline": baseline, "movement": [sum(bool(corpus.first_matches(results[i][0]["proposals"], rows[i])) for i in moved), len(moved)],
-            "movementWrongCommits": sum(1 for w in wrong_rows if w["read"] and w["read"][0] in reading_baseline.MOVEMENT_KINDS),
+            "movementWrongCommits": sum(1 for w in wrong_rows if w["act"] in reading_baseline.MOVEMENT_KINDS),
             "harm": {h: sum(1 for w in wrong_rows if w["harm"] == h) for h in ("high", "low")}, "model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
             "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95)}
 
