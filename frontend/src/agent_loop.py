@@ -2412,6 +2412,11 @@ def _asked_to_go_somewhere(text: str, room_names) -> bool:
     return bool(themed) and bool(re.search(r"\b" + _GO_VERB + r"\b", msg, re.IGNORECASE))
 
 
+def _reading_failed(owner) -> bool:
+    from src.reading_turn import turn_reading_failed
+    return turn_reading_failed(owner)
+
+
 def _player_said_they_are_going(text: str, room_names) -> bool:
     """ORW-1578: either of the two existing checks on the player's own words (an intent to go, or a go-verb with a house room)."""
     return _player_asked_to_move(text, room_names) or _asked_to_go_somewhere(text, room_names)
@@ -15582,7 +15587,7 @@ async def _stream_agent_loop_impl(
                 desc = "moveTo: BLOCKED"
                 result = {"error": "The player went to bed this turn and did not ask to go anywhere: they stay in bed. Do not move them; narrate the sleep only.", "exit_code": 1, "blocked": True}
                 logger.info("[orwell] ORW-940 moveTo refused after turnIn in the same turn user=%s", owner)
-            elif block.tool_type == "moveTo" and str(_act_first_outcome or "").lower().startswith(("noaction", "skipped")) and not _player_said_they_are_going(_extract_last_user_message(messages) or "", _season_room_names(owner)):
+            elif block.tool_type == "moveTo" and str(_act_first_outcome or "").lower().startswith(("noaction", "skipped")) and not _reading_failed(owner) and not _player_said_they_are_going(_extract_last_user_message(messages) or "", _season_room_names(owner)):
                 # ORW-1578: nothing read an act in the player's message (it was read as none, or had no cue to read) and it says nothing about going anywhere, so the narrator does not walk them off. A reading that failed or timed out refuses nothing (ORW-1128).
                 desc = "moveTo: BLOCKED"
                 result = {"error": "The player did not say they are going anywhere: they stay where they are. Do not move them; narrate this room.", "exit_code": 1, "blocked": True}

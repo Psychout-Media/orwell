@@ -25,6 +25,8 @@ def _turn(house, text, reply, *, act=None, tool=None):
     """One player message. `reply` is what the narrator says on every round; `act` scripts the act-first round; `tool` is a lever the narrator calls first."""
     STUB.script.clear()
     STUB.forced_script.clear()
+    STUB.reading_script.clear()
+    STUB.reading_script.append({"proposals": [{"kind": "talk", "targets": {"ids": []}, "words": text, "pressed": []}]})  # the reading succeeds: plain talk (a FAILED one is ORW-1553: the storyteller's move then stands)
     if act is not None:
         STUB.forced_script.append({"tool_calls": act})
     if tool is not None:
@@ -46,6 +48,7 @@ def _leave_the_shared_stub_empty():
     yield
     STUB.script.clear()
     STUB.forced_script.clear()
+    STUB.reading_script.clear()
     STUB.requests.clear()
 
 
