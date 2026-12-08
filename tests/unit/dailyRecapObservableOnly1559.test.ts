@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { PLAYER } from "../../src/domain/ids";
+import { untrueRecapLines } from "../support/recapTextTruth";
 
 /** ORW-1559: the day in review states only what could be seen. No reading of the relationship, no record that was not a talk, no silently cut arrivals or toasts. Roles only. */
 afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(null));
@@ -16,7 +17,7 @@ function setup(user: string) {
   const room = (ids: string[]) => sb.commands.setPresenceProvider(() => new Map([PLAYER, ...ids].map((id) => [id, "kitchen"])) as never);
   sb.commands.setAwakeProvider(() => null);
   sb.commands.setZoneProvider(() => undefined);
-  const digest = (): Array<{ kind: string; text: string }> => s.turnIn().dailyRecap?.digest ?? [];
+  const digest = (): Array<{ kind: string; text: string; eventCursor: string[] }> => s.turnIn().dailyRecap?.digest ?? [];
   return { sb, s, npcs, name, room, digest };
 }
 
@@ -34,7 +35,14 @@ describe("ORW-1559 - the recap states only observable facts", () => {
     say(PLAYER, c, "strategy");
     say(PLAYER, d, "gossip");
     say(e, e, "showmance");
-    const talks = digest().filter((x) => x.kind !== "bed");
+    const lines = digest();
+    const truth = (l: any[]) => untrueRecapLines(l, sb.engine.events.queryAll() as never, name);
+    expect(truth(lines)).toEqual([]);
+    // the check itself reads the words: a reading of the relationship, or a partner the record does not carry, is caught
+    const first = lines.find((x) => x.kind === "talk")!;
+    expect(truth([{ ...first, text: `You grew closer to ${name(a)}` }])).toHaveLength(1);
+    expect(truth([{ ...first, text: `You talked with ${name(a)} and ${name(b)}` }])).toHaveLength(1);
+    const talks = lines.filter((x) => x.kind !== "bed");
     expect(talks.map((x) => x.kind)).toEqual(["talk", "talk", "talk", "talk", "talk"]);
     expect(talks.map((x) => x.text)).toEqual([...[a, b, c, d].map((x) => `You talked with ${name(x)}`), `${name(e)} came to talk with you`]);
   });
