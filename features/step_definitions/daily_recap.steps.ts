@@ -86,7 +86,8 @@ Then("the result carries a daily recap for the day that just closed, built from 
   assert.equal(r.day, 1, "the recap is not for the day that just closed");
   assert.ok(r.highlights.length > 0, "the recap carries no highlight of the day the player lived");
   const witnessed = b.sb!.engine.events.queryAll().filter((e) => !e.hidden && e.witnessSet.includes(PLAYER));
-  for (const h of r.highlights) assert.ok(witnessed.some((e) => e.content === h), `a highlight the player never witnessed: ${h}`);
+  // ORW-1559: a competition round keeps who went out and how many remain; the colour after it is left off.
+  for (const h of r.highlights) assert.ok(witnessed.some((e) => e.content === h || (/\b(?:is|are) out; \d+ remains?\.$/.test(h) && e.content.startsWith(h))), `a highlight the player never witnessed: ${h}`);
   for (const y of r.yourDay ?? []) assert.ok(witnessed.some((e) => e.content.trim().slice(0, 200) === y), `a "your day" line the player never witnessed: ${y}`);
   const told = new Set(b.sb!.engine.knowledge.knownTo(PLAYER).filter((f) => f.pathway !== "diary-room").map((f) => tidy(s, f.content)));
   for (const g of r.surfaced) assert.ok(told.has(g), `a gossip line that never reached the player: ${g}`);
