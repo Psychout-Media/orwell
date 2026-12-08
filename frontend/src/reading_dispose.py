@@ -172,7 +172,15 @@ def _plain_walk(p: dict, dest: str) -> bool:
 MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "follow", "turnIn"})
 
 
-def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional[list]:
+def company_room(wa: Any) -> Optional[str]:
+    """Where a player who is ALONE goes to find someone: the neighbouring room with the most houseguests. None when someone is already with them, or nobody is next door."""
+    if not isinstance(wa, dict) or wa.get("present"):
+        return None
+    near = [(len(n.get("present") or []), n.get("room")) for n in (wa.get("nearby") or []) if isinstance(n, dict) and n.get("room") and n.get("present")]
+    return max(near, key=lambda x: x[0])[1] if near else None
+
+
+def acts_from(proposals: list, *, roster: dict, here: Optional[str], company: Optional[str] = None) -> Optional[list]:
     """The (tool, args) acts this slice commits from a reading's proposals, in the order read; [] when none; None when a proposal holds an act it does not dispose (the old paths then own the whole message)."""
     from src import reading_intents as ri
     acts: list = []
@@ -207,6 +215,10 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
             if room != here:
                 acts.append(("moveTo", {"room": room}))
         elif kind == "search":
+            if not ids:  # looking for anyone to talk to: alone, they go where people are (the narrator walked them there in words only, and every line there was then cut)
+                if company:
+                    acts.append(("moveTo", {"room": company}))
+                continue
             if len(ids) != 1 or ids[0] not in roster:
                 return None
             acts.append(("search", {"who": roster[ids[0]]}))
@@ -542,7 +554,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
                 except Exception:  # failsoft-ok: telemetry only
                     pass
                 return True
-        acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
+        acts = acts_from(res.get("proposals") or [], roster=roster, here=here, company=company_room(wa))
         if not acts:
             answered += await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
             accused += await _accuse(accuse_later)
