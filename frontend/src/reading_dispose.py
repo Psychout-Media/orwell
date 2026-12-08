@@ -357,7 +357,7 @@ def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
         return {"id": ids[0], "name": roster[ids[0]], "social": p["socialKind"], "terms": terms}  # ORW-1292
     if p.get("dealKind") not in DEAL_KINDS:
         return None
-    return {"id": ids[0], "name": roster[ids[0]], "kind": p["dealKind"], "terms": terms}
+    return {"id": ids[0], "name": roster[ids[0]], "kind": p["dealKind"], "terms": terms, **({"weeks": p["weeks"]} if p.get("weeks") else {})}
 
 
 async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any) -> bool:
@@ -371,7 +371,7 @@ async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_
         return _nobody_to_hear(pitch, text=text, user=user, client_msg_id=client_msg_id)
     if pitch.get("social"):
         return await _dispose_social(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
-    r = await engine.make_deal(pitch["id"], pitch["kind"], pitch["terms"], user=user)
+    r = await engine.make_deal(pitch["id"], pitch["kind"], pitch["terms"], user=user, **({"term": {"weeks": pitch["weeks"]}} if pitch.get("weeks") else {}))
     if not isinstance(r, dict) or r.get("error"):
         return False
     from src import act_first as af

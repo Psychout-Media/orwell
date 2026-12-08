@@ -98,6 +98,7 @@ def tool_schema() -> dict:
             "allianceName": {"type": "string", "description": "Only for a form-alliance pitch: the name the player gives the group, copied from the message. Leave it out when they give none."},
             "awaitsYes": {"type": "boolean", "description": "For a pitch only: true when it still needs the other's answer, a yes with a new term of the player's own included. false when it is nothing but a yes to, or sealing, what was already offered. A bare word of agreement, or a gesture that seals it, is that yes even when the offer itself is not in view."},
             "socialKind": {"type": "string", "enum": list(SOCIAL_KINDS), "description": "For a pitch only: join-alliance when the player says yes to a houseguest who asked them into an alliance; favour when the player asks ONE houseguest to honour a favour they owe; form-alliance when the player proposes that they and the houseguest(s) in targets.ids become an alliance, a team or a named group, with no particular deal term (then leave dealKind out). Leave it out otherwise or when unsure."},
+            "weeks": {"type": "integer", "description": "For a pitch with a dealKind only, when the player says how long it lasts: the number of weeks counting this one ('this week' is 1). Leave it out when they name no length."},
             "dealKind": {"type": "string", "enum": list(DEAL_KINDS), "description": "For a pitch only, when the player clearly proposes one of these: safety (promise not to nominate or target each other), vote (a vote deal), final-two (take each other to the final two), target-other (go after a named third houseguest together). Leave it out when unsure or for any other kind."},
             "nature": {"type": "string", "enum": list(NATURE_WORDS), "description": "For an other act aimed at named houseguests only: how it lands between the player and them, as the engine's nature word. Leave it out when unsure; the engine decides how much it matters."},
             "private": {"type": "boolean", "description": "For move or call-over with a houseguest only: true when the player asks for it to be just the two of them."},
@@ -225,6 +226,9 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 item["secretAbout"] = p["secretAbout"]  # ORW-1541
             if p["kind"] == "pitch" and p.get("dealKind") in DEAL_KINDS:
                 item["dealKind"] = p["dealKind"]  # ORW-1291: kept only when it is one of the closed kinds
+                w = p.get("weeks")
+                if isinstance(w, int) and not isinstance(w, bool) and 1 <= w <= 12:
+                    item["weeks"] = w  # ORW-1583: the length the player named; the engine bounds it
             if p["kind"] == "other" and p.get("nature") in NATURE_WORDS:
                 item["nature"] = p["nature"]  # ORW-1295: kept only when it is one of the engine's natures
             if p["kind"] in ("move", "call-over") and p.get("private") is True:
