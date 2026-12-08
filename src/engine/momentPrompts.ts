@@ -1228,6 +1228,8 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
   if (c.justOut?.length) lines.push(`    NOT YET TOLD: ${c.justOut.map((p) => p.name).join(", ")} went out in the rounds the game ran while the player chose their approach, and no one has voiced those exits. Voice each of them in this reply, in this competition's own manner, before anything later; do not drop anyone else and do not skip them.`);
   // ORW-937: an exit an earlier reply already voiced is not staged again (Fable's week-2 veto: two houseguests went out a second time two turns later).
   if (c.told?.length) lines.push(`    ALREADY VOICED: ${c.told.map((p) => p.name).join(", ")} went out in earlier replies. Do not narrate their exit, a miss or a step back again, and do not repeat a sentence an earlier reply used; any exit you tell must be one the game has recorded and is not named here.`);
+  // ORW-1582: once the player is out, say so outright (a narrator kept them standing to the end of a competition the game had put them out of in its first round).
+  if (c.out.some((p) => p.id === "player")) lines.push("    THE PLAYER IS OUT of this competition: they watch from the side and never compete in any later round or the final.");
   // ORW-1182: when the player is among those going out, the game reports it; the narrator never plays the player's fall for them.
   lines.push("    If the player is one of those out, report it as plain fact from the house (the game says it; a houseguest or the host says it); never write the player's own fall, steps, thoughts, words or reaction.");
   return lines;
@@ -1462,7 +1464,7 @@ export function renderGameContext(view: GameStateView): string {
         ? [`    FIRST VISIT - ROOM CARD (engine truth, once only): the player has just stepped into ${wa.roomCard.name} for the first time. Author a short arrival moment for it live, in your own words, from these facts: its name${wa.roomCard.look ? `; its look: ${wa.roomCard.look}` : ""}; ${wa.roomCard.here.length ? `who is in it: ${wa.roomCard.here.join(", ")}` : "nobody else is in it"}; ${wa.roomCard.opensOnto.length ? `what it opens onto: ${wa.roomCard.opensOnto.join(", ")}` : "it opens onto nothing else"}. Give it a name-and-look moment that the player takes in; never read the facts out as a list, never invent a person who is not listed, and do not repeat the card on later turns.`]
         : []),
       ...(wa.houseEvent?.room && wa.houseEvent.kind in MILESTONE_LABEL
-        ? [`    THE ${milestoneLabel(wa.houseEvent.kind as keyof typeof MILESTONE_LABEL).toUpperCase()} IS IN SESSION (engine truth): the whole house is gathered in ${roomRefHere(wa.houseEvent.room)}, and that is where it happens.`]
+        ? [`    THE ${milestoneLabel(wa.houseEvent.kind as keyof typeof MILESTONE_LABEL).toUpperCase()} IS IN SESSION (engine truth): the whole house is gathered in ${roomRefHere(wa.houseEvent.room)}, and that is where it happens.${wa.houseEvent.comp ? ` THE CONTEST ITSELF: "${wa.houseEvent.comp.name}", a ${wa.houseEvent.comp.format} competition. ${wa.houseEvent.comp.premise} Narrate this contest and no other: its kind, its equipment and how people go out all follow from these words.` : ""}`]
         : []),
       wbOn
         ? "    WHO IS HERE, WHO ARRIVES OR LEAVES, WHO IS ASLEEP AND WHO IS IN VIEW: the THIS TURN block at the end of the prompt (engine, from this turn's snapshot) is the one list. Voice it exactly; nothing here repeats it."
