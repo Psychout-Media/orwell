@@ -10,9 +10,12 @@ Nothing of the reply or the facts is logged."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import threading
+import time
 from collections import deque
+from typing import Optional
 
 from src import one_check
 
@@ -42,6 +45,9 @@ TOOL = {"type": "function", "function": {
 
 _lock = threading.Lock()
 _TURNS: "deque[bool]" = deque(maxlen=100)
+# ORW-1531: the measurement's override, per task (live turns never see it): (endpoint, call, log). Set => the judge runs even when off, is never held to the rewrite share, and each
+# call's time or failure class goes into `log` (`src/one_check_canon_run.py`).
+OVERRIDE: "contextvars.ContextVar[Optional[tuple]]" = contextvars.ContextVar("canon_judge_override", default=None)
 
 
 def enabled() -> bool:
@@ -111,7 +117,8 @@ def reset() -> None:
 
 
 async def judge_hits(text: str, snap: dict, ctx):
-    if getattr(ctx, "attempt", 0) or not enabled():  # one rewrite is all a texture finding asks for: the rewrite is not judged again
+    ov = OVERRIDE.get()
+    if getattr(ctx, "attempt", 0) or not (ov or enabled()):  # one rewrite is all a texture finding asks for: the rewrite is not judged again
         return []
     facts = established_lines(snap, ctx.side.get(SIDE), text)
     if not facts:
@@ -120,22 +127,30 @@ async def judge_hits(text: str, snap: dict, ctx):
     sents = {i: (off, s) for i, off, s in _sentences(text) if s.strip()}
     if not sents:
         return []
+    t0 = time.monotonic()
     try:
-        from src.endpoint_resolver import resolve_endpoint
-        from src.llm_core import llm_tool_call_async
-        url, model, headers = resolve_endpoint("utility", owner=ctx.owner)
+        if ov:
+            (url, model, headers), call = ov[0], ov[1]
+        else:
+            from src.endpoint_resolver import resolve_endpoint
+            from src.llm_core import llm_tool_call_async as call
+            url, model, headers = resolve_endpoint("utility", owner=ctx.owner)
         if not url or not model:
             return []
         body = ("FACTS:\n" + "\n".join(f"({k}) {f}" for k, f in enumerate(facts, 1))
                 + "\n\nREPLY:\n" + "\n".join(f"({i}) {' '.join(s.split())}" for i, (_o, s) in sents.items()))
-        calls = await asyncio.wait_for(llm_tool_call_async(url, model, [{"role": "system", "content": PROMPT}, {"role": "user", "content": body}], [TOOL],
+        calls = await asyncio.wait_for(call(url, model, [{"role": "system", "content": PROMPT}, {"role": "user", "content": body}], [TOOL],
                                                            tool_choice={"type": "function", "function": {"name": TOOL_NAME}}, temperature=0.0,
                                                            max_tokens=MAX_TOKENS, headers=headers, timeout=max(timeout_s(), 5.0)), timeout_s())
     except asyncio.CancelledError:
         raise
     except Exception as e:  # failsoft-ok: no verdict is no finding; the reply is the story as written
         logger.info("[one-check] canon judge unavailable: %s", type(e).__name__)
+        if ov:
+            ov[2].append("timeout" if isinstance(e, asyncio.TimeoutError) else type(e).__name__)
         return []
+    if ov:
+        ov[2].append((time.monotonic() - t0) * 1000.0)
     hits, seen = [], set()
     for c in calls or []:
         if (c or {}).get("name") != TOOL_NAME:
@@ -146,6 +161,8 @@ async def judge_hits(text: str, snap: dict, ctx):
                 seen.add(n)
                 off, s = sents[n]
                 hits.append(one_check.Hit(n, (off, off + len(s)), s.strip(), subject=facts[k - 1], source=("canon",)))
+    if ov:
+        return hits
     held = bool(hits) and _over_rate()
     with _lock:
         _TURNS.append(bool(hits))
