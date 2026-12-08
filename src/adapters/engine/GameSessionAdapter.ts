@@ -1146,8 +1146,9 @@ function isRecapHighlight(e: { id: string; type?: string; hidden: boolean }): bo
 
 /** ORW-1559: three engine-written wordings the day recap treats differently. */
 const WALK_THROUGH = "The player went through the ";
+const IN_PLAIN_SIGHT = ", in plain sight of "; // both walk lines (crossing a room, leaving with someone) carry it
 const CONFIDED = "confided in you";
-const MANNER_TAG = / \((?:warm|cold|nervous|angry|playful)\)$/;
+const MANNER_TAG = / \((?:warm|cold|nervous|angry|playful)\)(?=;|$)/;
 
 /** ORW-1165: the event types the day digest consumes (they no longer also ride "your day"). */
 const DIGEST_EVENT_TYPES: ReadonlySet<string> = new Set(["premiere-entrance", "toast-speech", "bed-claim", "alliance", "alliance-pitch", "alliance-pitch-withdrawn", "alliance-break-away", "overheard", "house-event", "conversation"]);
@@ -21498,7 +21499,7 @@ export class GameSessionAdapter implements GameSession {
       if (t === "alliance-pitch" || t === "alliance-pitch-withdrawn") continue; // ORW-1559: an offer the engine noted is not a talk the player had; the narrator may never have voiced it
       if (t === "alliance" || t.startsWith("alliance-")) { push("alliance", you(e.content), [e.id]); continue; }
       if (t === "overheard") { push("overheard", e.content, [e.id]); continue; }
-      if (t === "house-event" && e.content.startsWith(WALK_THROUGH)) continue; // ORW-1559: who saw the player cross a room is not part of the day in review
+      if (t === "house-event" && e.content.startsWith("The player ") && e.content.includes(IN_PLAIN_SIGHT)) continue; // ORW-1559: who saw the player cross a room is not part of the day in review
       if (t === "house-event") { push("house", you(e.content), [e.id]); continue; }
       if (t === "conversation") {
         const people = scenePeople(e);
