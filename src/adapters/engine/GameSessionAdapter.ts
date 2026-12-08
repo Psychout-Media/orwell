@@ -16450,6 +16450,11 @@ export class GameSessionAdapter implements GameSession {
     }
   }
 
+  private hasPlayerArcs(): boolean {
+    for (const key of this.trajectories.keys()) if (key.endsWith(`->${PLAYER}`)) return this.trajectoriesEnabled;
+    return false;
+  }
+
   /** ORW-336: the signed momentum of this houseguest toward the player (+ warming, - cooling). Engine-only. */
   private playerArcFor(npc: EntityId): number {
     return playerArcSigned(this.trajectoryOf(npc, PLAYER));
@@ -24334,7 +24339,7 @@ export class GameSessionAdapter implements GameSession {
    */
   /** Review lead 1: ONE bias provider for every place the NPCs' drive to seek the player is ranked (social initiatives, the hang-out approach, the desire clock's drive). Undefined when neither layer is on => byte-identical. */
   private approachBiasHook(player: EntityId): ((n: EntityId) => number) | undefined {
-    return this.approachMemoryEnabled || this.moodApproachEnabled || this.trajectoriesEnabled
+    return this.approachMemoryEnabled || this.moodApproachEnabled || this.hasPlayerArcs()
       ? (n) => (this.approachMemoryEnabled ? this.approachMemoryFor(n, player) : 0) + this.moodApproachFor(n) + (player === PLAYER ? this.playerArcFor(n) : 0) // ORW-336: momentum toward the player
       : undefined;
   }
