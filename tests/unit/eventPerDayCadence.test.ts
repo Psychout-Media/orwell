@@ -22,7 +22,7 @@ function resolveLegally(s: Pick<GameSession, "submitDecision" | "advanceGame">, 
 }
 
 type Live = { dayNumber?: number };
-function playWeeks(seed: number, weeks: number): Array<{ beat: string; day: number; week: number }> {
+function playWeeks(seed: number, weeks: number, neverBeds = false): Array<{ beat: string; day: number; week: number }> {
   GameSessionAdapter.setTimeOfDayEnabled(true);
   const reg = new GameSessionRegistry();
   const s = reg.sandboxFor(`cadence-${seed}`).session as GameSession & { snapshot(): { live?: Live } } & Record<string, any>;
@@ -42,6 +42,10 @@ function playWeeks(seed: number, weeks: number): Array<{ beat: string; day: numb
     const ds = st.daySchedule;
     if (st.phase === "premiere" || (ds && ds.due)) {
       const a = s.advanceGame();
+      if (a.held && neverBeds) { // ORW-856: stays up through the night: talk and ask again until the show moves on by itself
+        for (let k = 0; k < 400; k++) s.noteMessage({ messageId: `m${n++}` });
+        continue;
+      }
       if (a.held) {
         for (let k = 0; k < 3000 && !["night", "late-night"].includes(s.gameStatus().timeOfDay ?? ""); k++) s.noteMessage({ messageId: `m${n++}` });
         s.turnIn(); s.noteMessage({ messageId: `w${n++}` });
@@ -57,7 +61,7 @@ function playWeeks(seed: number, weeks: number): Array<{ beat: string; day: numb
     } else {
       s.noteMessage({ messageId: `m${n++}` });
       // the player stays up until the night period, then goes to bed (no earlier: the bedtime gate would refuse)
-      if (["night", "late-night"].includes(s.gameStatus().timeOfDay ?? "") && ds && !ds.due) { s.turnIn(); s.noteMessage({ messageId: `w${n++}` }); }
+      if (!neverBeds && ["night", "late-night"].includes(s.gameStatus().timeOfDay ?? "") && ds && !ds.due) { s.turnIn(); s.noteMessage({ messageId: `w${n++}` }); }
     }
   }
   return rows;
@@ -81,6 +85,18 @@ describe("ORW-258 — one event per day, and the next week's HOH is the day afte
     expect(w2hoh, "the week-2 HOH competition is the day AFTER the week-1 eviction (not that same night)").toBe(w1ev + 1);
     const w3hoh = byWeek(3).find((x) => x.beat === "hoh-competition")!.day, w2ev = byWeek(2).find((x) => x.beat === "eviction")!.day;
     expect(w3hoh).toBe(w2ev + 1);
+  }, 180000);
+
+  // ORW-856 (decided 12-08): production owns the schedule. A ceremony's day is the same whether the player goes to bed or sits up past the 8am wake: nominations, veto, ceremony and eviction on consecutive days.
+  it.each([108, 21])("seed %i: week 1 keeps the schedule, in bed or up all night", (seed) => {
+    const week1 = (neverBeds: boolean) => {
+      const day = new Map(playWeeks(seed, 1, neverBeds).filter((r) => r.week === 1).map((r) => [r.beat, r.day]));
+      return ["nominations", "veto-competition", "veto-ceremony", "eviction"].map((b) => day.get(b));
+    };
+    const inBed = week1(false), n = inBed[0]!;
+    expect(n).toBeGreaterThan(0);
+    expect(inBed).toEqual([n, n + 1, n + 2, n + 3]);
+    expect(week1(true), "sitting up moves no ceremony").toEqual(inBed);
   }, 180000);
 
   it("an event waiting behind its night is not 'due' tonight, names the right event for today, and bed is refused before the night period", () => {
