@@ -7693,8 +7693,9 @@ _REAL_HOST_SURNAMES: tuple[str, ...] = (
 _REAL_NETWORKS: tuple[str, ...] = ("CBS", "NBC", "MTV", "Netflix", "Hulu")
 # ORW-1305 (TC-4.6): "Fox", "ABC" and "Bravo" are ordinary words and names ("a fox", "easy as ABC", "Bravo!"); they are the real network only in a network context ("on Fox", "Fox News", "the Bravo channel"), capitalised.
 # Parity-locked with the JS _REAL_NETWORK_CONTEXT_RE.
+# ORW-1564: a name that carries on ("on the Fox River", "Fox Valley") is a place, not the broadcaster; a houseguest's hometown line was cut from their toast on dev.
 _REAL_NETWORKS_AMBIGUOUS_RE = re.compile(
-    r"\b(?i:on|watch(?:ed|ing)?|aired?|airs|via|network|channel)\s+(?i:the\s+)?(?:Fox|ABC|Bravo)\b|\b(?:Fox|ABC|Bravo)\s+(?i:as\s+(?:the|our|a)\s+(?:network|channel|broadcaster)|network|news|channel|studios?|broadcast|TV|television|reality)\b")
+    r"\b(?i:on|watch(?:ed|ing)?|aired?|airs|via|network|channel)\s+(?i:the\s+)?(?:Fox|ABC|Bravo)\b(?!\s+(?!(?:News|Network|Channel|TV|Television|Studios?)\b)[A-Z][a-z])|\b(?:Fox|ABC|Bravo)\s+(?i:as\s+(?:the|our|a)\s+(?:network|channel|broadcaster)|network|news|channel|studios?|broadcast|TV|television|reality)\b")
 # Season-numbering / continuity — "Season 25", "BB25", "BB 25" when used as a real-continuity claim
 _SEASON_CONTINUITY_RE = re.compile(
     r"\bSeason\s+\d+\b(?!\s+of\s+(?:my|his|her|their|our|your|its)\b)|"      # "Season 25" (not "Season 2 of my life", ORW-1305)
