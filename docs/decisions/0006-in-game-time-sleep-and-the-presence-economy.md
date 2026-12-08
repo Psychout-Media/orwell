@@ -203,3 +203,9 @@ bedtime with late-night COMPANY (or when the player kept the house up), and beds
 debt is EARNED on the same footing as the player's, without a flat archetype tax. It rides the master clock
 (no separate flag) and is byte-identical to the old player-capped deficit when the co-owl company count is 0.
 Full detail: `docs/features/0066-in-game-time-and-sleep.md` §9–§10.
+
+## Amendment (2026-12-08, ORW-821): a heavy day makes that night easy
+
+- Owner ruling: after a day of scheming, ceremonies or conflict, that **same night** is more wind-down and a little shorter, varying by houseguest. Nothing carries into the next day (the late-bed sleep cost is separate and unchanged).
+- Built: a hidden per-houseguest load for the day, scaled by personality; at night a loaded houseguest leans to easy company (not a nominee still fighting to stay); the narrator is told, by name only, who with the player is spent. An active scene is never cut off.
+- A fight now pulls bedtime at most one hour in a played game, however many there were.

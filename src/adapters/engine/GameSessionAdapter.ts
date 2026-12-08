@@ -40,6 +40,7 @@ import { tellsOf, narratedTellsOf, refreshTells, tellChannel } from "../../engin
 import { MOOD_CONTAGION, catchScales, shockOf } from "../../engine/moodContagion";
 import { MOOD_CAUSES, causeLine, isBadNight, isCloseFriend, carryFactor, mayShareEventCause, strongestLiveCause, type MoodCauseSource } from "../../engine/moodCauses";
 import { adjustedKeep, BOND_JEALOUSY, jealousy, jealousyKey, jealousyMoodKey, loyaltySplitOver, nextJealousy, sceneSeenBy, sharedScenes, type SeenScene } from "../../engine/bondJealousy";
+import { DAY_LOAD, loadScale } from "../../engine/dayLoad";
 import { polarityAt } from "../../engine/dealTermPolarity";
 import { SECRET_BREAK, breakDecision, breakLine, keptOutGrudge, pickSpoken, standingMove } from "../../engine/secretBreak";
 import { CASTING_RUMOR_ID, PLAYER_FACT, PLAYER_FACT_PREFIX, castingRumor, pickConfidant, pickRumorHolder, pickupChance, sceneFact, spreadChance, type PlayerFactChannel, type PlayerFactSheet } from "../../engine/playerFacts";
@@ -78,7 +79,7 @@ import { juryFadeRate, juryEaseFactor, juryPersonalityMult, type JuryPersonality
 import { planJuryNotes } from "../../engine/juryNotes";
 import type { KnowledgeService } from "../../ports/KnowledgeService";
 import type { EventStore } from "../../ports/EventStore";
-import { chooseHourAction, anchoredHourAction, assembleScenes, habitsFor, floorRoutinesFor, changedRoutine, routinesFromHabits, actionLine, roomActLine, formPlan, GOAL_PLAN, ACTIONS as HOUSE_LIFE_ACTIONS, LIE_AUDIENCE, type PlannedAction, type PlanStep } from "../../engine/houseLife";
+import { ACTIONS, chooseHourAction, anchoredHourAction, assembleScenes, habitsFor, floorRoutinesFor, changedRoutine, routinesFromHabits, actionLine, roomActLine, formPlan, GOAL_PLAN, ACTIONS as HOUSE_LIFE_ACTIONS, LIE_AUDIENCE, type PlannedAction, type PlanStep } from "../../engine/houseLife";
 import { addRoutines, changeRoutines, isStressed, mergeAuthoredRoutines, noteSighting, routineKey, routineNow } from "../../engine/routineLife";
 import { ROUTINES, knowsRoutine, upBeforeTheCall, type Routine } from "../../engine/routines";
 import type { Habit } from "../../engine/houseLifeConstants";
@@ -10710,9 +10711,33 @@ export class GameSessionAdapter implements GameSession {
    *  early-evening hour. Drives both who is awake late (`awakeNow`) and their next-day sleep deficit,
    *  coherently. With Extension 2 off the conflict tally is never populated, so this is just the base
    *  chronotype bedtime hour ⇒ byte-identical. */
+  /** ORW-821: add to what today has cost `id`. */
+  private addDayLoad(id: EntityId, amount: number): void {
+    const live = this.live;
+    if (!live || live.playedGame !== true || id === PLAYER) return;
+    const day = live.dayNumber ?? 1;
+    if (live.dayLoad?.day !== day) live.dayLoad = { day, of: {} }; // a new day starts clean
+    const load = live.dayLoad.of;
+    load[id] = Math.min(1, (load[id] ?? 0) + amount * loadScale(this.agendaCharacterOf(id)?.archetype));
+  }
+
+  /** ORW-821: at night, the spent houseguests in the player's room, by name. */
+  private spentWithPlayer(): string[] {
+    const tod = this.live?.timeOfDay;
+    const room = this.presence?.get(PLAYER);
+    if ((tod !== "night" && tod !== "late-night") || room === undefined) return [];
+    return this.presenceActive().filter((id) => id !== PLAYER && this.presence!.get(id) === room && this.spentOf(id) >= DAY_LOAD.spentAt).map((id) => this.nameOf(id));
+  }
+
+  private spentOf(id: EntityId): number {
+    const rec = this.live?.dayLoad;
+    return rec && rec.day === (this.live!.dayNumber ?? 1) ? rec.of[id] ?? 0 : 0;
+  }
+
   private effectiveBedDepth(id: EntityId): number {
     const base = bedtimeDepthFor(this.statsOf(id), id); // clock-HOUR (24-hour model)
-    const conflicts = this.nightConflicts.get(id) ?? 0;
+    const tallied = this.nightConflicts.get(id) ?? 0;
+    const conflicts = this.live?.playedGame === true ? Math.min(1, tallied) : tallied; // ORW-821: one hour earlier at most: a loud day is a quiet evening, not an empty house
     return Math.max(BEDTIME_DEPTH_FLOOR, base - CONFLICT_BEDTIME_DRAIN * conflicts);
   }
 
@@ -19204,6 +19229,9 @@ export class GameSessionAdapter implements GameSession {
         ...(this.bondFeelingsOn() ? { rivalry: this.rivalryStrandsOf(id, [...others, ...(withPlayerView ? [house.player.id] : [])]) } : {}), // ORW-622: a grudge rubs at dinner
         ...(this.goalPlansOn() ? { plans: this.planStepsFor(id) } : {}), // ORW-625: each goal's stored plan
       };
+      // ORW-821: at night a spent houseguest eases off, unless they are on the block and still fighting for their place
+      const spent = this.live?.finale || new Set<EntityId>(this.ceremony.nominees ?? []).has(id) ? 0 : this.spentOf(id);
+      if (spent > 0) hv.spent = spent;
       let chosen = chooseHourAction(hv, seed);
       // ORW-979: the hour took an early riser to the player, but the walk below refuses that approach (trust, an avoidant tie, the desire clock), so it would take them nowhere: the anchor holds instead
       if (hv.morningAnchor && (chosen.goalId || chosen.nightOwl || chosen.drawn) && chosen.with.includes(house.player.id) && !approachAllowed(chosen)) chosen = anchoredHourAction(hv, seed) ?? chosen;
@@ -19388,6 +19416,7 @@ export class GameSessionAdapter implements GameSession {
     const impact = natureFoldImpact(type);
     this.rel.applyImpactDirected(partner, p.actor, sway.warm === 1 && sway.sore === 1 ? impact : scaleImpactByValence(impact, sway.warm, sway.sore), rng);
     this.recordOffscreenScene(p.actor, partner, type);
+    if (["information", "alliances", "attack"].includes(ACTIONS[p.kind].family)) for (const who of [p.actor, ...p.with]) this.addDayLoad(who, DAY_LOAD.scheme);
     if (knowledge && !knowledge.knownTo(me).some((f) => f.content === content)) knowledge.seedBelief(me, { content, factId: id, confidence: 1, hops: 0, distortion: 0 }, "witnessed");
   }
 
@@ -20634,6 +20663,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.live?.playedGame === true) this.rememberSceneAbout(partner, type, initiator);
     this.inflect(initiator, offscreenEmotion(type, "initiator"));
     this.inflect(partner, offscreenEmotion(type, "partner"));
+    if (type === "conflict" || type === "betrayal") { this.addDayLoad(initiator, DAY_LOAD.fight); this.addDayLoad(partner, DAY_LOAD.fight); }
     // 0066 Phase-2 (Extension 2): a conflict drains BOTH ⇒ they turn in earlier tonight. Gated on the
     // dedicated social-fatigue flag (and the clock) — the tally is read by `effectiveBedDepth`; off ⇒
     // never populated ⇒ no effect on who's awake or any deficit ⇒ byte-identical.
@@ -20675,6 +20705,10 @@ export class GameSessionAdapter implements GameSession {
     // ORW-779: in a played game one competition win is one factor in the threat read, not the top of it (`PLAYED_COMP_THREAT`); headless => scale 1, byte-identical.
     const compWin = s.playedGame === true ? PLAYED_COMP_THREAT.win : 1;
     const reignEnd = s.playedGame === true ? PLAYED_COMP_THREAT.reignEnd : 1;
+    if (ev.beat === "nominations" || ev.beat === "veto-ceremony" || ev.beat === "eviction") {
+      const onTheLine = new Set<EntityId>([...(s.nominees ?? []), ...(s.hoh ? [s.hoh] : [])]);
+      for (const id of new Set<EntityId>([...onTheLine, ...ev.participants])) this.addDayLoad(id, onTheLine.has(id) ? DAY_LOAD.onTheLine : DAY_LOAD.inTheRoom);
+    }
     switch (ev.beat) {
       case "hoh-competition": {
         const winner = ev.participants[0]; // the new HOH reads as a threat to the whole house (E47)
@@ -24099,6 +24133,7 @@ export class GameSessionAdapter implements GameSession {
   /** P4g - the NPCs a recorded PLAYER scene touched remember it: a betrayal / conflict (grudge) or a kindness (favor) about the PLAYER, through the existing 0024 ledger. Needs the
    *  memory layer + writers on (default ON); other kinds write nothing. Deterministic, no rng, bounded by the ledger cap. */
   rememberPlayerScene(holders: readonly EntityId[], sceneKind: string, subject: EntityId = PLAYER): void {
+    if (sceneKind === "conflict" || sceneKind === "betrayal") for (const who of holders) this.addDayLoad(who as EntityId, DAY_LOAD.fight); // ORW-821: a fight with the player counts too
     if (!this.npcMemoryWritersEnabled) return;
     const more = this.playerSceneMovesOn();
     const m = SCENE_MEMORY_SEVERITY[sceneKind] ?? (more ? SCENE_MEMORY_SEVERITY_MORE[sceneKind] : undefined);
@@ -27688,6 +27723,7 @@ export class GameSessionAdapter implements GameSession {
         : {}),
       // 0013 §5 / PG-14 / PS-4: the producer's Diary-Room invitation at the current dramatic beat.
       ...(drPrompt.invite ? { diaryRoomInvite: drPrompt as { invite: true; reason?: string } } : {}),
+      ...(this.spentWithPlayer().length ? { spentTonight: this.spentWithPlayer() } : {}), // ORW-821
       ...(this.diaryCallView(drPrompt.invite) ? { diaryCall: this.diaryCallView(drPrompt.invite)! } : {}), // ORW-668 (0210 C2): the Diary Room calls as facts to voice
       ...(this.producerPushbackView() ? { producerPushback: this.producerPushbackView()! } : {}), // ORW-669 (0210 C3): the producer's pushback as facts to voice
       // 0115: the player's DR strategy as a PRIVATE narrator steer (present only when they've recorded one).

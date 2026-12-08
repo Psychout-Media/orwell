@@ -18,6 +18,7 @@
  * (witness set = the participants; the player only when present, which makes it a witnessed, non-secret scene), and folds it through the
  * existing interaction types.
  */
+import { DAY_LOAD } from "./dayLoad";
 import type { HeardScene, HeardTone } from "./overheardSound";
 import { TERRITORY } from "./territory";
 import { PLAYER } from "../domain/ids";
@@ -231,6 +232,8 @@ export function routinesFromHabits(habits: readonly Habit[], owner: EntityId, se
 
 /** Everything the holder can see this hour, from their own view. */
 export interface HourView {
+  /** ORW-821: how heavy today was for them (0..1), set only at night and only for someone with nothing urgent left to fight for. */
+  spent?: number;
   owner: EntityId;
   character: AgendaCharacter;
   agenda: Agenda | undefined;
@@ -559,6 +562,12 @@ function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): Pla
   // (cubic on #2627: counting it pushed secret holders' `reach` over the ceiling and cost them goal hours their acting goals had earned).
   const goals = [...(v.agenda?.goals ?? [])].filter((g) => g.status === "active" && g.kind !== "keep-my-secret").sort((a, b) => b.commitment - a.commitment || a.id.localeCompare(b.id));
   const lifePull = HOUSE_LIFE.lifePull[v.timeOfDay] + (v.emotional > 0.6 ? HOUSE_LIFE.contentLifeBonus : 0);
+  // ORW-821: a heavy day makes the night easy company: a weight on this hour, not a rule.
+  if (v.spent && (v.timeOfDay === "night" || v.timeOfDay === "late-night") && roll("wind-down") < v.spent * DAY_LOAD.windDownPull) {
+    const mate = byScore(here.length ? here : pool.filter((p) => !avoid.has(p)), (p) => v.affinity.get(p) ?? 0.4)[0];
+    if (mate !== undefined) return finish({ kind: (["bed-talk", "tell-stories", "game-of-cards", "comfort"] as const)[Math.floor(roll("wind-down-how") * 4)]!, with: [mate] });
+  }
+
   // ORW-350: ordinary life keeps its share however pressing the goals get. Each goal beats ordinary life this hour with chance drive / lifePull (capped at 1), so SOME goal does with 1 minus the product of the misses: it
   // climbs toward 1 as commitments rise and goals pile up (week 2: get-them-out about 0.85 each), and the house stopped living. Above the ceiling, ONE seeded roll sends the hour back to ordinary life, so the hours spent on goals
   // top out at the ceiling; below it (the early game) nothing changes, byte for byte.

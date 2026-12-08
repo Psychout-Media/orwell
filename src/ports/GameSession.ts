@@ -721,6 +721,8 @@ export interface GameStateView {
    * and whether the player is invited this beat. Names and words only: no content of any confessional, no id, no number. Absent for headless games or with the flag off.
    */
   diaryCall?: DiaryCallView;
+  /** ORW-821 (narration only): houseguests with the player at night who are spent from the day. Names only, never why. */
+  spentTonight?: string[];
   /**
    * ORW-669 (0210 C3, `ORWELL_PRODUCER_PUSHBACK`): while the player is in the Diary Room, the contradictions between their own recorded word and their own recorded acts, as facts the narrator voices the producer's question from. Names and words only: no id, no number, nothing from the entry text. Absent otherwise.
    */

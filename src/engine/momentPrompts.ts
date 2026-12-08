@@ -1870,6 +1870,7 @@ export function renderGameContext(view: GameStateView): string {
     ...(view.upcomingFallback ? [`- ${neutralizeForPrompt(view.upcomingFallback, 400)}`] : []),
     // ORW-668 (0210 C2): the Diary Room calls as facts to voice (absent unless a call is live, a return just happened, or the player is invited). Per-turn, never the base prompt.
     ...renderDiaryCallLines(view.diaryCall),
+    ...(view.spentTonight?.length ? [`- SPENT FROM THE DAY: ${view.spentTonight.join(", ")}. They are worn out tonight: easy company and fewer words than usual. Never cut off a scene the player is having, and never say what wore them out.`] : []),
     // ORW-669 (0210 C3): the producer's pushback as facts to voice (absent unless the player is in the Diary Room and their own record contradicts their word). Per-turn, never the base prompt.
     ...renderPushbackLines(view.producerPushback),
   ].join("\n");
