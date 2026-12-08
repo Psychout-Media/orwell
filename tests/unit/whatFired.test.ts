@@ -78,6 +78,14 @@ describe("ORW-1196: flags the script cannot reach", () => {
   });
 });
 
+describe("ORW-1563: the report says whether the player lasted to the late moves", () => {
+  it("prints each season's eviction week and how many seasons had the player in at week 9", () => {
+    const md = renderMarkdown(buildSummary(inputs({ seasons: [season(1, { week: 13, playerOutWeek: 4 }), season(2, { week: 13, playerOutWeek: 11 })] })), diffSummaries(null, buildSummary(inputs())));
+    expect(md).toContain("still in at week 9 (when the script starts its late-game moves) in 1 of 2 seasons");
+    expect(md).toContain("player out in week");
+  });
+});
+
 describe("the save/restart comparer", () => {
   const row = (i: number, over: Partial<TraceRow> = {}): TraceRow => ({ i, ev: i * 2, last: `h${i}`, ...over });
   const base = [row(0), row(1, { st: "s1" }), row(2), row(3, { st: "s3" })];

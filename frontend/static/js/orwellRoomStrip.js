@@ -151,6 +151,10 @@
         display: inline-block; font-size: .85rem; padding: .15rem .65rem; border-radius: 999px;
         background: #14181f; color: #f2f5f8; opacity: 1;
       }
+      /* ORW-1004: above phone width a full room (fifteen at the toast) wraps instead of running past the edge, where a mouse wheel cannot follow. */
+      @media (min-width: 769px) {
+        #orwell-room-strip .ors-row { flex-wrap: wrap; overflow: visible; }
+      }
       @media (max-width: 480px) {
         #orwell-room-strip .ors-row { gap: 6px; }
         #orwell-room-strip .ors-chip { width: 42px; }

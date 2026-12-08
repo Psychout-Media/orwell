@@ -138,6 +138,7 @@ _CALL_SITES = {
     ("src/agent_loop.py", "_withhold_leading_refusal"): "",
     ("src/agent_loop.py", "_strip_fourth_wall"): "",
     ("src/agent_loop.py", "_strip_leading_recital"): "",
+    ("src/agent_loop.py", "_strip_unknown_speaker"): "",
     ("src/agent_loop.py", "_pre_emission_outcome_guard"): "",
     ("src/agent_loop.py", "_confession_guard"): "",
     ("src/agent_loop.py", "_knowledge_wall_guard"): "",

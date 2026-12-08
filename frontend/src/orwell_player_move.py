@@ -764,9 +764,17 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
                 out = _json.loads(res.get("output") or "{}") if isinstance(res, dict) else {}
             except Exception:
                 out = {}
+            out = out if isinstance(out, dict) else {}
             ok = isinstance(res, dict) and not res.get("error") and str(out.get("room") or "").lower() == args["room"]
             if ok:
                 notes.append(f"The player is NOW in {args['room']}: voice the move.")
+            else:  # ORW-1560: say WHY (a locked door) and where the player still is, so the reply cannot walk them in; log it, a refused walk left no trace
+                ref = out.get("moveRefused") if isinstance(out.get("moveRefused"), dict) else {}
+                where = str(out.get("room") or "").replace("-", " ")
+                logger.info("[reading-dispose] walk refused: %s", ref.get("reason") or "not-applied")
+                why = f" because {ref['detail']}" if ref.get("detail") else ""
+                notes.append(f"The player did NOT get into the {args['room'].replace('-', ' ')}{why}."
+                             + (f" They are still in the {where}." if where else "") + " Voice that; do not narrate them entering or being there.")
         elif tool == "claimBed":
             room_word = args["room"].replace("-", " ")  # "bedroom a": the engine's own bed-claim reader takes this sentence
             kind_word = {"single": "single ", "double": "double "}.get(args.get("kind"), "")
@@ -802,7 +810,8 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
                 notes.append(f"The player's search for {args['who']} ended early: {sr.get('reason') or 'it was capped'}. Voice only the legs the engine returned and where the player now stands.")
         if not ok:
             blocked.append(act)
-            notes.append(f"The player's {tool} was BLOCKED by the game: voice that in the fiction.")
+            if tool != "moveTo":  # the walk's own note above says why
+                notes.append(f"The player's {tool} was BLOCKED by the game: voice that in the fiction.")
         af.note_commit(tool, ok)
         done.append((tool, args, ok))
     # the engine's other text resolvers still run; the move / bed / search text parses are the model's now. Skipped when the model's own commit already ran the real text.

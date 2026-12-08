@@ -226,6 +226,8 @@ def _reset_state(monkeypatch):
             d.clear()
     monkeypatch.delenv("ORWELL_MERGED_EXTRACTION", raising=False)
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+    from src import orwell_player_move
+    orwell_player_move._DECIDED.clear()  # another test's move verdict for the same owner would stand the move belt down here
     yield
 
 

@@ -1072,6 +1072,8 @@ export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: Se
   // premiere introductions (0205 / ORW-653): a houseguest officially introduced at the circle is never un-introduced (append-only while the staged premiere lasts).
   const introBefore = earlier.live?.premiereEntrance?.introduced, introAfter = later.live?.premiereEntrance;
   if (introBefore && introAfter && !introBefore.every((id) => (introAfter.introduced ?? []).includes(id))) return "premiereIntroductions";
+  // ORW-1573: a toast the player was shown is never forgotten (that houseguest would toast again).
+  if (introAfter && (earlier.live?.premiereEntrance?.toastShown ?? []).some((id) => !(introAfter.toastShown ?? []).includes(id))) return "premiereToastShown";
 
   // beliefs (#2017 / ORW-591): a belief once held is never lost (nor a telling folded into it), except by the per-holder cap's compaction, which
   // takes refuted beliefs before live ones (`beliefStoreSuperset`).

@@ -191,7 +191,10 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers, llm: O
                                         call_class="utility-extraction", user=(owner or "default"))
 
         async def _write(payload: dict) -> dict:
-            return await _oe.record_room_canon(payload["roomId"], payload["feature"], user=owner, contradicts=payload.get("contradicts"))
+            res = await _oe.record_room_canon(payload["roomId"], payload["feature"], user=owner, contradicts=payload.get("contradicts"))
+            from src import orwell_sync_ledger  # ORW-1311: the readout's room-detail numbers (names and counts only; note_counter never raises)
+            orwell_sync_ledger.note_counter(owner, "canon-recorded" if isinstance(res, dict) and res.get("accepted") is True else "canon-refused")
+            return res
 
         est = []
         if isinstance(room_id, str) and room_id:

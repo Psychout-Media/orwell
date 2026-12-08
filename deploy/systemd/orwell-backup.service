@@ -15,8 +15,8 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-# Only the backups/ dir needs write access — data/ and frontend/data/ are read (tar'd), not
-# written, so they stay covered by ProtectSystem=strict's default read-only.
+# Only the backups/ dir (and, below, frontend/data/accuracy) needs write access — the rest of data/ and
+# frontend/data/ is read (tar'd), not written, so it stays covered by ProtectSystem=strict's default read-only.
 # The leading `-` makes a MISSING backups/ dir non-fatal at namespace setup. Without it, systemd fails
 # every command in the unit with 226/NAMESPACE before ExecStart ever runs, which silently killed every
 # scheduled backup on a box whose backups/ dir was never created (an updater-reconciled box) or was
@@ -24,6 +24,10 @@ PrivateTmp=yes
 # own namespace is built, so by then the path exists and is mounted writable.
 ReadWritePaths=-/opt/orwell/backups
 ExecStartPre=+/usr/bin/install -d -o orwell -g orwell -m 0700 /opt/orwell/backups
+# ORW-1269: the one other writable directory, for the season accuracy report files the script writes before it archives. It is made AS the service user (never by root: its parent
+# is writable by that user, so a root chown there could be steered through a symlink); `-` keeps a failure from failing the backup.
+ReadWritePaths=-/opt/orwell/frontend/data/accuracy
+ExecStartPre=-+/usr/bin/env runuser -u orwell -- mkdir -p -m 0700 /opt/orwell/frontend/data/accuracy
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_UNIX
 SystemCallFilter=@system-service

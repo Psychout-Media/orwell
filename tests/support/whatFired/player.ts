@@ -42,6 +42,11 @@ export interface PlayOpts {
    */
   survive?: boolean;
   /**
+   * ORW-1563: try each late-game lever a few times from week `PROBE_FROM_WEEK`, while the player is still in. The surviving player keeps these for week `HOSTILE_FROM_WEEK` on, so a season that voted it out earlier
+   * measured every flag behind them as ZERO. The nightly what-fired report turns it on; the real-path tests and the mix guard do not (their seeded seasons stay as they are).
+   */
+  probeLevers?: boolean;
+  /**
    * ORW-1575 (with `survive`): the social player. Before HOSTILE_FROM_WEEK, whatever the survival script leaves free goes to talk, mostly with the same few houseguests: no assurances, confiding, alliances of their own
    * making or deals outside the lobbying the survival script already does. From that week on it plays the usual rotation. Over 12 seeds it lasted longer than plain `survive`; asking for deals and alliances early lasted no longer.
    */
@@ -172,6 +177,9 @@ export const ALL_DEAL_KINDS = ["safety", "vote", "final-two", "target-other", "c
 const DEAL_TRIES = 3;
 /** ORW-778: the game week from which the scripted player plays its hostile and risky moves (fights, accusations, exposing, confronting, and making deals: a houseguest may take a deal with a plan to break it, and the first scripted seasons showed a player with many deals flipped on by most of the house). Before it the player is a pleasant floater building a base. */
 export const HOSTILE_FROM_WEEK = 9;
+/** ORW-1563: the week the probe moves start, and the moves, one per eligible talk turn in this order: deals pitched with a third houseguest in the room, two accusations, two public claims (the second one carries the repetition cost). */
+export const PROBE_FROM_WEEK = 2;
+export const LEVER_PROBES = ["makeDeal", "makeDeal", "makeDeal", "accuseTie", "accuseTie", "exposeSecret", "exposeSecret"] as const;
 
 /** ORW-1575: the nightly report's extra seeds, played by the social player (`active`) because that player reached the end in them. A game change can move them; the report's weeks-with-the-player line shows it. */
 export const ACTIVE_SEEDS: readonly number[] = [12, 30];
@@ -240,6 +248,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const spentFacts = new Set<string>(); const tradedTo = new Set<string>();
   const dealTries = new Map<string, number>(); const dealMade = new Set<string>();
   let allianceId: string | undefined;
+  const probes: Array<(typeof LEVER_PROBES)[number]> = opts.probeLevers === true ? [...LEVER_PROBES] : [];
 
   const pass = async (tag: string): Promise<void> => { // the held night, played the way a person plays it: hang out through the day, turn in at night
     for (let k = 0; k < 60; k++) {
@@ -369,6 +378,13 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     // ORW-1117: the surviving player takes a one-hour daytime nap now and then, so the nap lever (flag ORWELL_NAP) is reached and the nightly ablation can measure it (the lever refuses by itself outside its window)
     if (opts.survive === true && t % 24 === 11 && ["morning", "afternoon"].includes(sess().live?.timeOfDay)) { const n = await social("nap", { hours: 1 }); if (n?.ok === true) return; }
     if (present.length === 0) { await social("hangOut", { maxBeats: 2 }); return; }
+    if (probes.length && week >= PROBE_FROM_WEEK && t % 4 === 2 && present.length >= 2 && !sess().live?.evictionOrder?.includes(sess().house?.player?.id)) {
+      const move = probes.shift()!, a = present[probes.length % present.length]!, b = present[(probes.length + 1) % present.length]!;
+      if (move === "makeDeal") { const d = await pitchDeal({ with: a, kind: "safety", terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(a); }
+      else if (move === "accuseTie") await social("accuseTie", { aId: a, bId: b });
+      else await social("exposeSecret", { bluff: true, subject: a });
+      return;
+    }
     if (opts.survive === true && await survive(t, present)) return;
     if (opts.active === true && week < HOSTILE_FROM_WEEK) { await chat(t, present); return; }
     const npc = present[t % present.length]!, other = present[(t + 1) % present.length]!;

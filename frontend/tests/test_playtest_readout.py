@@ -61,3 +61,16 @@ def test_the_fact_judge_counts_its_turns_and_timeouts_on_the_turn_row(monkeypatc
 
     assert asyncio.run(fj.judge("The nominee leaves the room.", "sheet", owner="o", call=slow, endpoint=("u", "m", {}))) is None
     assert seen == [("o", "fact-judge-turns"), ("o", "fact-judge-timeout")]
+
+
+def test_held_per_turn_and_record_numbers(tmp_path):
+    counters = {"canon-recorded": 2, "canon-refused": 1, "scene-record:model": 1, "scene-record:asked": 1}
+    (tmp_path / "orwell_sync_ledger.json").write_text(json.dumps({"u": [{"ts": 1_000_000_000, "turnId": f"t{i}", "counters": counters} for i in range(4)]}))
+    (tmp_path / "journal.txt").write_text("x [orwell] pre-emission guard HELD a morning-light claim for user=u\nx [orwell] scene circuit-breaker HELD a phantom board change\nnothing\n")
+    run = subprocess.run([sys.executable, "-I", str(SCRIPT), "--data-dir", str(tmp_path), "--since", "999000", "--until", "1001000", "--journal", str(tmp_path / "journal.txt")],
+                         capture_output=True, text=True, check=True)
+    out = json.loads(run.stdout)
+    assert out["heldPerTurn (ORW-1021, alert above 0.02)"] == 0.5
+    facts = out["newFactRecording (ORW-1274)"]
+    assert facts["roomDetails (ORW-1311, class b)"] == {"recorded": 8, "refused": 4, "shareKept": 0.667}
+    assert facts["socialScenes (ORW-1314, class e)"]["shareKept"] == 0.5
