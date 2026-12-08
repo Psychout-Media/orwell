@@ -2612,6 +2612,7 @@ def _desync_key(user):
 #                                                               a wrong-room placement.
 # Process-local (like `_LAST_BEAT_SIG`); fail-open everywhere — a restart or any hiccup just shows live.
 _TURN_WHEREABOUTS: dict = {}      # frozen W0 per user — the snapshot this turn's prose was grounded in
+_TURN_PLAYER_MSG: dict = {}       # the player's own words this turn (ORW-1208: who they spoke to)
 _TURN_NPC_MOVES: dict = {}        # engine-CONFIRMED FE belt NPC moves this turn: [{"id", "room"}, ...]
 _TURN_FREEZE_OK: dict = {}        # False once the model issues a move the FE could not capture
 # BL-007: did the model call whereabouts on the immediately-preceding turn?
@@ -5839,6 +5840,11 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     facts = facts or {}
     roster = set(facts.get("in_view") or ()) | set(facts.get("active_offscene") or ()) | set(facts.get("evicted") or ())
     first_counts = _first_name_counts(roster)
+    # ORW-1208 (12-08 replay): someone the player spoke to by name, handed over as LEAVING this turn, may answer on the way out; their answer was cut for not showing the exit in the same sentence.
+    _said = _TURN_PLAYER_MSG.get(user or "") or ""
+    _asked = {n for n in (facts.get("exempt_left") or ()) if _said and _mentioned_anywhere(_said, n, first_counts)}
+    if _asked:
+        facts = {**facts, "exempt": set(facts.get("exempt") or ()) | _asked}
     alt_facts = _presence_facts(alt_state, user) if isinstance(alt_state, dict) else None
     # The turn that ENDS a house event (12-08 practice week): the engine releases the whole house at once, while the reply is still telling the finish with everyone there. Whoever was gathered when
     # the player sent the message is accepted too, so the finish is not cut line by line.
@@ -11916,6 +11922,7 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _loc
             # ADR 0009 (D1): pin this same in-memory snapshot as the per-turn occupancy freeze (below).
             freeze_capture_whereabouts(user, game_state.get("whereabouts"))
+            _TURN_PLAYER_MSG[user or ""] = str(player_msg or "")
             # ORW-1138: the question "where is everyone" is answered from the engine's whereabouts; the part of the day rides the per-turn context as one hard line
             _wie = _where_is_everyone_directive(player_msg, game_state.get("whereabouts"))
             if _wie:
