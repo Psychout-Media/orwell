@@ -1507,6 +1507,15 @@ export interface RecordOpenLedgerResult {
 }
 
 /** ORW-510: the narration-use write-back request. Exactly one field; the text is the narration the player already saw. */
+/** ORW-1573: FE write-back - the houseguests (public display names) the delivered reply showed giving their own champagne toast. */
+export interface RecordToastsShownReq {
+  names: string[];
+}
+export interface RecordToastsShownResult {
+  /** How many were newly recorded (already released or recorded ones count nothing). */
+  recorded: number;
+}
+
 export interface RecordNarrationUseReq {
   /** The visible narration of one finished turn (out-of-character asides removed). The engine cuts it at 6000 characters. */
   text: string;
@@ -4164,6 +4173,8 @@ export interface GameSession {
    * by constants. A played game only; no rng; no Vault handle; the result is counts only.
    */
   recordNarrationUse(req: RecordNarrationUseReq): RecordNarrationUseResult;
+  /** ORW-1573: record toasts a delivered reply showed before their release, so the champagne circle never releases those houseguests again. FE write-back; counts only back. */
+  recordToastsShown(req: RecordToastsShownReq): RecordToastsShownResult;
   /** ORW-407: keep a commitment or claim made to or by the player, as free text with provenance. No relationship change. Bounds the ENGINE enforces: per-field length caps, up to OPEN_LEDGER_MAX_ENTRIES (200) entries in total. The per-turn limits (3 entries, 2 resolutions) live only in the front-end extractor; the engine does not count writes per turn. */
   recordOpenLedger(req: RecordOpenLedgerReq): RecordOpenLedgerResult;
   /** ORW-1250 / ORW-1317 (step 5, R1): record every open-texture item of one shown reply through one door; idempotent per `messageId`; each item is validated by the same writer its own door uses. */

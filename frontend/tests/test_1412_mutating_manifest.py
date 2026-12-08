@@ -96,6 +96,8 @@ READ_ONLY_TOOLS = frozenset({
     "recordTexture",
     # ORW-510: `recordNarrationUse` hands a finished turn back for the rolling narration-use record; the status HUD never renders it.
     "recordNarrationUse",
+    # ORW-1573: `recordToastsShown` records toasts a shown reply gave ahead of their release; the status HUD never renders it.
+    "recordToastsShown",
     # ORW-407: `recordOpenLedger` is an FE-driven write-back of a narrated commitment/claim; the status HUD never renders it.
     "recordOpenLedger",
     # ORW-1294: `disposePromise` is an FE-driven write-back of the player's promise (from the turn reading) into the promise ledger, like recordOpenLedger above; the status HUD never renders it.
