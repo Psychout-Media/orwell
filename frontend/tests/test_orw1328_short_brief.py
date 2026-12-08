@@ -25,4 +25,4 @@ def test_the_flag_is_sent_only_when_asked(monkeypatch):
 def test_the_turn_framing_passes_it_under_the_same_gate_as_the_tool_set():
     src = (Path(__file__).resolve().parents[1] / "routes" / "chat_helpers.py").read_text(encoding="utf-8")
     assert '{"prose_toolless": True} if _toolless_on() else {}' in src
-    assert "prose_toolless_enabled as _toolless_on" in src
+    assert "_toolless_on = lambda: _toolless_set() and _was_read(user)" in src  # ORW-1553: per turn
