@@ -5840,6 +5840,11 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     roster = set(facts.get("in_view") or ()) | set(facts.get("active_offscene") or ()) | set(facts.get("evicted") or ())
     first_counts = _first_name_counts(roster)
     alt_facts = _presence_facts(alt_state, user) if isinstance(alt_state, dict) else None
+    # The turn that ENDS a house event (12-08 practice week): the engine releases the whole house at once, while the reply is still telling the finish with everyone there. Whoever was gathered when
+    # the player sent the message is accepted too, so the finish is not cut line by line.
+    _w0 = _TURN_WHEREABOUTS.get(user or "")
+    if alt_facts is None and isinstance(state, dict) and isinstance(_w0, dict) and _w0.get("houseEvent"):
+        alt_facts = _presence_facts({**state, "whereabouts": _w0}, user)
     if alt_facts:
         _alt_roster = roster | set(alt_facts["in_view"]) | set(alt_facts["active_offscene"]) | set(alt_facts["evicted"])
         _alt_counts = _first_name_counts(_alt_roster)
@@ -6262,6 +6267,18 @@ async def record_post_turn_sighting_check(user, narration: str) -> None:
         logger.warning("[orwell] post-turn sighting check skipped for user=%s: %s", user, _exc_detail(e))
 
 
+def note_unknown_speakers(user, invented) -> None:
+    """Stash the next-turn re-ground for people the narrator voiced who are not in the cast (NARR-3; ORW-1558: also the line withheld before display)."""
+    directive = (
+        "RE-GROUND ON THE ACTUAL CAST — last turn you voiced " + _join_names(list(dict.fromkeys(invented))) + " as if "
+        "they were in the house, but no such houseguest exists. The cast is a FIXED roster the engine "
+        "owns; you must NEVER invent a houseguest. Re-read the live roster (gameStatus / "
+        "getGameState) and voice ONLY the houseguests who are actually in the season — use their "
+        "EXACT names, and never introduce a name that is not on the roster."
+    )
+    _reground_enqueue(_desync_key(user), directive)  # BL-004: bounded append (combine, never clobber)
+
+
 async def record_post_turn_roster_check(user, narration: str) -> None:
     """NARR-3 (#613) post-turn roster-validation backstop. Stash a gentle next-turn re-ground when the
     narration STAGED a houseguest name that exists in NEITHER the active nor the out-of-house roster —
@@ -6294,14 +6311,7 @@ async def record_post_turn_roster_check(user, narration: str) -> None:
                 break
         if not invented:
             return
-        directive = (
-            "RE-GROUND ON THE ACTUAL CAST — last turn you voiced " + _join_names(invented) + " as if "
-            "they were in the house, but no such houseguest exists. The cast is a FIXED roster the engine "
-            "owns; you must NEVER invent a houseguest. Re-read the live roster (gameStatus / "
-            "getGameState) and voice ONLY the houseguests who are actually in the season — use their "
-            "EXACT names, and never introduce a name that is not on the roster."
-        )
-        _reground_enqueue(_dkey, directive)  # BL-004: bounded append (combine, never clobber)
+        note_unknown_speakers(user, invented)
         logger.warning(
             "[orwell] invented-houseguest detected for user=%s (%s) — re-grounding next turn",
             user, ", ".join(invented),

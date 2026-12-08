@@ -46,6 +46,11 @@ export interface PlayOpts {
    * measured every flag behind them as ZERO. The nightly what-fired report turns it on; the real-path tests and the mix guard do not (their seeded seasons stay as they are).
    */
   probeLevers?: boolean;
+  /**
+   * ORW-1575 (with `survive`): the social player. Before HOSTILE_FROM_WEEK, whatever the survival script leaves free goes to talk, mostly with the same few houseguests: no assurances, confiding, alliances of their own
+   * making or deals outside the lobbying the survival script already does. From that week on it plays the usual rotation. Over 12 seeds it lasted longer than plain `survive`; asking for deals and alliances early lasted no longer.
+   */
+  active?: boolean;
   /** ORW-810: called once with the live session BEFORE the character is created: the place for a switch read at createCharacter (the premiere entrances). */
   beforeCreate?: (sess: any) => void;
   /** ORW-741: called once when the season ends (finished, capped or watched), with the live session: the place to read a post-season view, or flip a read-only feature and read it again. */
@@ -92,6 +97,8 @@ export interface SeasonRecord {
   dealStances?: Record<string, number>;
   /** the game week the player left the game (evicted), when they did: a season where the player goes early exercises the late game only as a spectator */
   playerOutWeek?: number;
+  /** ORW-1575: this season was played by the social player (`PlayOpts.active`) */
+  active?: boolean;
   /** ORW-741: generic footprints of what the season reached (counts), derived from the saved state and the post-season views, not from a list of features: see `milestonesOf`. */
   milestones: Record<string, number>;
   scenes: MixScene[];
@@ -174,6 +181,9 @@ export const HOSTILE_FROM_WEEK = 9;
 export const PROBE_FROM_WEEK = 2;
 export const LEVER_PROBES = ["makeDeal", "makeDeal", "makeDeal", "accuseTie", "accuseTie", "exposeSecret", "exposeSecret"] as const;
 
+/** ORW-1575: the nightly report's extra seeds, played by the social player (`active`) because that player reached the end in them. A game change can move them; the report's weeks-with-the-player line shows it. */
+export const ACTIVE_SEEDS: readonly number[] = [12, 30];
+
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const { seed } = opts;
   const maxMessages = opts.maxMessages ?? 40000, advEvery = opts.advanceEvery ?? 6, talkEvery = opts.talkEvery ?? 2, sampleEvery = opts.sampleEvery ?? 25;
@@ -189,7 +199,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     admin: (n, a) => rt.registry.resolver()("admin", user).callTool(n, a) as Promise<any>,
   });
   let { call, admin } = bind();
-  const rec: SeasonRecord = { seed, finished: false, messages: 0, advances: 0, week: 1, stopped: "cap", eventTypes: {}, houseLifeActions: {}, eventFields: {}, stateKeysPopulated: [], stateKeysSeen: [], pendingKinds: {}, pendingRepeats: {}, faults: [], crashes: [], refused: {}, noEffect: {}, tried: {}, scenes: [], milestones: {}, trace: [] };
+  const rec: SeasonRecord = { seed, finished: false, messages: 0, advances: 0, week: 1, stopped: "cap", eventTypes: {}, houseLifeActions: {}, eventFields: {}, stateKeysPopulated: [], stateKeysSeen: [], pendingKinds: {}, pendingRepeats: {}, faults: [], crashes: [], refused: {}, noEffect: {}, tried: {}, scenes: [], milestones: {}, trace: [], ...(opts.active === true ? { active: true } : {}) };
   const populated = new Set<string>(), seen = new Set<string>();
   const crash = (tool: string, at: number, e: unknown): void => {
     const what = scrub(`${(e as Error)?.name ?? "Error"}: ${(e as Error)?.message ?? String(e)}`);
@@ -347,6 +357,18 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     return true;
   };
 
+  /** ORW-1575: the houseguests the social player keeps close (the first five met who are still in the house). */
+  let close: string[] = [];
+  const chat = async (t: number, present: readonly string[]): Promise<void> => {
+    const out = outNow();
+    close = close.filter((id) => !out.has(id));
+    for (const id of present) if (close.length < 5 && !close.includes(id)) close.push(id);
+    const near = close.filter((id) => present.includes(id));
+    const npc = t % 3 !== 0 && near.length ? near[t % near.length]! : present[t % present.length]!;
+    if (t % 16 === 12) { await social("diaryRoom", { entry: "I think I am in a decent spot this week." }); return; }
+    await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: t % 4 === 1 ? "we plan the week together" : "we talk about home and laugh for a while", kind: t % 4 === 1 ? "strategy" : "bonding" });
+  };
+
   const talk = async (t: number): Promise<void> => {
     const wa = await read("whereabouts", {});
     const present: string[] = (wa?.present ?? []).map((x: { id: string }) => x.id).filter((id: string) => id !== "player");
@@ -364,6 +386,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       return;
     }
     if (opts.survive === true && await survive(t, present)) return;
+    if (opts.active === true && week < HOSTILE_FROM_WEEK) { await chat(t, present); return; }
     const npc = present[t % present.length]!, other = present[(t + 1) % present.length]!;
     // ORW-778: the hostile moves (a fight, an accusation, a secret used against someone, a confrontation) make enemies and raise the player's threat, so a player who means to last keeps them for the late game
     const hostile = opts.survive !== true || week >= HOSTILE_FROM_WEEK;

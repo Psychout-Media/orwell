@@ -17,7 +17,7 @@ import type {
   RecordCastProfileReq, RecordCastProfileResult, FinaleFastForwardView, WeekDigestView, JuryHouseView, JuryHouseJurorView, JurorBearing,
   RecordCastIdentityReq, RecordCastIdentityResult, ProposedCastIdentityFacets,
   RecordCastGenesisReq, RecordCastGenesisResult, GenesisViolationDTO,
-  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordCardRepairReq, RecordCardRepairResult, RecordLookExtrasResult,
+  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordToastsShownReq, RecordToastsShownResult, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordCardRepairReq, RecordCardRepairResult, RecordLookExtrasResult,
   RecordProducerProfileReq, RecordProducerProfileResult,
   PremiereIntrosView, FirstImpressionView, MarkHouseguestMetOpts,
   StateDeltaView, DeltaEventView, BeatLogView, BeatBumpEntry,
@@ -299,7 +299,7 @@ import type { PhysicalCharacteristics } from "../../domain/physicalCharacteristi
 import { cleanWardrobe, cleanOnCamera, cleanPhotoHair, cleanLookSignature, cleanStyleLine, clipCodePoints } from "../../domain/physicalCharacteristics";
 import { buildPortraitPrompt, buildCastPortraitPrompts, physicalFacetToAppearance } from "../../engine/portraitPrompts";
 import { STYLE_ANCHOR_VARIANTS } from "../../engine/imageConstants";
-import { planEntrances, toastSpeakers, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, PREMIERE_ARRIVAL_EVERY_MINUTES, PREMIERE_CIRCLE_AFTER_LAST_MINUTES, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
+import { planEntrances, toastSpeakers, toastDone, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, PREMIERE_ARRIVAL_EVERY_MINUTES, PREMIERE_CIRCLE_AFTER_LAST_MINUTES, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
 import type { Houseguest } from "../../engine/characterFactory";
 import { dealBornAbroad } from "../../engine/bornAbroad";
 import { drawBirthCountryName } from "../../engine/data/birthCountryNames";
@@ -11665,12 +11665,12 @@ export class GameSessionAdapter implements GameSession {
     if (!s || s.champagneCircle !== "gathered") { this.circleMessages = 0; this.circleToastsDoneSeen = false; this.circleSpokeSeen = 0; return; }
     const pe = s.premiereEntrance;
     const speakers = pe && pe.stage === "toast" ? toastSpeakers(pe.order).length : 0;
-    const spoke = speakers > 0 ? pe!.spoke.length : 0;
+    const spoke = speakers > 0 ? toastDone(pe!).length : 0;
     if (spoke !== this.circleSpokeSeen) { this.circleSpokeSeen = spoke; this.circleMessages = 0; } // the toast is moving (a batch was released since the last message): the hold is not stuck, the count starts over
     this.circleMessages++;
     const bound = speakers > 0 ? Math.ceil(speakers / TOAST_BATCH) + 3 : 4;
     // every toast done is the release only once a whole message has passed with it true: the narrator's own closing advance follows the last batch within the same turn, and the engine does not pre-empt it
-    const done = speakers > 0 && pe!.spoke.length >= speakers;
+    const done = speakers > 0 && toastDone(pe!).length >= speakers;
     const toastsDone = done && this.circleToastsDoneSeen;
     this.circleToastsDoneSeen = done;
     if (!toastsDone && this.circleMessages < bound) return;
@@ -12646,7 +12646,7 @@ export class GameSessionAdapter implements GameSession {
       ...(pe.introduced && pe.stage === "toast" ? { meetTheCast: true as const } : {}), // ORW-653 / 0205
       // ORW-368: `toastRemaining` ("N more after this batch") exists only once a batch has been released; before the first one there is no "this batch" to count from.
       // ORW-368: the player's own slot, from the engine's done list: not yet, in the latest batch, or passed.
-      ...(pe.stage === "toast" && speakers ? { toastRemaining: Math.max(0, toastSpeakers(pe.order).length - pe.spoke.length) } : {}),
+      ...(pe.stage === "toast" && speakers ? { toastRemaining: Math.max(0, toastSpeakers(pe.order).length - toastDone(pe).length) } : {}),
       ...(pe.stage === "toast" ? { playerToast: !pe.spoke.includes(me) ? "later" as const : (speakers ?? []).some((x) => x.isPlayer) ? "now" as const : "done" as const } : {}),
       // ORW-1129: the latest release comes straight after the player's own slot, so the player's last message was their toast (or their pass): the room answers it before the next speaker.
       ...(pe.stage === "toast" && speakers && !speakers.some((x) => x.isPlayer) && pe.spoke.indexOf(me) >= 0 && pe.spoke.indexOf(me) === pe.spoke.length - (pe.lastRelease ?? speakers.length) - 1 ? { playerJustToasted: true as const } : {}),
@@ -12825,30 +12825,30 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1130: who toasted is the engine's own record (`pe.spoke`, persisted): a speaker is recorded at the release below and nothing a reply says can add anyone to it.
     // ORW-368: the circle closes on its OWN advance, after the last speakers have had a turn as the narrator's toast batch (it used to flip to done in the same advance that released the last batch, so the last speaker(s) were
     // never in a toast prompt and the narrator wrapped the circle up on its own). Only a full done list closes it.
-    if (all.every((x) => pe.spoke.includes(x))) {
+    if (all.every((x) => toastDone(pe).includes(x))) { // ORW-1573: released or already shown
       if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS); // the close is one step, as before
       pe.stage = "done";
       s.champagneCircle = "done"; // the existing release
       this.persist();
-      return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: pe.spoke.length, of: all.length, closed: true } } };
+      return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: toastDone(pe).length, of: all.length, closed: true } } };
     }
     // ORW-997: a watch-only circle may flow several batches in one advance (1 to 4); the default is the one batch it always released.
     const batches = Math.min(4, Math.max(1, Math.floor(typeof toastBatches === "number" && Number.isFinite(toastBatches) ? toastBatches : 1)));
     // ORW-1364: a houseguest who is asleep or called away is not in the room, so no toast is released to them: their slot passes (recorded as done, never introduced here) and the next speaker in the room is released.
     const absent = new Set<EntityId>([...(this.diaryAwayIds() ?? [])]);
     const awakeSet = this.awakeNow();
-    let batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
+    let batch = nextToastRelease(all, toastDone(pe), me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
     for (let guard = 0; guard < all.length; guard++) {
       const gone = batch.filter((x) => x !== "host" && x !== me && (absent.has(x) || (awakeSet !== null && !awakeSet.has(x))));
       if (gone.length === 0) break;
       for (const g of gone) pe.spoke.push(g);
-      batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches);
+      batch = nextToastRelease(all, toastDone(pe), me, TOAST_BATCH * batches);
       if (batch.length === 0) { // nobody left in the room to release: the circle closes now
         if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS);
         pe.stage = "done";
         s.champagneCircle = "done";
         this.persist();
-        return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: pe.spoke.length, of: all.length, closed: true } } };
+        return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: toastDone(pe).length, of: all.length, closed: true } } };
       }
     }
     pe.lastRelease = batch.length;
@@ -12869,7 +12869,7 @@ export class GameSessionAdapter implements GameSession {
         content: "The champagne toast",
         detail: {
           speakers: batch.map((sp) => (sp === "host" ? "host" : sp === me ? { id: sp, name: this.nameOf(sp), isPlayer: true } : { id: sp, name: this.nameOf(sp) })),
-          index: pe.spoke.length,
+          index: toastDone(pe).length,
           of: all.length,
         },
       },
@@ -26695,6 +26695,27 @@ export class GameSessionAdapter implements GameSession {
     this.narrationUse = out.record;
     this.backgroundPersist();
     return { recorded: true, sentences: out.check.sentences, repeated: out.check.repeated, seasonLine: narrationSeasonLine(this.narrationUse) };
+  }
+
+  /**
+   * ORW-1573 - see the port doc. A reply the player was shown had these houseguests give their toast before the engine released them: that is a fact of what the player saw, so it is recorded (the same
+   * witnessed event and introduction a release records) and they are never released again. Only while the toast runs; only houseguests of the circle not already released or recorded; never the player
+   * or the host. No rng on the season spine, no clock, no beatSeq bump.
+   */
+  recordToastsShown(req: RecordToastsShownReq): RecordToastsShownResult {
+    const pe = this.live?.premiereEntrance;
+    if (!this.house || !pe || pe.stage !== "toast" || !Array.isArray(req?.names)) return { recorded: 0 };
+    const me = this.house.player.id;
+    const named = new Set(req.names.map((n) => String(n).trim().toLowerCase()));
+    const done = new Set(toastDone(pe));
+    const ids = pe.order.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
+    for (const id of ids) {
+      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, [...pe.order], "toast-speech");
+      (pe.toastShown ?? (pe.toastShown = [])).push(id);
+      if (pe.introduced) this.recordIntroduction(id);
+    }
+    if (ids.length) this.backgroundPersist();
+    return { recorded: ids.length };
   }
 
   /** ORW-448: the beat each deal with the player was made at (memory only; used to link an open-ledger entry to a deal made moments before it). */
