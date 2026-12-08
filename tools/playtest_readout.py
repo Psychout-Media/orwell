@@ -91,11 +91,19 @@ def latency(path: str, since: float, until: float) -> dict:
     return {"firstWordMs": spread(first), "wholeReplyMs": spread(whole)}
 
 
+#: ORW-1021: the guards' own warning lines; each is one reply a closed-set guard held or cut.
+_GUARD_LINES = {"preEmissionHeld": "pre-emission guard HELD", "sceneBreakerHeld": "scene circuit-breaker HELD", "roleClaimStripped": "role-claim guard STRIPPED"}
+
+
 def journal(lines) -> dict:
     results: dict = {}
     check_ms, rewrite_ms, reading_ms = [], [], []
     outcomes: dict = {}
+    held = {name: 0 for name in _GUARD_LINES}
     for line in lines:
+        for name, mark in _GUARD_LINES.items():
+            if mark in line:
+                held[name] += 1
         m = _ONE_CHECK.search(line)
         if m:
             results[m.group(2)] = results.get(m.group(2), 0) + 1
@@ -106,7 +114,7 @@ def journal(lines) -> dict:
         if m:
             outcomes[m.group(1)] = outcomes.get(m.group(1), 0) + 1
             reading_ms.append(int(m.group(2)))
-    return {"oneCheck": {"results": results, "checkMs": spread(check_ms), "rewriteMs": spread(rewrite_ms)},
+    return {"guardsFired (ORW-1021)": held, "oneCheck": {"results": results, "checkMs": spread(check_ms), "rewriteMs": spread(rewrite_ms)},
             "reading": {"outcomes": outcomes, "ms": spread(reading_ms)}}
 
 
@@ -134,8 +142,20 @@ def readout(data_dir: str, app_dir: str, since: float, until: float, journal_lin
         "judges": {name: {"turns": c.get(f"{name}-turns", 0), "timeouts": c.get(f"{name}-timeout", 0), "errors": c.get(f"{name}-error", 0)} for name in ("fact-judge", "canon-judge")},
         "latency (ORW-1536)": latency(os.path.join(data_dir, "ttfw.jsonl"), since, until),
     }
+    def share(part, whole):
+        return round(part / whole, 3) if whole else "not measured"
+
+    canon_ok, canon_no = c.get("canon-recorded", 0), c.get("canon-refused", 0)
+    model_scenes, asked, belt = c.get("scene-record:model", 0), c.get("scene-record:asked", 0), c.get("scene-record:recorded", 0)
+    # How often a record that was TRIED was kept. Not the share of facts the story introduced: nothing lists those yet (ORW-1274).
+    out["newFactRecording (ORW-1274)"] = {
+        "roomDetails (ORW-1311, class b)": {"recorded": canon_ok, "refused": canon_no, "shareKept": share(canon_ok, canon_ok + canon_no)},
+        "socialScenes (ORW-1314, class e)": {"recordedByStoryteller": model_scenes, "backstopAsked": asked, "backstopRecorded": belt, "shareKept": share(model_scenes + belt, model_scenes + asked)},
+    }
     if journal_lines is not None:
         out["fromJournal"] = journal(journal_lines)
+        held = out["fromJournal"]["guardsFired (ORW-1021)"]
+        out["heldPerTurn (ORW-1021, alert above 0.02)"] = share(sum(held.values()), out["turns"])
     return out
 
 

@@ -64,6 +64,7 @@ class _StubState:
         self.script: list[dict] = []  # {"text": str, "delay": float}
         self.reading_script: list[dict] = []  # ORW-1290: scripted answers to the reading call: {"proposals": [...]}
         self.forced_script: list[dict] = []  # ORW-1144: scripted answers to a NON-streaming forced tool-call round (act-first): {"tool_calls": [{"name": ..., "args": {...}}]}; empty = no tool call
+        self.toast_reader = None  # ORW-1573: a callable(user_message) -> [{name, words}] answering the shown-toast reading; None = no tool call
         self.requests: list[dict] = []  # B13: every parsed request the stub saw (for pins that read what the narrator was handed)
 
     def pop(self):
@@ -109,6 +110,9 @@ class _StubHandler(BaseHTTPRequestHandler):
                     rs = STUB.reading_script.pop(0) if STUB.reading_script else None
                 if rs:
                     msg = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_read_0", "type": "function", "function": {"name": "readPlayerMessage", "arguments": json.dumps(rs)}}]}
+            elif "report_toasts" in offered and STUB.toast_reader:  # ORW-1573
+                toasts = STUB.toast_reader((req.get("messages") or [{}])[-1].get("content") or "")
+                msg = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_toast_0", "type": "function", "function": {"name": "report_toasts", "arguments": json.dumps({"toasts": toasts})}}]}
             elif "noAction" in offered:  # ORW-1144: the act-first round (closed toolset with noAction); a scripted answer, else no tool call
                 with STUB.lock:
                     fs = STUB.forced_script.pop(0) if STUB.forced_script else None

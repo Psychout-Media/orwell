@@ -2543,6 +2543,9 @@ const PRODUCTION_TIMING_RULE = `Production brings each houseguest in on its own 
 const LOCKED_BEDROOMS_RULE = `The bedroom doors are LOCKED until the host opens them after the champagne circle: nobody is in a bedroom, nobody can get into one (the player included: a try meets a locked door), and nobody claims a bed.`;
 const FIRST_IMPRESSION_RULE = ` Make it a first-impression moment: the snapshot of this person as they come through the door, what the room sees and hears in that instant.`;
 
+// ORW-1558: on a turn with nobody due, the narrator made a houseguest up. The frame states who is inside and that nobody else exists until the game hands over an arrival.
+const PREMIERE_NOBODY_ELSE_RULE = "Nobody else walks in, speaks or is spoken of as being here until the game hands you their arrival. Never make up a person: when the game hands you no new arrival, whoever watches the door sees nobody new.";
+
 function premiereEntranceOf(pr: unknown): PremiereEntranceShape | null {
   const e = (pr as { entrance?: PremiereEntranceShape } | null | undefined)?.entrance;
   return e && typeof e === "object" && typeof e.stage === "string" ? e : null;
@@ -2618,6 +2621,7 @@ function premiereEntranceLines(
       `- PREMIERE \u2014 THE SELF-GUIDED TOUR (engine truth): the player has walked in and may look round the house on their own. They walk where they choose; the game never walks them anywhere and you never move them. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
         `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area (the living room, the kitchen, the dining room) in small groups and a few may be elsewhere, so never gather the house or place anyone yourself. ` +
+        (ent.tour.everyoneIn ? "" : `HOUSEGUESTS INSIDE BESIDES THE PLAYER: ${inside}. ${PREMIERE_NOBODY_ELSE_RULE} `) +
         (ent.productionPaced ? `${LOCKED_BEDROOMS_RULE} ${PRODUCTION_TIMING_RULE} ` : "") +
         `When the player steps into a room for the first time the game hands you a room card: author that arrival moment live from the card's facts, once. ` +
         (ent.productionPaced
@@ -2643,7 +2647,7 @@ function premiereEntranceLines(
     return [
       `- PREMIERE \u2014 ENTRANCES (engine truth): arrival ${ent.index} of ${ent.total}. INSIDE THE HOUSE NOW: ${inside}. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. This is the ONLY count you may state; never count the room yourself. ` : "") +
-        `Nobody else has arrived \u2014 never place anyone else in the room, and never introduce a new arrival yourself (the game does, via advanceGame). ` +
+        `Nobody else has arrived \u2014 never place anyone else in the room, and never introduce a new arrival yourself (the game does, via advanceGame). ${PREMIERE_NOBODY_ELSE_RULE} ` +
         (unarrived > 0 ? `RECAP RULE: ${unarrived} houseguest${unarrived === 1 ? " has" : "s have"} not walked in. A beat that must refer to one of them may call them only a not-yet-introduced arrival, never by name, until their own entrance; a recap beat may name only houseguests the player has met. ` : "") +
         (ent.productionPaced
           ? ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside. ${LOCKED_BEDROOMS_RULE} ${PRODUCTION_TIMING_RULE}`
