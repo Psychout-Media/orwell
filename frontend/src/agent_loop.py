@@ -1741,18 +1741,26 @@ def _pitch_disposed(owner) -> bool:
         return False
 
 
-def _narrator_game_allowed(allowed):
+def _prose_toolless_this_turn(owner) -> bool:
+    """ORW-1553: the storyteller goes without the reading's tools only on a turn the reading actually read."""
+    if not prose_toolless_enabled():
+        return False
+    from src.reading_turn import turn_was_read
+    return turn_was_read(owner)
+
+
+def _narrator_game_allowed(allowed, owner=None):
     """ORW-1297 slice 3 (TC-3.9 acceptance 1): under world first the game's schedule and the player's own cards advance the game, so the narrator is not offered `advanceGame` (the FE and the pre-resolve still call the engine's advance themselves). Otherwise the set is returned as it was."""
     out = frozenset(set(allowed) - {"advanceGame"}) if _schedule_owns_advance() else allowed
-    if prose_toolless_enabled():  # ORW-1298 (TC-3.10): the prose request carries nothing the reading decides
+    if _prose_toolless_this_turn(owner):  # ORW-1298 (TC-3.10): the prose request carries nothing the reading decides
         from src.agent_tools import NARRATOR_READING_OWNED_TOOLS
         out = frozenset(set(out) - NARRATOR_READING_OWNED_TOOLS)
     return out
 
 
-def _ignore_state_changing_calls(native_tool_calls, tool_blocks=None):
+def _ignore_state_changing_calls(native_tool_calls, tool_blocks=None, owner=None):
     """ORW-1298 (TC-3.10 acceptance 2): with the prose-toolless setting on, a state-changing tool call the prose call returns anyway is ignored and logged (name only). Returns the lists with those removed; with the setting off, the lists as they were."""
-    if not prose_toolless_enabled():
+    if not _prose_toolless_this_turn(owner):
         return native_tool_calls, tool_blocks
     from src.agent_tools import NARRATOR_READING_OWNED_TOOLS as _SC
     ignored = [c.get("name") for c in (native_tool_calls or []) if c.get("name") in _SC] + [b.tool_type for b in (tool_blocks or []) if b.tool_type in _SC]
@@ -11095,7 +11103,7 @@ async def _stream_agent_loop_impl(
             except Exception:
                 _opted_in = set()
             _game_allowed = GAME_TOOL_KEEP | _opted_in
-            _game_allowed = _narrator_game_allowed(_game_allowed)
+            _game_allowed = _narrator_game_allowed(_game_allowed, owner)
             if _relevant_tools is None:
                 _relevant_tools = set(_game_allowed)
                 logger.info(
@@ -12589,7 +12597,7 @@ async def _stream_agent_loop_impl(
                                     _doc_last_len = len(decoded)
                                     yield f'data: {json.dumps({"type": "doc_stream_delta", "content": decoded})}\n\n'
                     elif data.get("type") == "tool_calls":
-                        native_tool_calls = _ignore_state_changing_calls(data.get("calls", []))[0]
+                        native_tool_calls = _ignore_state_changing_calls(data.get("calls", []), owner=owner)[0]
                         logger.info(f"Agent round {round_num}: received {len(native_tool_calls)} native tool call(s)")
                     elif data.get("type") == "finish":
                         # F-S4-D: the round's terminal finish_reason (from llm_core). Recorded, not
@@ -13194,7 +13202,7 @@ async def _stream_agent_loop_impl(
                 yield f'data: {json.dumps({"delta": _halt_close})}\n\n'
 
         tool_blocks, used_native = _resolve_tool_blocks(round_response, native_tool_calls, round_num)
-        tool_blocks = _ignore_state_changing_calls(None, tool_blocks)[1]  # ORW-1298: a fenced state-changing block is ignored too
+        tool_blocks = _ignore_state_changing_calls(None, tool_blocks, owner=owner)[1]  # ORW-1298: a fenced state-changing block is ignored too
 
         # CodeRabbit MAJOR (PR #1821): resolve a forced-tool_choice attempt's outcome HERE,
         # immediately after the round's tool_blocks are parsed — the exact F2 case this

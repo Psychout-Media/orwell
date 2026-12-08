@@ -11763,7 +11763,9 @@ async def apply_game_framing(
                 _wf_sid = await _wft.settle_for_turn(user, session_id, world_first_message_id)
             else:
                 _wft.clear(session_id, user)  # a turn that announced no message (a vote beat, a casting turn) never reads the last turn's snapshot
-            from src.settings import prose_toolless_enabled as _toolless_on
+            from src.settings import prose_toolless_enabled as _toolless_set
+            from src.reading_turn import turn_was_read as _was_read
+            _toolless_on = lambda: _toolless_set() and _was_read(user)  # ORW-1553: per turn; a fallback keeps the levers
             _wf_kw = {"world_first": True, **({"snapshot_id": _wf_sid} if _wf_sid else {}), **({"prose_toolless": True} if _toolless_on() else {})}
             if _wf_sid:
                 game_state = (await orwell_engine.get_game_state(user=user)) or game_state
@@ -13251,6 +13253,8 @@ async def build_chat_context(
             _oe_pl.set_player_line(user, None)
     except Exception:  # failsoft-ok: the address read is presentation only; the turn goes on without it
         logger.debug("[orw-1336] player line not stashed", exc_info=True)
+    from src.reading_turn import start_turn as _reading_start_turn
+    _reading_start_turn(user)  # ORW-1553: last turn's reading never stands for this one
     if not incognito and not _vote_beat_turn:
         from src.settings import world_first_enabled as _wf_on
         if _wf_on():
