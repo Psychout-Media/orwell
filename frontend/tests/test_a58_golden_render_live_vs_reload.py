@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 
 import pytest
 
@@ -56,6 +57,18 @@ CASES = [
 _WAIT_LABEL = re.compile(r"^(Responding|The (house is in motion|producers are)|The feeds are rolling|Cameras are still rolling)")
 
 
+_TURN_START = [0]  # ORW-1554: index into STUB.requests where the turn under test began
+
+
+def _narrator_calls():
+    """ORW-1554: one line per narrator request since the turn began (the stub says 'Understood.' to any it has no script for): its last two messages, so a red names the extra caller."""
+    out = []
+    for r in STUB.requests[_TURN_START[0]:]:
+        if r.get("stream") and r.get("tools"):
+            out.append(" | ".join(f"{m.get('role')}: {str(m.get('content'))[-160:]!r}" for m in (r.get("messages") or [])[-2:]))
+    return "\n".join(f"[{i}] {line}" for i, line in enumerate(out)) or "(none)"
+
+
 def _send_and_snapshot(stack, entries, text, hold=False):
     from playwright.sync_api import sync_playwright
     sid = _session(stack, "a58-" + text[:6])
@@ -78,6 +91,13 @@ def _send_and_snapshot(stack, entries, text, hold=False):
         # ORW-251b: `hold` makes the first-paint check DETERMINISTIC. The stub holds the final entry's stream open (before finish) on a gate until the test has observed the streaming paint, so a slow CI
         # runner can no longer let the whole turn settle before the sampler sees an unsettled bubble. The gate is released as soon as `mid` is captured (or after ~20s, so a real failure fails the assertion, not the stub).
         gate = threading.Event() if hold else None
+        # ORW-1554 guard: a request still running from the turn before can take this turn's scripted entry, so script only once the stub has had a quiet second.
+        quiet_by = time.time() + 20
+        seen = -1
+        while seen != len(STUB.requests) and time.time() < quiet_by:
+            seen = len(STUB.requests)
+            page.wait_for_timeout(1000)
+        _TURN_START[0] = len(STUB.requests)
         if gate is not None and entries:
             entries[-1]["gate"] = gate
         for en in entries:
@@ -145,7 +165,7 @@ def test_live_and_reload_render_the_same_bubble(_stack, case_id, entries, expect
     live, reloaded, mid = _send_and_snapshot(_stack, [dict(e) for e in entries], f"Golden render {case_id}")
     assert reloaded is not None, "the reload rendered no assistant bubble"
     # not vacuous: the scripted turn really reached the page on BOTH paths (a guard's scene-cut line would also be 'equal')
-    assert expect in live["body"], f"{case_id}: the scripted text never reached the live bubble: {live['body'][:160]!r}"
+    assert expect in live["body"], f"{case_id}: the scripted text never reached the live bubble: {live['body'][:160]!r}\nnarrator calls this turn:\n{_narrator_calls()}"
     assert expect in reloaded["body"], f"{case_id}: the scripted text is missing after reload: {reloaded['body'][:160]!r}"
     if case_id == "reasoning-channel-split":
         assert "Let me think" not in live["body"] and "Let me think" not in reloaded["body"], "reasoning must never reach the public bubble, live or reloaded"
