@@ -55,9 +55,10 @@ def test_s3_single_layout_switch():
         "the duplicate viewport copy must stay dead (S3)"
 
 
-def test_s3_tab_rail_overflow_affordance():
-    assert "mask-image: linear-gradient(to right" in STYLE, \
-        "the clipped tab rail needs a visible affordance (S3)"
+def test_s3_stacked_tab_rail_wraps():
+    # ORW-1404 (replaces the sideways rail's fade affordance): every tab is on screen, the rail never scrolls sideways.
+    assert re.search(r"\.settings-sidebar \{[^}]*flex-direction: row;\s*flex-wrap: wrap;", _settings_region()), \
+        "the stacked tab rail wraps (S3 / ORW-1404)"
 
 
 def test_s12_no_inline_px_font_sizes_in_the_settings_tree():

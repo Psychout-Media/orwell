@@ -64,24 +64,12 @@
   ]
  },
  "keyboard": {
-  "theme-modal": [
-   "nested-scroll"
-  ],
-  "settings-modal": [
-   "nested-scroll"
-  ],
   "sidebar-drawer": [
    "escape",
    "role-name"
   ]
  },
  "zoom-200": {
-  "theme-modal": [
-   "nested-scroll"
-  ],
-  "settings-modal": [
-   "nested-scroll"
-  ],
   "sidebar-drawer": [
    "escape",
    "role-name"
@@ -94,18 +82,10 @@
   "theme-modal": [
    "tap-44"
   ],
-  "settings-modal": [
-   "nested-scroll",
-   "sideways"
-  ],
   "sidebar-drawer": [
    "escape",
    "role-name"
   ]
  },
- "landscape": {
-  "theme-modal": [
-   "nested-scroll"
-  ]
- }
+ "landscape": {}
 }
