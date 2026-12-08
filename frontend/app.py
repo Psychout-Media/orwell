@@ -226,6 +226,7 @@ if AUTH_ENABLED:
         "/api/admin/season-holds",
         "/api/admin/provider-credit",
         "/api/admin/fe-state",   # ORW-1475: standby/promoted + turns in flight, for the update's slot manager (direct loopback only, else admin)
+        "/api/admin/fe-state/health-turn",   # ORW-1475: one model-free turn on a new front end before it gets players (same gate)
         # ORW-1470: casting steps still open (substitute in place, retry pending or gave up), for the doctor. Direct loopback only, else require_admin; kinds, ids and counts.
         "/api/admin/cast-open-faults",
         # ORW-396: the client failure beacon (POST) promises "always 204": it must work logged-out (login page / expired session).
@@ -612,6 +613,7 @@ from src.app_initializer import initialize_managers
 components = initialize_managers(BASE_DIR, rag_manager)
 
 session_manager   = components["session_manager"]
+app.state.session_manager = session_manager   # ORW-1475: the update's health turn
 from src.assistant_log import set_session_manager as _set_asst_sm
 _set_asst_sm(session_manager)
 memory_manager    = components["memory_manager"]

@@ -1,5 +1,6 @@
 import type { EngineOwnership } from "../adapters/engine/EngineOwnership";
 import type { EngineSwitchOps } from "../adapters/mcp/HttpMcpServer";
+import { GameSessionRegistry } from "./registry";
 
 /**
  * ORW-1475: the engine's side of an in-place update. The update switch (deploy/orwell_switch.py) drives two engines over one data dir:
@@ -17,6 +18,8 @@ export interface HandoverRuntime {
   registry: { usernames(): string[]; loadedVersionOf(user: string): number | undefined };
   catchUp(): { reloaded: string[]; warmed: string[]; dropped: string[] };
   flushSavesAsync(timeoutMs?: number): Promise<void>;
+  /** Throws when the data directory cannot be written. */
+  probeDataDir?(): void;
 }
 
 export interface HandoverDeps {
@@ -28,6 +31,20 @@ export interface HandoverDeps {
   flushMs?: number;
   /** Seam for the tests. */
   now?: () => number;
+  /** Seam for the tests: the self-check the update runs on the engine that has just taken over. */
+  selftest?: () => Promise<void>;
+}
+
+/**
+ * ORW-1475: does the game loop of THIS build work? A game of its own, in memory only (no save store, no real user): create it, advance it, read it back.
+ * Nothing it does touches a real game. Throws with the reason when the loop is broken.
+ */
+export async function playThrowawayGame(): Promise<void> {
+  const { mcp } = new GameSessionRegistry().sandboxFor("orwell-health-check");
+  await mcp.player.callTool("createCharacter", { playerName: "Check", seed: 1 });
+  for (let i = 0; i < 3; i++) await mcp.player.callTool("advanceGame", {});
+  const state = (await mcp.player.callTool("getGameState", {})) as { started?: boolean };
+  if (!state?.started) throw new Error("a new game did not start");
 }
 
 export function createEngineSwitchOps(deps: HandoverDeps): EngineSwitchOps {
@@ -53,6 +70,16 @@ export function createEngineSwitchOps(deps: HandoverDeps): EngineSwitchOps {
   };
   return {
     state,
+    async selftest() {
+      const t0 = now();
+      try {
+        await (deps.selftest ?? playThrowawayGame)();
+        runtime.probeDataDir?.();
+        return { ok: true, ms: now() - t0 };
+      } catch (e) {
+        return { ok: false, ms: now() - t0, reason: e instanceof Error ? e.message.slice(0, 200) : "unknown" };
+      }
+    },
     async quiesce() {
       const t0 = now();
       if (!own.isOwner()) return { ok: false, reason: "not the owner", ...state() };

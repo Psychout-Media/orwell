@@ -8,6 +8,7 @@
 Roles only."""
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -68,7 +69,8 @@ class Units:
 def test_a_clean_switch_runs_in_order_and_lifts_the_hold(drv, monkeypatch, tmp_path):
     u = Units(drv, monkeypatch, tmp_path)
     assert drv.perform_switch(u.args)["ok"]
-    assert u.calls[2:] == [("engine", "standby"), ("frontend", "standby"), ("engine", "catchup"), ("engine", "switch"), ("frontend", "commit"), ("engine", "commit")]
+    assert u.calls[2:] == [("engine", "standby"), ("frontend", "standby"), ("engine", "catchup"), ("engine", "switch"), ("engine", "health"), ("frontend", "health"),
+                           ("frontend", "commit"), ("engine", "commit")]
     assert os.listdir(tmp_path) == [], "no hold and no promote flag is left behind"
 
 
@@ -92,7 +94,8 @@ def test_it_refuses_before_touching_anything(drv, monkeypatch, tmp_path, change,
     assert u.did("engine") == [] and u.did("frontend") == []
 
 
-@pytest.mark.parametrize("fail", [("engine", "standby"), ("frontend", "standby"), ("engine", "catchup"), ("engine", "switch"), ("frontend", "commit")])
+@pytest.mark.parametrize("fail", [("engine", "standby"), ("frontend", "standby"), ("engine", "catchup"), ("engine", "switch"), ("engine", "health"), ("frontend", "health"),
+                                  ("frontend", "commit")])
 def test_any_failure_puts_the_old_pair_back(drv, monkeypatch, tmp_path, fail):
     u = Units(drv, monkeypatch, tmp_path, fail=fail)
     with pytest.raises(drv.SwitchError):
@@ -169,11 +172,16 @@ def _box(tmp_path):
     for unit in ("orwell-engine", "orwell-frontend"):
         shutil.copytree(DEPLOY / "systemd" / f"{unit}.service.d", app / "deploy" / "systemd" / f"{unit}.service.d")
     (app / "data").mkdir()
-    (app / "data" / ".env").write_text("")
+    (app / "data" / ".env").write_text("ORWELL_UPDATE_INPLACE=1\n")
     systemd.mkdir()
     bin_.mkdir()
     (bin_ / "systemctl").write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/systemctl.log"\n')
     (bin_ / "systemctl").chmod(0o755)
+
+    # the machine's own name, faked: the default for an unset setting depends on it
+    (bin_ / "uname").write_text(f'#!/bin/sh\ncat "{tmp_path}/hostname"\n')
+    (bin_ / "uname").chmod(0o755)
+    (tmp_path / "hostname").write_text("orwell\n")
 
     def sh(script, **extra):
         env = dict(os.environ, ORWELL_SYSTEMD_DIR=str(systemd), ORWELL_INPLACE_APP_DIR=str(app), PATH=f"{bin_}:{os.environ['PATH']}", **extra)
@@ -197,10 +205,36 @@ def test_reconcile_installs_keeps_and_takes_out_the_drop_ins(tmp_path):
     assert sh(run).returncode == 0 and dropins() == BOTH
     (app / "data" / ".env").write_text("ORWELL_UPDATE_INPLACE=0\n")
     assert sh(run).returncode == 0 and dropins() == []
-    (app / "data" / ".env").write_text("")
+    (app / "data" / ".env").write_text("ORWELL_UPDATE_INPLACE=1\n")
     sh(run)
     (app / "deploy" / "orwell_slot.py").unlink()   # a rollback to a build from before this
     assert sh(run + " keep").returncode == 0 and dropins() == []
+
+
+@pytest.mark.parametrize("host, setting, on", [
+    ("orwell", "", False),                       # the installer's default name
+    ("orwell", "ORWELL_UPDATE_INPLACE=\n", False),
+    ("example-box.dev.invalid", "", False),      # only the SHORT name counts
+    ("orwell-dev", "", True),
+    ("DEVBOX.example.invalid", "", True),
+    ("orwell-dev", "ORWELL_UPDATE_INPLACE=0\n", False),
+    ("orwell", "ORWELL_UPDATE_INPLACE=1\n", True),
+])
+def test_unset_is_on_only_for_a_development_machine_and_the_setting_always_wins(tmp_path, host, setting, on):
+    app, systemd, sh, dropins = _box(tmp_path)
+    (tmp_path / "hostname").write_text(host + "\n")
+    (app / "data" / ".env").write_text(setting)
+    assert sh(f'orwell_inplace_reconcile "{app}" "{app}/data/.env"').returncode == 0
+    assert dropins() == (BOTH if on else []) and (app / "data" / ".env").read_text() == setting
+    assert sh(f'orwell_inplace_enabled "{app}/data/.env"', ORWELL_UPDATE_INPLACE="1").returncode == 0, "the environment wins too"
+    assert sh(f'orwell_inplace_enabled "{app}/data/.env"', ORWELL_UPDATE_INPLACE="0").returncode == 1
+
+
+def test_neither_install_nor_update_ever_writes_the_setting():
+    for path in DEPLOY.rglob("*.sh"):
+        for line in path.read_text().splitlines():
+            code = line.split("#", 1)[0]
+            assert not re.search(r"ORWELL_UPDATE_INPLACE=[\"']?(1|true|yes|on)\b", code), (path.name, line)
 
 
 def test_an_operators_own_exec_start_is_never_replaced(tmp_path):

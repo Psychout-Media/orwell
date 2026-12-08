@@ -2231,6 +2231,16 @@ def setup_admin_health_routes() -> APIRouter:
             require_admin(request)
         return _season_section()
 
+    @router.post("/fe-state/health-turn")
+    async def admin_fe_health_turn(request: Request):
+        """ORW-1475: the update asks a new front end to play one turn (no model call, a reserved account, the chat deleted afterwards) before players are given to it.
+        Direct loopback only, else the admin check."""
+        from core.middleware import is_trusted_loopback
+        if not is_trusted_loopback(request):
+            require_admin(request)
+        from src import health_turn
+        return await health_turn.run(request.app.state.session_manager)
+
     @router.get("/fe-state")
     async def admin_fe_state(request: Request):
         """ORW-1475: what an in-place update's slot manager asks this front end: standby or promoted, how many turns (and their after-reply work) are running right now, and how long

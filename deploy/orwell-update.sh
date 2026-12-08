@@ -57,7 +57,7 @@ ROLLBACK=0; SET_TOKEN=0; NO_RESTART=0
 GAP=0; [[ "${ORWELL_UPDATE_GAP:-}" == "1" ]] && GAP=1
 # ORW-1475: on a box whose units run the slot process (deploy/orwell-inplace.sh) an update starts the new engine + front end beside the running ones and moves the game over
 # between turns, with no restart and no idle wait. Any failure falls back to the gap update (a restart between turns). `--restart` (or ORWELL_UPDATE_RESTART=1) restarts on
-# purpose; ORWELL_UPDATE_INPLACE=0 turns in-place updates off.
+# purpose. Staged rollout (deploy/orwell-inplace.sh): ORWELL_UPDATE_INPLACE decides when set; unset it is on for development machines only. An update never writes it.
 RESTART_ONLY=0; [[ "${ORWELL_UPDATE_RESTART:-}" == "1" ]] && RESTART_ONLY=1
 # ORW-206 — live-game guard: before the build/restart the updater DEFERS while a player has chatted in the
 # last ORWELL_UPDATE_IDLE_MINUTES (default 30), polling until idle, then runs by itself. ORW-1074: it NEVER gives up and

@@ -5,7 +5,7 @@ The two units' programs run exactly as on a box (deploy/orwell_slot.py: the BUIL
 turns keep being sent, page requests and engine writes never stop.
 
 Asserts: no failed request, no cut and no repeated turn, every engine write accepted, the switch waited for the turn and the cast, the old processes are gone, and a switch that fails
-half way (after the engine moved) leaves the old pair serving. Prints the longest wait any request saw.
+half way (after the engine moved) leaves the old pair serving, and so does a new front end that answers every health route but cannot play a turn. Prints the longest wait any request saw.
 NOT covered here: systemd itself (the units, RuntimeDirectory, capabilities, the sandbox) and the root-run updater on a host. Roles only."""
 import json
 import os
@@ -23,7 +23,7 @@ import pytest
 
 from _ports import free_port
 from _ws_turn_driver import WsTurnError, ws_turn
-from test_m0_3_midgen_join import FRONTEND, REPO, SEED, STUB, _post_form, _StubHandler
+from test_m0_3_midgen_join import FRONTEND, REPO, SEED, STUB, _boot_stack, _post_form, _StubHandler
 
 pytestmark = pytest.mark.browser   # the real-stack lane: it is the one that builds dist/main.js
 
@@ -66,6 +66,20 @@ def _wait(what, fn, secs=180):
     raise AssertionError(f"{what} never happened ({last})")
 
 
+# The front end under test, started through a wrapper so one test step can ship a build that LOOKS healthy and is not: while the marker exists, a new front end answers
+# every route but its chat pipeline raises on the first turn.
+_WRAPPER = """import os, sys
+sys.path.insert(0, os.getcwd())
+if os.environ.get("ORWELL_FE_STANDBY") == "1" and os.path.exists(os.environ["ORW1475_BROKEN_BUILD"]):
+    import app, routes.chat_routes as chat
+    async def broken(*a, **k):
+        raise RuntimeError("this build cannot play a turn")
+    chat.build_chat_context = broken
+from src import fe_serve
+sys.exit(fe_serve.main(sys.argv[1:]))
+"""
+
+
 class Box:
     def __init__(self, tmp):
         dist = os.path.join(REPO, "dist", "main.js")
@@ -81,16 +95,20 @@ class Box:
         self.logs = {n: os.path.join(str(tmp), f"{n}.log") for n in ("engine", "frontend")}
         base = {k: v for k, v in os.environ.items() if not k.startswith(("ORWELL_ENGINE", "ORWELL_FE", "BBAI_"))}
         base.update(ORWELL_ENGINE_TOKEN=PLAYER, ORWELL_ENGINE_ADMIN_TOKEN=ADMIN, ORWELL_RUN_DIR=self.run)
+        self.broken = os.path.join(str(tmp), "broken-build")
+        wrapper = os.path.join(str(tmp), "fe_wrapper.py")
+        with open(wrapper, "w") as fh:
+            fh.write(_WRAPPER)
         eng = dict(base, ORWELL_ENGINE_PORT=str(self.engine_port), ORWELL_DATA_DIR=os.path.join(str(tmp), "engine-data"),
                    ORWELL_SLOT_DIR=os.path.join(self.short, "e"))
         fe = dict(base, ORWELL_GAME_BUILD="1", AUTH_ENABLED="false", LOCALHOST_BYPASS="true", ORWELL_ENGINE_MCP_URL=self.ebase,
                   DATABASE_URL="sqlite:///" + os.path.join(str(tmp), "app.db"), ORWELL_DATA_DIR_FE=self.fe_data, ORWELL_INFLIGHT_DIR=self.fe_data,
-                  ORWELL_PORT=str(self.fe_port), ORWELL_BIND_HOST="127.0.0.1", ORWELL_SLOT_DIR=os.path.join(self.short, "f"))
+                  ORWELL_PORT=str(self.fe_port), ORWELL_BIND_HOST="127.0.0.1", ORWELL_SLOT_DIR=os.path.join(self.short, "f"), ORW1475_BROKEN_BUILD=self.broken)
         self.engine_sock = os.path.join(self.short, "e", "control.sock")
         self.fe_sock = os.path.join(self.short, "f", "control.sock")
         self.engine = subprocess.Popen([sys.executable, os.path.join(DEPLOY, "orwell_slot.py"), "engine", "--", shutil.which("node"), dist],
                                        cwd=REPO, env=eng, stdout=open(self.logs["engine"], "w"), stderr=subprocess.STDOUT)
-        self.fe = subprocess.Popen([sys.executable, os.path.join(DEPLOY, "orwell_slot.py"), "frontend", "--", sys.executable, "orwell_serve.py", "app:app",
+        self.fe = subprocess.Popen([sys.executable, os.path.join(DEPLOY, "orwell_slot.py"), "frontend", "--", sys.executable, wrapper, "app:app",
                                     "--timeout-graceful-shutdown", "10"], cwd=FRONTEND, env=fe, stdout=open(self.logs["frontend"], "w"), stderr=subprocess.STDOUT)
 
     def drive(self, *args, run_dir=None):
@@ -179,6 +197,18 @@ def test_play_continues_across_an_update(tmp_path):
         assert (after["engine"]["active"]["pid"], after["frontend"]["active"]["pid"]) == (before["engine"]["active"]["pid"], before["frontend"]["active"]["pid"])
         turn("Still here after a failed update.", "t-after-failure")
 
+        # ── 1b. a new build that answers its health routes but cannot play: the check by use catches it and hands back by itself ──
+        with open(box.broken, "w"):
+            pass
+        t0 = time.monotonic()
+        failed = subprocess.run(box.drive("switch"), capture_output=True, text=True, timeout=400)
+        os.unlink(box.broken)
+        assert failed.returncode == 1 and "failed its health turn" in failed.stdout, failed.stdout + failed.stderr + box.tail()
+        assert time.monotonic() - t0 < 90
+        after = box.units()
+        assert (after["engine"]["active"]["pid"], after["frontend"]["active"]["pid"]) == (before["engine"]["active"]["pid"], before["frontend"]["active"]["pid"])
+        turn("Still here after a build that could not play.", "t-after-broken")
+
         # ── 2. the real thing, with everything going on ──
         failures, waits, writes = [], [], []
 
@@ -263,7 +293,7 @@ def test_play_continues_across_an_update(tmp_path):
             assert after[unit]["active"]["pid"] != before[unit]["active"]["pid"], f"the {unit} was not replaced"
             _wait(f"the old {unit} to exit", lambda u=unit: not _alive(before[u]["active"]["pid"]), 60)
 
-        # every turn the player sent is in the history of the NEW front end exactly once, each with one reply
+        # every turn the player sent is in the history of the NEW front end exactly once, each with one reply (the health turns used their own, deleted, chat)
         history = json.loads(_get(f"{box.fbase}/api/history/{sid}", 30)[1])
         rows = history.get("history") or history.get("messages") or []
         said = [r["content"] for r in rows if r.get("role") == "user" and r.get("content") in sent]
@@ -272,7 +302,7 @@ def test_play_continues_across_an_update(tmp_path):
         assert not any(a == b == "assistant" for a, b in zip(roles, roles[1:])), f"a reply was given twice: {roles}"
         longest = max(waits)
         print(f"\nORW-1475 switch: {len(sent)} turns, {len(waits)} requests, {len(refused)} turn(s) held and re-sent, 0 failed, longest wait {longest * 1000:.0f} ms, "
-              f"gap wait {report['gapWaitMs']} ms, freeze {report['freezeMs']} ms")
+              f"gap wait {report['gapWaitMs']} ms, health check {report['checkMs']} ms, freeze {report['freezeMs']} ms")
         assert longest < 10.0, longest      # a loaded CI box; the printed number is the measurement
         assert report["freezeMs"] < 15000, report
 
@@ -287,3 +317,21 @@ def test_play_continues_across_an_update(tmp_path):
         stop.set()
         box.close()
         stub.shutdown()
+
+
+def test_the_health_turn_plays_on_a_login_protected_front_end_without_a_model_call_and_leaves_nothing():
+    """The check the update runs, against a front end with real accounts (as on a box): it plays, no model request is made, and its chat is gone afterwards."""
+    stack = _boot_stack(auth_user="orw1475-admin")
+    box = next(stack)
+    try:
+        seen = len(STUB.requests)
+        req = urllib.request.Request(box["fe"] + "/api/admin/fe-state/health-turn", data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            assert json.loads(r.read()) == {"ok": True}
+        assert len(STUB.requests) == seen, "the health turn reached a model"
+        log = open(box["fe_log"], errors="replace").read()
+        assert "[health-turn] could not delete" not in log
+        with urllib.request.urlopen(urllib.request.Request(box["fe"] + "/api/sessions", headers=box["auth"]), timeout=30) as r:
+            assert "update health check" not in r.read().decode()
+    finally:
+        stack.close()

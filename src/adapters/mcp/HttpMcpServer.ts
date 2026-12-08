@@ -135,6 +135,8 @@ export interface EngineSwitchOps {
   catchUp(): Promise<Record<string, unknown>>;
   /** New engine: final catch-up, then take ownership. */
   adopt(): Promise<Record<string, unknown>>;
+  /** New engine, after it took over: play a throwaway game in memory and check the data dir can be written. */
+  selftest(): Promise<Record<string, unknown>>;
 }
 
 /** ORW-406: `/health` warm-up fields; a broken probe reports warmed so it can never wedge an updater. */
@@ -404,6 +406,7 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
         if (req.method === "POST" && opName === "resume") return runOp(() => ops.resume());
         if (req.method === "POST" && opName === "catchup") return runOp(() => ops.catchUp());
         if (req.method === "POST" && opName === "adopt") return runOp(() => ops.adopt());
+        if (req.method === "POST" && opName === "selftest") return runOp(() => ops.selftest());
         return send(404, { error: "not found" });
       }
 

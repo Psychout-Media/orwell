@@ -416,18 +416,24 @@ restarts a live game. `orwell-update.sh --force` skips the wait only when a huma
 terminal (`ssh -t`); from a script, bot or `ssh` without a tty it is ignored and the run waits
 like any other. The web Update page's force button, `--rollback` and `REF=` still work.
 
-**Update in place (ORW-1475, on by default).** Each unit has a drop-in (`deploy/systemd/orwell-{engine,frontend}.service.d/20-inplace.conf`, installed by `deploy/orwell-inplace.sh`
+**Update in place (ORW-1475, staged rollout).** `ORWELL_UPDATE_INPLACE` in `data/.env` decides when set (`1` on, `0` off). Unset, it is on only on a development machine (its own
+short host name contains "dev") and off everywhere else, including the default install name; neither install nor update ever writes it. On a box where it is on, the first
+update installs the layout and restarts once; the ones after that switch. Turning it off takes the drop-ins out at the next update and restarts. Each unit then has a drop-in (`deploy/systemd/orwell-{engine,frontend}.service.d/20-inplace.conf`, installed by `deploy/orwell-inplace.sh`
 from both install and update) that runs `deploy/orwell_slot.py`: a small process that runs the program and, during an update, a second one beside it. Unit names, ports and
 `systemctl` commands stay the same. The engine slot holds the engine port and forwards to the live engine; the front end hands its public listening socket to the new process.
 `deploy/orwell_switch.py` (run by the updater) starts the new pair as read-only standbys, waits for a gap between turns (no turn or after-reply work, no background step, no cast
 written in `ORWELL_UPDATE_CAST_ACTIVE_SECONDS`), holds new turns for the moment of the switch, moves engine ownership, promotes the new front end and stops the old pair. A rollback is
 the same hand-over. There is one code tree: the new pair is started from the updated checkout while the old pair keeps what it loaded.
 
+**Checked by use before players get it.** With the old pair still running, the new engine plays a throwaway game in memory and checks the data directory can be written, and
+the new front end plays one turn through the real chat pipeline for a reserved account (`orwell-health-check`), with every model call answered locally (no cost). A failure or
+silence hands back to the old pair, within about a minute. It does not exercise the model provider, login or the socket handshake, or a started game in the front end.
+
 It **falls back to the gap update** (restart between turns), leaving the old pair serving until then, when: the units are not under the slot process yet (the first update after
 this arrives, or after a drop-in was removed); a settings file, unit or the slot program changed since the units started; free memory is too low for a second pair; the save format
 version or a destructive database change needs a stop; the new pair does not come up healthy; or any step of the switch fails. If the units do not come up under the slot process
 after a restart, the drop-ins are taken out and the plain units restart. A drop-in of your own that sets `ExecStart` turns this off. `orwell-update.sh --restart` restarts once on
-purpose; `ORWELL_UPDATE_INPLACE=0` in `data/.env` turns it off. `orwell-doctor.sh` reports which path the next update takes.
+purpose. `orwell-doctor.sh` reports which path the next update takes.
 
 Underneath: `frontend/orwell_serve.py` runs in place of `uvicorn app:app` with the same flags; a **standby** front end (`ORWELL_FE_STANDBY=1`) runs none of the once-per-system
 start-up work until the promote flag `<ORWELL_RUN_DIR>/promote-<instance>` appears, then re-reads accounts, chat sessions and turn state and takes the public socket. Each instance

@@ -416,6 +416,15 @@ class EngineSlot(Slot):
         await self.end(new, 10)
         return {}
 
+    async def cmd_health(self) -> Dict[str, Any]:
+        """The engine that now owns the games plays a throwaway game in memory and checks it can write the data directory."""
+        if not self.previous or not self.active:
+            raise RuntimeError("no switched engine to check")
+        out = await ahttp("POST", f"{self.active.url}/ops/selftest", self.token, timeout=20)
+        if not out.get("ok"):
+            raise RuntimeError(f"the new engine failed its own check: {out.get('reason') or out.get('error') or 'not ok'}")
+        return {}
+
     async def cmd_commit(self) -> Dict[str, Any]:
         old, self.previous = self.previous, None
         await self.end(old)
@@ -449,6 +458,7 @@ class FrontendSlot(Slot):
 
     def _env_for(self, name: str, port: int, standby: bool) -> Dict[str, str]:
         return {"ORWELL_FE_INSTANCE": name, "ORWELL_FE_HANDOVER_DIR": self.handover, "ORWELL_FE_STANDBY": "1" if standby else "0",
+                "ORWELL_FE_SERVE_GATE": "1" if standby else "0",   # a standby takes the public port only after its health turn
                 "ORWELL_FE_CONTROL_PORT": str(port), "ORWELL_RUN_DIR": self.run_dir}
 
     def _clear_counts(self, *names: str) -> None:
@@ -499,6 +509,15 @@ class FrontendSlot(Slot):
             await self.end(child, 5)
             raise
         return {"name": name, "port": port}
+
+    async def cmd_health(self) -> Dict[str, Any]:
+        """One model-free turn on the promoted standby, before it is given the public port."""
+        if not self.standby or not self.standby.alive:
+            raise RuntimeError("no standby")
+        out = await ahttp("POST", f"{self.standby.url}/api/admin/fe-state/health-turn", host=self.host_header, timeout=50)
+        if not out.get("ok"):
+            raise RuntimeError(f"the new front end failed its health turn: {out.get('reason') or 'not ok'}")
+        return {}
 
     async def cmd_commit(self) -> Dict[str, Any]:
         """The new front end holds the public socket: the old one finishes what it has and exits."""

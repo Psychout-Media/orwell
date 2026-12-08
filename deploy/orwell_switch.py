@@ -10,7 +10,9 @@ hold the secrets; this file only orders the steps. Standard library only.
   1. refuses before touching anything: a unit that is not ready, changed settings, too little memory for a second pair, or a save format / database change that needs a stop.
   2. starts the new engine (standby, reads the saves, writes nothing) and the new front end (standby, none of the once-only start-up work), and waits for both to be healthy.
   3. waits for a gap: no turn or its after-reply work, no background step, no cast written lately. Players are not held while it waits.
-  4. holds new turns (the page waits and re-sends), re-checks, then: engine ownership moves, the new front end is promoted and takes the public socket, the hold lifts.
+  4. holds new turns (the page waits and re-sends), re-checks, then: engine ownership moves and the new front end is promoted.
+  5. checks the new pair by USE, while the old one is still there: the new engine plays a throwaway game and the new front end plays one turn (no model call). Only
+     then does the new front end take the public socket and the hold lift. A failed or silent check hands back to the old pair (within about a minute).
   Any failure puts the old pair back; the caller then falls back to a restart.
 """
 import argparse
@@ -154,7 +156,7 @@ def perform_switch(a: argparse.Namespace, *, sleep=time.sleep, now=time.monotoni
         return http_json("GET", f"{url}/api/admin/fe-state" + ("?flush=1" if flush else ""), host=host, timeout=5)
 
     started = {"engine": False, "frontend": False}
-    promote = ""
+    promote = serve = ""
     switched = False
     try:
         t = now()
@@ -165,8 +167,9 @@ def perform_switch(a: argparse.Namespace, *, sleep=time.sleep, now=time.monotoni
         new = ask(a.fe_sock, "standby")
         new_fe = f"http://127.0.0.1:{new['port']}"
         promote = os.path.join(a.run_dir, f"promote-{new['name']}")
-        _remove(promote)
-        # the standby must not find a flag left from an earlier run, so it is removed above and written only at the switch
+        serve = os.path.join(a.run_dir, f"serve-{new['name']}")
+        _remove(promote)   # the standby must not find a flag left from an earlier run: both are written only at the switch
+        _remove(serve)
         if engine:
             ask(a.engine_sock, "catchup")
         report["startMs"] = round((now() - t) * 1000)
@@ -190,20 +193,30 @@ def perform_switch(a: argparse.Namespace, *, sleep=time.sleep, now=time.monotoni
         if engine:
             ask(a.engine_sock, "switch", 120)
             switched = True
+        def wait_for(key: str, why: str) -> None:
+            end = now() + a.takeover_timeout
+            while True:
+                try:
+                    st = state(new_fe)
+                except RuntimeError:
+                    st = {}
+                if st.get("failed"):
+                    raise SwitchError(f"the new front end failed to start its work: {st['failed']}")
+                if st.get(key):
+                    return
+                if now() > end:
+                    raise SwitchError(why)
+                sleep(0.02)
+
         _write_atomic(promote, "")
-        end = now() + a.takeover_timeout
-        while True:
-            try:
-                st = state(new_fe)
-            except RuntimeError:
-                st = {}
-            if st.get("failed"):
-                raise SwitchError(f"the new front end failed to start its work: {st['failed']}")
-            if st.get("activated") and st.get("tookPublic"):
-                break
-            if now() > end:
-                raise SwitchError("the new front end did not take the public port in time")
-            sleep(0.02)
+        wait_for("activated", "the new front end did not start its work in time")
+        t_check = now()
+        if engine:
+            ask(a.engine_sock, "health", 30)
+        ask(a.fe_sock, "health", 60)
+        report["checkMs"] = round((now() - t_check) * 1000)
+        _write_atomic(serve, "")
+        wait_for("tookPublic", "the new front end did not take the public port in time")
         ask(a.fe_sock, "commit", 30)
     except BaseException as exc:
         log(f"failed ({exc}); putting the old pair back")
@@ -219,8 +232,9 @@ def perform_switch(a: argparse.Namespace, *, sleep=time.sleep, now=time.monotoni
             except SwitchError as e2:
                 log(str(e2))
         _remove(hold)
-        if promote:
-            _remove(promote)
+        for flag in (promote, serve):
+            if flag:
+                _remove(flag)
         if not took_over:
             raise SwitchError(str(exc)) from exc
         log("the new front end already holds the public port: finishing the switch")
@@ -230,6 +244,7 @@ def perform_switch(a: argparse.Namespace, *, sleep=time.sleep, now=time.monotoni
     _remove(hold)
     report["freezeMs"] = round((now() - held_at) * 1000)
     _remove(promote)
+    _remove(serve)
     if switched:
         try:
             ask(a.engine_sock, "commit", 60)
@@ -251,7 +266,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--allowed-hosts", default=os.environ.get("ALLOWED_HOSTS", ""))
     ap.add_argument("--cast-active", type=float, default=120.0)
     ap.add_argument("--gap-timeout", type=float, default=1800.0)
-    ap.add_argument("--hold-seconds", type=float, default=60.0)
+    ap.add_argument("--hold-seconds", type=float, default=150.0)
     ap.add_argument("--retry-ms", type=int, default=500)
     ap.add_argument("--settle", type=float, default=0.2)
     ap.add_argument("--poll", type=float, default=0.1)
