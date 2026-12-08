@@ -46,6 +46,8 @@ export interface PlayOpts {
    * measured every flag behind them as ZERO. The nightly what-fired report turns it on; the real-path tests and the mix guard do not (their seeded seasons stay as they are).
    */
   probeLevers?: boolean;
+  /** ORW-1569: the player walks the house like a real one (seeded, on its own stream): now and then they go to a neighbouring room, so walk-ins, interruptions and room features get a chance. */
+  roams?: boolean;
   /**
    * ORW-1575 (with `survive`): the social player. Before HOSTILE_FROM_WEEK, whatever the survival script leaves free goes to talk, mostly with the same few houseguests: no assurances, confiding, alliances of their own
    * making or deals outside the lobbying the survival script already does. From that week on it plays the usual rotation. Over 12 seeds it lasted longer than plain `survive`; asking for deals and alliances early lasted no longer.
@@ -184,11 +186,15 @@ export const LEVER_PROBES = ["makeDeal", "makeDeal", "makeDeal", "accuseTie", "a
 /** ORW-1575: the nightly report's extra seeds, played by the social player (`active`) because that player reached the end in them. A game change can move them; the report's weeks-with-the-player line shows it. */
 export const ACTIVE_SEEDS: readonly number[] = [12, 30];
 
+/** ORW-1569: how often (per talk turn) a roaming player goes next door. */
+export const ROAM_CHANCE = 0.15;
+
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const { seed } = opts;
   const maxMessages = opts.maxMessages ?? 40000, advEvery = opts.advanceEvery ?? 6, talkEvery = opts.talkEvery ?? 2, sampleEvery = opts.sampleEvery ?? 25;
   const user = opts.user ?? `wf-${seed}`;
   const rnd = mulberry(seed * 7919 + 13);
+  const roam = mulberry(seed * 6007 + 29); // ORW-1569: its own stream, so a run without roaming draws exactly what it did before
   // the production clock (a fixed-epoch logical play-clock) in BOTH the in-memory and the durable run, so the only difference a comparison can see is the save and the restart
   const mk = (): Runtime => composeRuntime(opts.saveDir ? { saveStore: new FileSaveStore(opts.saveDir), seed } : { seed });
   let rt = mk();
@@ -370,7 +376,11 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   };
 
   const talk = async (t: number): Promise<void> => {
-    const wa = await read("whereabouts", {});
+    let wa = await read("whereabouts", {});
+    if (opts.roams === true && roam() < ROAM_CHANCE) {
+      const rooms: string[] = (wa?.nearby ?? []).map((x: { room?: string }) => x.room).filter((r: unknown): r is string => typeof r === "string" && !!r);
+      if (rooms.length) { await social("moveTo", { room: rooms[Math.floor(roam() * rooms.length)]! }); wa = await read("whereabouts", {}); }
+    }
     const present: string[] = (wa?.present ?? []).map((x: { id: string }) => x.id).filter((id: string) => id !== "player");
     // answer an approach first: a houseguest who came to the player is spoken to (a bonding approach warmly, a probing one carefully)
     const inits = (await read("socialInitiatives", {})) as Array<{ houseguest: { id: string }; motive: string }> | null;
