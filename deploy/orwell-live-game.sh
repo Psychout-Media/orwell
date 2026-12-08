@@ -371,8 +371,9 @@ update_wait_for_idle_game() {
   local my_seq thr max poll start now waited idle verdict since until_ errs=0 last_log=-1 last_alert=-1 msg
   UPDATE_WAIT_DEFERRED=0; UPDATE_WAIT_OVERDUE=0
   UPDATE_LIVE_DB="$db"   # ORW-1475: remembered so the restart step re-checks for a cast against the same front-end database
+  [[ "${GAP:-0}" == "1" && "$force" != "1" ]] && echo "==> idle threshold: none (gap update: waits only for casting)"   # ORW-1355
   # ORW-1475: the GAP update (--gap) waits for no cast in progress, not for an idle game. A forced run skips every wait as before.
-  if [[ "${GAP:-0}" == "1" && "$force" != "1" ]]; then echo "==> idle threshold: none (gap update: waits only for casting)"; update_wait_for_no_cast "$db" "$ops" "$envf"; return $?; fi
+  if [[ "${GAP:-0}" == "1" && "$force" != "1" ]]; then update_wait_for_no_cast "$db" "$ops" "$envf"; return $?; fi
   thr="$(update_defer_setting ORWELL_UPDATE_IDLE_MINUTES "$ORWELL_UPDATE_IDLE_MINUTES_DEFAULT" 1 120 "$envf")"
   echo "==> idle threshold: ${thr} min, set by $(update_defer_setting_source ORWELL_UPDATE_IDLE_MINUTES "$envf")"   # ORW-1355: on every run, not only after a wait
   max="$(update_defer_setting ORWELL_UPDATE_MAX_DEFER_MINUTES "$ORWELL_UPDATE_MAX_DEFER_MINUTES_DEFAULT" 1 1440 "$envf" 240)"
