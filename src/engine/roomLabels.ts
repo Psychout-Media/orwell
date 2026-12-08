@@ -9,6 +9,7 @@ import { roomDisplayName, HOUSE_ROOMS, type Room } from "../domain/house";
 import { HOUSE_THEMES, type HouseTheme } from "./data/houseThemes";
 import { LEGACY_ROOM_NAMES } from "./data/legacyRoomNames";
 import { hashSeed } from "./characterFactory";
+import { BEDROOM_LAYOUT, spotsIn } from "./data/bedrooms";
 
 /**
  * ORW-509: season houses authored by the writer and ACCEPTED by `acceptHouseThemeDraft`. The id is content-addressed (a hash of the name and room names), so the
@@ -52,8 +53,8 @@ const MAX_MODIFIER = 14;
  */
 export function plainRoomName(room: Room, name: string): string {
   const word = FUNCTION_WORD[room];
-  const raw = name.trim();
-  if (!word || !raw) return raw;
+  if (!word || !name.trim()) return name.trim();
+  const raw = name.trim().replace(new RegExp(`\\b${room}\\b`, "i"), word); // a writer may answer with the room's own key ("living-room", "bedroom-a")
   if (PLAIN_ONLY.has(room)) return `the ${word}`;
   let head = raw.replace(/^the\s+/i, "");
   head = head.replace(new RegExp(`(^|[^a-z0-9])${word.toLowerCase().replace(/\s+/g, "\\s+")}s?(?=$|[^a-z0-9])`, "ig"), " ");
@@ -94,7 +95,7 @@ const norm = (x: string): string => x.toLowerCase().replace(/^the\s+/, "").repla
 /**
  * ORW-509: wide generation, narrow acceptance, for the season house. The writer authors a whole house from the season's own facts (no menu); this reads it.
  * Rules, each counted when it fires: shape (an object with a name, a pitch and every one of the 13 rooms), length (room name 3-48 chars, look 20-280, pitch 20-300),
- * unique-in-house (no two rooms share a name, and no room is named like another), not-plain (a room is not just its plain label), fresh (no room name appears in the
+ * unique-in-house (no two rooms share a name, and no two bedrooms are both just "the bedroom"), fresh (no themed room name appears in the
  * library or in `avoidNames`, the last seasons' room names) - `freshShare` of the rooms (default 0.75) must pass it, so one reused "the Kitchen" does not sink a house.
  * Never throws. On refusal the caller keeps the engine floor: `drawHouseTheme(seed, recent)`, the library.
  */
@@ -111,18 +112,45 @@ export function acceptHouseThemeDraft(raw: unknown, opts: { avoidNames?: readonl
     if (!x || typeof x.name !== "string" || typeof x.look !== "string") return no("shape");
     const name = x.name.trim(); const look = x.look.trim();
     if (name.length < 3 || name.length > 48 || look.length < 20 || look.length > 280) return no("length");
-    rooms[r] = { name, look };
+    rooms[r] = { name, look: matchBedLayout(r, look) }; // ORW-1161: a bedroom's look never contradicts its beds
   }
   const names = HOUSE_ROOMS.map((r) => norm(rooms[r].name));
   if (new Set(names).size !== names.length) return no("unique-in-house");
-  if (HOUSE_ROOMS.some((r) => norm(rooms[r].name) === norm(roomDisplayName(r)))) return no("not-plain");
+  // ORW-1545: a plain name is a legal name (ORW-968, and the writer is told to use it); only the bedrooms need a word to tell them apart.
+  const bare = (r: Room): boolean => plainRoomName(r, rooms[r].name) === `the ${FUNCTION_WORD[r]}`;
+  if (HOUSE_ROOMS.filter((r) => FUNCTION_WORD[r] === "bedroom" && bare(r)).length > 1) return no("unique-in-house");
   const known = new Set<string>([...HOUSE_THEMES.flatMap((t) => HOUSE_ROOMS.map((r) => norm(t.rooms[r].name))), ...(opts.avoidNames ?? []).map(norm)]);
-  const stale = names.filter((n) => known.has(n)).length;
+  const stale = HOUSE_ROOMS.filter((r, i) => !bare(r) && !PLAIN_ONLY.has(r) && known.has(names[i]!)).length;
   if (stale > Math.floor(HOUSE_ROOMS.length * (1 - (opts.freshShare ?? 0.75)))) return no("fresh");
   const id = `authored-${hashSeed(`${d.name}|${names.join("|")}`).toString(36)}`;
   if ((opts.avoidIds ?? []).includes(id) || HOUSE_THEMES.some((t) => t.id === id)) return no("fresh");
   const theme: HouseTheme = { id, name: d.name.trim(), pitch: d.pitch.trim(), rooms };
   return { accepted: true, theme, rejected };
+}
+
+const COUNT_WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const COUNT = `(\\d{1,2}|${COUNT_WORDS.join("|")})`;
+const countOf = (w: string): number => (/^\d/.test(w) ? Number(w) : COUNT_WORDS.indexOf(w.toLowerCase()) + 1);
+
+/**
+ * ORW-1161: an authored bedroom look may state a number of beds the layout does not have ("five slim beds" in a room of one double and three singles); the narrator and the checks then
+ * disagree about whether a double exists. A wrong "N ... beds" loses its number (and any every-bed-is-a-single word); a wrong "beds for N" gets the room's real number of sleepers.
+ * Everything else in the line stays. A look that agrees with the layout, or a room with no beds in the layout, is returned unchanged. Pure.
+ */
+export function matchBedLayout(room: Room, look: string): string {
+  const spec = BEDROOM_LAYOUT.find((b) => b.room === room);
+  if (!spec) return look;
+  const beds = spec.singles + spec.doubles;
+  const counted = new RegExp(`\\b${COUNT}\\s+((?:[a-z-]+\\s+){0,3}?)(beds|bunks|cots)\\b(?!\\s+for\\b)`, "gi");
+  const forN = new RegExp(`\\b(beds|bunks|cots)\\s+for\\s+${COUNT}\\b`, "gi");
+  const out = look
+    .replace(counted, (all: string, n: string, adjectives: string, noun: string) => {
+      if (countOf(n) === beds) return all;
+      const kept = `${adjectives.replace(/\b(?:slim|single|twin|narrow)\s+/gi, "")}${noun}`;
+      return /^[A-Z0-9]/.test(n) ? kept.charAt(0).toUpperCase() + kept.slice(1) : kept;
+    })
+    .replace(forN, (all: string, noun: string, n: string) => (countOf(n) === spotsIn(spec) ? all : `${noun} for ${COUNT_WORDS[spotsIn(spec) - 1]}`));
+  return out;
 }
 
 /** This season's name for `room` ("the Coral Reef Room"), or the plain label when there is no (known) theme. */
@@ -185,7 +213,10 @@ export function themedRoomAliases(themeId?: string): ReadonlyArray<readonly [ali
     add(bare, room);
     if (room !== "diary-room") {  // ORW-968: the themed head on its own ("the galley") still finds the room, as it did before the plain word went on
       const head = bare.replace(new RegExp(`\\s+${FUNCTION_WORD[room].toLowerCase().replace(/\s+/g, "\\s+")}$`), "").trim();
-      if (head && head !== bare) { add(head, room); add(`the ${head}`, room); }
+      if (head && head !== bare) {
+        add(head, room); add(`the ${head}`, room);
+        if (/bedroom$/.test(FUNCTION_WORD[room].toLowerCase())) { add(`${head} room`, room); add(`the ${head} room`, room); } // ORW-1008: "the Palmetto room" for "the Palmetto Bedroom": players say room for a bedroom
+      }
     }
     if (room !== "diary-room") {
       const short = bare.replace(GENERIC_TAIL, "");

@@ -27,6 +27,40 @@ function _setChatSwitchingBar(on) {
   if (!c) return;
   c.classList.toggle('chat-switching', !!on);
   c.setAttribute('aria-busy', on ? 'true' : 'false');
+  _switchStatus(on);
+}
+
+// ORW-1204: the session-switch wait on the shared status component: "Loading this chat..." at once, "taking longer" when slow, and a plain
+// error + Retry when the history could not be loaded (the thin top bar stays as it was). Observes only: it never touches the chat DOM.
+function _switchHost() {
+  const c = document.getElementById('chat-container');
+  if (!c) return null;
+  let h = document.getElementById('session-switch-progress');
+  if (!h) { h = document.createElement('div'); h.id = 'session-switch-progress'; c.insertBefore(h, c.firstChild); }
+  return h;
+}
+function _switchCtrl() {
+  const P = window.OrwellProgress;
+  if (!P) return null;
+  return P.create({ id: 'session-switch', host: _switchHost, label: 'Loading this chat...', slowMs: 10000 });
+}
+function _switchStatus(on) {
+  try {
+    const c = _switchCtrl();
+    if (!c) return;
+    if (on) c.start('Loading this chat...');
+    else if (c.state() !== 'error') c.done(); // a failure stays up until Retry or the next switch
+  } catch (_) {}
+}
+function _switchFailed(id) {
+  try {
+    const c = _switchCtrl();
+    if (!c) return;
+    c.fail("Couldn't load this chat.", { onRetry: () => {
+      c.start('Loading this chat...');
+      Promise.resolve(selectSession(id)).finally(() => { if (c.state() !== 'error') c.done(); });
+    } });
+  } catch (_) {}
 }
 
 const SIDEBAR_MAX_VISIBLE = 10;
@@ -1620,6 +1654,7 @@ export async function selectSession(id, { keepSidebar = false } = {}) {
       // destructive — it never touches #chat-history; cleared in `finally`.
       if (prevSessionId !== id) _setChatSwitchingBar(true);
       const res = await fetch(`${API_BASE}/api/history/${id}`);
+      if (res.status >= 500) throw new Error('the server could not load this chat (' + res.status + ')'); // ORW-1204: a server failure is an error with Retry, not a silently empty chat
       const data = await res.json();
       if (navToken !== _sessionNavToken || currentSessionId !== id) return;
       msgHistory = data.history || [];
@@ -1851,6 +1886,7 @@ export async function selectSession(id, { keepSidebar = false } = {}) {
   } catch (error) {
     console.error('Error in selectSession:', error);
     uiModule.showError('Failed to load session: ' + error.message);
+    if (navToken === _sessionNavToken) _switchFailed(id);
   } finally {
     // #11 snappy UX: clear the session-switch loading bar. Guard on navToken so a
     // STALE selectSession (superseded mid-flight by a newer switch) doesn't tear
@@ -2320,6 +2356,11 @@ async function _checkServerStream(sessionId) {
       if (attached) return;
     }
 
+    // ORW-1388: in the WebSocket-only game build the socket shows the waiting state itself (its chat subscribe says a reply is being written) and settles it
+    // at the run's end, so the spinner below would be a SECOND indicator whenever the socket answers after this probe. Only a socket that gave up leaves it to us.
+    const ws = window.OrwellWs;
+    if (document.body && document.body.hasAttribute('data-game-build') && ws && ws.flagOn && ws.flagOn() && ws.mode && ws.mode() !== 'fallback') return;
+
     // Fallback: server is still streaming, show spinner and poll.
     const box = document.getElementById('chat-history');
     if (!box) return;
@@ -2670,7 +2711,7 @@ function _arcRenderCard(s) {
     ${checkboxHtml}
     <div style="flex:1;min-width:0;">
       <div class="memory-item-title">${uiModule.esc(s.name || 'Untitled')}</div>
-      <div class="memory-item-meta" style="font-size:10px;opacity:0.4;margin-top:2px;">
+      <div class="memory-item-meta" style="font-size:11px;opacity:0.4;margin-top:2px;">
         <span>${modelShort || 'no model'}</span>
         <span>\u00b7</span>
         <span>${msgCount} msg${msgCount !== 1 ? 's' : ''}</span>
@@ -2775,7 +2816,7 @@ export function openLibrary(defaultTab) {
         </div>
         <div class="memory-bulk-bar hidden" id="lib-bulk-bar">
           <label class="memory-bulk-check-all"><input type="checkbox" id="lib-select-all"> All</label>
-          <span id="lib-selected-count" style="color:color-mix(in srgb, var(--fg) 50%, transparent);font-size:10px;flex:1;">0 selected</span>
+          <span id="lib-selected-count" style="color:color-mix(in srgb, var(--fg) 50%, transparent);font-size:11px;flex:1;">0 selected</span>
           <button class="memory-toolbar-btn" id="lib-bulk-action1"></button>
           <button class="memory-toolbar-btn danger" id="lib-bulk-delete">Delete</button>
         </div>
@@ -3080,7 +3121,7 @@ function _buildLibCard(id, title, count, meta, time, isActive, isDoc) {
     ${cbHtml}
     <div style="flex:1;min-width:0;">
       <div class="memory-item-title"${isActive ? ' style="color:var(--accent);"' : ''}>${uiModule.esc(title)}</div>
-      <div class="memory-item-meta" style="font-size:10px;opacity:0.4;margin-top:2px;">${metaParts.join(' \u00b7 ')}</div>
+      <div class="memory-item-meta" style="font-size:11px;opacity:0.4;margin-top:2px;">${metaParts.join(' \u00b7 ')}</div>
     </div>
     <div class="memory-item-actions">
       <button class="memory-item-btn archive-menu-btn" title="Actions"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>
@@ -3141,7 +3182,7 @@ export function openArchive() {
     </div>
     <div class="memory-bulk-bar hidden" id="archive-bulk-bar">
       <label class="memory-bulk-check-all"><input type="checkbox" id="archive-select-all"> All</label>
-      <span id="archive-selected-count" style="color:color-mix(in srgb, var(--fg) 50%, transparent);font-size:10px;flex:1;">0 selected</span>
+      <span id="archive-selected-count" style="color:color-mix(in srgb, var(--fg) 50%, transparent);font-size:11px;flex:1;">0 selected</span>
       <button class="memory-toolbar-btn" id="archive-bulk-restore">Restore</button>
       <button class="memory-toolbar-btn danger" id="archive-bulk-delete">Delete</button>
     </div>

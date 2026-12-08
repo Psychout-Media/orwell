@@ -99,7 +99,7 @@
       // cross-faded in via --ow-sheet-prog (0 at medium → 1 at large). Rounded TOP corners only.
       ".ow-sheet {" +
       "  position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);" +
-      "  z-index: 1201; width: 100%; max-width: 720px;" +
+      "  z-index: 1201; width: 100%; max-width: min(720px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px)));" +
       "  display: flex; flex-direction: column;" +
       "  border-top-left-radius: var(--ow-glass-radius, 20px);" +
       "  border-top-right-radius: var(--ow-glass-radius, 20px);" +
@@ -195,7 +195,7 @@
       // grabber/head/body chrome + the glass fill, but NOT the fixed-bottom/detent geometry.
       ".ow-sheet.ow-sheet-anchored {" +
       "  position: relative; left: auto; bottom: auto; transform: none;" +
-      "  width: 100%; max-width: 760px; margin: 0 auto var(--space-2, .45rem);" +
+      "  width: 100%; max-width: min(760px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px))); margin: 0 auto var(--space-2, .45rem);" +
       "  height: auto !important; z-index: auto; pointer-events: auto;" +
       // #1245 (VIS-1): this sheet mounts as a flex ITEM of #on-notice-zone (a max-height-capped
       // flex column with its own overflow-y:auto). Because the sheet itself sets overflow:hidden,
@@ -209,7 +209,12 @@
       "  box-shadow: var(--win-shadow, 0 8px 32px rgba(0,0,0,.45)); }" +
       ".ow-sheet.ow-sheet-anchored .ow-sheet-grabber { min-height: 18px; padding-top: 6px; cursor: default; }" +
       ".ow-sheet.ow-sheet-anchored .ow-sheet-grabber::after { display: none; }" +   // not draggable
-      ".ow-sheet.ow-sheet-anchored .ow-sheet-body { max-height: 60vh; }" +
+      // ORW-1404: the anchored sheet has two DETENTS and ONE scroller (its body). 200px is the room the top bar and the composer keep, so neither detent pushes the composer off screen.
+      ".ow-sheet.ow-sheet-anchored { display: flex; flex-direction: column; max-height: min(52vh, calc(100vh - 200px)); max-height: min(52dvh, calc(100dvh - 200px)); }" +
+      ".ow-sheet.ow-sheet-anchored[data-ow-size=large] { max-height: calc(100vh - 200px); max-height: calc(100dvh - 200px); }" +
+      ".ow-sheet.ow-sheet-anchored .ow-sheet-body { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; }" +
+      ".ow-sheet.ow-sheet-anchored .ow-sheet-grabber[role=button] { cursor: pointer; touch-action: none; }" +
+      "@media (pointer: coarse) { .ow-sheet.ow-sheet-anchored .ow-sheet-grabber[role=button] { min-height: 44px; } }" +
       // anchored mount/unmount: a gentle rise+fade (the notice-zone motion), not a full slide-up.
       "@keyframes ow-sheet-anchored-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }" +
       ".ow-sheet.ow-sheet-anchored.ow-sheet-anim-in { animation: ow-sheet-anchored-in .22s cubic-bezier(.22,.61,.36,1) both; }" +
@@ -325,8 +330,31 @@
     if (!anchored) {
       this._wireDrag(grab);
       this._wireDrag(head);
+    } else {
+      this._wireAnchoredDetent(grab);
     }
     return el;
+  };
+
+  // ORW-1404: the anchored sheet's grabber is a button that moves between its two detents (tap, Enter/Space, or a swipe up/down). It stays non-modal: no scrim, the composer stays on screen.
+  OrwellSheet.prototype._wireAnchoredDetent = function (grab) {
+    var self = this, startY = null, swiped = false;
+    var toggle = function () { self.snap(self.detent === "large" ? "medium" : "large"); };
+    grab.removeAttribute("aria-hidden");
+    grab.setAttribute("role", "button");
+    grab.setAttribute("tabindex", "0");
+    grab.setAttribute("aria-label", "Resize this panel");
+    grab.setAttribute("aria-expanded", "false");
+    grab.addEventListener("click", function () { if (!swiped) toggle(); swiped = false; });
+    grab.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    grab.addEventListener("pointerdown", function (e) { startY = e.clientY; swiped = false; });
+    grab.addEventListener("pointerup", function (e) {
+      if (startY == null) return;
+      var dy = e.clientY - startY; startY = null;
+      if (Math.abs(dy) < 24) return;
+      swiped = true;
+      self.snap(dy < 0 ? "large" : "medium");
+    });
   };
 
   // ── drag-to-detent + swipe-dismiss ───────────────────────────────────────────
@@ -420,7 +448,16 @@
   // Snap to a named detent (programmatic + the drag-release target). Sets the inline height the
   // CSS transition glides to; writes the opaque-up progress; fires onDetent.
   OrwellSheet.prototype.snap = function (name) {
-    if (!this.el || this.o.anchored) return this;
+    if (!this.el) return this;
+    if (this.o.anchored) {
+      var large = name === "large";
+      this.el.setAttribute("data-ow-size", large ? "large" : "medium");
+      var g = this.el.querySelector(".ow-sheet-grabber");
+      if (g) g.setAttribute("aria-expanded", large ? "true" : "false");
+      this.detent = large ? "large" : "medium";
+      if (typeof this.o.onDetent === "function") { try { this.o.onDetent(this.detent); } catch (_) {} }
+      return this;
+    }
     var detents = this._detents();
     if (detents.indexOf(name) === -1) name = detents[0];
     var h = detentPx(name);
@@ -449,6 +486,11 @@
     }
     document.body.insertBefore(scrim, this.el);
     this.scrim = scrim;
+    // ORW-1408: draw from the dialogs' own ladder, so whichever opened later is on top (the CSS z is the fallback).
+    if (window._owNextModalZ) {
+      scrim.style.zIndex = String(window._owNextModalZ());
+      this.el.style.zIndex = String(window._owNextModalZ());
+    }
     this._inertBackground();
     this._trapFocus();
   };
@@ -534,7 +576,7 @@
       try { el.scrollIntoView({ block: "nearest" }); } catch (_) {}
       // Focus the sheet so keyboard/SR users land on the new action surface.
       el.setAttribute("tabindex", "-1");
-      try { el.focus(); } catch (_) {}
+      try { el.focus({ preventScroll: true }); } catch (_) {}   // ORW-1416: never scroll a surface that is still animating in
       return this;
     }
 

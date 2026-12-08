@@ -53,8 +53,18 @@
   // no later failure is treated as a startup race (a mid-game outage stays at INFO).
   function markConnected() { connected = true; }
 
+  // ORW-1460: a 401 means the tab is signed out (reset, expiry, sign-out elsewhere); sessionGuard.js sends it to /login. It is not a
+  // feature failure, so it is never reported, and once signed out nothing else is either (the page is leaving).
+  function isSignedOut(detail) {
+    try {
+      if (window.__orwellSignedOut) return true;
+      return /\bHTTP 401\b/.test(String(detail && detail.message ? detail.message : detail == null ? "" : detail));
+    } catch (_) { return false; }
+  }
+
   function fail(surface, errorClass, detail, opts) {
     try {
+      if (isSignedOut(detail)) return;
       const now = Date.now();
       stamps = stamps.filter((t) => now - t < 60000);
       if (stamps.length >= MAX_PER_MIN) return;
@@ -84,5 +94,15 @@
     } catch (_) { /* never throws — the report is an addition, never new behavior */ }
   }
 
-  window.OrwellReport = { fail, markConnected };
+  // ORW-1023: count a benign, expected event (never a failure). One beacon per event, flagged `count`, which the server logs at DEBUG and tallies per surface.
+  function count(surface, errorClass, detail) {
+    try {
+      const body = JSON.stringify({ surface: clip(surface, 80), errorClass: clip(errorClass, 120), detail: clip(detail, 300), count: true });
+      let sent = false;
+      try { if (navigator.sendBeacon) sent = navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" })); } catch (_) { sent = false; }
+      if (!sent) fetch(ENDPOINT, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+    } catch (_) { /* never throws */ }
+  }
+
+  window.OrwellReport = { fail, count, markConnected };
 })();

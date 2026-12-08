@@ -28,6 +28,8 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
+from src import claim_mood
+
 _ELL = "‥"  # internal marker for an ellipsis, so "..." never reads as three sentence ends
 _ELLIPSIS_RE = re.compile(r"\.{3,}|…")
 _SPEAKER_TAG_RE = re.compile(r"@\[[^\]]+\]\s*[—\-:]*\s*")
@@ -63,7 +65,8 @@ _CUES: "list[tuple]" = [  # (role, regex, bind, gap[, dash_ok])
     ("hoh", re.compile(r"\b(?:wins?|won|winning|claims?|earns?)\s+" + _OBJ_DET + r"(?:first\s+|new\s+|next\s+)?" + _HOHW_WIN, re.IGNORECASE), "before", 25),
     ("hoh", re.compile(r"\b(?:new|next|latest)\s+" + _HOHW + r"\s*(?:is|was|:)\s*", re.IGNORECASE), "after", 6),
     ("hoh", re.compile(r"\b" + _HOHW + r"\s+(?:is|goes\s+to|winner|champion)\s*", re.IGNORECASE), "after", 6),
-    ("hoh", re.compile(r"\b(?:the\s+)?(?<!veto\s)(?:power|crown|keys?|HOH\s+room|nomination\s+keys?)(?:\s+(?:is|are)|'s|’s)\s+(?:now\s+|all\s+)?", re.IGNORECASE), "after", 6),
+    # ORW-1258: "HOH room" is a place ("the room is yours alone"), answered by whereabouts, not a title claim
+    ("hoh", re.compile(r"\b(?:the\s+)?(?<!veto\s)(?:power|crown|keys?|nomination\s+keys?)(?:\s+(?:is|are)|'s|’s)\s+(?:now\s+|all\s+)?", re.IGNORECASE), "after", 6),
     # ── nominees ───────────────────────────────────────────────────────────────────────────────────────────────────
     ("nominee", re.compile(r"\b(?:nominates?|nominated|nominating|puts?\s+up|put\s+up)\b\s*", re.IGNORECASE), "after", 70),
     ("nominee", re.compile(r"\b(?:on\s+the\s+block|up\s+for\s+eviction)\b", re.IGNORECASE), "before", 40),
@@ -235,6 +238,8 @@ def cue_instances(unit: str, phase: str) -> "list[dict]":
         for m in rx.finditer(s):
             if _non_assertive(s, m.start(), m.end(), contractions=role != "nominee-addr"):
                 continue
+            if role != "veto-use" and claim_mood.not_a_claim(s, m.start(), m.end()):  # ORW-1531
+                continue
             out.append({"role": role, "a": m.start(), "b": m.end(), "bind": bind, "gap": gap, "dash": bool(_flags and _flags[0])})
     if ph.startswith(_BALLOT_PHASES) and _BALLOT_RE.search(s) and "?" not in s:
         out.append({"role": "ballot", "a": 0, "b": len(s), "bind": "all", "gap": len(s)})
@@ -398,6 +403,15 @@ def screen_role_units(text: str, sig: dict, carry: Optional[dict] = None):
                 tail = ""  # review of #2650: the unit already ends its physical line, so what follows belongs to the NEXT line and says nothing about this name
             offset += len(orig)
             if drop_closers and unit.strip() and not _strip_wrappers(unit).strip():
+                # ORW-772 (2): the closing quote belongs to the stripped unit only when the stripped unit OPENED the quote. When an earlier KEPT sentence of the same quote opened it
+                # (`"We keep this quiet. <stripped sentence>"`), dropping the closer left that sentence with an unclosed quote mark: it stays, and the quote closes where it always did.
+                # Nothing about it is reported as stripped, so the raw round buffer (which the caller edits from the reported units) keeps it too: emitted text and mirror stay equal.
+                _so_far = "".join(kept)
+                if not quote_dropped and (_so_far.count('"') % 2 == 1 or _so_far.count("\u201c") > _so_far.count("\u201d")):
+                    kept.append(orig)
+                    drop_closers = False
+                    quote_dropped = False
+                    continue
                 # the stripped unit's own closing quotes/asterisks (`"**`) — a whole mirror part, never left dangling. Reported so the
                 # raw round buffer drops it too (the caller mirrors every reported unit).
                 stripped.append({"unit": orig, "roles": [], "reason": "closing wrapper of a stripped unit"})

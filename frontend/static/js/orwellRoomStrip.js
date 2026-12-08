@@ -138,11 +138,11 @@
       }
       #orwell-room-strip .ors-face-wrap .ow-mono-face { border-radius: 10px; }
       #orwell-room-strip .ors-moon {
-        position: absolute; left: -2px; top: -2px; font-size: .58rem; line-height: 1;
+        position: absolute; left: -2px; top: -2px; font-size: max(11px, .58rem); line-height: 1;
         background: rgba(10,14,20,.78); border-radius: 50%; padding: 2px 3px;
       }
       #orwell-room-strip .ors-name {
-        font-size: .65rem; line-height: 1.15; text-align: center; max-width: 52px;
+        font-size: max(11px, .65rem); line-height: 1.15; text-align: center; max-width: 52px;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .82;
       }
       /* ORW-246c: the empty-room chip owns an OPAQUE dark pill + light ink. The ambient notice card is glass, so inherited ink composited over whatever wallpaper sits behind it (dark ink on teal measured 3.63:1
@@ -339,6 +339,7 @@
       // opacity — the whole point of the one-cycle "leaving" grace phase the diff already computes.
       chip.classList.toggle("ors-chip-leaving", leaving);
       chip.title = titleFor(c.person, { asleep: asleep, leaving: leaving });
+      if (ctx.privateTalk && ctx.privateTalk.with && c.person && (ctx.privateTalk.with.id === c.person.id || ctx.privateTalk.with.name === c.person.name)) chip.title += " (talking privately with you)"; // ORW-1169
       if (fresh && !leaving) _animateEnter(chip); // a brand-new arrival fades in (reduced-motion: instant)
       // place the node directly before `ref` (its correct next sibling): insert a freshly-built chip
       // (not yet a child) OR move one out of position; a correctly-placed reused chip is left alone.
@@ -375,7 +376,7 @@
       ]);
 
       if (superseded()) return;
-      render({ room: w.room, present: w.present, roster: roster, roles: roles, asleep: state.asleep });
+      render({ room: w.room, present: w.present, privateTalk: w.privateTalk, roster: roster, roles: roles, asleep: state.asleep });
       _failures = 0;
     } catch (_) {
       if (superseded()) return;

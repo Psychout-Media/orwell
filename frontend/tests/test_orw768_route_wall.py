@@ -33,15 +33,16 @@ ALLOWED = {
                "pending.offer.from.id", "pending.offer.from.name", "pending.offer.kind", "pending.offer.terms", "pending.ceremony.kind", "pending.ceremony.step", "pending.ceremony.of"},
     "whereabouts": {"whereabouts.room", "whereabouts.roomNames{}", "whereabouts.zone", "whereabouts.present[].id", "whereabouts.present[].name", "whereabouts.present[].tell",
                     "whereabouts.nearby[].room", "whereabouts.nearby[].present[].id", "whereabouts.nearby[].present[].name", "whereabouts.tracked[].id", "whereabouts.tracked[].name",
-                    "whereabouts.tracked[].room", "whereabouts.tracked[].stale", "whereabouts.conspicuous[]", "unavailable"},
-    "recap": {"recap.finished", "recap.winner.id", "recap.winner.name", "recap.weeksPlayed", "recap.highlights[]", "recap.placement", "recap.margin"},
+                    "whereabouts.tracked[].room", "whereabouts.tracked[].stale", "whereabouts.conspicuous[]", "whereabouts.privateTalk.with.id", "whereabouts.privateTalk.with.name", "unavailable"},
+    "recap": {"recap.finished", "recap.winner.id", "recap.winner.name", "recap.weeksPlayed", "recap.highlights[]", "recap.placement", "recap.margin",
+               "stage.type", "stage.v", "stage.job", "stage.stage", "stage.state", "stage.label", "stage.n", "stage.of", "stage.message"},  # ORW-1204: the stage event
     "finale": {"finale.stage", "finale.finalists[].id", "finale.finalists[].name", "finale.asking.id", "finale.asking.name", "finale.reveals[].juror.id", "finale.reveals[].juror.name",
                "finale.reveals[].votedFor.id", "finale.reveals[].votedFor.name"},
     "roster": {"roster[].id", "roster[].name", "roster[].status", "roster[].isPlayer", "roster[].portrait", "roster[].evictedSeq", "roster[].lastSeenMood", "portraitLastRun.generated",
                "portraitLastRun.attempted", "portraitLastRun.failing", "imagesAvailable", "playerAwaitingUpload", "portraitsPresent", "portraitsTotal", "generation.total", "generation.done",
                "generation.active", "stale"},
-    "health": {"engine", "reconnecting", "busy", "lastError.error"},
-    "dossier": {"found", "id", "name", "status", "isPlayer", "portrait", "met", "persona.background", "persona.vocation", "persona.hometown", "persona.age", "persona.demeanor", "persona.biography",
+    "health": {"engine", "reconnecting", "busy", "lastError.error", "integrityRefusal", "providerAlert"},
+    "dossier": {"found", "id", "name", "status", "isPlayer", "portrait", "met", "persona.background", "persona.vocation", "persona.hometown", "persona.bornAbroad", "persona.age", "persona.demeanor", "persona.biography",
                 "history[].id", "history[].ts", "history[].type", "history[].content", "deals[].id", "deals[].parties[].id", "deals[].parties[].name", "deals[].kind", "deals[].terms", "deals[].status",
                 "alliances[].id", "alliances[].name", "alliances[].members[].id", "alliances[].members[].name", "alliances[].youAreFounder"},
     "season": {"season"},
@@ -322,4 +323,4 @@ def test_real_stack_walk_every_route_stays_inside_its_screen_paths(_walk):
     cards = [b["pending"] for b in seen["status"] if isinstance(b.get("pending"), dict)]
     assert all(c.get("kind") for c in cards)
     assert any("room" in (b.get("whereabouts") or {}) for b in seen["whereabouts"])
-    assert all(set(b) <= {"engine", "reconnecting", "busy", "lastError"} for b in seen["health"])
+    assert all(set(b) <= {"engine", "reconnecting", "busy", "lastError", "integrityRefusal", "providerAlert"} for b in seen["health"])

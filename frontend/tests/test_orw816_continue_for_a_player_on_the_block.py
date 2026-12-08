@@ -20,7 +20,7 @@ def _read(stack):
 
 
 def test_continue_walks_a_player_on_the_block_through_every_ballot_to_the_result(_stack):  # noqa: F811
-    _sid, obs = _walk_seeded_week(_stack, NOMINEE_SEEDS, "block", "orw816", stop_at_eviction_ceremony=True)
+    _sid, obs = _walk_seeded_week(_stack, NOMINEE_SEEDS, "block", "orw816", stop_at_eviction_ceremony=True, quick_day1=True)
     st, now = _read(_stack)
     assert now["pending"] == "ceremony-step" and now["roles"]["cer"] == "eviction", f"the walk did not stop at the eviction ceremony: {now}"
     assert now["roles"]["me"] in now["roles"]["nominees"], f"the player is not on the block: {now}"

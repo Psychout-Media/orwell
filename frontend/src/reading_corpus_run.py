@@ -1,0 +1,241 @@
+"""ORW-1289 (TC-3.1 criteria 2 and 4): run the REAL model through the reading call over the labelled corpus, from INSIDE the running app (the app's own default model, endpoint and auth). Admin-only
+entry: `POST /api/orwell/admin/reading-corpus` (and the thin script `scripts/_verify_reading_corpus_live.py`). Returns counts and latencies only, never message text or a key."""
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import os
+import re
+import time
+from types import SimpleNamespace
+
+from src import ops_run_status
+
+#: the engine disposes of these too (ORW-1291/1292/1294: deal pitches, joining an alliance, promises; ORW-1523: asking for privacy; ORW-1541: confrontations, accused ties, drawing someone out, outed and traded secrets), so they count as game-changing beside the corpus's own committing kinds
+DISPOSED_SOCIAL = {"promise", "pitch", "ask-privacy", "confront", "accuse-tie", "confide", "expose", "trade"}
+GREEK = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"]
+_FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _corpus():
+    spec = importlib.util.spec_from_file_location("_reading_corpus_scorer", os.path.join(_FRONTEND, "tests", "_reading_corpus.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+def paraphrase_rows() -> list:
+    """ORW-1300: ten wordings of each of fourteen intents (test data), labelled like the corpus plus an `intent`."""
+    with open(os.path.join(_FRONTEND, "tests", "fixtures", "orw1300_paraphrases.json"), encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def _signature(props: list) -> str:
+    """What the first proposal would do, with no message text: kind plus the room, targets and promise/deal sub-kind it names."""
+    if not props:
+        return "none"
+    p = props[0]
+    t = p.get("targets") or {}
+    parts = [str(p.get("kind")), t.get("room") or "", ",".join(sorted(t.get("ids") or [])), (p.get("promise") or {}).get("what") or "", p.get("dealKind") or "", p.get("socialKind") or ""]
+    return "|".join(parts).rstrip("|")
+
+
+def _would_commit(p: dict, gated) -> bool:
+    """A move with no room commits nothing (the scene asks where, ORW-1347): a recall miss, never a wrong commit."""
+    if p["kind"] == "move" and not (p.get("targets") or {}).get("room"):
+        return False
+    return p["kind"] in gated
+
+
+def _harm(read: list, why: list) -> str:
+    """How much a wrong commit costs: LOW = only a houseguest called over (they can be waved off); HIGH = the player moved, slept, time or the game moved on, or a pledge or deal was recorded."""
+    return "low" if (read[:1] == ["call-over"] or why == ["room-invented"]) and not any(w.startswith("wait") for w in why) else "high"
+
+
+def parse_flag(text: str) -> tuple:
+    """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges) and `baseline`. Empty = the default model, the new reading, no second read."""
+    tokens = (text or "").split()
+    models = [t for t in tokens if t not in ("confirm", "confirm-records", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
+    return (models[0] if models else None), "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
+
+
+def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
+    """Every row behind the wrong-commit count and why: the first act's kind, an invented or wrong wait, or an invented room. Row numbers and typed fields only, never text."""
+    out: list = []
+    for i, (row, props) in enumerate(zip(rows, readings)):
+        act = corpus.judged(props, row)
+        why = ["kind"] if not corpus.first_matches(props, row) and act and _would_commit(act, gated) else []
+        why += [name for name, hit in (("wait-invented", i in fields["wait"]["invented"]), ("wait-wrong", i in fields["wait"]["wrong"]), ("room-invented", i in fields["callRoomInvented"])) if hit]
+        if why:
+            out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "act": (act or {}).get("kind"), "why": why, "harm": _harm([act["kind"]] if act else [p["kind"] for p in props], why),
+                        **({"wantRoom": row["acts"][0]["room"], "gotRoom": ((act or {}).get("targets") or {}).get("room")} if row["acts"][0].get("room") else {}),
+                        **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {})})
+    return out
+
+
+def _by_intent(rows: list, results: list, corpus) -> dict:
+    """Per intent: how many matched the label, and how the ten wordings spread over outcomes (the same-outcome answer)."""
+    out: dict = {}
+    for row, (r, _ms) in zip(rows, results):
+        if "intent" not in row:
+            continue
+        e = out.setdefault(row["intent"], {"n": 0, "correct": 0, "outcomes": {}})
+        e["n"] += 1
+        e["correct"] += bool(corpus.first_matches(r["proposals"], row))
+        sig = _signature(r["proposals"])
+        e["outcomes"][sig] = e["outcomes"].get(sig, 0) + 1
+    return out
+
+
+def gate_pass(changing: list, wrong_commits: int, p95_ms: float) -> bool:
+    """The owner's bar (2026-12-06): at most 1 wrong commit and the game-changing kinds read right (98 percent of the rows labelled with one, taken together). The exact-match rate over every kind is
+    reported but no longer gates; the 2 s p95 latency limit stays."""
+    correct, total = changing
+    return bool(total and correct / total >= 0.98 and wrong_commits <= 1 and p95_ms <= 2000)
+
+
+async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False) -> dict:
+    from core.database import ModelEndpoint, SessionLocal
+    from src import reading_call as rc
+    from src import reading_baseline, reading_confirm
+    from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE, _HOUSE_ROOMS
+    from src.endpoint_resolver import resolve_session_headers
+    from src.settings import get_setting
+    if call is None:
+        from src.llm_core import llm_tool_call_async as call
+    corpus = _corpus()
+    gated = corpus.COMMITTING | DISPOSED_SOCIAL
+    model = str(model_override or get_setting("default_model", "") or "")  # an override is for this run only; no setting changes
+    ep_id = str(get_setting("default_endpoint_id", "") or "")
+    db = SessionLocal()
+    try:
+        ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ep_id).first() if ep_id else None
+        url = str(getattr(ep, "base_url", "") or "")
+        ep_owner = getattr(ep, "owner", None) or None  # the endpoint's own owner: with none given the resolver looks only at shared rows and finds no key for an owned endpoint
+    finally:
+        db.close()
+    if not (model and url):
+        return {"error": "no default model and endpoint configured"}
+    headers = resolve_session_headers(SimpleNamespace(endpoint_url=url, model=model, headers=None, owner=ep_owner, endpoint_id=ep_id), ep_owner)  # the app's own auth resolution; never inspected here
+    roster = {f"npc:{i + 1}": f"Role {g}" for i, g in enumerate(GREEK)}
+    rows = (corpus.rows() if rows is None else rows)[: limit or None]
+    sem = asyncio.Semaphore(4)
+    results: list = [None] * len(rows)
+    confirms = [0, 0]  # [second reads asked, of which failed]
+
+    async def one(i: int, row: dict) -> None:
+        async with sem:
+            t0 = time.monotonic()
+            if baseline:  # today's gates on the same message, for comparison
+                r = await reading_baseline.read(row["text"], call=call, names=GREEK, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, fence=_EXTRACTION_UNTRUSTED_FENCE, url=url, model=model, headers=headers)
+            else:
+                r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
+            if confirm and not baseline and r["outcome"] == "read":
+                c = await reading_confirm.confirm(row["text"], r["proposals"], call=call, roster=roster, changing=reading_confirm.RECORD_KINDS if confirm == "records" else rc.GAME_CHANGING | {"wait"}, url=url, model=model, headers=headers)
+                r = {**r, "proposals": c["proposals"]}
+                confirms[0] += c["asked"]
+                confirms[1] += c["failed"]
+            results[i] = (r, (time.monotonic() - t0) * 1000.0)
+
+    await asyncio.gather(*(one(i, r) for i, r in enumerate(rows)))
+    correct = wrong = fb = 0
+    errors: dict = {}  # why the calls failed: class, status and a short detail, counted (never a key, never message text)
+    first_error = None
+    misses: list = []
+    outcomes: dict = {}
+    fields = corpus.field_scores(rows, [r["proposals"] for r, _ms in results])  # ORW-1521: wait, private and the call-over room
+    for i, (row, (r, _ms)) in enumerate(zip(rows, results)):
+        props = r["proposals"]
+        outcomes[r["outcome"]] = outcomes.get(r["outcome"], 0) + 1
+        fb += r["outcome"] != "read"
+        if r.get("error"):
+            first_error = first_error or r["error"]
+            errors[r["error"]] = errors.get(r["error"], 0) + 1
+        ok = corpus.first_matches(props, row)
+        act = corpus.judged(props, row)
+        correct += ok
+        if not ok:
+            misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"],
+                           **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {}),
+                           "read": [p["kind"] for p in props]})  # what the model meant but would not vouch for
+            wrong += bool(act and _would_commit(act, gated))
+        if i in fields["commits"] and (ok or not (act and _would_commit(act, gated))):
+            wrong += 1  # ORW-1521: an invented or wrong-length wait, or an invented room, changes the game too (a row counts once)
+    wrong_commits = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
+    by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
+    for row, (r, _ms) in zip(rows, results):
+        k = by_kind.setdefault(row["acts"][0]["kind"], [0, 0])
+        k[0] += bool(corpus.first_matches(r["proposals"], row))
+        k[1] += 1
+    lat = sorted(ms for _, ms in results)
+    changing = [sum(v[i] for k, v in by_kind.items() if k in gated) for i in (0, 1)]  # [correct, total]
+    n = len(rows)
+    p95 = lat[min(n - 1, int(n * 0.95))] if n else 0.0
+    rate = correct / n if n else 0.0
+    moved = [i for i, row in enumerate(rows) if row["acts"][0]["kind"] in reading_baseline.MOVEMENT_KINDS]
+    wrong_rows = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
+    return {"baseline": baseline, "movement": [sum(bool(corpus.first_matches(results[i][0]["proposals"], rows[i])) for i in moved), len(moved)],
+            "movementWrongCommits": sum(1 for w in wrong_rows if w["act"] in reading_baseline.MOVEMENT_KINDS),
+            "harm": {h: sum(1 for w in wrong_rows if w["harm"] == h) for h in ("high", "low")}, "model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
+            "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95)}
+
+
+REQUEST_FLAG = "reading-corpus-requested"
+RESULT_FILE = "reading-corpus-result.json"
+PARAPHRASE_FLAG = "reading-paraphrase-requested"
+PARAPHRASE_RESULT = "reading-paraphrase-result.json"
+
+
+async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
+    """Ops-file trigger (no admin login needed): when `<ops_dir>/reading-corpus-requested` exists, delete it, run the corpus inside this app and write `<ops_dir>/reading-corpus-result.json`
+    (counts, outcomes, misses, latencies, verdict; no message text, no key). Returns True when it ran. Never raises."""
+    return await _serve(ops_dir, REQUEST_FLAG, RESULT_FILE, lambda model, conf, base: run(0, call=call, model_override=model, confirm=conf, baseline=base))
+
+
+async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
+    """ORW-1300: one trigger, both answers (340 paid calls): the labelled corpus (the bar) and the 140 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
+    async def both(model, conf, base) -> dict:
+        corpus_ev = await run(0, call=call, model_override=model, confirm=conf, baseline=base)
+        return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf, baseline=base)}  # `pass` is the bar, read from the corpus alone
+    return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
+
+
+async def _serve(ops_dir: str, flag_name: str, result_name: str, work) -> bool:
+    flag = os.path.join(ops_dir, flag_name)
+    if not os.path.exists(flag):
+        return False
+    try:
+        with open(flag, encoding="utf-8", errors="replace") as fh:
+            model, conf, base = parse_flag(fh.read(500))
+        os.remove(flag)  # consumed first: one request, one run
+    except OSError:
+        return False
+    ops_run_status.started(ops_dir, result_name)
+    try:
+        ev = await work(model, conf, base)
+    except Exception as e:  # failsoft-ok: the reason (class only) is the result
+        ev = {"error": type(e).__name__}
+    ev["finishedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    tmp = os.path.join(ops_dir, result_name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(ev, fh, indent=1)
+        os.replace(tmp, os.path.join(ops_dir, result_name))
+    except OSError:
+        return False
+    return True
+
+
+async def watch_ops_flag(interval_s: float = 5.0) -> None:
+    """Startup task: poll for the request flag for the life of the app."""
+    from routes.admin_update_routes import _ops_dir
+    for name in (RESULT_FILE, PARAPHRASE_RESULT):
+        ops_run_status.mark_interrupted(_ops_dir(), name)
+    while True:
+        try:
+            await serve_ops_flag(_ops_dir())
+            await serve_paraphrase_flag(_ops_dir())
+        except Exception:  # failsoft-ok: a watcher never dies on one bad pass
+            pass
+        await asyncio.sleep(interval_s)

@@ -63,10 +63,18 @@ Then("nothing has been done on the player's behalf", function () {
   const open = (bag(this).g.live.leveragePlays ?? []).find((p) => p.status === "open")!;
   assert.equal(open.target, PLAYER); assert.equal(open.status, "open");
 });
-Then("an approach the player ignores for long enough closes without the player acting", function () {
-  const b = bag(this); const id = (b.g.live.leveragePlays ?? []).find((p) => p.status === "open")!.id;
+Then("an approach the player never heard closes at no cost", function () {
+  const b = bag(this); const open = (b.g.live.leveragePlays ?? []).find((p) => p.status === "open")!;
+  pass(b, LEVERAGE_PLAY.cooldownDays);
+  assert.equal((b.g.live.leveragePlays ?? []).find((p) => p.id === open.id)!.status, "lapsed");
+});
+Then("an approach the player heard and ignored for long enough closes without the player acting", function () {
+  const b = bag(this);
+  for (let i = 0; i < 60 && !(b.g.live.leveragePlays ?? []).some((p) => p.status === "open"); i++) pass(b, 1);
+  const open = (b.g.live.leveragePlays ?? []).find((p) => p.status === "open")!;
+  open.voicedDay = b.g.live.dayNumber;
   pass(b, LEVERAGE_PLAY.answerDays + 1);
-  assert.notEqual((b.g.live.leveragePlays ?? []).find((p) => p.id === id)!.status, "open");
+  assert.notEqual((b.g.live.leveragePlays ?? []).find((p) => p.id === open.id)!.status, "open");
 });
 
 Given("a leverage-play season where the player has learned a fact about a houseguest", function () {

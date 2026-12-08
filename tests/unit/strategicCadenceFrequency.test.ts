@@ -27,9 +27,12 @@ function run(seed: number, ticks = 200): { top: number; bottom: number } {
 }
 
 describe("0120 strategic cadence - measured frequency", () => {
-  it("the sharpest initiate scheming more often than the most passive, with a slight skew (ratio < 3), pooled over seeds", { timeout: 120_000 }, () => { // ORW-985: 600 off-screen ticks: an explicit budget, not the 30 s default
-    let top = 0, bottom = 0;
-    for (const seed of [7, 21, 41]) { const r = run(seed); top += r.top; bottom += r.bottom; }
+  // ORW-985: each seed's 200-tick run is its own test (same seeds, same pooling); the pooled bounds are asserted once after the last.
+  let top = 0, bottom = 0;
+  for (const seed of [7, 21, 41]) {
+    it(`seed ${seed}: 200 off-screen ticks tallied`, { timeout: 60_000 }, () => { const r = run(seed); top += r.top; bottom += r.bottom; });
+  }
+  it("the sharpest initiate scheming more often than the most passive, with a slight skew (ratio < 3), pooled over seeds", () => {
     // eslint-disable-next-line no-console
     console.log(`[0120 frequency] top-3 initiated ${top}, bottom-3 initiated ${bottom}, ratio ${(top / Math.max(bottom, 1)).toFixed(2)}`);
     expect(top + bottom).toBeGreaterThan(30);

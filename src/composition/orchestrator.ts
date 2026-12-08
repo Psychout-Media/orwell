@@ -14,7 +14,7 @@ import { diffuseGossip, makeSocialGraph, rumorFrom, rumorSubjectOf, gossipEdgeAf
 import { confessionalFor, recordConfessional, selectRecentForConfessional } from "../engine/confessionals";
 import { nextHouseEvent, dayOfWeek } from "../engine/houseEvents";
 import { SOCIETY_TICK_HOURS } from "../engine/sleepConstants";
-import { loopFingerprint } from "./chatProgress";
+import { loopMoved } from "./chatProgress";
 import { patternsFoundIn } from "./multiSubstring";
 import { SeededRandom } from "../adapters/random/SeededRandom";
 import { hashSeed } from "../engine/characterFactory";
@@ -98,6 +98,8 @@ export interface HealthRecord {
   circuitOpen: boolean;
   /** ORW-277: present only after the Show Brief failed to build in a played game; codes and a count, never content. */
   briefAlarm?: { failures: number; first: "threw" | "empty" };
+  /** ORW-1421: the deferred-move ledger (moves that lost a conflict and were held and retried): counts, minutes waited and fixed reason codes only. Present once any move has been deferred. */
+  deferredMoves?: { queued: number; fired: number; retried: number; expired: number; dropped: number; droppedByReason: Record<string, number>; pending: number; waitMinutesTotal: number; waitMinutesMax: number; presenceMismatches: number };
 }
 
 export interface AdvanceResult {
@@ -140,9 +142,6 @@ export interface OrchestratorConfig {
    */
   auxTicksNever?: boolean;
 }
-
-/** ORW-832: the loop fingerprint of a snapshot's `live` capture, by object (see `maybeTurnDrivenTick`). */
-const fingerprints = new WeakMap<object, { mode: boolean; fp: string }>();
 
 export class Orchestrator {
   /** Consecutive STATE-INTEGRITY faults that OPEN the circuit (off-screen ticks skip the sandbox).
@@ -608,18 +607,11 @@ export class Orchestrator {
     // beat commit (which would earn an un-debounced society tick every message). Strip ONLY the clock fields from the comparison in that mode.
     // ORW-323: see chatProgress.ts. ORW-832: a snapshot's `live` is an immutable capture and last commit's candidate is this commit's baseline, so its fingerprint (a stringify of the whole live loop) is kept per object and per mode instead of redone.
     const mode = session.messageModeNow();
-    const clockFree = (l: SessionSnapshot["live"] | undefined): string => {
-      if (!l) return loopFingerprint(l, mode);
-      const hit = fingerprints.get(l);
-      if (hit && hit.mode === mode) return hit.fp;
-      const fp = loopFingerprint(l, mode);
-      fingerprints.set(l, { mode, fp });
-      return fp;
-    };
+    // ORW-1464: compared side by side with an early exit (`loopMoved`), not as two whole-loop strings per commit; the answer is the same as comparing the fingerprints.
     const progressed = !baseline || !baseline.started
       || baseline.week !== candidate.week
       || baseline.phase !== candidate.phase
-      || clockFree(baseline.live) !== clockFree(candidate.live);
+      || loopMoved(baseline.live, candidate.live, mode);
 
     if (!progressed) {
       // A social (aux) turn — the live loop didn't move. Whether the house lives now turns on the clock.
@@ -672,6 +664,7 @@ export class Orchestrator {
     const plan = elapsedWorldPlan(session.perConversationClockLive() && session.messageModeNow(), slept,
       absNow !== undefined && lastAbs !== undefined ? absNow - lastAbs : 0);
     this.noteTickAbs(user, session);
+    const hungHours = session.consumeHangOutHours(); // taken BEFORE the ticks below save, so the save never carries hours already spent (ORW-1524)
     if (plan.settleSteps > 0) session.settleOvernight(plan.settleSteps); // inner processing while the house sleeps: deterministic, draws no rng
     // ORW-529: at Final 2 (fewer than two living NPCs) the tick below is a no-op that never saves, so the settled moods would be lost on a reload. Persist them through the same checkpointed advance (no tick, no rng, no beatSeq change).
     if (plan.settleSteps > 0 && this.offscreenPoolSize(user) < 2) this.advance(user, "offscreen-tick", { baseline: candidate, supplementary: true, settleOnly: true });
@@ -684,7 +677,6 @@ export class Orchestrator {
       this.advance(user, "offscreen-tick", { supplementary: true, rng: new SeededRandom(hashSeed(`${this.seed}:${user}:elapsed-tick:${absNow ?? 0}:${i}`)) });
     }
     // "Hang out until X": the house lived through those hours too - one extra society tick per SOCIETY_TICK_HOURS spent (cap 3), consumed once.
-    const hungHours = session.consumeHangOutHours();
     for (let i = 0, n = Math.min(3, Math.floor(hungHours / SOCIETY_TICK_HOURS)); i < n; i++) {
       this.advance(user, "offscreen-tick", { supplementary: true });
     }
@@ -847,8 +839,11 @@ export class Orchestrator {
 
   /** ORW-277: overlay the session's Show Brief alarm at read time (absent until a failure, so the record is otherwise unchanged). */
   private withBriefAlarm(user: string, rec: HealthRecord): HealthRecord {
-    const a = this.registry.sandboxFor(user).session.briefAlarmStatus();
-    return a ? { ...rec, briefAlarm: a } : rec;
+    const session = this.registry.sandboxFor(user).session;
+    const a = session.briefAlarmStatus();
+    const dm = session.deferredMoveStats();
+    const out: HealthRecord = a ? { ...rec, briefAlarm: a } : rec;
+    return dm.queued > 0 || dm.presenceMismatches > 0 ? { ...out, deferredMoves: dm } : out;
   }
 
   private freshHealth(user: string): HealthRecord {
@@ -995,14 +990,12 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     if (occupancy && room) {
       rollOverhears({
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
+        sounded: sandbox.session.overheardSound(s.event), // ORW-1526
+        gist: sandbox.session.overheardGist(s.event, room), // ORW-1526
         occupancy, knowledge: sandbox.engine.knowledge, rng,
       });
     }
   }
-  // 0070 — register this tick's scene ids with the session so `getOffscreenSceneSkeletons` returns
-  // the CURRENT batch (transient; refreshed every tick; the event store is the durable source).
-  sandbox.session.notifyOffscreenTick(scenes.map((s) => s.event.id));
-
   // 0087: decay every directed arc NOT fed this tick toward steady (the neglect cadence, mirroring 0026's
   // edge decay) — an unfed arc reverts to flat. Pure + no rng; a no-op when the trajectory layer is off.
   sandbox.session.decayUntouchedTrajectories(touchedTrajectories);
@@ -1049,6 +1042,8 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // relationship edge (only the hidden knowledge layer changes), so the seeded competition/vote/jury
   // spine is untouched even while ON. The player learns a bartered secret only if a later pathway
   // (overhear/gossip below, 0002/0094) terminates at them — never as a Vault read.
+  // ORW-988: the casting interview's private answer plants one vague rumour about the player (once a season; keyed roll; played games only).
+  sandbox.session.playerRumorTick(sandbox.engine.knowledge);
   sandbox.session.secretBarterTick(sandbox.engine.events, sandbox.engine.knowledge);
   // 0188 / ORW-619: the trap - once a day, watch the canaries set and maybe set a new one (own side stream; played games only; engine-only).
   sandbox.session.trapTick(sandbox.engine.knowledge);
@@ -1109,7 +1104,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     // gap — the graph used to be all living NPCs, so a telling could reach a sleeper). When the
     // clock is off (the default + the seeded calibration spine) `awakeAmong` is the whole roster, so
     // this is byte-identical there. The PLAYER is a node like anyone — but only while THEY are up.
-    const everyone: EntityId[] = sandbox.session.awakeAmong([core.house.player.id, ...ids]);
+    const everyone: EntityId[] = sandbox.session.awakeAmong(evicted.has(core.house.player.id) ? ids : [core.house.player.id, ...ids]); // ORW-1086: an evicted player is not a node of the house's gossip graph
     const edges: Array<readonly [EntityId, EntityId]> = [];
     for (let i = 0; i < everyone.length; i++) {
       for (let j = i + 1; j < everyone.length; j++) {

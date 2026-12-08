@@ -1,0 +1,755 @@
+[
+ {
+  "id": "ov-01",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "engaged scene that recorded nothing asks for a constrained record",
+  "input": {
+   "engaged_scene": true
+  },
+  "expect": {
+   "lever": "propose-record",
+   "kind": "gap-repair"
+  }
+ },
+ {
+  "id": "ov-02",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "gap repair outranks a desync flagged on the same turn",
+  "input": {
+   "engaged_scene": true,
+   "desync": true
+  },
+  "expect": {
+   "lever": "propose-record",
+   "kind": "gap-repair"
+  }
+ },
+ {
+  "id": "ov-03",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "a desync alone re-injects the state delta",
+  "input": {
+   "desync": true
+  },
+  "expect": {
+   "lever": "reinject-delta",
+   "kind": "desync"
+  }
+ },
+ {
+  "id": "ov-04",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "desync outranks an engine I/O fault",
+  "input": {
+   "desync": true,
+   "io_error": true
+  },
+  "expect": {
+   "lever": "reinject-delta",
+   "kind": "desync"
+  }
+ },
+ {
+  "id": "ov-05",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "an engine fault escalates and backs off",
+  "input": {
+   "io_error": true
+  },
+  "expect": {
+   "lever": "escalate",
+   "kind": "io-error"
+  }
+ },
+ {
+  "id": "ov-06",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "a quiet advance phase with no progression call nudges the advance",
+  "input": {
+   "in_advance_phase": true,
+   "play_quiet": true
+  },
+  "expect": {
+   "lever": "nudge",
+   "kind": "stall"
+  }
+ },
+ {
+  "id": "ov-07",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "an unmoved beat counter at an advance phase nudges the advance",
+  "input": {
+   "in_advance_phase": true,
+   "beat_seq_before": 7,
+   "beat_seq_after": 7
+  },
+  "expect": {
+   "lever": "nudge",
+   "kind": "stall"
+  }
+ },
+ {
+  "id": "ov-08",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "a progression call at the advance phase means nothing to correct",
+  "input": {
+   "in_advance_phase": true,
+   "play_quiet": true,
+   "progression_tool_called": true
+  },
+  "expect": null
+ },
+ {
+  "id": "ov-09",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "a moved beat counter is not a stall",
+  "input": {
+   "in_advance_phase": true,
+   "beat_seq_before": 7,
+   "beat_seq_after": 8
+  },
+  "expect": null
+ },
+ {
+  "id": "ov-10",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "three tool skips are watched, not acted on",
+  "input": {
+   "tool_skip_streak": 3
+  },
+  "expect": {
+   "lever": "hold",
+   "kind": "tool-skip"
+  }
+ },
+ {
+  "id": "ov-11",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "two tool skips do not wake the overseer",
+  "input": {
+   "tool_skip_streak": 2
+  },
+  "expect": null
+ },
+ {
+  "id": "ov-12",
+  "kind": "overseer",
+  "card": "ORW-1238",
+  "why": "a healthy turn wakes nothing",
+  "input": {},
+  "expect": null
+ },
+ {
+  "id": "ck-01",
+  "kind": "clock_misstated",
+  "card": "ORW-1209",
+  "why": "a canned wrong morning time at an afternoon clock is caught",
+  "input": {
+   "text": "It's 8:10am on day 3, Maren says, tapping the counter.",
+   "clockLabel": "3:00pm, Day 2"
+  },
+  "expect": true
+ },
+ {
+  "id": "ck-02",
+  "kind": "clock_misstated",
+  "card": "ORW-1209",
+  "why": "the right time within tolerance passes",
+  "input": {
+   "text": "It's about 3:20pm, and the kettle is on.",
+   "clockLabel": "3:00pm, Day 2"
+  },
+  "expect": false
+ },
+ {
+  "id": "ck-03",
+  "kind": "clock_misstated",
+  "card": "ORW-1209",
+  "why": "the right hour on the wrong day is caught",
+  "input": {
+   "text": "It's 3:00pm on day 5.",
+   "clockLabel": "3:00pm, Day 2"
+  },
+  "expect": true
+ },
+ {
+  "id": "ck-13",
+  "kind": "clock_misstated",
+  "card": "ORW-1209",
+  "why": "a wrong hour on the right day is caught (tolerance is minutes, not hours)",
+  "input": {
+   "text": "It's 8:10am, Maren says, stretching.",
+   "clockLabel": "3:00pm, Day 2"
+  },
+  "expect": true
+ },
+ {
+  "id": "ck-04",
+  "kind": "clock_misstated",
+  "card": "ORW-1209",
+  "why": "a spoken-out time with no digits is not read as a clock claim",
+  "input": {
+   "text": "It's a quarter to nine, she jokes, pointing at nothing.",
+   "clockLabel": "3:00pm, Day 2"
+  },
+  "expect": false
+ },
+ {
+  "id": "ck-05",
+  "kind": "clock_misstated",
+  "card": "ORW-1209",
+  "why": "no engine clock means the guard stands down",
+  "input": {
+   "text": "It's 8:10am.",
+   "clockLabel": null
+  },
+  "expect": false
+ },
+ {
+  "id": "ck-07",
+  "kind": "zero_clock",
+  "card": "ORW-1209",
+  "why": "a stated digit time is a clock reading",
+  "input": {
+   "text": "It's 9:15pm, and the lights are low."
+  },
+  "expect": true
+ },
+ {
+  "id": "ck-08",
+  "kind": "zero_clock",
+  "card": "ORW-1209",
+  "why": "a figure of speech about a small hour is not a clock reading",
+  "input": {
+   "text": "Tove laughs. \"I do my best thinking at two in the morning.\""
+  },
+  "expect": false,
+  "xfail": "ORW-1208"
+ },
+ {
+  "id": "ck-09",
+  "kind": "zero_clock",
+  "card": "ORW-1209",
+  "why": "a toast about a job that seizes up at night is not a clock reading",
+  "input": {
+   "text": "I fix the pumps that seize at three in the morning, Ines says."
+  },
+  "expect": false,
+  "xfail": "ORW-1208"
+ },
+ {
+  "id": "ck-10",
+  "kind": "zero_clock",
+  "card": "ORW-1209",
+  "why": "a figurative bar-hour comparison is not a clock reading",
+  "input": {
+   "text": "The version you'd tell a stranger at one in the morning."
+  },
+  "expect": false
+ },
+ {
+  "id": "ck-11",
+  "kind": "zero_clock",
+  "card": "ORW-1209",
+  "why": "a tally written with 'to' is not a clock reading",
+  "input": {
+   "text": "By a vote of five to two, the house sends Odell home."
+  },
+  "expect": false
+ },
+ {
+  "id": "ck-12",
+  "kind": "zero_clock",
+  "card": "ORW-1209",
+  "why": "a clock spelled in words ('eleven at night') is a clock reading; it slipped through live",
+  "input": {
+   "text": "The wall clock says eleven at night."
+  },
+  "expect": true
+ },
+ {
+  "id": "er-01",
+  "kind": "empty_room",
+  "card": "ORW-1210",
+  "why": "a plain empty-room statement is a claim about that room",
+  "input": {
+   "text": "The kitchen is empty."
+  },
+  "expect": [
+   "kitchen"
+  ]
+ },
+ {
+  "id": "er-02",
+  "kind": "empty_room",
+  "card": "ORW-1210",
+  "why": "'an empty kitchen' is a claim about the kitchen",
+  "input": {
+   "text": "An empty kitchen, a sink full of cups."
+  },
+  "expect": [
+   "kitchen"
+  ]
+ },
+ {
+  "id": "er-03",
+  "kind": "empty_room",
+  "card": "ORW-1210",
+  "why": "'nobody in particular' is an idiom, not an empty hallway",
+  "input": {
+   "text": "He drifts in off the hallway, talking mid-sentence to nobody in particular."
+  },
+  "expect": []
+ },
+ {
+  "id": "er-05",
+  "kind": "empty_room",
+  "card": "ORW-1210",
+  "why": "'not empty' is the opposite claim",
+  "input": {
+   "text": "The kitchen is not empty; Lowri is at the counter."
+  },
+  "expect": []
+ },
+ {
+  "id": "er-06",
+  "kind": "empty_room",
+  "card": "ORW-1210",
+  "why": "a double-paren production aside is skipped",
+  "input": {
+   "text": "((The kitchen is empty.)) Lowri hums in the hall."
+  },
+  "expect": []
+ },
+ {
+  "id": "er-07",
+  "kind": "empty_room",
+  "card": "ORW-1210",
+  "why": "empty hands in a room are not an empty room",
+  "input": {
+   "text": "Pell stands in the kitchen with empty hands, grinning."
+  },
+  "expect": []
+ },
+ {
+  "id": "er-08",
+  "kind": "empty_room",
+  "card": "ORW-1210",
+  "why": "the room that fills after the empty clause is not claimed empty",
+  "input": {
+   "text": "Dana is in the kitchen, and the living room is empty."
+  },
+  "expect": [
+   "living-room"
+  ]
+ },
+ {
+  "id": "vt-01",
+  "kind": "vote_pattern",
+  "card": "ORW-1211",
+  "why": "a self-counted majority during the reveal is a claim",
+  "input": {
+   "text": "That's the majority; Odell is going home."
+  },
+  "expect": true
+ },
+ {
+  "id": "vt-02",
+  "kind": "vote_pattern",
+  "card": "ORW-1211",
+  "why": "'one vote short' as a result is a claim",
+  "input": {
+   "text": "The count comes up one vote short."
+  },
+  "expect": true
+ },
+ {
+  "id": "vt-03",
+  "kind": "vote_pattern",
+  "card": "ORW-1211",
+  "why": "a unanimous result is a claim",
+  "input": {
+   "text": "The vote is unanimous."
+  },
+  "expect": true
+ },
+ {
+  "id": "vt-04",
+  "kind": "vote_pattern",
+  "card": "ORW-1211",
+  "why": "'one short, blunt syllable' is a laugh, not a vote",
+  "input": {
+   "text": "She laughs, one short, blunt sound."
+  },
+  "expect": false
+ },
+ {
+  "id": "vt-05",
+  "kind": "vote_pattern",
+  "card": "ORW-1211",
+  "why": "a hypothetical majority is not a claim",
+  "input": {
+   "text": "If it comes to the majority, Odell is in trouble."
+  },
+  "expect": false
+ },
+ {
+  "id": "vt-06",
+  "kind": "vote_pattern",
+  "card": "ORW-1211",
+  "why": "a tally is a claim",
+  "input": {
+   "text": "Four to two to evict."
+  },
+  "expect": true
+ },
+ {
+  "id": "vt-07",
+  "kind": "vote_pattern",
+  "card": "ORW-1211",
+  "why": "'the majority of the snacks' is not a vote",
+  "input": {
+   "text": "The majority of the snacks are gone before the speeches start."
+  },
+  "expect": false,
+  "xfail": "ORW-1208"
+ },
+ {
+  "id": "hc-01",
+  "kind": "headcount",
+  "card": "ORW-1210",
+  "why": "a stated count that matches the entrance count passes",
+  "input": {
+   "text": "Four of you are inside now.",
+   "entrance": {
+    "stage": "entrances",
+    "insideCount": 4,
+    "total": 10,
+    "playerInside": true
+   }
+  },
+  "expect": false
+ },
+ {
+  "id": "hc-02",
+  "kind": "headcount",
+  "card": "ORW-1210",
+  "why": "a stated count that disagrees with the entrance count is caught",
+  "input": {
+   "text": "Four of you are inside now.",
+   "entrance": {
+    "stage": "entrances",
+    "insideCount": 6,
+    "total": 10,
+    "playerInside": true
+   }
+  },
+  "expect": true
+ },
+ {
+  "id": "hc-03",
+  "kind": "headcount",
+  "card": "ORW-1210",
+  "why": "a count with no engine entrance stands down",
+  "input": {
+   "text": "Four of you are inside now.",
+   "entrance": null
+  },
+  "expect": false
+ },
+ {
+  "id": "hc-04",
+  "kind": "headcount",
+  "card": "ORW-1210",
+  "why": "a conditional count is no claim",
+  "input": {
+   "text": "If six of you were inside, it would be crowded.",
+   "entrance": {
+    "stage": "entrances",
+    "insideCount": 2,
+    "total": 10,
+    "playerInside": true
+   }
+  },
+  "expect": false
+ },
+ {
+  "id": "gh-01",
+  "kind": "gender_heal",
+  "card": "ORW-1214",
+  "why": "a saved gender no word of the player supports is cleared",
+  "input": {
+   "own_words": "I work nights. I like quiet.",
+   "saved": "female",
+   "started": true,
+   "whole_season": true
+  },
+  "expect": true
+ },
+ {
+  "id": "gh-02",
+  "kind": "gender_heal",
+  "card": "ORW-1214",
+  "why": "a gender the player said anywhere in the season is kept",
+  "input": {
+   "own_words": "I work nights. I'm a woman and I like quiet.",
+   "saved": "female",
+   "started": true,
+   "whole_season": true
+  },
+  "expect": false
+ },
+ {
+  "id": "gh-03",
+  "kind": "gender_heal",
+  "card": "ORW-1214",
+  "why": "a window that is only the narrator's slice never heals a started season",
+  "input": {
+   "own_words": "I work nights.",
+   "saved": "female",
+   "started": true,
+   "whole_season": false
+  },
+  "expect": false
+ },
+ {
+  "id": "gh-04",
+  "kind": "gender_heal",
+  "card": "ORW-1214",
+  "why": "no player words at all heals nothing (silence is not evidence)",
+  "input": {
+   "own_words": "",
+   "saved": "female",
+   "started": true,
+   "whole_season": true
+  },
+  "expect": false
+ },
+ {
+  "id": "gh-07",
+  "kind": "gender_heal",
+  "card": "ORW-1214",
+  "why": "a pronoun in the player's words counts as stated",
+  "input": {
+   "own_words": "Call me he/him please.",
+   "saved": "male",
+   "started": true,
+   "whole_season": true
+  },
+  "expect": false
+ },
+ {
+  "id": "ac-01",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "a plain yes with a walk verb accepts",
+  "input": {
+   "text": "sure I'll walk with you!",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": true
+ },
+ {
+  "id": "ac-02",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "'walk with <inviter>' accepts",
+  "input": {
+   "text": "walk with Kai",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": true
+ },
+ {
+  "id": "ac-03",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "'go join <inviter>' accepts",
+  "input": {
+   "text": "go join Kai",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": true
+ },
+ {
+  "id": "ac-04",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "'lead the way' accepts",
+  "input": {
+   "text": "lead the way",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": true
+ },
+ {
+  "id": "ac-05",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "a yes plus 'lets go' accepts",
+  "input": {
+   "text": "yeah lets go",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": true
+ },
+ {
+  "id": "ac-06",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "'follow <inviter> inside' accepts",
+  "input": {
+   "text": "Follow Kai inside for our chat.",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": true
+ },
+ {
+  "id": "ac-07",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "a refusal is no accept",
+  "input": {
+   "text": "no thanks",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": false
+ },
+ {
+  "id": "ac-08",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "a hedge is no accept",
+  "input": {
+   "text": "sure, but first let me grab a snack",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": false
+ },
+ {
+  "id": "ac-09",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "another houseguest is no accept",
+  "input": {
+   "text": "go join Valerie",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": false
+ },
+ {
+  "id": "ac-10",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "the player inviting instead is no accept",
+  "input": {
+   "text": "come with me",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": false
+ },
+ {
+  "id": "ac-11",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "a question is no accept",
+  "input": {
+   "text": "who is Kai?",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": false
+ },
+ {
+  "id": "ac-14",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "a flat refusal containing 'follow' is no accept",
+  "input": {
+   "text": "I will not follow you",
+   "invite": {
+    "id": "npc:k",
+    "name": "Kai Role",
+    "room": "hoh-room",
+    "source": "reply"
+   }
+  },
+  "expect": false
+ },
+ {
+  "id": "ac-15",
+  "kind": "accept",
+  "card": "ORW-1174",
+  "why": "with no invitation standing a yes accepts nothing",
+  "input": {
+   "text": "sure",
+   "invite": null
+  },
+  "expect": false
+ }
+]

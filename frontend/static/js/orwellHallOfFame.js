@@ -97,16 +97,34 @@
     document.head.appendChild(st);
   }
 
+  // ORW-1417: a failed read throws; it is never turned into an empty hall.
   async function load() {
-    try {
-      const r = await fetch("/api/orwell/hall-of-fame", { credentials: "same-origin" });
-      return r.ok ? await r.json() : { seasons: [] };
-    } catch (_) { return { seasons: [] }; }
+    const r = await fetch("/api/orwell/hall-of-fame", { credentials: "same-origin" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const view = await r.json();
+    if (view && view.unavailable) throw new Error("hall of fame unavailable");
+    return view;
   }
 
+  let _seq = 0; // a slow answer never overwrites a later one
+
   async function refresh() {
-    if (!_body) return;
-    render(await load(), _body);
+    const win = _win, body = _body, seq = ++_seq;
+    if (!body) return;
+    win.o.loadingLabel = "Loading the Hall of Fame...";
+    win.setLoading(true);
+    try {
+      const view = await load();
+      if (seq !== _seq || body !== _body) return;
+      win.clearLoadError();
+      render(view, body);
+    } catch (e) {
+      if (window.OrwellReport) window.OrwellReport.fail("hall-of-fame", "fetch", e);
+      if (seq !== _seq || body !== _body) return;
+      win.setFailed("The Hall of Fame didn't load.", refresh); // the last good list stays under it
+    } finally {
+      if (seq === _seq) win.setLoading(false);
+    }
   }
 
   function open() {

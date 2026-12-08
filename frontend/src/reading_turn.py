@@ -1,0 +1,127 @@
+"""ORW-1289 (TC-3.1, slice 2): where the reading call runs in a turn. Under ``ORWELL_WORLD_FIRST`` only: once per player message, after the engine's own pre-narrator slots and before the narrator's prompt is built,
+ONE reading call (`reading_call.read`) is made on the narrator's own model and its proposals are kept for the turn (`take`). Nothing consumes them yet and nothing is committed from them: the old paths (act-first,
+plan-commit, the regex gates) still decide the turn, and stay until the whole of step 3 is proven (TC-3.10 to TC-3.12). One call per message: a retry or a second window re-driving the same client message id
+reuses the stored reading. Never raises; a call that cannot be made (no route that honours a forced tool choice, a failure) leaves the turn exactly as it was, with the fallback talk proposal and a count.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any, Optional
+
+logger = logging.getLogger("orwell.reading_turn")
+
+_LOCK = threading.Lock()
+_STASH: dict = {}   # user -> {"msg": client message id, "result": reading_call.read result, "at": monotonic}
+_MAX_USERS = 256
+_READ_THIS_TURN: set = set()  # ORW-1553: owners whose CURRENT turn's message was really read (outcome "read")
+
+
+def start_turn(user) -> None:
+    """A new turn: nothing has been read for it yet (a card open or a vote beat makes no reading at all)."""
+    _READ_THIS_TURN.discard(user or "default")
+
+
+def turn_was_read(user) -> bool:
+    """ORW-1553: did this turn's reading run? Only then does the storyteller go without the tools the reading owns; on a fallback or with no reading it keeps them, or the act is told and never done."""
+    return (user or "default") in _READ_THIS_TURN
+
+
+def _mark(user, result) -> None:
+    if isinstance(result, dict) and result.get("outcome") == "read":
+        _READ_THIS_TURN.add(user or "default")
+    else:
+        _READ_THIS_TURN.discard(user or "default")
+
+
+def put(user, msg_id, result: dict) -> None:
+    with _LOCK:
+        if len(_STASH) >= _MAX_USERS and (user or "default") not in _STASH:
+            _STASH.pop(min(_STASH, key=lambda k: _STASH[k]["at"]), None)
+        _STASH[user or "default"] = {"msg": msg_id, "result": result, "at": time.monotonic()}
+        _mark(user, result)
+
+
+def take(user, msg_id=None) -> Optional[dict]:
+    """The reading made for this player message (the latest one when no id is given), or None. Not consumed: the later slices read it more than once."""
+    with _LOCK:
+        e = _STASH.get(user or "default")
+    if not e or (msg_id is not None and e["msg"] != msg_id):
+        return None
+    return e["result"]
+
+
+def clear(user=None) -> None:
+    with _LOCK:
+        if user is None:
+            _READ_THIS_TURN.clear()
+            _STASH.clear()
+        else:
+            _STASH.pop(user or "default", None)
+
+
+def deal_pitch_of(res: Optional[dict]) -> Optional[bool]:
+    """Did the reading find a pitch? True/False only for a real reading (`outcome == "read"`); None for no reading or a fallback, so the engine keeps today's behaviour."""
+    if not isinstance(res, dict) or res.get("outcome") != "read":
+        return None
+    return any(isinstance(p, dict) and p.get("kind") == "pitch" for p in (res.get("proposals") or []))
+
+
+def model_call(sess: Any, user: Optional[str]) -> Optional[tuple]:
+    """(call, kwargs) for one forced tool call on the session's own narrator model, or None when its route does not honour a forced tool choice."""
+    from src.agent_loop import _model_honors_forced_tool_choice
+    url = getattr(sess, "endpoint_url", "") or ""
+    model = getattr(sess, "model", "") or ""
+    if not _model_honors_forced_tool_choice(model, route=url, site="reading"):
+        return None
+    from src.llm_core import llm_tool_call_async
+    from src.endpoint_resolver import resolve_session_headers
+    return llm_tool_call_async, {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
+
+
+async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None, previous_reply: Optional[str] = None,
+                               call: Any = None, engine: Any = None) -> Optional[dict]:
+    """Make (or reuse) this message's reading. Returns the `reading_call.read` result, or None when nothing was read (flag off, no game started, a card decision open, nothing to read)."""
+    try:
+        from src import reading_call as rc
+        if not rc.enabled() or not isinstance(text, str) or not text.strip():
+            return None
+        key = user or "default"
+        if client_msg_id:
+            have = take(user, client_msg_id)
+            if have is not None:
+                _mark(user, have)
+                return have  # a retry or a second window of the same message: one reading per message
+        if engine is None:
+            from src import orwell_engine as engine  # type: ignore[no-redef]
+        state = await engine.get_game_state(user=user)
+        if not isinstance(state, dict) or state.get("started") is False:
+            return None
+        status = await engine.game_status(user=user)
+        pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}
+        if isinstance(pend, dict) and (pend.get("kind") or "").strip():
+            return None  # a card decision is open: the card owns the turn
+        wa = await engine.whereabouts(user=user)
+        here = (wa or {}).get("room") if isinstance(wa, dict) else None
+        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
+        from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE, _HOUSE_ROOMS
+        kw: dict = {}
+        if call is None:
+            got = model_call(sess, user)
+            if got is None:
+                res = {"proposals": rc.fallback(text), "outcome": "fallback:unsupported", "latencyMs": 0.0}
+                rc._count(user, "reading-fallback")
+                put(user, client_msg_id, res)
+                return res
+            call, kw = got
+        history = [{"role": "assistant", "content": previous_reply}] if previous_reply else []
+        from routes.chat_helpers import room_names_of
+        res = await rc.read(text, call=call, roster=roster, rooms=list(_HOUSE_ROOMS), history=history, here=str(here or ""), fence=_EXTRACTION_UNTRUSTED_FENCE, user=user,
+                            room_names=room_names_of(wa), own_bed_room=str((wa or {}).get("playerBedRoom") or "") if isinstance(wa, dict) else "", **kw)  # ORW-1347: what a person in the house would know
+        logger.info("[reading] outcome=%s kinds=%s ms=%.0f user=%s", res["outcome"], [p["kind"] for p in res["proposals"]], res["latencyMs"], user)  # no content
+        put(user, client_msg_id, res)
+        return res
+    except Exception as exc:  # failsoft-ok: the reading is not yet consumed by anything; the turn runs as it always did
+        logger.warning("[reading] skipped (fail-soft): %s", type(exc).__name__)
+        return None

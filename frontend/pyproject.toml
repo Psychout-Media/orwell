@@ -8,6 +8,8 @@ asyncio_mode = "auto"
 timeout = 300
 markers = [
     "browser: a headless-Chromium Playwright test (sync_playwright); runs in the serial fe-browser-tests CI lane, not xdist",
+    "nightly: a long real-stack season walk (minutes): DESELECTED in PR, merge-queue and main runs, run by ci-nightly (ORWELL_RUN_NIGHTLY=1)",
+    "expected_rerun: the test fails its first attempt on purpose to prove the rerun machinery; the flaky-test report (ORW-229) does not count it as a flake",
     "engine_retry: the test exercises the engine client's retry / backoff itself, so the conftest default (retry off) is not applied",
 ]
 

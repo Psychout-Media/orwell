@@ -1,15 +1,18 @@
 import type { TraceRow } from "./player";
 
 /** ORW-729: the save/restart comparer. Two traces of the same seeded season: the first row that differs is a finding. Pure; no game content (rows are counts and hashes). */
-export interface Difference { at: number; field: "events" | "last-event" | "state" | "length" }
+export interface Difference { at: number; field: "events" | "last-event" | "state" | "narrator-view" | "length" }
 
-export function firstDifference(a: readonly TraceRow[], b: readonly TraceRow[]): Difference | null {
+/** `narratorView: false` skips the narrator-view hash (ORW-1196): the restart comparison, where a reload may legitimately re-issue view counters, judges events and saved state only. */
+export function firstDifference(a: readonly TraceRow[], b: readonly TraceRow[], opts: { narratorView?: boolean } = {}): Difference | null {
+  const nv = opts.narratorView !== false;
   const n = Math.min(a.length, b.length);
   for (let i = 0; i < n; i++) {
     const x = a[i]!, y = b[i]!;
     if (x.ev !== y.ev) return { at: x.i, field: "events" };
     if (x.last !== y.last) return { at: x.i, field: "last-event" };
     if (x.st !== undefined && y.st !== undefined && x.st !== y.st) return { at: x.i, field: "state" };
+    if (nv && x.nv !== undefined && y.nv !== undefined && x.nv !== y.nv) return { at: x.i, field: "narrator-view" }; // ORW-1196
   }
   if (a.length !== b.length) return { at: n, field: "length" };
   return null;

@@ -1,11 +1,13 @@
 # 0206 - The self-guided tour (ORW-654)
 
+> **Superseded in part by [ADR 0025](../decisions/0025-the-premiere-order.md) (2026-12-06, ORW-1524):** nobody is held in the living room (arrivals fill the common area), the bedrooms are locked until the circle ends, and in a played game arrivals and the circle come on the game clock.
+
 Ryne's ruling (2026-11-18): move-in is a self-guided tour. After walking in, the player explores the house freely and the first time they step into a room they get a card for it; the houseguests mostly gather in the open common area until the champagne circle, with a few wandering, so first impressions happen there. Bed claiming follows the tour as built (0201).
 
 ## The premiere's order
-1. **Entrances** - the houseguests walk in one at a time (one per `advanceGame`), as before. Until the player's own entrance the player is held.
+1. **Entrances** - the houseguests walk in one at a time: in a played game one every 10 game minutes, the player's own walk-in with their first message (a headless drive keeps one per `advanceGame`). Until the player's own entrance the player is held.
 2. **The tour** - from the player's own entrance on, the whole-house hold is lifted: the player can walk the house (`movePlayer` works). The stage is still `entrances`; the entrance board carries `tour: { open, everyoneIn }`. The last arrival does not start the circle; the house stays open.
-3. **The circle is called** - the next `advanceGame` after everyone is in (the model on a lull, a ready cue from the player, or the front end's ordinary stall ladder) calls the circle: the stage goes to `toast`, `champagneCircle` is `gathered`, and the player is called to the living room (the same place every ceremony convenes). From here it is the old premiere: toast, then the bed rush (0201).
+3. **The circle is called** - production calls it 30 game minutes after the last arrival, never on a ready cue: the stage goes to `toast`, `champagneCircle` is `gathered`, and the player is called to the living room (the same place every ceremony convenes). From here it is the old premiere: toast, then the bed rush (0201).
 4. **No beds on the tour** - nothing is claimed before the circle closes (0201 holds); a bed claim during the tour is refused with the reason.
 
 ## Where the houseguests stand

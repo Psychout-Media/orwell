@@ -158,7 +158,8 @@ async def dispatch_reminder(
     from src.settings import load_settings
     settings = {**load_settings(), **(settings_override or {})}
     channel = settings.get("reminder_channel", "browser")
-    llm_on = bool(settings.get("reminder_llm_synthesis", False))
+    from src.settings import game_build_enabled
+    llm_on = not game_build_enabled() and bool(settings.get("reminder_llm_synthesis", False))  # ORW-1529: not in the game build
     title = (title or "").strip()
     note_body = (note_body or "").strip()
     cache_key = str(note_id) if note_id else ""

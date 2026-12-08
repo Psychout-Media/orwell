@@ -121,6 +121,10 @@
         <button type="button" class="ow-btn ow-btn-secondary ons-btn ons-btn-ghost" data-keep="0">Recast from scratch</button>
       </div>
       <div class="ons-hint">Keep = the same person, a new cast. Recast = the casting interview runs again.</div>
+      <div class="ons-own" id="ons-own" hidden>
+        <div class="ons-hint">Or come back as one of your earlier houseguests:</div>
+        <div class="ons-choices" id="ons-own-list"></div>
+      </div>
       <div class="ons-portrait">
         <div class="ons-portrait-h">This season's portrait</div>
         <div class="ons-portrait-studio" id="ons-portrait-studio"></div>
@@ -141,9 +145,25 @@
     // A11Y-2: errors on this irreversible season transition must reach a screen reader. The
     // message div is a polite live region; an error escalates to assertive so it is not deferred
     // behind the always-active chat stream (and the player doesn't re-POST a "stuck" action).
-    const setMsg = (t, err) => { msg.setAttribute("aria-live", err ? "assertive" : "polite"); msg.textContent = t || ""; msg.classList.toggle("ons-err", !!err); };
+    const setMsg = _statusMsg(msg, "ons-new", 45000, () => startNextSeason(_lastKeep, setMsg, setBusy, _lastReturnAs));
     const buttons = wrap.querySelectorAll(".ons-btn");
-    const setBusy = (b) => { _busy = b; buttons.forEach((btn) => { btn.disabled = b; }); };
+    const setBusy = (b) => { _busy = b; wrap.querySelectorAll(".ons-btn").forEach((btn) => { btn.disabled = b; }); };
+
+    // ORW-751 (0208 rule 1): the player's own earlier characters, by name and season (the Vault-free state's `ownCharacters`; the newest is "Keep this houseguest" already).
+    // Returning as one is the player's own choice, and it is a return (reputation walks in).
+    jget("/api/orwell/state").then((st) => {
+      const own = st && Array.isArray(st.ownCharacters) ? st.ownCharacters.slice(0, -1) : [];
+      const host = wrap.querySelector("#ons-own-list");
+      if (!host || !own.length) return;
+      own.forEach((c) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "ow-btn ow-btn-secondary ons-btn ons-btn-ghost";
+        b.textContent = `${c.name} (season ${c.season})`;
+        b.addEventListener("click", () => startNextSeason(true, setMsg, setBusy, c.season));
+        host.appendChild(b);
+      });
+      wrap.querySelector("#ons-own").hidden = false;
+    });
 
     buttons.forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -165,15 +185,33 @@
     return wrap;
   }
 
-  async function startNextSeason(keep, setMsg, setBusy) {
+  // ORW-1204: the new-season and fast-forward waits run on the shared status component. The message line is its host: a note while it
+  // works, "taking longer" (with Reload: these are one-way, so a slow press never re-sends) and a plain error + Retry on failure.
+  let _lastKeep = false;
+  let _lastReturnAs = null;
+  function _statusMsg(msg, id, slowMs, retry) {
+    const P = window.OrwellProgress;
+    if (!P) return (t, err) => { msg.setAttribute("aria-live", err ? "assertive" : "polite"); msg.textContent = t || ""; msg.classList.toggle("ons-err", !!err); };
+    msg.removeAttribute("aria-live"); msg.removeAttribute("role"); // the component carries its own live region
+    const c = P.create({ id: id + "-" + (++_msgSeq), host: msg, slowMs });
+    return (t, err) => {
+      if (!t) { c.done(); return; }
+      if (err) c.fail(t, { onRetry: retry }); else c.start(t);
+    };
+  }
+  let _msgSeq = 0;
+
+  async function startNextSeason(keep, setMsg, setBusy, returnAs) {
     if (_busy) return;
+    _lastKeep = !!keep;
+    _lastReturnAs = Number.isInteger(returnAs) ? returnAs : null;
     setBusy(true);
-    setMsg(keep ? "Bringing your houseguest back…" : "Opening casting for a new houseguest…");
+    setMsg(_lastReturnAs ? "Bringing that houseguest back…" : keep ? "Bringing your houseguest back…" : "Opening casting for a new houseguest…");
     try {
       const r = await fetch("/api/orwell/next-season", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keep: !!keep, confirm: true }),
+        body: JSON.stringify(_lastReturnAs ? { keep: true, confirm: true, returnAs: _lastReturnAs } : { keep: !!keep, confirm: true }),
       });
       const d = r.ok ? await r.json() : null;
       if (!r.ok || !d) {
@@ -225,7 +263,7 @@
     // A11Y-2: errors on this irreversible season transition must reach a screen reader. The
     // message div is a polite live region; an error escalates to assertive so it is not deferred
     // behind the always-active chat stream (and the player doesn't re-POST a "stuck" action).
-    const setMsg = (t, err) => { msg.setAttribute("aria-live", err ? "assertive" : "polite"); msg.textContent = t || ""; msg.classList.toggle("ons-err", !!err); };
+    const setMsg = _statusMsg(msg, "ons-conclude", 90000, () => btn.click());
     const btn = wrap.querySelector("#ons-conclude");
     btn.addEventListener("click", async () => {
       if (_busy) return;

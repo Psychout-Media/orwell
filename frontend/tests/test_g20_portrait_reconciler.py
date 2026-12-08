@@ -473,7 +473,7 @@ def test_roster_route_reports_present_and_total(tmp_portraits, monkeypatch, clie
         raise RuntimeError("engine unreachable")
     monkeypatch.setattr(orwell_engine, "get_game_state", down)
     body = client.get("/api/orwell/roster").json()
-    assert body == {"roster": [], "imagesAvailable": False}
+    assert body == {"roster": [], "imagesAvailable": False, "unavailable": True}
 
 
 # --- gate 6: the single-task guard ----------------------------------------------------------

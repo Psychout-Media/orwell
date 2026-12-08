@@ -1,8 +1,15 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { firstSeedWhere, firstSeedWhereSync, firstSeedsWhere, firstSeedsWhereSync, seedOrder, NotReached, SCAN_BOUND } from "../support/firstSeedWhere";
+import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from "vitest";
+import { firstSeedWhere, firstSeedWhereSync, firstSeedsWhere, firstSeedsWhereSync, seedOrder, NotReached, SCAN_BOUND, catalogKey, RECORD_SEEDS, PROBE_TO, SeedProbeDone } from "../support/firstSeedWhere";
+import { mkdtempSync, writeFileSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /** ORW-880: the seed scan the real-path tests use instead of a hard-pinned seed. No game is played here: `reach` is a stand-in. */
 afterEach(() => vi.restoreAllMocks());
+// ORW-1198: these stand-in scans miss on purpose; they must not write CI's miss log (the rescue would probe them). The miss-log test sets its own file.
+const ciMissLog = process.env.ORWELL_SEED_MISS_LOG;
+beforeAll(() => { delete process.env.ORWELL_SEED_MISS_LOG; });
+afterAll(() => { if (ciMissLog !== undefined) process.env.ORWELL_SEED_MISS_LOG = ciMissLog; });
 
 describe("ORW-880 firstSeedWhere", () => {
   it("tries the hint first, then the range in ascending order, each seed once", () => {
@@ -80,11 +87,18 @@ describe("ORW-880 firstSeedWhere", () => {
       expect(() => firstSeedsWhereSync(3, (s) => { played.push(s); return s === 1 ? s : undefined; }, { from: 1, to: 30, sandbox: (s) => `x-${s}` })).toThrow(/stopped at the bound: 7 seasons/);
       expect(played).toHaveLength(3 + SCAN_BOUND.extraSeasons);
     });
-    it("no new season starts once the time budget has passed", () => {
+    it("the default scan has no time budget: machine speed never changes which seeds are tried (ORW-1397)", () => {
       let now = 0;
       vi.spyOn(Date, "now").mockImplementation(() => now);
       const played: number[] = [];
-      expect(() => firstSeedWhereSync((s) => { played.push(s); now += SCAN_BOUND.budgetMs; return undefined; }, { from: 1, to: 30, sandbox: (s) => `x-${s}` })).toThrow(/stopped at the bound: 600 s of scanning/);
+      expect(() => firstSeedWhereSync((s) => { played.push(s); now += SCAN_BOUND.budgetMs * 10; return undefined; }, { from: 1, to: 30, sandbox: (s) => `x-${s}` })).toThrow(/stopped at the bound: 5 seasons/);
+      expect(played).toHaveLength(SCAN_BOUND.maxSeasons);
+    });
+    it("a wide scan keeps its time budget: no new season starts once it has passed", () => {
+      let now = 0;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      const played: number[] = [];
+      expect(() => firstSeedWhereSync((s) => { played.push(s); now += SCAN_BOUND.budgetMs; return undefined; }, { from: 1, to: 30, sandbox: (s) => `x-${s}`, wide: { maxSeasons: 12, reason: "a rare state" } })).toThrow(/stopped at the bound: 600 s of scanning/);
       expect(played).toEqual([1, 2]);
     });
     it("a caller that needs more says so, with a reason; without one it is refused", () => {
@@ -95,6 +109,102 @@ describe("ORW-880 firstSeedWhere", () => {
     });
     it("a seed found inside the bound is found as before", () => {
       expect(firstSeedWhereSync((s) => (s === 5 ? s : undefined), { from: 1, to: 30, sandbox: (s) => `x-${s}` }).seed).toBe(5);
+    });
+  });
+
+  describe("ORW-1013: the nightly seed catalog is tried first; same precondition, same bound", () => {
+    const scan = { from: 1, to: 30, hint: [17, 24], sandbox: (s: number) => `wf-${s}`, what: "the vote talk the test needs" };
+    const withCatalog = (scans: Record<string, number[]>, f: () => void) => {
+      const dir = mkdtempSync(join(tmpdir(), "seedcat-"));
+      const file = join(dir, "seed-catalog.json");
+      writeFileSync(file, JSON.stringify({ scans }));
+      const before = process.env.ORWELL_SEED_CATALOG;
+      process.env.ORWELL_SEED_CATALOG = file;
+      try { f(); } finally { if (before === undefined) delete process.env.ORWELL_SEED_CATALOG; else process.env.ORWELL_SEED_CATALOG = before; }
+    };
+    it("the catalog's seeds (inside the scan's own range) come first, then the hints, then the range", () => {
+      withCatalog({ [catalogKey(scan)]: [5, 99, 3] }, () => {
+        expect(seedOrder(scan).slice(0, 5)).toEqual([5, 3, 17, 24, 1]); // 99 is outside 1..30: not used
+      });
+    });
+    it("a catalog seed is played first and found at once; the precondition is the test's own", () => {
+      withCatalog({ [catalogKey(scan)]: [5] }, () => {
+        const played: number[] = [];
+        expect(firstSeedWhereSync((s) => { played.push(s); return s === 5 ? s : undefined; }, scan).seed).toBe(5);
+        expect(played).toEqual([5]);
+      });
+    });
+    it("a stale catalog seed costs one season, then the scan goes on under the same bound", () => {
+      withCatalog({ [catalogKey(scan)]: [5] }, () => {
+        const played: number[] = [];
+        expect(() => firstSeedWhereSync((s) => { played.push(s); return undefined; }, scan)).toThrow(/stopped at the bound/);
+        expect(played).toEqual([5, 17, 24, 1, 2]);
+      });
+    });
+    it("no catalog, an unreadable one, or no entry: exactly the old order", () => {
+      expect(seedOrder(scan).slice(0, 3)).toEqual([17, 24, 1]);
+      withCatalog({ "some other scan::wf-0": [5] }, () => expect(seedOrder(scan).slice(0, 3)).toEqual([17, 24, 1]));
+      const before = process.env.ORWELL_SEED_CATALOG;
+      process.env.ORWELL_SEED_CATALOG = join(tmpdir(), "no-such-catalog.json");
+      try { expect(seedOrder(scan).slice(0, 3)).toEqual([17, 24, 1]); } finally { if (before === undefined) delete process.env.ORWELL_SEED_CATALOG; else process.env.ORWELL_SEED_CATALOG = before; }
+    });
+    it("record mode (the nightly): the normal order and bound, going on for a few qualifiers inside it; the test still gets its first", () => {
+      const dir = mkdtempSync(join(tmpdir(), "seedrec-"));
+      process.env.ORWELL_SEED_CATALOG_RECORD = dir;
+      const played: number[] = [];
+      try {
+        const r = firstSeedWhereSync((s) => { played.push(s); return s % 2 === 0 ? s : undefined; }, scan);
+        expect(r.seed).toBe(24);
+      } finally { delete process.env.ORWELL_SEED_CATALOG_RECORD; }
+      expect(played, "never past the normal bound").toEqual([17, 24, 1, 2, 3]);
+      const lines = readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l));
+      expect(lines).toEqual([{ key: catalogKey(scan), seeds: [24, 2] }]);
+      expect(RECORD_SEEDS).toBe(3);
+    });
+  });
+
+  describe("ORW-1198: the seed index CI builds for the code under test (probes, the miss log, the wider index range)", () => {
+    const scan = { from: 1, to: 12, hint: [3], sandbox: (s: number) => `wf-${s}`, what: "a rare moment" };
+    const withEnv = (vars: Record<string, string>, f: () => void) => {
+      const before = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
+      Object.assign(process.env, vars);
+      try { f(); } finally { for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    };
+    it("a probe plays exactly its seeds (past the scan's own range, up to PROBE_TO), records every qualifier, and ends the test", () => {
+      const dir = mkdtempSync(join(tmpdir(), "seedprobe-"));
+      const played: number[] = [];
+      withEnv({ ORWELL_SEED_PROBE: JSON.stringify({ key: catalogKey(scan), seeds: [40, 41, 42, PROBE_TO + 1] }), ORWELL_SEED_CATALOG_RECORD: dir }, () => {
+        expect(() => firstSeedWhereSync((s) => { played.push(s); return s % 2 === 0 ? s : undefined; }, scan)).toThrow(SeedProbeDone);
+      });
+      expect(played, "only the probe's seeds, none past PROBE_TO").toEqual([40, 41, 42]);
+      const lines = readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l));
+      expect(lines).toEqual([{ key: catalogKey(scan), seeds: [40, 42] }]);
+    });
+    it("a probe for another scan leaves this one alone", () => {
+      withEnv({ ORWELL_SEED_PROBE: JSON.stringify({ key: "another test::x::wf-0", seeds: [40] }) }, () => {
+        expect(firstSeedWhereSync((s) => (s === 3 ? s : undefined), scan).seed).toBe(3);
+      });
+    });
+    it("a scan that finds nothing logs one miss line naming the test, the key and the probe range, and says not to re-hint", () => {
+      const dir = mkdtempSync(join(tmpdir(), "seedmiss-"));
+      const file = join(dir, "misses.jsonl");
+      withEnv({ ORWELL_SEED_MISS_LOG: file }, () => {
+        expect(() => firstSeedWhereSync(() => undefined, scan)).toThrow(/do not re-hint the file/);
+      });
+      const [m] = readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(m).toMatchObject({ file: "tests/unit/firstSeedWhere.test.ts", key: catalogKey(scan), what: "a rare moment", n: 1, from: 1, to: PROBE_TO });
+      expect(m.test).toMatch(/logs one miss line/);
+    });
+    it("the index may name a seed past the scan's own range (up to PROBE_TO), and it is played first", () => {
+      const dir = mkdtempSync(join(tmpdir(), "seedidx-"));
+      const file = join(dir, "seed-index.json");
+      writeFileSync(file, JSON.stringify({ scans: { [catalogKey(scan)]: [47, PROBE_TO + 5] } }));
+      withEnv({ ORWELL_SEED_CATALOG: file }, () => {
+        expect(seedOrder(scan).slice(0, 3)).toEqual([47, 3, 1]);
+        const played: number[] = [];
+        expect(firstSeedWhereSync((s) => { played.push(s); return s === 47 ? s : undefined; }, scan).seed).toBe(47);
+        expect(played).toEqual([47]);
+      });
     });
   });
 });

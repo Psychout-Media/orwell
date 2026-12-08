@@ -27,12 +27,26 @@ from concurrent.futures import ThreadPoolExecutor
 from test_p0h_day1_clock_e2e import _engine, _schedule, _send, _session, _start_day
 from test_a40_due_ceremony_real_loop import _fresh
 from _a64_decisions import answer_for
+from _ws_turn_driver import season_scope
 
 # Pinned season seeds, picked by walking THIS real loop with THIS driver in this file's order. A seed fixes a season's rolls, but a restart on the same stack also carries what ran before it:
-# the engine keeps earlier seasons' houseguest names out of the new cast (NAME-1, which shifts the seeded draws) and the FE's per-user loop state (e.g. the silent-advance streak) outlives a
+# (until ORW-921 the engine kept earlier seasons' houseguest names, house themes and world picks out of a seeded restart's cast, which shifted the seeded draws; the door now tells the engine to carry none for an explicit seed) the FE's per-user loop state (e.g. the silent-advance streak) outlives a
 # /new-game. So a rerun, a -k selection or an engine change can still move a seed onto another path. Each test walks its list in order and takes the first seed whose season keeps to its path,
 # dropping a seed as soon as the engine reports that path ruled out (a dropped walk is still held to the clock). Only when NO seed takes the path does the test fail - re-pick the list then.
-NOMINEE_SEEDS = (5, 27, 32)   # an NPC HOH nominates the player: no eviction-vote card is theirs. Re-picked for ORW-711 (the new floor plan shifts the seeded week-1 path: 16 and 31 no longer reach the block; a 40-seed scan found 5, 27, 32 and 36 that do). Earlier, ORW-705 re-picked (16, 31, 32): the one-step premiere pacing shifts the seeded week-1 path (seeds 5 and 17 no longer reach the block; seeds 1-15 and 17-30 do not either). Earlier re-pick: ORW-656.
+# ORW-480 (the ORW-1198 way): the "block" path is BUILT, not hunted. Before the week is walked the player betrays every houseguest on record (`_turn_the_house`), so an NPC HOH puts them on the
+# block; a seed only decides who wins HOH (a player HOH is never on the block), so the first seed of the list where an NPC won is taken. The pinned list (6; before it 5, 27, 32, 36) moved with every cast or
+# gameplay change.
+NOMINEE_SEEDS = tuple(range(1, 9))
+BETRAYALS = 3  # rounds of a betrayal scene toward every living houseguest
+
+
+def _turn_the_house(stack, seed):
+    """The built precondition: the player betrays every living houseguest on record (the player channel's own recordInteraction, kind "betrayal"), BETRAYALS times; the engine decides what that costs."""
+    st = _engine(stack, "getGameState")
+    others = [h["id"] for h in st.get("house") or [] if h.get("status") in (None, "active") and h.get("id") != "player"]
+    for r in range(BETRAYALS):
+        _engine(stack, "recordInteraction", {"initiator": "player", "witnessSet": ["player"], "toward": others, "kind": "betrayal",
+                                              "content": "The player tells the house they will cut every one of them the first chance they get.", "idempotencyKey": f"turn-house-{seed}-{r}"})
 VOTER_SEEDS = (30012, 2, 4)      # an NPC HOH, the player is not on the block: week 1 ends on the player's own eviction-vote card
 
 
@@ -101,7 +115,7 @@ def _walk_week_one(stack, sid, want=None, stop_at_eviction_ceremony=False):
             # ORW-281: ids come from a running counter, NOT `n` - `n` only moves on a chat line, so two idle stretches in a row (the veto draw, then the 3 h wait for the competition) reused the same ids,
             # the engine dedupes a repeated messageId, and the second stretch advanced NOTHING (the walk then spun on "minutesUntil=180" until its budget ran out).
             # ORW-414: the engine serialises these (each bills one step; ids are unique and the count is fixed), so the HTTP round trips run on 8 threads instead of one after another
-            ids = [f"a64-ff-{ff + k + 1}" for k in range(mu // 5 - 12)]
+            ids = [f"a64-ff-{ff + k + 1}" for k in range(max(1, mu // 5 - 12))]  # ORW-1280: the clock can be off the five-minute grid, and 61-64 minutes still has to move
             ff += len(ids)
             with ThreadPoolExecutor(max_workers=8) as ex:
                 list(ex.map(lambda mid: _engine(stack, "noteMessage", {"messageId": mid}), ids))
@@ -203,14 +217,17 @@ def _assert_the_eviction_landed(obs):
 _PATHS = {"vote": ("votes",), "block": ("on-the-block", "evicted")}
 
 
-def _walk_seeded_week(stack, seeds, want, label, stop_at_eviction_ceremony=False):
+def _walk_seeded_week(stack, seeds, want, label, stop_at_eviction_ceremony=False, quick_day1=False):
     """Walk week 1 on the first of `seeds` whose season takes the wanted path ("vote": the player keeps their eviction vote; "block": an NPC HOH puts the player on the block); returns
     (sid, obs). A seed is dropped only for a legitimate other path, and its partial walk must still honour the clock. A voter whose eviction ran without their card is a BUG, so it fails
-    here as one - never as "re-pick the seeds"."""
+    here as one - never as "re-pick the seeds". `quick_day1`: Day 1 is only staging for the caller (see `_start_day`)."""
     for seed in seeds:
+        season_scope(f"{label}-{seed}")  # each season's lines are its own (the server never runs a repeated id, ORW-1223)
         _fresh(stack, seed)
         sid = _session(stack, f"{label}-{seed}")
-        _start_day(stack, sid)
+        _start_day(stack, sid, quick=quick_day1)
+        if want == "block":
+            _turn_the_house(stack, seed)
         obs = _walk_week_one(stack, sid, want=want, stop_at_eviction_ceremony=stop_at_eviction_ceremony)
         path = _path(obs)
         if path in _PATHS[want]:

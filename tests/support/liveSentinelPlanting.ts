@@ -170,6 +170,10 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "surfaceInformationTo": return { entity: PLAYER, fact: { content: "x" }, pathway: "told-by:npc:1" };
     case "diaryRoom": return { entry: "my private read" };
     case "noteMessage": return { messageId: "sentinel-msg-1" }; // per-message clock lever: a non-empty id
+    case "joinConversation": return { messageId: "sentinel-msg-1", text: "walk over to the pool" }; // ORW-1357: zone follow; a non-empty id (the announce came first or not, it is idempotent and zone only)
+    case "settleWorld": return { messageId: "sentinel-msg-1", worldFirst: true }; // ORW-1247: world-first settle (a non-empty message id)
+    case "turnFacts": return { snapshotId: "0:sentinel-msg-1" }; // ORW-1247: the snapshot id settleWorld returns
+    case "summonHouseguest": return { id: npc(1), messageId: "sentinel-msg-1" }; // ORW-1247 S9: the player calls a houseguest (world first)
     case "makeDeal": return { with: npc(1), kind: "safety", terms: "we ride together" };
     case "formAlliance": return { name: "The Test Alliance", members: [npc(1), npc(2)] }; // 0107
     case "joinAlliance": return { allianceId: "alliance:nope" }; // 0107 Phase B (no such pitch ⇒ null, never throws)
@@ -179,6 +183,9 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "confide": return { npcId: npc(1) };
     case "callInFavor": return { npcId: npc(1) };
     case "askToTalkAlone": return { npcId: npc(1) }; // ORW-727b: an outcome and a room only
+    case "askForPrivacy": return {}; // ORW-1523: who left and who stayed only
+    case "disposeAsk": return { npcId: npc(1), topic: "secret", subject: npc(2) }; // ORW-1293: a receipt (outcome code) only
+    case "disposePromise": return { what: "no-nominate", to: [npc(1)] }; // ORW-1294: a receipt (outcome code, kind, the names in earshot); the promise it records is the engine's own
     // 0129 slice 3: a juror id (the engine returns null while no jury exists; the per-beat sweep below asks every REAL juror).
     case "askJuror": return { jurorId: npc(1) };
     // 0095: accuse a pair of a prior connection. The sweep plants no seeded tie between npc(1)/npc(2),
@@ -206,6 +213,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     // ADR 0009: record a narrated NPC relocation — a houseguest id + a room name. The result is a
     // Vault-free HouseguestMoveResult ({status, whereabouts}); no hidden state may cross.
     case "moveHouseguest": return { id: npc(1), room: "kitchen" };
+    case "searchForHouseguest": return { name: npc(1), maxLegs: 2 }; // ORW-934: a bounded walk; the legs carry room names and who stood there only
     case "resolvePlayerMove": return { text: "I go to the kitchen" }; // ORW-419
     case "recordImageBeat": return { houseguestId: npc(1), imageRef: "img-ref" };
     // 0065: the FE authoring write-back (live house — the season is already running here) + the pre-warm
@@ -227,9 +235,12 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "recordHouseCulture": return { spots: [{ room: "backyard", nickname: "the Deck" }], runningJoke: "the missing spatula" };
     case "recordDaySummary": return { day: 1, text: "A quiet day in the house." };
     case "recordEpisodeTitles": return { titles: [{ week: 1, title: "A quiet week in the house." }] };
+    case "recordCardRepair": return { houseguestId: npc(1), repairs: [] };
     case "recordLookExtras": return { houseguestId: npc(1), wardrobe: ["a plain grey cardigan", "dark jeans"], onCamera: "Laughs easily in the kitchen." };
+    case "noteReplyDelivered": return { text: "You walk to the kitchen. Maya tucks her hair behind an ear." }; // ORW-1160: FE infra; a bare { shown } count out
     case "recordNarrationUse": return { text: "You walk to the kitchen. Maya tucks her hair behind an ear." };
     case "recordRoomCanon": return { roomId: "kitchen", feature: "a worn butcher-block counter" };
+    case "roomCanonOf": return { roomId: "kitchen" };
     case "resolveOpenLedger": return { entryId: "open:1", status: "kept", note: "she did" };
     case "openLedgerHere": return {};
     case "groupsAwaitingWords": return {};
@@ -237,10 +248,11 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "recordAllianceName": return { ticket: "nt-00000000", name: "A Quiet Table" };
     case "recordGroupIdentity": return { groupId: "alliance:1", name: "The Porch Crowd", ritual: "a quiet check-in after the week" };
     case "recordOpenLedger": return { text: "I will keep your secret", speaker: "player", addressedTo: [], kind: "promise" };
+    case "recordTexture": return { messageId: "sentinel-texture", items: [{ type: "ledger", entry: { text: "I will keep your secret", speaker: "player", addressedTo: [], kind: "promise" } }, { type: "roomCanon", entry: { roomId: "kitchen", feature: "a worn butcher-block counter" } }] };
     // 0070: the FE texture write-back addresses a planted HIDDEN off-screen event by id and writes
     // voiced prose — content-only. Point it at the real sentinel-bearing hidden event so the sweep
     // exercises the live write path; its result is a bare {ok} status that never echoes hidden content.
-    case "recordOffscreenSceneTexture": return { eventId: `b42:hidden:${seed}`, content: "voiced off-screen prose" };
+    case "recordOffscreenSceneTexture": return { tone: "hushed", lines: ["two low voices, quickly hushed.", "a long whisper and a tight reply.", "murmuring that never quite carries."] };
     // #1400: the FE competition-fiction write-back — presentation-only flavor over the fixed roll. Valid
     // shape so the arg-guard passes; an empty eliminations is rejected (no comp match), and the result is
     // a bare {accepted, reason} status that never echoes hidden content. `competitionStagingView` (the

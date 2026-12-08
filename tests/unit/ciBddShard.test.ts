@@ -53,4 +53,17 @@ describe("BDD shard assignment (ORW-413)", () => {
     expect(ci).toContain("node ci/bdd-shard.mjs ${{ matrix.shard }}/3");
     expect(ci).toMatch(/name: bdd \(\$\{\{ matrix\.shard \}\}\/3\)/);
   });
+
+  it("ORW-1439: a feature path on the cucumber command line NARROWS the run; a path:line keeps its file; the shard env wins; no path runs everything", () => {
+    const run = (argv: string[], env: Record<string, string> = {}): string[] => {
+      const r = spawnSync("node", ["-e", `process.argv.push("cucumber-js", ...${JSON.stringify(argv)}); console.log(JSON.stringify(require("./cucumber.cjs").default.paths))`],
+        { cwd: fileURLToPath(new URL("../..", import.meta.url)), env: { ...process.env, ORWELL_BDD_FEATURES: "", ...env }, encoding: "utf8" });
+      return JSON.parse(r.stdout.trim());
+    };
+    const one = "docs/features/0001-vault-wall-isolation.feature";
+    expect(run([one])).toEqual([one]);
+    expect(run([`${one}:12`, one])).toEqual([one]);
+    expect(run(["--name", "x"]).length, "no path: the full executable list").toBe(featurePaths().length);
+    expect(run([one], { ORWELL_BDD_FEATURES: "docs/features/0002-event-visibility-and-propagation.feature" })).toEqual(["docs/features/0002-event-visibility-and-propagation.feature"]);
+  });
 });

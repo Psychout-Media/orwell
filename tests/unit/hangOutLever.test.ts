@@ -1,3 +1,4 @@
+import { HANGOUT } from "../../src/engine/hangOut";
 import { describe, it, expect, afterEach } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -48,7 +49,7 @@ describe("hangOut lever", () => {
     const s = new GameSessionRegistry().sandboxFor("ho-none").session as S; s.setHangOutEnabled(true);
     expect(s.hangOut()).toMatchObject({ ok: false, reason: "no-game" });
   });
-  it("runs beats of 15-30 min, never past the scheduled event, and records the stop", () => {
+  it("runs beats of 15-30 min stretched or cut by the company (ORW-889), never past the scheduled event, and records the stop", () => {
     let checked = 0;
     for (const seed of [3, 5, 8, 11]) {
       const s = parked(seed); if (!s) continue;
@@ -57,8 +58,8 @@ describe("hangOut lever", () => {
       expect(r.ok).toBe(true);
       expect(r.beats).toBeGreaterThan(0);
       expect(r.beats).toBeLessThanOrEqual(8);
-      expect(r.minutes).toBeGreaterThanOrEqual(15 * r.beats - 1);
-      expect(r.minutes).toBeLessThanOrEqual(30 * r.beats + 1);
+      expect(r.minutes).toBeGreaterThanOrEqual(15 * HANGOUT.paceMin * r.beats - 1);
+      expect(r.minutes).toBeLessThanOrEqual(30 * HANGOUT.paceMax * r.beats + 1);
       const st = s.getGameState() as { daySchedule?: { due: boolean } };
       if (r.stopReason === "event-due") expect(st.daySchedule?.due).toBe(true);
       else expect(st.daySchedule?.due).toBe(false); // never fires/skips an event

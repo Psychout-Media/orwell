@@ -1,5 +1,7 @@
 # 0066 — In-game time of day & the nightly sleep economy
 
+> **Superseded in part by [ADR 0024](../decisions/0024-the-game-clock-flat-five-minutes-per-message.md) (2026-12-01):** the "felt minutes" text (Extensions 5 and 6, and the conversation-duration paragraph of section 10) no longer governs the clock; every player message costs a flat 5 minutes (owner ruling 2026-11-04).
+
 > **Current default (AMEND 2026-11-04):** `ORWELL_TIME_OF_DAY` is now **default ON** in code
 > (`src/featureFlags.ts`, `defaultOn`) as well as in the FE session default and the deploy profile
 > (`deploy/orwell-env-defaults.sh`). The "code default off" wording below is the original rollout history, kept as written;
@@ -179,6 +181,8 @@ npcBedtimeIndependence.test.ts`. Tunables live in the single `src/engine/sleepCo
 
 ### Extension 6 — the SCENE-based clock: scenes, not turns (owner ruling 2026-07-12)
 
+> **Felt minutes: superseded by P4c (owner, 2026-11-04; decision record 0024).** The "felt minutes ... preferred source" text below no longer governs the clock: every player message costs a flat 5 minutes; walking, activities, hang-outs, scheduled events and sleep are charged by engine rule on top.
+
 **The problem Extension 1 left.** Extension 1 advances the clock once per player **turn** (the orchestrator's
 per-turn tick), and Extension 5 sizes each *scene's* felt duration — but the two units are **mismatched**: a
 single conversation that runs six turns of back-and-forth gets billed **six times** (the small per-turn floor
@@ -252,6 +256,7 @@ The five phases are now real HOUR BANDS on a 24-hour day measured from the **8am
   its 4-hour period (a hash of seed + beat-key — NOT pinned to the edge, NO shared-stream rng, so the seeded
   spine is untouched), may SPILL into the next period, and comps vary BY TYPE (the 0042 library overrides the
   default).
+- **Superseded by P4c (2026-11-04, decision record 0024):** the felt duration below no longer moves the clock.
 - **Conversation durations (LOOSE — ADR 0005 for time)** (`CONVERSATION_DURATION`, `conversationHours`). A
   scene's felt duration is open-set: the LLM proposes how long it took; the engine COMMITS it BOUNDED to the
   type range (passing ~0.5h, casual ~1h, game ~1.5h, summit ~2h) — never 0, never a day-skip. Absent a

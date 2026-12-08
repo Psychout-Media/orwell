@@ -69,9 +69,8 @@ def test_extract_runs_before_the_id_scrubs_and_restore_after_mdtohtml():
     pwt = md[md.index("export function processWithThinking"):]
     gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
     gated = gated[:gated.index("let html = ''")]
-    # extraction happens, and BEFORE scrubReasoningPreamble / redactRawIds (which key on npc:<id>)
+    # extraction happens, and BEFORE redactRawIds (which keys on npc:<id>)
     assert "extractSpeakerTags(" in gated
-    assert gated.index("extractSpeakerTags(") < gated.index("scrubReasoningPreamble(")
     assert gated.index("extractSpeakerTags(") < gated.index("redactRawIds(")
     # restoration happens on the rendered reply HTML (wrapping mdToHtml)
     assert "restoreSpeakerChips(mdToHtml(reply)" in gated

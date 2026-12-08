@@ -24,7 +24,7 @@ def _read(stack):
 
 
 def _voter_after_own_vote(stack):
-    sid, obs = _walk_seeded_week(stack, VOTER_SEEDS, "vote", "orw791")
+    sid, obs = _walk_seeded_week(stack, VOTER_SEEDS, "vote", "orw791", quick_day1=True)
     _, st = _schedule(stack)
     assert (st.get("pending") or {}).get("kind") == "eviction-vote", f"the walk did not end on the player's vote card: {st.get('pending')}"
     _decide(stack, st["pending"])

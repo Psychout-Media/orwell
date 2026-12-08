@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -9,16 +10,16 @@ import { resolvePending } from "../../features/support/answerPending";
 type Live = { premiereEntrance?: { stage: string; order: string[]; arrived: number; playerPos: number }; houseTour?: { seen: string[] }; champagneCircle?: string; beds?: { owner: Record<string, string>; claims: Array<{ who: string; why: string }> }; bedRush?: { done: boolean; windowEnded?: boolean } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
 let n = 0;
-function start(seed: number, tour = true): GameSessionAdapter {
+function start(seed: number, tour = true, spoken = true): GameSessionAdapter {
   const s = new GameSessionRegistry().sandboxFor(`tour-${n++}`).session as GameSessionAdapter;
   s.setPremiereEntrancesEnabled(true);
   s.setBedRushEnabled(true);
   s.setHouseTourEnabled(tour);
   s.createCharacter({ playerName: "P", seed });
-  s.noteMessage({ messageId: "m1" }); // a person is playing
+  if (spoken) s.noteMessage({ messageId: "m1" }); // a person is playing (ORW-1524: their first message walks them in)
   return s;
 }
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
 const pe = (s: GameSessionAdapter) => liveOf(s).premiereEntrance!;
 /** Advance until the player has walked in. */
 function toWalkedIn(s: GameSessionAdapter): void { for (let i = 0; i < 20 && pe(s).arrived <= pe(s).playerPos; i++) step(s); }
@@ -28,13 +29,14 @@ const where = (s: GameSessionAdapter) => s.whereabouts()!;
 
 describe("the tour: the player is free once they have walked in, and not before", () => {
   it("before the player's own entrance the house holds the player; after it they can walk", () => {
-    const seed = [3, 5, 7, 9, 11, 13, 17].find((x) => { const t = start(x); return pe(t).playerPos >= 2; })!;
-    const s = start(seed);
+    const seed = [3, 5, 7, 9, 11, 13, 17].find((x) => { const t = start(x, true, false); return pe(t).playerPos >= 2; })!;
+    const s = start(seed, true, false);
     expect(pe(s).arrived).toBeLessThanOrEqual(pe(s).playerPos);
     const before = where(s).room;
     s.movePlayer("kitchen");
     expect(where(s).room, "held before they walk in").toBe(before);
-    toWalkedIn(s);
+    s.noteMessage({ messageId: "m1" });
+    expect(pe(s).arrived).toBe(pe(s).playerPos + 1);
     expect(pe(s).stage).toBe("entrances");
     s.movePlayer("kitchen");
     expect(where(s).room).toBe("kitchen");
@@ -165,5 +167,63 @@ describe("the tour: flag off is the old premiere", () => {
     }
     expect(pe(s).stage).toBe("toast");
     expect(liveOf(s).champagneCircle).toBe("gathered");
+  });
+});
+
+describe("ORW-1140: the circle is not called while an arrival has never been shown", () => {
+  const nameOfId = (s: GameSessionAdapter, id: string) => (s as unknown as { nameOf(i: string): string }).nameOf(id);
+  const echo = (s: GameSessionAdapter, text: string) => s.recordNarrationUse({ text });
+  /** Every arrival named by a reply, except those in `skip`. */
+  function showEveryone(s: GameSessionAdapter, skip: string[] = []): void {
+    const p = pe(s);
+    const names = p.order.slice(0, p.arrived).filter((id) => !skip.includes(id)).map((id) => nameOfId(s, id));
+    echo(s, `The room turns. ${names.join(", ")} look on.`);
+  }
+  it("a narrator that left the last arrival unnamed holds the call until it is shown; the stage and the clock do not move", () => {
+    const s = start(7);
+    echo(s, "A quiet moment before anyone is named.");
+    toEveryoneIn(s);
+    const last = pe(s).order[pe(s).order.length - 1]!;
+    showEveryone(s, [last]);
+    const v = step(s);
+    expect(pe(s).stage, "held").toBe("entrances");
+    expect(JSON.stringify(v.event)).toContain("held");
+    expect(s.premiereIntros()?.entrance?.owedNames).toEqual([nameOfId(s, last)]);
+    echo(s, `${nameOfId(s, last)} stands in the doorway.`);
+    expect(s.premiereIntros()?.entrance?.owedNames).toBeUndefined();
+    step(s);
+    expect(pe(s).stage, "called once shown").toBe("toast");
+  });
+  it("the hold is bounded: a narrator that never names the arrival cannot stall the premiere", () => {
+    const s = start(7);
+    echo(s, "A quiet moment.");
+    toEveryoneIn(s);
+    for (let i = 0; i < 2; i++) { step(s); expect(pe(s).stage).toBe("entrances"); }
+    step(s);
+    expect(pe(s).stage).toBe("toast");
+  });
+  it("a drive with no narrator echo is untouched: the next advance after the last arrival calls the circle", () => {
+    const s = start(7);
+    toEveryoneIn(s);
+    step(s);
+    expect(pe(s).stage).toBe("toast");
+  });
+});
+
+const spokeOf = (s: GameSessionAdapter): string[] => (pe(s) as unknown as { spoke: string[] }).spoke;
+describe("ORW-1364: no toast is released to a houseguest who is not in the room", () => {
+  it("a houseguest called away has no toast; the next speaker in the room is released and the away one is never introduced here", () => {
+    const s = start(7);
+    toEveryoneIn(s);
+    step(s); // the circle is called
+    expect(pe(s).stage).toBe("toast");
+    const me = (s as unknown as { house: { player: { id: string } } }).house.player.id;
+    step(s); // the host opens with the first speaker
+    const nextId = pe(s).order.find((id) => id !== me && !spokeOf(s).includes(id))!;
+    (s as unknown as { diaryAwayIds: () => Set<string> }).diaryAwayIds = () => new Set([nextId]);
+    const v = step(s);
+    const released = JSON.stringify((v.event as { detail?: { speakers?: unknown } }).detail?.speakers ?? []);
+    expect(released).not.toContain(nextId);
+    expect(spokeOf(s), "their slot passed").toContain(nextId);
   });
 });

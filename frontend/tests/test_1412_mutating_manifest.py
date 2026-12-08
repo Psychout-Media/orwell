@@ -55,12 +55,15 @@ def _admin_tool_names() -> set[str]:
 # as mutating and MUST be in the manifest — see the module docstring.
 READ_ONLY_TOOLS = frozenset({
     # Pure reads / Vault-free projections.
+    "turnFacts",  # ORW-1247 S1: a pure read of the frozen turn snapshot
     "getGameState", "gameStatus", "stateDelta", "playerTagline", "finaleView", "hallOfFame",
     "getMomentPrompt", "recallSceneMemories", "getVisibleStateFor", "renderScene",
     "socialRead", "socialInitiatives", "whereabouts", "premiereIntros", "seasonRecap",
     "dailyRecap", "seasonRetrospective", "npcVoice", "getPortraitPrompt",
     # #1800 / #1793: pure reads of the player's OWN Diary-Room record.
     "playerReceipts", "playerDossier",
+    # ORW-1189: FE bookkeeping at the end of a turn (marks the competition exits a reply voiced); moves no HUD field.
+    "markCompetitionVoiced",
     # (sealedFromHouse / knowledgeScopeManifest moved to INFRA_TOOL_NAMES, #1870 — no longer PLAYER_TOOLS.)
     "askProducers", "endOfSessionSummary", "worldSnapshotView", "getOffscreenSceneSkeletons",
     "competitionStagingView",
@@ -75,6 +78,8 @@ READ_ONLY_TOOLS = frozenset({
     # which an engine-only PR skips — the lever-drift trap — so it landed latent on main until an
     # FE-touching PR ran fe-unit.)
     "recordCastGenesis",
+    # ORW-1160: FE infra at the delivery point; records which narrated moves the player saw in hidden saved state. Not a game action, no beat advance, nothing the HUD renders.
+    "noteReplyDelivered",
     "recordWorldSnapshot", "recordNpcTraits", "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "groupsAwaitingWords", "recordAllianceName", "allianceNameTickets", "recordDaySummary", "dayLedger", "recordOffscreenSceneTexture", "recordCompetitionFiction",
     # #1626 (increment 3): `recordProducerProfile` is an FE-driven write-back that DEEPENS the
     # OFF-CAMERA producer persona — it moves only the seeded producer's public voice prose, which
@@ -85,14 +90,24 @@ READ_ONLY_TOOLS = frozenset({
     "recordProducerProfile",
     # ORW-223: `recordRoomCanon` is an FE-driven write-back of narrated room texture into the canon ledger; the status HUD never renders it.
     "recordRoomCanon",
+    # ORW-1311: `roomCanonOf` is an FE-driven read of the room's established details for the canon extraction; the status HUD never renders it.
+    "roomCanonOf",
+    # ORW-1250: `recordTexture` hands a shown reply's open texture (ledger items + room canon) to the engine in one FE-driven call; the status HUD never renders it.
+    "recordTexture",
     # ORW-510: `recordNarrationUse` hands a finished turn back for the rolling narration-use record; the status HUD never renders it.
     "recordNarrationUse",
     # ORW-407: `recordOpenLedger` is an FE-driven write-back of a narrated commitment/claim; the status HUD never renders it.
     "recordOpenLedger",
+    # ORW-1294: `disposePromise` is an FE-driven write-back of the player's promise (from the turn reading) into the promise ledger, like recordOpenLedger above; the status HUD never renders it.
+    "disposePromise",
+    # ORW-1293: `disposeAsk` is FE-driven turn infra (the engine's answer to the player's question goes to the narrator); the status HUD never renders it.
+    "disposeAsk",
     # ORW-407 slice 2: its resolve write-back and its read of the still-open entries; neither is rendered by the status HUD.
     "resolveOpenLedger", "openLedgerHere",
     # ORW-369: the look-only write-back (wardrobe + onCamera of one houseguest); the status HUD never renders it.
     "recordLookExtras",
+    # ORW-1490: the repair of a dealt season's public card text; the status HUD never renders it.
+    "recordCardRepair",
 })
 
 # `manageSandbox` is the ONE admin tool in the manifest (a sandbox reset / load moves the
@@ -171,9 +186,9 @@ def test_the_current_mutator_set_is_pinned():
     expected = {
         "advanceGame", "submitDecision", "updateCasting", "createCharacter",
         "recordInteraction", "runCompetition", "surfaceInformationTo", "diaryRoom", "recordImageBeat",
-        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "resolvePlayerMove",
+        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "settleWorld", "summonHouseguest", "resolvePlayerMove", "searchForHouseguest", "joinConversation",
         "makeDeal", "formAlliance", "joinAlliance", "askJuror",
-        "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone",
+        "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone", "askForPrivacy",
         "manageSandbox", "raiseSpectatorChoice",
     }
     assert set(_manifest_tools()) == expected

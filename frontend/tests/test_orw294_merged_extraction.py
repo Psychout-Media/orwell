@@ -82,13 +82,13 @@ def _merged(scene=SCENE_REPLY, npc=NPC_REPLY, player=PLAYER_REPLY):
     return json.dumps({"scene": json.loads(scene), "npcMoves": json.loads(npc), "playerRoom": json.loads(player)})
 
 
-def _belts(house, raws=None, narration="n", last_user="u"):
+def _belts(house, raws=None, narration="n", last_user="u", npc_narration=None):
     """Apply the three belts the way the call site does (player, npc, then scene), each with its section raw (None = its own call)."""
     pm, nm, sc = raws or (None, None, None)
 
     async def go():
         a = await al._auto_move_player(narration, last_user, "http://x", "m", {}, "o", raw=pm)
-        b = await al._auto_move_npc(narration, last_user, house, "http://x", "m", {}, "o", raw=nm)
+        b = await al._auto_move_npc(npc_narration or narration, last_user, house, "http://x", "m", {}, "o", raw=nm)
         c = await al._auto_record_scene(narration, last_user, house, "http://x", "m", {}, "o", raw=sc)
         return a, b, c
     return _run(go())
@@ -97,6 +97,7 @@ def _belts(house, raws=None, narration="n", last_user="u"):
 # ── the prompt is built from the same blocks ─────────────────────────────────────────────────────────────────────────────────
 
 def test_merged_prompt_reuses_the_three_blocks_verbatim_and_keeps_the_fence(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: felt minutes exist only with world first off (on, messages run the clock); this pins the off path
     sent = {}
 
     async def spy(*a, **k):
@@ -112,6 +113,7 @@ def test_merged_prompt_reuses_the_three_blocks_verbatim_and_keeps_the_fence(monk
 
 
 def test_separate_prompts_are_built_from_the_shared_blocks(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: felt minutes exist only with world first off (on, messages run the clock); this pins the off path
     seen = {}
     Env(monkeypatch, {}, HOUSE)
 
@@ -190,7 +192,7 @@ def test_a_call_error_falls_back_to_the_three_separate_calls(monkeypatch):
     raws = _run(al._merged_turn_extract("n", "u", HOUSE, "http://x", "m", {}, "o"))
     assert raws == {"scene": None, "npcMoves": None, "playerRoom": None}
     pm, nm = _run(al._gather_move_extractions("n", "u", HOUSE, "http://x", "m", {}, "o", prefetched=(None, None)))
-    res = _belts(HOUSE, raws=(pm, nm, raws["scene"]))
+    res = _belts(HOUSE, raws=(pm, nm, raws["scene"]), npc_narration="they head into the kitchen")  # ORW-1072: the NPC move's destination is named
     assert sorted(env.calls) == sorted(["merged", "player", "npc", "scene"])
     assert res == (True, 1, True)
 

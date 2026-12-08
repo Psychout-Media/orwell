@@ -30,13 +30,15 @@ ALLOWED_PATHS = {
     "deals[].parts[].term.expiresWeek", "deals[].parts[].term.vague", "deals[].parts[].packageId",
     "premiere.met[].houseguest.id", "premiere.met[].houseguest.name", "premiere.met[].met", "premiere.remaining[].houseguest.id", "premiere.remaining[].houseguest.name", "premiere.remaining[].met",
     "premiere.complete", "premiere.metCount", "premiere.total", "premiere.champagneCircle",
-    "daySchedule.next", "daySchedule.phase", "daySchedule.due", "daySchedule.minutesUntil", "daySchedule.todaysEvent", "daySchedule.tomorrow", "daySchedule.finalHohPart",
+    "daySchedule.headerPhase", "daySchedule.next", "daySchedule.phase", "daySchedule.due", "daySchedule.minutesUntil", "daySchedule.todaysEvent", "daySchedule.tomorrow", "daySchedule.finalHohPart",
     "watching.moments[]", "casting.missing[]",
     "castingHouse.state", "castingHouse.authored", "castingHouse.total", "castingHouse.missing", "enterHouse.available", "enterHouse.label", "enterHouse.reason",
     "ceremony.hoh.id", "ceremony.hoh.name", "ceremony.nominees[].id", "ceremony.nominees[].name", "ceremony.veto.holder.id", "ceremony.veto.holder.name", "ceremony.veto.used",
     "ceremony.veto.players[].id", "ceremony.veto.players[].name",
     "eviction.stage", "eviction.evictee.id", "eviction.evictee.name", "eviction.nominees[].id", "eviction.nominees[].name",
     "pending.kind",
+    # ORW-751: the player's own earlier characters (a season number and the name they chose), listed at a season's end so they can return as one. Their own public facts; nothing hidden.
+    "ownCharacters[].season", "ownCharacters[].name",
 }
 
 

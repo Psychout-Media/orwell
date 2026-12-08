@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 from core.atomic_io import atomic_write_json as _atomic_write_json  # noqa: E402
+from src.constants import DATA_DIR  # noqa: E402
 
 DEFAULT_PRIVILEGES = {
     "can_use_agent": True,
@@ -44,8 +45,12 @@ ADMIN_PRIVILEGES["allowed_models_restricted"] = False
 # these two; a regular user holds none.
 ADMIN_ENTITLEMENTS = frozenset({"manage_llm_settings", "manage_users"})
 
+# ORW-414: a browser test stack keeps its accounts in its own data folder, so two stacks never share one file. Test-only switch: an install that
+# moved its data folder keeps reading the account file where it always was (moving it would re-open first-run setup).
+# ships-off: ORW-414 never on outside the browser test stacks
 DEFAULT_AUTH_PATH = os.path.join(
-    Path(__file__).parent.parent, "data", "auth.json"
+    DATA_DIR if os.environ.get("ORWELL_TEST_AUTH_IN_DATA_DIR") == "1" else os.path.join(Path(__file__).parent.parent, "data"),
+    "auth.json",
 )
 def _token_ttl_seconds() -> int:
     """Session token lifetime in seconds.
@@ -261,6 +266,11 @@ class AuthManager:
             }
             self._save()
         logger.info(f"Created user '{username}' (admin={is_admin})")
+        try:  # ORW-1146: a new account on a non-prod deployment starts with image generation off
+            from src import orwell_image_spend
+            orwell_image_spend.apply_new_account_defaults(username)
+        except Exception:  # failsoft-ok: account creation never fails on a preference write; the daily image cap is the backstop
+            pass
         return True
 
     def delete_user(self, username: str, requesting_user: str) -> bool:

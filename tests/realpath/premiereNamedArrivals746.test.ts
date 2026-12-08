@@ -25,9 +25,11 @@ describe("the premiere names each arrival once, in a played season", () => {
         user: `wf-746-${seed}`, maxMessages: 600,
         // a read-only observer on the session's own advance: after EVERY advance (not only after each message, which can batch several) record the arrival the board names
         setup: (sess: any) => {
-          const advance = sess.advanceGame.bind(sess);
-          sess.advanceGame = (...args: unknown[]) => {
-            const view = advance(...args);
+          // ORW-1524: a played premiere releases on the player's messages' game minutes (`noteMessage`), the toast and the headless path on `advanceGame`: both are watched
+          for (const verb of ["advanceGame", "noteMessage"] as const) {
+          const run = sess[verb].bind(sess);
+          sess[verb] = (...args: unknown[]) => {
+            const view = run(...args);
             const e = (sess.premiereIntros() as Board | null)?.entrance;
             if (e) {
               // an arrival is an advance that moved the inside count (the board keeps naming the latest arrival through the toast, which is not a new arrival)
@@ -37,6 +39,7 @@ describe("the premiere names each arrival once, in a played season", () => {
             }
             return view;
           };
+          }
         },
       });
       const cast = ((at.sess.getGameState() as { house: Array<{ id: string; name: string }> }).house).filter((h) => h.id !== PLAYER).map((h) => h.name);

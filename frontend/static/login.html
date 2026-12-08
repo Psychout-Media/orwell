@@ -439,7 +439,10 @@
 
   <div class="error" id="error" role="alert" aria-live="assertive"></div>
 
-  <form id="authForm" autocomplete="on">
+  <!-- HIG audit 2026-12-02: novalidate - an empty field is answered in the page's own voice (#error) and the field
+       is marked aria-invalid, never with the browser's native "Please fill out this field" bubble (the ORW-993 composer
+       rule, applied to sign-in). `required` stays on the fields for assistive tech. -->
+  <form id="authForm" autocomplete="on" novalidate>
     <label for="username">Username</label>
     <!-- #1657: the username is a normal field (no reveal button), so it must NOT sit in an
          .ow-pw-field wrapper — that reserves trailing padding for a nonexistent eye toggle. -->
@@ -469,6 +472,7 @@
     </div>
 
     <button type="submit" id="submitBtn" class="ow-btn ow-btn-prominent">Sign In</button>
+    <div id="login-progress" aria-live="off"></div>
   </form>
 
   <div class="toggle" id="toggleArea" style="display:none">
@@ -479,6 +483,7 @@
 
 <footer class="version-label" id="version-label"></footer>
 
+<script nonce="{{CSP_NONCE}}" src="/static/js/orwellProgress.js"></script>  <!-- ORW-1204: the shared status component (sign-in wait: working, slow, error + Retry) -->
 <script nonce="{{CSP_NONCE}}">
 (async () => {
   // #914 — surface the mid-session-401 notice, if app.js's fetch wrapper left one behind
@@ -585,26 +590,64 @@
     e.preventDefault();
     setMode(mode === 'login' ? 'signup' : 'login');
   });
+  // An empty-field error (the submit handler below) clears as soon as the field gets text.
+  ['username', 'password'].forEach((id) => {
+    const f = document.getElementById(id);
+    if (f) f.addEventListener('input', () => { if (f.value) f.removeAttribute('aria-invalid'); });
+  });
+
+  // ORW-1204: the sign-in wait lives on the shared status component: visible at once, "taking longer" + Retry when slow, a plain error + Retry.
+  // Each attempt owns an AbortController, so a Retry never races the attempt it replaces (a duplicate signup would be refused).
+  let _attempt = 0, _abort = null;
+  const _P = window.OrwellProgress || null;
+  const wait = _P ? _P.create({ id: 'login', host: '#login-progress', label: 'Signing in...', slowMs: 12000, onRetry: function () { try { form.requestSubmit(); } catch (_) { form.dispatchEvent(new Event('submit', { cancelable: true })); } } }) : null;
+  function waitStart() { if (wait) wait.start(mode === 'login' ? 'Signing in...' : 'Creating your account...'); }
+  function waitEnd() { if (wait) wait.done(); }
+  function waitFail(err) {
+    if (!wait) return;
+    const offline = !!(err && err.name === 'TypeError') || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    wait.fail(offline ? "Couldn't reach the server. Check your connection and try again." : "Sign-in didn't go through.");
+  }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     errEl.style.display = 'none';
     submitBtn.disabled = true;
+    if (_abort) { try { _abort.abort(); } catch (_) {} }
+    _abort = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const _signal = _abort ? _abort.signal : undefined;
+    const _my = ++_attempt;
+    waitStart();
 
     const username = document.getElementById('username').value.trim();
     const password = document.getElementById('password').value;
+
+    // HIG audit 2026-12-02: the form is novalidate, so an empty field is caught here, in the page's
+    // own voice (the #error alert), with focus on the field to fix: never the native validation bubble.
+    if (!form._totpMode) {
+      const missing = !username ? 'username' : (!password ? 'password' : null);
+      if (missing) {
+        const field = document.getElementById(missing);
+        field.setAttribute('aria-invalid', 'true');
+        errEl.textContent = missing === 'username' ? 'Enter your username.' : 'Enter your password.';
+        errEl.style.display = 'block';
+        submitBtn.disabled = false; waitEnd();
+        try { field.focus(); } catch (_) {}
+        return;
+      }
+    }
 
     // If in TOTP mode, handle the code submission directly
     if (form._totpMode) {
       const totpInput = document.getElementById('totp-input');
       const code = totpInput ? totpInput.value.trim() : '';
-      if (!code) { totpInput.focus(); submitBtn.disabled = false; return; }
+      if (!code) { waitEnd(); totpInput.focus(); submitBtn.disabled = false; return; }
       const remember = document.getElementById('remember').checked;
       try {
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
+          credentials: 'same-origin', signal: _signal,
           body: JSON.stringify({ username, password, remember, totp_code: code })
         });
         const data = await res.json();
@@ -613,9 +656,11 @@
         form._totpMode = false;
         finishLogin();
       } catch (err) {
+        if (_my !== _attempt) return;
         errEl.textContent = err.message;
         errEl.style.display = 'block';
         submitBtn.disabled = false;
+        waitFail(err);
       }
       return;
     }
@@ -626,13 +671,13 @@
       if (password !== confirm) {
         errEl.textContent = 'Passwords do not match';
         errEl.style.display = 'block';
-        submitBtn.disabled = false;
+        submitBtn.disabled = false; waitEnd();
         return;
       }
       if (password.length < 8) {
         errEl.textContent = 'Password must be at least 8 characters';
         errEl.style.display = 'block';
-        submitBtn.disabled = false;
+        submitBtn.disabled = false; waitEnd();
         return;
       }
     }
@@ -644,15 +689,17 @@
         const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
+          credentials: 'same-origin', signal: _signal,
           body: JSON.stringify({ username, password })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || 'Account creation failed');
       } catch (err) {
+        if (_my !== _attempt) return;
         errEl.textContent = err.message;
         errEl.style.display = 'block';
         submitBtn.disabled = false;
+        waitFail(err);
         return;
       }
     }
@@ -700,7 +747,7 @@
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
+        credentials: 'same-origin', signal: _signal,
         body: JSON.stringify(loginBody)
       });
       const data = await res.json();
@@ -711,7 +758,7 @@
       let data = await doLogin();
       // 2FA required — show TOTP input
       if (data.requires_totp) {
-        submitBtn.disabled = false;
+        submitBtn.disabled = false; waitEnd();
         // Only add TOTP input once
         if (document.getElementById('totp-input')) return;
         form._totpMode = true;
@@ -727,9 +774,11 @@
       }
       finishLogin();
     } catch (err) {
+      if (_my !== _attempt) return;
       errEl.textContent = err.message;
       errEl.style.display = 'block';
       submitBtn.disabled = false;
+      waitFail(err);
       return;
     }
   });
@@ -777,7 +826,7 @@ if (window.visualViewport) {
       document.body.classList.add('kbd-open');
       // Keep the active input visible without jumping the whole card to the top
       if (document.activeElement && document.activeElement.tagName === 'INPUT') {
-        document.activeElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        document.activeElement.scrollIntoView({ behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : 'auto', block: 'center' });
       }
     } else {
       document.body.classList.remove('kbd-open');
@@ -785,6 +834,7 @@ if (window.visualViewport) {
   });
 }
 </script>
+<script type="module" nonce="{{CSP_NONCE}}" src="/static/js/orwellMotion.js"></script>  <!-- ORW-1414: Reduce Motion for script-driven scrolls -->
 <script type="module" nonce="{{CSP_NONCE}}" src="/static/js/login_bg.js"></script>
 <script type="module" nonce="{{CSP_NONCE}}" src="/static/js/eyeBlink.js"></script>  <!-- #801: randomized ~7-10s hero-eye blink (shared w/ in-app hero) -->
 </body>

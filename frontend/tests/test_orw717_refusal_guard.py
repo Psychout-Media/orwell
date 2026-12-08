@@ -10,10 +10,16 @@ t408 = importlib.import_module("test_orw408_sentence_rewrite")
 ledger = importlib.import_module("src.orwell_sync_ledger")
 rg = importlib.import_module("src.refusal_guard")
 
-REFUSAL = "I'm sorry, but I can't continue in this direction."
+REFUSAL = "I'm sorry, but I can't continue with this request."  # ORW-1360: on a game turn a refusal names a thing no houseguest would refuse
 SCENE = "The kitchen is quiet. Rain taps the glass. A cup is set down."
 CALLS = [{"name": "advanceGame", "arguments": "{}"}]
 OWNER = "orw717"
+
+
+@pytest.fixture(autouse=True)
+def _narrator_tools_path(monkeypatch):
+    """ORW-1300: these tests drive the narrator's own action tools, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
 
 
 @pytest.fixture(autouse=True)

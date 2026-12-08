@@ -339,8 +339,8 @@ def _versions() -> dict:
     except Exception as e:
         out["frontend"] = f"error: {type(e).__name__}"
     try:
-        from core.constants import APP_VERSION
-        out["frontendApp"] = APP_VERSION
+        from src.orwell_version import get_version
+        out["frontendApp"] = get_version()   # the one release version, same string as /api/version
     except Exception:
         pass
     return out
@@ -922,13 +922,24 @@ def _token_ledger_section(user: str | None) -> dict:
     return _token_economy(user)
 
 
+def _open_ledger_counts() -> dict:
+    try:
+        from src import orwell_open_ledger as _ol
+        return _ol.discard_counts()
+    except Exception:  # failsoft-ok: a read-only count for the admin page
+        return {}
+
+
 def _sync_ledger_section(user: str | None) -> dict:
     """0065 Part D — the per-turn sync/divergence ledger + the belt-fire telemetry
     aggregate (`get_belt_totals`)."""
     from src import orwell_sync_ledger as _sl
     recent = _sl.get_recent(user, limit=200)
     return {"meta": {"count": len(recent)}, "recent": recent,
-            "beltTotals": _sl.get_belt_totals(user)}
+            "beltTotals": _sl.get_belt_totals(user),
+            "driverTotals": _sl.get_driver_totals(user),
+            "accuracy": _sl.accuracy_report(user),  # ORW-1252: the turn contract's season accuracy numbers
+            "openLedgerCounts": _open_ledger_counts()}  # ORW-1065: per-reason discard/refusal/grounding counts (counts only, no text)
 
 
 def _enrichment_section(user: str | None) -> dict:
@@ -1328,11 +1339,14 @@ _WRITEBACK_TOOLS = frozenset({
 })
 # The soft-failure class namespaces record_soft_failure emits (log_rings) — the rollup buckets
 # OVERSEER-ring failures under these, distinct from ordinary 0079 overseer report entries.
-_SOFT_FAIL_PREFIXES = ("overseer:", "faith:", "enrichment:", "sync:", "cast-authoring:", "cast-gate:", "season-start:")
+# ORW-1470: the casting classes that recorded but never reached the guards table (a record under any other prefix is on the overseer ring only): cast-believability,
+# cast-genesis, photo-brief, portraits and portrait-check. They are routine counts like cast-authoring (see _CAST_SOFT_FAIL_PREFIXES); a step still open raises the cast-open-faults alarm.
+_SOFT_FAIL_PREFIXES = ("overseer:", "faith:", "enrichment:", "sync:", "cast-authoring:", "cast-gate:", "season-start:",
+                       "cast-believability:", "cast-genesis:", "photo-brief:", "portraits:", "portrait-check:")
 # ORW-500: cast-authoring / cast-gate corrections are ROUTINE (several per ~15-houseguest cast), so they
 # are COUNTED in the rollup's guards totals (visible in the admin health table) but never raise an
 # alarm: no storm class reads them and the auto-corrected alarm skips them.
-_CAST_SOFT_FAIL_PREFIXES = ("cast-authoring:", "cast-gate:")
+_CAST_SOFT_FAIL_PREFIXES = ("cast-authoring:", "cast-gate:", "cast-believability:", "cast-genesis:", "photo-brief:", "portraits:", "portrait-check:")
 _STORM_THRESHOLD = 3  # N failures in the window ⇒ a RED "storm/burst" alarm
 
 
@@ -1508,6 +1522,11 @@ def _compute_health_rollup(window_s: int = _ROLLUP_WINDOW_S, now_ms=None,
         g["failed"] += 1
         if _is_auto_corrected(e):
             g["autoCorrected"] += 1
+        if e.get("outcome"):  # ORW-1470: how the step ended; the keys exist only for a class that has stamped one
+            ok_key = {log_rings.OUTCOME_FIXED: "retriedFixed", log_rings.OUTCOME_PENDING: "retryPending",
+                      log_rings.OUTCOME_GAVE_UP: "gaveUp"}.get(str(e.get("outcome")))
+            if ok_key:
+                g[ok_key] = g.get(ok_key, 0) + 1
         g["lastFailureAt"] = e.get("ts")
 
     for d in list(llm.values()) + list(tools.values()):
@@ -1540,6 +1559,46 @@ def _is_guard_down_class(kind: str) -> bool:
     return any(m in k for m in _GUARD_DOWN_MARKERS)
 
 
+_BACKUP_MAX_AGE_S = 26 * 3600  # a daily timer plus its random delay; older than this is a failing verdict (ORW-1047)
+
+
+def _backup_section(now: float | None = None) -> dict:
+    """ORW-1047 - the last scheduled backup's result and age, read from ``<app>/backups/.backup-status.json`` (written by
+    ``deploy/orwell-backup.sh`` on every run, also a failed one). ``{state: ok|failed|stale|none, ageS, finishedAt, message, warning}``.
+    ``none`` means no record yet (a box that never ran the new script); the doctor reports that, the RED alarm does not.
+    Machine words and numbers only; a broken read is ``none``."""
+    try:
+        base = os.environ.get("ORWELL_BACKUP_DIR") or os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "backups")
+        with open(os.path.join(base, ".backup-status.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+        fin = int(rec["finishedAt"])
+    except Exception:
+        return {"state": "none", "ageS": None, "finishedAt": None, "message": "", "warning": ""}
+    age = max(0, int((time.time() if now is None else now) - fin))
+    state = "failed" if rec.get("status") != "ok" else ("stale" if age > _BACKUP_MAX_AGE_S else "ok")
+    return {"state": state, "ageS": age, "finishedAt": fin, "message": str(rec.get("message") or "")[:300],
+            "warning": str(rec.get("warning") or "")[:300]}
+
+
+def _credit_section() -> dict:
+    """ORW-1019 - tripped (out-of-credit) providers and the ledger's daily spend. Counts, hosts and dollars only; a failed read is empty."""
+    try:
+        from src import orwell_provider_credit
+        return orwell_provider_credit.snapshot()
+    except Exception:
+        return {"tripped": [], "degraded": False, "dailySpendUsd": {}}
+
+
+def _image_spend_section() -> dict:
+    """ORW-1146 - today's (UTC) image count and spend against the deployment's daily cap. A failed read is empty."""
+    try:
+        from src import orwell_image_spend
+        return orwell_image_spend.snapshot()
+    except Exception:
+        return {}
+
+
 def _season_section() -> dict:
     """ORW-971 - the held seasons and the season-start steps still owed or failed, for EVERY owner (the operator's view; counts, ids and machine words only).
     ``{holds: [{owner, ageS, authored, total, missing, windowS, overdue}], steps: [{owner, step, status, attempts, reason, ageS}]}``. Best-effort: a failed read is empty."""
@@ -1550,8 +1609,19 @@ def _season_section() -> dict:
         return {"holds": [], "steps": []}
 
 
+def _cast_faults_section() -> dict:
+    """ORW-1470 - the casting steps still OPEN: a substitute stands and the real step is on the persisted retry list (pending), or the retry cap was
+    reached (gave-up). Each names its item. ``{faults: [{kind, owner, item, status, outcome, attempts, reason, ageS, nextInS}]}``. Best-effort: a failed read is empty."""
+    try:
+        from src import orwell_retry_policy
+        return {"faults": orwell_retry_policy.open_faults()}
+    except Exception:
+        return {"faults": []}
+
+
 def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_totals=None,
-                    sandbox=None, faithfulness=None, capability=None, season=None) -> list:
+                    sandbox=None, faithfulness=None, capability=None, season=None, backup=None, credit=None,
+                    cast_faults=None, overseer_escalations: int = 0, held_per_turn=None, pause_lines=None) -> list:
     """WI3 — derive the RED alarms for game-breaking signals from the rollup + the snapshot reads.
     Pure over its inputs (unit-testable): returns a list of ``{code, severity:'red', label, count,
     detail, autoCorrected}``. Vault-free — every input is a count / flag / class token."""
@@ -1704,6 +1774,55 @@ def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_tot
             f"{len(overdue)} season(s) held longer than the watch window (oldest {max(int(h.get('ageS') or 0) for h in overdue)} s, "
             "cast " + ", ".join(f"{h.get('authored')}/{h.get('total')}" for h in overdue[:3]) + " authored) - release it from the season checklist"))
 
+    # 4g) ORW-1047 - the scheduled backup failed on its last run, or has not produced one in over 26 h. One standing alarm
+    #     (one code) for as long as the record reads bad; it clears by itself when a run succeeds.
+    if isinstance(backup, dict) and backup.get("state") in ("failed", "stale"):
+        hrs = int((backup.get("ageS") or 0) // 3600)
+        alarms.append(_alarm(
+            "backup-failing", "Scheduled backup failing", 1,
+            (f"the last scheduled backup FAILED {hrs} h ago ({backup.get('message') or 'no message'})" if backup.get("state") == "failed"
+             else f"no scheduled backup has succeeded for {hrs} h (limit 26 h)")
+            + " - check journalctl -u orwell-backup.service and systemctl status orwell-backup.timer"))
+
+    # 4g) ORW-1019 - a paid provider answered HTTP 402 (out of credit): its calls are paused until it is topped up.
+    credit = (credit or {}).get("tripped") or []
+    if credit:
+        alarms.append(_alarm(
+            "provider-credit", "Provider out of credit", len(credit),
+            "HTTP 402 from " + ", ".join(f"{c.get('host')} ({c.get('kind')}, {c.get('count')} refusal(s))" for c in credit[:4])
+            + " - calls to it are paused, re-probed every 5 min; top up the account"))
+
+    # 4h) ORW-1470 - a casting step still open: a substitute stands and the real step is on the retry list (pending), or the retry cap was
+    #     reached (gave-up). A correction is not a cloak, and a substitute is not the end state: each is named here until the real step succeeds.
+    open_cast = [f for f in ((cast_faults or {}).get("faults") or []) if isinstance(f, dict)]
+    if open_cast:
+        gave_up = [f for f in open_cast if f.get("status") == "gave-up"]
+        alarms.append(_alarm(
+            "cast-open-faults", "Casting step still open", len(open_cast),
+            f"{len(open_cast) - len(gave_up)} retrying behind a substitute, {len(gave_up)} gave up at the retry cap: "
+            + ", ".join(f"{f.get('kind')}:{f.get('item')} ({f.get('status')}, {f.get('attempts')} retr{'y' if f.get('attempts') == 1 else 'ies'})" for f in open_cast)))  # every open fault is named; a cut-off list would hide one (the short-list guard)
+
+    # 4i) ORW-1310 (TC-4.10): an overseer `escalate` verdict (the fix is outside its levers) is a RED alarm. The caller passes 0 unless `overseer_escalate_alarm_enabled()`.
+    if int(overseer_escalations or 0) > 0:
+        alarms.append(_alarm("overseer-escalate", "Overseer escalated", overseer_escalations,
+                             "the overseer chose `escalate`: the right fix is outside its levers and needs an operator"))
+
+    # 4j) ORW-1021: reply guards holding text on more than 2 percent of recent turns (the section already requires a minimum sample).
+    if isinstance(held_per_turn, dict) and held_per_turn.get("alert"):
+        alarms.append(_alarm(
+            "held-per-turn", "Reply guards holding too many turns", held_per_turn.get("held", 0),
+            f"{held_per_turn.get('held')} of the last {held_per_turn.get('turns')} turns had a guard hold, cut or withhold text "
+            f"({round(float(held_per_turn.get('share') or 0) * 100, 1)} percent, line is {round(float(held_per_turn.get('alertShare') or 0) * 100, 1)}); by guard: "
+            + ", ".join(f"{g} {n}" for g, n in (held_per_turn.get("byGuard") or {}).items())))
+
+    # 4k) ORW-1249: the one check's pause line (the player got no reply) on more than 2 percent of recent turns (the section already requires a minimum sample).
+    if isinstance(pause_lines, dict) and pause_lines.get("alert"):
+        alarms.append(_alarm(
+            "one-check-pause", "Too many pause lines", pause_lines.get("paused", 0),
+            f"{pause_lines.get('paused')} of the last {pause_lines.get('turns')} turns showed the pause line instead of a reply "
+            f"({round(float(pause_lines.get('share') or 0) * 100, 1)} percent, line is {round(float(pause_lines.get('alertShare') or 0) * 100, 1)}): "
+            "the one check could not read the game state or raised; to switch the check off set game_one_check to false"))
+
     # 5) Embeddings degraded (semantic recall fell back).
     if isinstance(embeddings, dict) and embeddings.get("degraded"):
         alarms.append(_alarm(
@@ -1744,6 +1863,25 @@ def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_tot
     return alarms
 
 
+def _settings_parity_section() -> dict | None:
+    """ORW-678: the boolean settings this install runs DIFFERENTLY from the shipped default (names and booleans only), so a switch the tests exercise but production has off (or the reverse) shows."""
+    try:
+        from src.settings import DEFAULT_SETTINGS, load_settings
+        live = load_settings()
+        return {k: bool(live.get(k)) for k, v in sorted(DEFAULT_SETTINGS.items()) if isinstance(v, bool) and bool(live.get(k)) is not v}
+    except Exception:
+        return None
+
+
+def _predisplay_section() -> dict | None:
+    """ORW-408: the pre-display check's counters since the process started (statuses and numbers only). Best-effort."""
+    try:
+        from src import predisplay_check as _pd
+        return _pd.stats_snapshot()
+    except Exception:
+        return None
+
+
 def _faithfulness_section(user: str | None) -> dict | None:
     """F10 / BL-019 — the faithfulness-judge health posture for the status page. Best-effort +
     Vault-free (mode / config-presence / resolvability booleans — never a secret). A DARK judge
@@ -1754,6 +1892,20 @@ def _faithfulness_section(user: str | None) -> dict | None:
         return _f.judge_health(user)
     except Exception:
         return None
+
+
+def _overseer_escalations(user, window_s: int = _ROLLUP_WINDOW_S, now_ms=None) -> int:
+    """ORW-1310 (TC-4.10): this user's overseer `escalate` entries in the window; 0 while `overseer_escalate_alarm_enabled()` is off. Reads the OVERSEER ring only; never raises."""
+    try:
+        from src.settings import overseer_escalate_alarm_enabled
+        if not overseer_escalate_alarm_enabled():
+            return 0
+        now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+        _, lines = log_rings.OVERSEER.since(0, limit=_BUNDLE_RING_LIMIT)
+        return sum(1 for e in lines if isinstance(e, dict) and e.get("lever") == "escalate"
+                   and _norm_user(e.get("user")) == _norm_user(user) and _within_window(e.get("ts"), now_ms, window_s))
+    except Exception:
+        return 0
 
 
 async def _rollup_and_alarms(user: str | None, engine: dict,
@@ -1786,10 +1938,103 @@ async def _rollup_and_alarms(user: str | None, engine: dict,
     try:
         alarms = _compute_alarms(rollup, embeddings=engine.get("embeddings"),
                                  sync_recent=sync_recent, belt_totals=belt_totals, sandbox=sandbox,
-                                 faithfulness=faithfulness, capability=capability, season=_season_section())
+                                 faithfulness=faithfulness, capability=capability, season=_season_section(),
+                                 backup=_backup_section(), credit=_credit_section(), cast_faults=_cast_faults_section(),
+                                 overseer_escalations=_overseer_escalations(user), held_per_turn=_held_per_turn_section(user),
+                                 pause_lines=_pause_lines_section(user))
     except Exception:
         alarms = []
     return rollup, alarms
+
+
+def _turn_drivers_section(user: str | None) -> dict | None:
+    """ORW-1014: the narrator-tool-call vs belt counters over the sync ledger's retained turns. Numbers only; a broken read answers None."""
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_driver_totals(user)
+    except Exception:
+        return None
+
+
+def _held_per_turn_section(user: str | None) -> dict | None:
+    """ORW-1021: the share of recent turns in which a reply guard held, cut or withheld something, split by guard id; `alert` above 2 percent. Numbers only."""
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_held_per_turn(user)
+    except Exception:
+        return None
+
+
+def _pause_lines_section(user: str | None) -> dict | None:
+    """ORW-1249: how many recent turns showed the one check's pause line; `alert` above 2 percent. Numbers only."""
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_pause_lines(user)
+    except Exception:
+        return None
+
+
+def _gates_section() -> dict | None:
+    """ORW-1156 part 3: every intent gate's logged decisions and, from the labelled corpus (codes only), each gate's miss rate. Numbers only."""
+    try:
+        from src import gate_log as _gl
+        return _gl.stats()
+    except Exception:
+        return None
+
+
+def _act_first_section() -> dict | None:
+    try:
+        from src import act_first as _af
+        return _af.stats()
+    except Exception:
+        return None
+
+
+def _guard_samples_section() -> list | None:
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_guard_samples(50)
+    except Exception:
+        return None
+
+
+def _reply_tics_section(user: str | None, limit: int = 300) -> dict | None:
+    """ORW-1032 (a): the phrases the narrator reuses most across this user's latest chat's shown replies (a count over text the player already read)."""
+    try:
+        from core.database import SessionLocal, Session as DbSession, ChatMessage as DbChatMessage
+        from src import reply_tics as _rt
+        db = SessionLocal()
+        try:
+            q = db.query(DbSession)
+            if user:
+                q = q.filter(DbSession.owner == user)
+            s = q.order_by(DbSession.last_message_at.desc()).first()
+            if s is None:
+                return None
+            rows = (db.query(DbChatMessage.content).filter(DbChatMessage.session_id == s.id, DbChatMessage.role == "assistant")
+                    .order_by(DbChatMessage.seq.desc()).limit(limit).all())
+            return _rt.tic_report([r[0] for r in rows])
+        finally:
+            db.close()
+    except Exception:  # failsoft-ok: a diagnostic section; absent is None
+        return None
+
+
+def _belt_precision_section() -> dict | None:
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_belt_precision()
+    except Exception:
+        return None
+
+
+def _steer_counts_section() -> dict | None:
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_steer_counts()
+    except Exception:
+        return None
 
 
 async def _health_snapshot(user: str | None) -> dict:
@@ -1881,6 +2126,11 @@ async def _health_snapshot(user: str | None) -> dict:
         "castAuthoring": cast_authoring,
         "enrichment": enrichment,
         "seasonChecklist": season_checklist,
+        "backup": _backup_section(),  # ORW-1047: last scheduled backup result and age (RED alarm backup-failing when failed or over 26 h)
+
+        "providerCredit": _credit_section(),  # ORW-1019: out-of-credit hosts + daily spend
+        "imageSpend": _image_spend_section(),  # ORW-1146: today's image count and spend against the daily cap
+        "castOpenFaults": _cast_faults_section(),  # ORW-1470: casting steps still open (substitute in place, retry pending or gave up at the cap), each named
         "seasonHolds": _season_section(),  # ORW-971: every held season (owner, age, authored/total) and every owed or failed start step
         # F10 / BL-019 — the faithfulness-judge health posture (dark ⇒ the RED alarm above fires).
         "faithfulness": faithfulness,
@@ -1891,8 +2141,26 @@ async def _health_snapshot(user: str | None) -> dict:
         # alarms (WI3). Vault-free: counts / class tokens / booleans only.
         "healthRollup": health_rollup,
         "alarms": alarms,
+        # ORW-1014: who made the turns' engine changes - narrator tool calls vs belts (turns, narratorToolTurns, beltDrivenTurns, the rates).
+        "turnDrivers": _turn_drivers_section(user),
+        # ORW-1042: how many times each steer / re-ground directive was produced (process-wide since start; names and counts only).
+        "steerCounts": _steer_counts_section(),
+        "heldPerTurn": _held_per_turn_section(user),  # ORW-1021: {share, turns, held, byGuard, alert}; counts only
+        "pauseLines": _pause_lines_section(user),  # ORW-1249: {share, turns, paused, alert}; counts only
+        # ORW-1061: the newest editing-guard drops (guard, reason, user, sentences, chars, time; never the sentence text), for sampling false positives.
+        "guardSamples": _guard_samples_section(),
+        # ORW-1042: per belt, gate passed (attempts) vs correction applied, and the misses between them (process-wide since start; names and counts only).
+        "beltPrecision": _belt_precision_section(),
+        "replyTics": _reply_tics_section(user),   # ORW-1032 (a)
+        # ORW-1014 PR 2: the act-first round's flag state, outcome counts, misses and latency p50/p95 (ms).
+        "actFirst": _act_first_section(),
+        "gates": _gates_section(),
+        # ORW-408: the pre-display hard-fact check's counters (chunks checked, skipped by reason, conflicts by fact). Numbers and fact ids only.
+        "predisplay": _predisplay_section(),
+        # ORW-678: boolean settings that differ from the shipped default on this install.
+        "settingsOffDefault": _settings_parity_section(),
         # Build + version (PR) for one-glance triage on the status page. version is the
-        # PR-derived "vX.XX"; build is the deployed checkout's short commit SHA.
+        # release "v1.DAY.N"; build is the deployed checkout's short commit SHA.
         "versions": _versions(),
     }
 
@@ -1936,7 +2204,7 @@ def setup_admin_health_routes() -> APIRouter:
                 "faithfulness": faithfulness,
                 "healthRollup": {},
                 "alarms": [],
-                "versions": _versions(),  # build/PR is git-derived — still resolvable when the DB/engine is down
+                "versions": _versions(),  # the release stamp or git — still resolvable when the DB/engine is down
                 "error": "health snapshot degraded — recovery actions remain available",
             }
 
@@ -1962,6 +2230,23 @@ def setup_admin_health_routes() -> APIRouter:
         if not is_trusted_loopback(request):
             require_admin(request)
         return _season_section()
+
+    @router.get("/cast-open-faults")
+    async def admin_cast_open_faults(request: Request):
+        """ORW-1470: casting steps still open (a substitute stands; the real step is on the retry list or gave up at its cap), for ``deploy/orwell-doctor.sh``.
+        Direct loopback only, else the admin check. Kinds, owner ids, item ids, counts and machine words only."""
+        from core.middleware import is_trusted_loopback
+        if not is_trusted_loopback(request):
+            require_admin(request)
+        return _cast_faults_section()
+
+    @router.get("/provider-credit")
+    async def admin_provider_credit(request: Request):
+        """ORW-1019: tripped (402) providers and daily spend, for ``deploy/orwell-doctor.sh``. Direct loopback only, else the admin check."""
+        from core.middleware import is_trusted_loopback
+        if not is_trusted_loopback(request):
+            require_admin(request)
+        return _credit_section()
 
     @router.get("/token-economy")
     async def admin_token_economy(request: Request, user: str | None = None):
@@ -2410,6 +2695,23 @@ def setup_admin_health_routes() -> APIRouter:
             flags = {}
         return {f: bool(flags.get(f)) for f in orwell_engine.BEHAVIORAL_FLAG_FIELDS}
 
+    @router.post("/ops/reissue-day-recap")
+    async def admin_reissue_day_recap(request: Request):
+        """ORW-1165: re-issue one closed day's recap for one user as its own "Day N in review" message, rebuilt by the engine with the current digest builder. Body: `{user, day, apply?}`. Dry run unless
+        `apply` is true; a day already issued as a card is never issued twice. Logged on every call. Vault-free (the engine's witnessed and surfaced lines only)."""
+        require_admin(request)
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        user = body.get("user") if isinstance(body, dict) else None
+        day = body.get("day") if isinstance(body, dict) else None
+        if not isinstance(user, str) or not user.strip() or not isinstance(day, int) or isinstance(day, bool) or day < 1:
+            return JSONResponse({"ok": False, "reason": "body needs user (string) and day (integer >= 1)"}, status_code=400)
+        from src import orwell_day_recap
+        report = await orwell_day_recap.reissue(user.strip(), day, apply=bool(body.get("apply")))
+        return {"ok": True, **report}
+
     @router.post("/ops/behavioral-flags")
     async def admin_behavioral_flags_set(request: Request):
         """B2 (gap-audit G6/#1840): the admin dial's WRITE side — flip one or more "living
@@ -2484,6 +2786,7 @@ _STATUS_PAGE = """<!doctype html>
 </style></head>
 <body>
 <h1>ORWELL · STATUS</h1>
+<div id="signed-out" class="sub" style="display:none;color:#ff6b6b;font-weight:600">Signed out: the page stopped polling. <a href="/" style="color:inherit">Sign in again</a>, then return to this tab (it resumes by itself).</div>
 <div class="sub">Self-contained ops page — renders even when the app shell is broken. Polls every 10s. <span id="ts"></span></div>
 <!-- P1: the DEGRADED-boot banner. Shown only when the FE booted past a broken/inaccessible
      data store (init_db failed) — the operator's cue that the recovery actions below are the
@@ -2542,6 +2845,8 @@ _STATUS_PAGE = """<!doctype html>
   <div id="ops-progress-msg" class="sub" style="margin-top:6px"></div>
 </div>
 <style>@keyframes opsspin { to { transform: rotate(360deg); } }</style>
+<!-- ORW-1048: the last 5 update runs (time, short sha, outcome), read-only, from ops-update.log. -->
+<div id="update-runs" class="sub" style="display:none;margin:0 0 12px"></div>
 <!-- END ops-progress lane -->
 <div id="failwrap"></div>
 <!-- #1599 WI2 — the per-class/-tool rolling failure-rate rollup (LLM call classes + engine tools +
@@ -2581,15 +2886,43 @@ _STATUS_PAGE = """<!doctype html>
 </div>
 <div id="err"></div>
 <script nonce="{{CSP_NONCE}}">
+// ORW-1049: a 401 from any admin read means the session is gone. Stop every poller (they call fetch), show the banner, and resume only when the tab
+// is looked at again AND one probe is answered; never keep sending four reads a minute into a wall of 401s. Writes (button clicks) are never blocked.
+(function () {
+  const _fetch = window.fetch.bind(window);
+  let out = false;
+  function show(on) { const b = document.getElementById("signed-out"); if (b) b.style.display = on ? "" : "none"; }
+  async function probe() {
+    if (!out) return;
+    try { const r = await _fetch("/api/admin/health", { credentials: "same-origin", cache: "no-store" }); if (r.status !== 401) location.reload(); } catch (e) {}
+  }
+  window.addEventListener("focus", probe);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) probe(); });
+  window.fetch = async function (url, opts) {
+    const method = String((opts && opts.method) || "GET").toUpperCase();
+    if (out && method === "GET") throw new Error("signed out");
+    const r = await _fetch(url, opts);
+    if (r.status === 401 && method === "GET" && String(url).indexOf("/api/admin/") === 0 && !out) { out = true; show(true); }
+    return r;
+  };
+})();
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const up = s => { s = Math.max(0, +s || 0); const d = (s/86400)|0, h = ((s%86400)/3600)|0, m = ((s%3600)/60)|0;
   return d ? d+"d "+h+"h" : h ? h+"h "+m+"m" : m ? m+"m" : (s|0)+"s"; };
 const B = (ok, t) => '<span class="' + (ok ? "ok" : "bad") + '">' + esc(t) + "</span>";
+// ORW-1047 - the last scheduled backup: state badge, age in hours, then the failure message and any tar warning.
+function backupLine(b) {
+  if (!b || b.state === "none") return "no run record yet";
+  const parts = [B(b.state === "ok", String(b.state).toUpperCase()), esc(Math.floor((b.ageS || 0) / 3600)) + " h ago"];
+  if (b.state !== "ok" && b.message) parts.push(esc(b.message));
+  if (b.warning) parts.push(esc(b.warning));
+  return parts.join(" · ");
+}
 function render(d) {
   const eng = d.engine || {}, emb = eng.embeddings || null, img = d.images || {},
         ca = d.castAuthoring || null,
         st = (d.frontend || {}).store || {}, tc = eng.toolCalls || {}, ver = d.versions || {};
-  // The deployed build/PR version (vX.XX, X.XX = PR#/100) + short commit SHA — confirms WHICH
+  // The deployed release version (v1.DAY.N) + short commit SHA — confirms WHICH
   // build is live and that an Update actually landed. (The payload already carries it; show it.)
   const build = (ver.frontend ? esc(ver.frontend) : "unknown") +
     (ver.build ? " · " + esc(ver.build) : "") +
@@ -2599,12 +2932,51 @@ function render(d) {
     ["Engine", B(!!eng.ok, eng.ok ? "REACHABLE" : "DOWN") + (eng.latencyMs != null ? " · " + esc(eng.latencyMs) + " ms" : "") + (eng.uptimeSeconds != null ? " · up " + esc(up(eng.uptimeSeconds)) : "") + (eng.error ? " · " + esc(eng.error) : "")],
     ["Tiers agree", B(!!d.tiersAgree, d.tiersAgree ? "YES" : "NO")],
     ["Embeddings", emb ? esc(emb.provider || "?") + " " + B(!emb.degraded, emb.degraded ? "DEGRADED" : "OK") : B(false, "UNKNOWN")],
+    ["Provider credit", (function (c) {
+      if (!c) return '<span class="sub">—</span>';
+      return (c.degraded ? B(false, "OUT OF CREDIT") : (c.lowBalance ? B(false, "LOW BALANCE") : B(true, "OK"))) + " " + esc(c.summary || "");
+    })(d.providerCredit)],
+    ["Casting open", (function (c) {
+      const f = (c && c.faults) || [];
+      if (!f.length) return B(true, "NONE");
+      return B(false, f.length + " OPEN") + " " + f.map(x => esc(x.kind) + ":" + esc(x.item) + " (" + esc(x.status) + ", " + esc(x.attempts) + " retries)").join(", ");
+    })(d.castOpenFaults)],
     ["Image generation", (img.available ? B(true, "AVAILABLE") : B(false, img.enabled ? "NO USABLE MODEL" : "DISABLED")) + (img.model ? " · " + esc(img.model) : "") + (img.portraits && img.portraits.total ? " · portraits " + (img.portraits.missing ? '<span class="warn">' : '<span class="ok">') + esc(img.portraits.present) + "/" + esc(img.portraits.total) + "</span>" : "") + (img.lastRun && img.lastRun.failing ? ' · <span class="warn">last run FAILED (0/' + esc(img.lastRun.attempted) + ' — provider not producing images)</span>' : "")],
     ["Cast authoring", (ca && ca.total ? (ca.missing ? '<span class="warn">' : '<span class="ok">') + esc(ca.authored) + "/" + esc(ca.total) + "</span> deep-authored" + (ca.missing ? " · " + esc(ca.missing) + " on floor" : "") : '<span class="sub">—</span>')],
+    ["Pre-display check", (function (p) {
+      if (!p) return '<span class="sub">—</span>';
+      const sk = Object.entries(p.skipped || {}).map(kv => esc(kv[0]) + " " + esc(kv[1])).join(", ") || "none";
+      const cf = Object.entries(p.conflicts || {}).map(kv => esc(kv[0]) + " " + esc(kv[1])).join(", ") || "none";
+      return (p.enabled ? B(true, "ON") : B(false, "OFF")) + " · rewrite " + (p.rewriteEnabled ? B(true, "ON") : B(false, "OFF")) +
+        " · checked " + esc(p.checked) + " · skipped " + esc(p.skippedTotal) + " (" + sk + ") · conflicts " + esc(p.conflictsTotal) + " (" + cf + ")" +
+        " · state from cache " + esc((p.stateFrom || {}).cache) + " / read " + esc((p.stateFrom || {}).read) + " · " + esc(p.turns) + " turn(s)";
+    })(d.predisplay)],
+    ["Claims without commit", (function (p) {
+      const c = p && p.claimCommit;
+      if (!c || !c.total) return '<span class="sub">none checked yet</span>';
+      const per = Object.entries(c.byKind || {}).filter(kv => kv[1].checked || kv[1].unbacked).map(kv => esc(kv[0]) + " " + esc(kv[1].unbacked) + "/" + esc(kv[1].checked) + " unbacked (" + esc(kv[1].regenerated) + " redone, " + esc(kv[1].committed) + " committed)").join(", ") || "none";
+      return B(!c.unbackedShown, c.unbackedShown ? c.unbackedShown + " SHOWN" : "NONE SHOWN") + " · checked " + esc(c.total.checked) + " · unbacked " + esc(c.total.unbacked) + " · " + per;
+    })(d.predisplay)],
+    ["Intent gates", (function (g) {
+      if (!g) return '<span class="sub">—</span>';
+      const c = g.corpus;
+      const rate = function (r) { if (r == null) return "n/a"; return (r * 100).toFixed(1) + "%"; };
+      const dec = Object.entries(g.byGate || {}).filter(kv => kv[1].fired + kv[1].skipped).map(kv => esc(kv[0]) + " " + esc(kv[1].fired) + " fire / " + esc(kv[1].skipped) + " skip").join(", ") || "none yet";
+      if (!c) return esc(g.decisions) + " decision(s) logged: " + dec + " · miss rates: no corpus built yet";
+      const miss = Object.entries(c.gates || {}).map(kv => esc(kv[0]) + " " + rate(kv[1].missRate) + " (" + esc(kv[1].misses) + "/" + esc(kv[1].positives) + ")").join(", ");
+      return esc(g.decisions) + " decision(s) logged: " + dec + " · corpus " + esc(c.rows) + " messages, " + esc(c.withAct) + " with an act · MISS RATE per gate: " + miss;
+    })(d.gates)],
     ["Tool calls", esc(tc.total ?? 0) + " total · " + esc(tc.failed ?? 0) + " failed"],
     ["Front-end store", (st.degraded ? B(false, "DEGRADED") + " · " : "") + esc(st.sessions ?? "?") + " session(s) · " + esc(st.messages ?? "?") + " message(s)" + (st.database_size_mb != null ? " · " + esc(st.database_size_mb) + " MB" : "")],
   ];
-  document.getElementById("grid").innerHTML = rows.map(r => '<div class="k">' + esc(r[0]) + "</div><div>" + r[1] + "</div>").join("");
+  rows.push(["Image spend today", (function (s) {  // ORW-1146
+    if (!s || s.count == null) return '<span class="sub">—</span>';
+    const cap = s.capUsd != null ? `of $${Number(s.capUsd).toFixed(2)} cap` : `(no cap)`;
+    const state = s.capReached ? B(false, `CAP REACHED`) : B(true, `OK`);
+    return `${state} ${esc(s.count)} image(s) · $${Number(s.usd).toFixed(2)} ${cap}${s.refused ? ` · ${esc(s.refused)} refused` : ``} · ${esc(s.deployment)}, UTC ${esc(s.date)}`;
+  })(d.imageSpend)]);
+  document.getElementById("grid").innerHTML = rows.map(r => '<div class="k">' + esc(r[0]) + "</div><div>" + r[1] + "</div>").join("") +
+    '<div class="k">Last backup</div><div>' + backupLine(d.backup) + "</div>";
   // #1599 WI3 — the RED alarm banner: each game-breaking signal (or auto-corrected fault) as its
   // own red card. A correction is not a cloak — an auto-corrected alarm is still RED, tagged.
   const alarms = Array.isArray(d.alarms) ? d.alarms : [];
@@ -3207,11 +3579,20 @@ function renderOpsProgress(s) {
     msgEl.textContent = "";
   }
 }
+function renderUpdateRuns(runs) {
+  const el = document.getElementById("update-runs");
+  if (!el) return;
+  if (!Array.isArray(runs) || !runs.length) { el.style.display = "none"; el.textContent = ""; return; }
+  el.style.display = "block";
+  el.innerHTML = "<strong>Recent update runs</strong><br>" + runs.slice(0, 5).map(x =>
+    esc(x.time || "?") + " &middot; " + esc(x.sha || "-") + " &middot; <span class=\\"" + (x.outcome === "ok" ? "ok" : (x.outcome === "failed" ? "bad" : "")) + "\\">" + esc(x.outcome || "?") + "</span>").join("<br>");
+}
 async function pollOpsProgress() {
   try {
     const r = await fetch("/api/admin/ops-status", { credentials: "same-origin", cache: "no-store" });
     if (!r.ok) return;
     const d = await r.json();
+    renderUpdateRuns(d.updateRuns);
     const acts = d.actions || {};
     const inPanel = a => OPS_PANEL_ACTIONS.indexOf(a) !== -1;
     const watching = opsGetWatching();

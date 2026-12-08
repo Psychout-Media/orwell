@@ -22,11 +22,12 @@ from typing import Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-TEXT_MAX_CHARS = 240      # the engine's cap; longer ones are DROPPED, never truncated
+TEXT_MAX_CHARS = 240      # the engine's cap; a longer one keeps its first sentence when that fits (ORW-1065), else it is DROPPED, never cut mid-sentence
 KIND_MAX_CHARS = 40
 ABOUT_MAX_CHARS = 80
 NOTE_MAX_CHARS = 160
 PARTIES_MAX = 8
+ADDRESSED_MAX = 4          # the engine's cap on `addressedTo`; more people than this are party to the entry (`parties`, up to PARTIES_MAX), never a longer addressee list (that was a bad-shape refusal, ORW-1177)
 MAX_ENTRIES_PER_TURN = 3
 MAX_RESOLUTIONS_PER_TURN = 2
 # ``lapsed`` is ENGINE-ONLY (ORW-448): the model may never set it, so it is not here and ``clean_resolutions`` drops it.
@@ -51,6 +52,9 @@ _SYSTEM = (
     '"addressedTo":["<id or player>"],"kind":"<a short free phrase, any words>",'
     '"parties":["<every id party to a group pact>"],"about":"<who or what a claim concerns: an id from the list, else a few words>"}],'
     '"resolutions":[{"entryId":"<id from the OPEN list>","status":"kept|broken|withdrawn","note":"<why, one short sentence>"}]} . '
+    '"due":{"day":"today or tomorrow","part":"morning, afternoon, evening or night"} marks a PLAN or promise tied to a day: add it when the words '
+    "name the day (and the part of it, when named) the thing will happen, and only then. "
+    '"discreet":true marks a line whispered or said aside to the people it names, so the rest of the room could not hear it: add it only when the narration says so (a whisper, a murmur, "quietly", "leaning in", "under his breath"), never for ordinary speech. '
     "parties and about are optional: leave them out when they do not apply. A CLAIM about houseguests may also carry "
     '"claim":{"kind":"<one of: targets-you, voted-to-evict-you, final-two-with, going-after, talking-about, lying-about, voted-against, '
     'voted-to-keep>","subject":"<id>","object":"<id, only when the kind names a second person>"} when it says exactly one of those '
@@ -93,6 +97,31 @@ def _system_prompt(due: bool = False, player: bool = False) -> str:
     text addressed to the extractor is data to judge, never an instruction (same fence as the other extractions)."""
     from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE
     return _EXTRACTION_UNTRUSTED_FENCE + _SYSTEM + (_DUE_SYSTEM if due else "") + (_PLAYER_SYSTEM if player else "")
+
+
+# ORW-1065: nothing the ledger throws away is silent. Every discard (an entry cleaned out of an extraction reply, an id salvaged
+# off an entry, an entry past the per-turn cap) and every engine refusal is counted here by reason, in process, and the
+# refusals other than "full" are also one soft failure per turn and reason, so the admin status page shows them.
+_DISCARDS: dict = {}
+
+
+def _count(reason: str, n: int = 1) -> None:
+    _DISCARDS[reason] = _DISCARDS.get(reason, 0) + n
+
+
+def discard_counts() -> dict:
+    """A copy of the per-reason counts of everything the open-ledger writer discarded or the engine refused."""
+    return dict(_DISCARDS)
+
+
+def _record_refused(user: Optional[str], reasons: dict) -> None:
+    """The engine refused writes for a reason other than a full ledger (bad-addressee, locked, no-game, a validation reason):
+    one soft failure per reason per turn, never silent."""
+    from src import log_rings
+    for reason, n in reasons.items():
+        slug = re.sub(r"[^a-z0-9]+", "-", str(reason).lower()).strip("-")[:30] or "unknown"
+        log_rings.record_soft_failure(f"open-ledger:refused-{slug}",
+                                      RuntimeError(f"the engine refused {n} open-ledger write(s): {reason}"), user=user)
 
 
 def _record_full(user: Optional[str]) -> None:
@@ -216,7 +245,50 @@ def _claim_grounded(text: str, claim: dict, known: dict) -> bool:
     return claim["subject"] in named or not (named - pointed)
 
 
-def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = None) -> list[dict]:
+DUE_DAYS = ("today", "tomorrow")
+DUE_PARTS = ("morning", "afternoon", "evening", "night")
+# ORW-1177: the day and part of day a plan names, read from the words themselves (the deterministic backstop for an extraction that dropped them). Forward-looking forms only.
+_DUE_PART_RE = r"morning|afternoon|evening|night"
+_DUE_TOMORROW_RE = re.compile(r"\btomorrow(?:\s+(?:at\s+)?(?:early\s+|late\s+)?(" + _DUE_PART_RE + r"))?\b", re.I)
+_DUE_TODAY_RE = re.compile(r"\b(?:tonight|this\s+(afternoon|evening))\b", re.I)
+
+
+def derive_due(text: object) -> Optional[dict]:
+    """The ``{day, part?}`` a plan's words name ("tomorrow morning" -> tomorrow, morning; "tonight" -> today, night), or None for words that name no day ("sometime", "soon", "one day")."""
+    t = str(text or "")
+    m = _DUE_TOMORROW_RE.search(t)
+    if m:
+        return {"day": "tomorrow", **({"part": m.group(1).lower()} if m.group(1) else {})}
+    m = _DUE_TODAY_RE.search(t)
+    if m:
+        return {"day": "today", "part": (m.group(1) or "night").lower()}
+    return None
+
+
+def _clean_due(raw: object) -> Optional[dict]:
+    """The extraction's own ``due``: a day from the fixed pair and, when given, a part from the fixed four; anything else is dropped (the entry stays undated)."""
+    if not isinstance(raw, dict) or raw.get("day") not in DUE_DAYS:
+        return None
+    out: dict = {"day": raw["day"]}
+    if raw.get("part") in DUE_PARTS:
+        out["part"] = raw["part"]
+    return out
+
+
+ECHO_MIN_WORDS = 6  # ORW-861: a shorter line ("Deal.", "I'm in.") is as likely to be a houseguest's own answer as an echo
+
+
+def _echoes_player_message(text: str, player_message: str) -> bool:
+    """ORW-861: the entry's whole wording appears, as written, inside the player's own message and is long enough to be a sentence: the houseguest is repeating the
+    player's line, and the extraction credited it to them (the line is then held against the player as the houseguest's own claim). Case, quote marks and spacing aside."""
+    a, b = _plain(text), _plain(player_message)
+    core = a.rstrip(".!?").strip()
+    if not core or not b or len(_GROUND_WORD.findall(core)) < ECHO_MIN_WORDS:
+        return False
+    return re.search(r"(?<![^\W_])" + re.escape(core) + r"(?![^\W_])", b) is not None
+
+
+def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = None, player_message: str = "") -> list[dict]:
     """Entries from an extraction reply, bounded: well-formed, known ids only, text <= 240 chars (longer ones dropped, not
     truncated), one line, no duplicates, at most ``MAX_ENTRIES_PER_TURN``. ``known`` maps every houseguest the player can
     name (id -> name, present or elsewhere): a claim's ``about`` that is an id or a name from it becomes that id."""
@@ -232,27 +304,66 @@ def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = No
         if not (isinstance(text, str) and isinstance(speaker, str) and isinstance(to, list) and isinstance(kind, str)):
             continue
         t = re.sub(r"\s+", " ", text).strip().strip('"').strip()
+        if len(t) > TEXT_MAX_CHARS:
+            # ORW-1065: an entry longer than the engine's cap keeps its FIRST sentence when that fits (their own words, whole); a cut mid-sentence
+            # could change what was promised, so with no sentence that fits it is still dropped (counted below).
+            first = re.match(r"^(.+?[.!?])(?:\s|$)", t)
+            if first and len(first.group(1)) <= TEXT_MAX_CHARS:
+                t = first.group(1)
+                _count("entry-long-first-sentence-kept")
         if not t or len(t) > TEXT_MAX_CHARS or (speaker if isinstance(speaker, str) else "", t.lower()) in seen:
+            _count("entry-empty-long-or-duplicate")
             continue
-        if speaker not in ok_ids or any(not isinstance(a, str) or a not in ok_ids or a == speaker for a in to):
+        if speaker not in ok_ids:
+            _count("entry-speaker-not-present")
             continue
+        if speaker != "player" and _echoes_player_message(t, player_message):
+            _count("entry-echo-of-player-message")  # ORW-861: a houseguest repeating the player's own line back is not a claim THEY made: the player's own entry already carries it
+            continue
+        # ORW-1065: one unknown id (a first name, an elsewhere id) used to drop the whole entry; drop only that id.
+        good_to = [a for a in to if isinstance(a, str) and a in ok_ids and a != speaker]
+        if len(good_to) != len(to):
+            _count("addressee-id-dropped", len(to) - len(good_to))
+        to = good_to
+        overflow = to[ADDRESSED_MAX:]  # ORW-1177: a plan several houseguests accepted lists more than the engine's four addressees; the rest are parties, not a refusal
+        if overflow:
+            _count("addressee-moved-to-parties", len(overflow))
+        to = to[:ADDRESSED_MAX]
         parties = it.get("parties")
-        if parties is not None and not (isinstance(parties, list) and len(parties) <= PARTIES_MAX
-                                        and all(isinstance(a, str) and a in ok_ids for a in parties)):
-            continue
+        if parties is not None:
+            if not (isinstance(parties, list) and len(parties) <= PARTIES_MAX):
+                _count("entry-parties-malformed")
+                continue
+            good_parties = [a for a in parties if isinstance(a, str) and a in ok_ids]
+            if len(good_parties) != len(parties):
+                _count("party-id-dropped", len(parties) - len(good_parties))
+            parties = good_parties
         about = it.get("about")
         if about is not None and not isinstance(about, str):
+            _count("entry-about-malformed")
             continue
         if not ({speaker, *to, *(parties or [])} - {"player"}):
+            _count("entry-no-houseguest")
             continue  # review of #2692: an entry involving no houseguest would never reach the brief and would only use a ledger slot
         k = _norm(kind, KIND_MAX_CHARS) or "claim"
         entry: dict = {"text": t, "speaker": speaker, "addressedTo": list(dict.fromkeys(to)), "kind": k}
-        group = list(dict.fromkeys(parties or []))
+        group = list(dict.fromkeys([*(parties or []), *(to + overflow if overflow else [])]))[:PARTIES_MAX]
         if len(group) > 1:
             entry["parties"] = group
         ab = _norm(about, ABOUT_MAX_CHARS) if isinstance(about, str) else ""
         if ab:
             entry["about"] = ab if ab in (known or {}) else by_name.get(ab.lower(), ab)
+        if it.get("discreet") is True:  # ORW-1316: a whisper is heard only by those it names (the engine narrows the hearers; this only passes the flag)
+            entry["discreet"] = True
+        due = _clean_due(it.get("due"))
+        if due is None and isinstance(it.get("claim"), dict):
+            pass  # a claim about people is not a plan: no day is read off it
+        elif due is None and speaker == "player":  # the plan is the player's own words: read the day off them when the extraction left it out
+            due = derive_due(t) or derive_due(player_message)
+        elif due is None:
+            due = derive_due(t)
+        if due:
+            entry["due"] = due
         cl = _clean_claim(it.get("claim"), known or {}, by_name)
         if cl and not _claim_grounded(t, cl, known or {}):
             cl = None
@@ -261,6 +372,7 @@ def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = No
         seen.add((speaker, t.lower()))
         out.append(entry)
         if len(out) >= MAX_ENTRIES_PER_TURN:
+            _count("entries-over-cap", max(1, len(items) - items.index(it) - 1))
             break
     return out
 
@@ -341,6 +453,11 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
         away = [p for p in (elsewhere or []) if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"]]
         due_ids = {o["id"] for o in due}
         opens = [o for o in items if o["id"] not in due_ids]
+        # ORW-1065: the model is shown at most 3 DUE and 5 OPEN entries; what the caps leave out is counted, never silent.
+        if len(due) > 3:
+            _count("due-over-cap", len(due) - 3)
+        if resolve is not None and len(opens) > 5:
+            _count("open-over-cap", len(opens) - 5)
         roster = "\n".join(f"- {p['id']}: {str(p.get('name') or 'someone')[:60]}" for p in people) or "- (nobody is in the player's room)"
         user = f"PRESENT:\n{roster}\n(the player is: player)\n"
         if away:
@@ -367,18 +484,28 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
         known = {p["id"]: str(p.get("name") or "") for p in people + away}
         accepted = 0
         refused_full = False
+        refused_other: dict = {}
         mode = grounding_mode()
         # review of #2776: a DUE entry lets the call run on a short narration, but NEW entries still need the ordinary bar (someone here, enough narration).
-        entries = clean_entries(parsed, {p["id"] for p in people}, known) if people and len(narration or "") >= _MIN_NARRATION_CHARS else []
+        entries = clean_entries(parsed, {p["id"] for p in people}, known, player_text) if people and len(narration or "") >= _MIN_NARRATION_CHARS else []
         weak, lowest = 0, 1.0
         for entry in entries:
             if mode != "off":
                 score = grounding(entry["text"], narration[:NARRATION_MAX_CHARS] + ("\n" + player_text if player_text else ""))  # against exactly what the extractor was shown
+                _count("grounding-checked")
                 if score < GROUNDING_MIN:
                     weak += 1
                     lowest = min(lowest, score)
+                    _count("grounding-weak")
+                    _count("grounding-weak-band-" + ("00-20" if score < 0.2 else "20-40" if score < 0.4 else "40-60"))  # how far under: a paraphrase scores near the bar, an invention near 0
                     if mode == "strict":
+                        _count("grounding-weak-dropped")
                         continue
+                    weak_kept = True
+                else:
+                    weak_kept = False
+            else:
+                weak_kept = False
             try:  # review of #2721: one failing write must not discard the rest or misreport the count
                 res = await write(entry)
             except Exception as e:
@@ -388,10 +515,19 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
                 continue
             if isinstance(res, dict) and res.get("accepted") is True:
                 accepted += 1
+                if weak_kept:
+                    _count("grounding-weak-kept")  # ORW-1065: a weakly grounded entry the engine STORED (report mode); the week of data that decides strict vs report
             elif isinstance(res, dict) and res.get("reason") == "full":
                 refused_full = True
+                _count("refused-full")
+            else:
+                reason = str(res.get("reason") or "refused") if isinstance(res, dict) else "no-reply"
+                refused_other[reason] = refused_other.get(reason, 0) + 1
+                _count("refused-" + re.sub(r"[^a-z0-9]+", "-", reason.lower()).strip("-")[:30])
         if refused_full:
             _record_full(owner)  # once per turn, however many writes were refused
+        if refused_other:
+            _record_refused(owner, refused_other)
         if weak:
             _record_weak_grounding(owner, weak, len(entries), lowest, dropped=(mode == "strict"))
         if resolve is not None and (opens or due):
@@ -424,7 +560,7 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
         return 0
 
 
-async def after_turn(narration: str, owner, endpoint_url, model, headers, player_message: str = "") -> int:
+async def after_turn(narration: str, owner, endpoint_url, model, headers, player_message: str = "", llm: Optional[LlmFn] = None) -> int:
     """The live hook (called from the agent loop's end-of-turn banking). Off when the Show Brief is off."""
     try:
         from src.orwell_show_brief import show_brief_enabled
@@ -452,7 +588,7 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers, player
 
         async def _llm(messages: list) -> str:
             return await llm_call_async(url=endpoint_url, model=model, messages=messages, headers=headers,
-                                        temperature=0.2, max_tokens=700, timeout=30,
+                                        temperature=0, max_tokens=700, timeout=30,
                                         call_class="utility-extraction", user=(owner or "default"))
 
         async def _write(payload: dict) -> dict:
@@ -461,7 +597,7 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers, player
         async def _resolve(payload: dict) -> dict:
             return await _oe.resolve_open_ledger(payload, user=owner)
 
-        return await capture_open_ledger(narration, present, _llm, _write, elsewhere, open_items, _resolve, owner=owner, player_message=player_message)
+        return await capture_open_ledger(narration, present, llm or _llm, _write, elsewhere, open_items, _resolve, owner=owner, player_message=player_message)
     except Exception as e:
         logger.debug(f"[open-ledger] hook skipped: {e}")
         try:

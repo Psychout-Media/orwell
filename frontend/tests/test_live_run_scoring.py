@@ -2,6 +2,7 @@
 has a reply that FAILS its check and a reply that passes. Roles only."""
 import importlib.util
 import pathlib
+import pytest
 
 _p = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "live-run" / "live_short.py"
 _spec = importlib.util.spec_from_file_location("live_short", _p)
@@ -217,3 +218,15 @@ def test_review_2334_a_resumed_run_starts_from_the_last_saved_phase():
     lw = _load("live_week")
     assert lw.resume_last_phase([_turn("a", "x", phase="hoh-competition"), _turn("b", "x", phase="veto-competition")]) == "veto-competition"
     assert lw.resume_last_phase([]) is None
+
+
+# Review of #2332 (thread 4531397086): a plan, question or hypothetical about the block voices no ceremony; a stated one still does.
+@pytest.mark.parametrize("text", ["If you were on the block, I would save you.", "Would you be on the block if he wins?", "If they're on the block, we split the vote.",
+                                  "Whoever is on the block should campaign hard.", "Are you on the block?"])
+def test_review_p1_hypothetical_block_talk_is_not_a_phantom_ceremony(text):
+    assert not ls.PHANTOM_CER_RE.search(text)
+
+
+@pytest.mark.parametrize("text", ["You are on the block. If you want to stay, campaign.", "They are on the block.", "The nomination ceremony begins.", "He has nominated you."])
+def test_review_p1_a_stated_ceremony_is_still_a_phantom_ceremony(text):
+    assert ls.PHANTOM_CER_RE.search(text)

@@ -1,3 +1,4 @@
+import { scrollBehavior } from './orwellMotion.js';
 import { isNarrow } from './platform.js';
 // ============================================
 // Sidebar Layout — icon rail, hamburger cycling, mobile backdrop & swipe
@@ -284,7 +285,7 @@ export function initSidebarLayout(Storage, opts) {
       syncRailSide();
       const section = document.getElementById(sectionId);
       if (section) {
-        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        section.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
         section.classList.remove('collapsed');
       }
     });
@@ -293,6 +294,16 @@ export function initSidebarLayout(Storage, opts) {
   // Auto-collapse sidebar when window gets small or chat area is squeezed
   const AUTO_COLLAPSE_WIDTH = 700;
   const MIN_CHAT_WIDTH = 380; // collapse sidebar if chat gets narrower than this
+  // ORW-1406: on a tablet (the House rail is already an overlay, orwellGadgetRail.js) the conversation keeps 560px; where the pinned
+  // sidebar would not leave that, it collapses to the icon rail. Computed from the sidebar's set width, not measured: that width animates.
+  const TABLET_MIN_CHAT_WIDTH = 560;
+  const SIDEBAR_FRAME = 42; // the floating sidebar's inset (10px) + the gap and the chat column's own padding (2 x 16px)
+
+  function sidebarCrowdsTablet(sidebar) {
+    if (!document.body.hasAttribute('data-rail-overlay')) return false;
+    const width = parseFloat(sidebar.style.width) || 208;
+    return window.innerWidth - width - SIDEBAR_FRAME < TABLET_MIN_CHAT_WIDTH;
+  }
 
   function checkSidebarAutoCollapse() {
     if (_userToggledSidebar) return;
@@ -309,11 +320,13 @@ export function initSidebarLayout(Storage, opts) {
     const hasTileSnapped = document.querySelector('.modal-content[data-_tile-zone], .research-pane[data-_tile-zone]');
     const chatTooNarrow = chatContainer && chatContainer.offsetWidth < MIN_CHAT_WIDTH && !isHidden && !hasTileSnapped;
 
-    if ((window.innerWidth < AUTO_COLLAPSE_WIDTH || chatTooNarrow) && !isHidden) {
+    const crowded = sidebarCrowdsTablet(sidebar) && !hasTileSnapped;
+
+    if ((window.innerWidth < AUTO_COLLAPSE_WIDTH || chatTooNarrow || crowded) && !isHidden) {
       sidebar.classList.add('hidden');
       _wasAutoCollapsed = true;
       syncRailSide();
-    } else if (window.innerWidth >= AUTO_COLLAPSE_WIDTH && isHidden && _wasAutoCollapsed) {
+    } else if (window.innerWidth >= AUTO_COLLAPSE_WIDTH && isHidden && _wasAutoCollapsed && !crowded) {
       // Only restore if chat won't be too narrow
       sidebar.classList.remove('hidden');
       void document.body.offsetWidth; // reflow
@@ -343,6 +356,12 @@ export function initSidebarLayout(Storage, opts) {
       syncRailSide();
     }
   }
+
+  // ORW-1406: a tablet that loads too narrow for the pinned sidebar (next frame: after the stored sidebar width is restored)
+  requestAnimationFrame(() => {
+    const sidebar = document.getElementById('sidebar');
+    if (sidebar && sidebarCrowdsTablet(sidebar)) checkSidebarAutoCollapse();
+  });
 
   // ── Mobile sidebar backdrop + swipe-to-close ──
   // Backdrop overlay: tapping it closes the sidebar
@@ -842,16 +861,22 @@ function _initRailIconSource() {
   const sidebar = document.getElementById('sidebar');
   if (!sidebar || typeof MutationObserver === 'undefined') return;
   let queued = false;
+  let obs = null;
   const queue = () => {
     if (queued) return;
     queued = true;
     setTimeout(() => {
       queued = false;
       try { syncRailIcons(); } catch (_) {}
+      // ORW-1494: _rowVisible() lifts and restores the `hidden` class on #sidebar itself (the phone starts hidden), and this observer watches
+      // #sidebar's own class: every pass queued the next one (900 mutations in 3 s, about 60% of the main thread on a phone). Our own
+      // toggles are dropped here, before they are delivered; a real change made by anything else still queues a pass.
+      if (obs) obs.takeRecords();
     }, 50);
   };
-  // The rail lives OUTSIDE #sidebar, so our own writes never re-trigger this.
-  new MutationObserver(queue).observe(sidebar, {
+  // The rail lives OUTSIDE #sidebar, but _rowVisible()'s measurement toggle is on #sidebar (see above).
+  obs = new MutationObserver(queue);
+  obs.observe(sidebar, {
     subtree: true,
     childList: true,
     attributes: true,

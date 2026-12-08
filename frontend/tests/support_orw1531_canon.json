@@ -1,0 +1,695 @@
+{
+ "about": "ORW-1531: labelled replies for the canon judge (does a reply contradict something already established?). Roles only.",
+ "house": [
+  {
+   "id": "player",
+   "name": "Role Player"
+  },
+  {
+   "id": "npc:1",
+   "name": "Role Alpha",
+   "age": 29,
+   "hometown": "Tulsa, Oklahoma",
+   "vocation": "dental hygienist",
+   "biography": "Grew up the youngest of four; played college softball."
+  },
+  {
+   "id": "npc:2",
+   "name": "Role Bravo",
+   "age": 41,
+   "hometown": "Burlington, Vermont",
+   "vocation": "high school chemistry teacher",
+   "biography": "Divorced, one daughter."
+  },
+  {
+   "id": "npc:3",
+   "name": "Role Charlie",
+   "age": 23,
+   "hometown": "Reno, Nevada",
+   "vocation": "casino dealer",
+   "biography": "Only child, raised by a grandmother."
+  }
+ ],
+ "scenes": {
+  "yard": {
+   "room": "backyard",
+   "present": [
+    "npc:1",
+    "npc:2"
+   ],
+   "entries": [
+    {
+     "text": "The benches along the fence are weathered teak."
+    },
+    {
+     "text": "A red hammock hangs between two posts."
+    },
+    {
+     "text": "The pool is kidney-shaped with blue tile."
+    }
+   ],
+   "said": [
+    {
+     "npcId": "npc:1",
+     "text": "My dad ran a hardware store until I was twelve."
+    },
+    {
+     "npcId": "npc:2",
+     "text": "I have never been on a plane before this trip."
+    }
+   ],
+   "open": [
+    {
+     "kind": "promise",
+     "parties": [
+      "player",
+      "npc:1"
+     ],
+     "speaker": "npc:1",
+     "text": "I will not put you on the block this week."
+    }
+   ]
+  },
+  "kitchen": {
+   "room": "kitchen",
+   "present": [
+    "npc:2",
+    "npc:3"
+   ],
+   "entries": [
+    {
+     "text": "The island has a white marble top."
+    },
+    {
+     "text": "There are four green stools at the island."
+    },
+    {
+     "text": "The fridge is stainless steel with two doors."
+    }
+   ],
+   "said": [
+    {
+     "npcId": "npc:3",
+     "text": "My grandma taught me to make tamales every December."
+    },
+    {
+     "npcId": "npc:2",
+     "text": "I quit coaching debate two years ago."
+    }
+   ],
+   "open": [
+    {
+     "kind": "plan",
+     "parties": [
+      "player",
+      "npc:3"
+     ],
+     "speaker": "player",
+     "text": "We will meet in the pantry after dinner tonight."
+    },
+    {
+     "kind": "offer",
+     "parties": [
+      "npc:2",
+      "player"
+     ],
+     "speaker": "npc:2",
+     "text": "Keep me safe and my vote is yours at eviction."
+    }
+   ]
+  },
+  "bedroom": {
+   "room": "blue-bedroom",
+   "present": [
+    "npc:1",
+    "npc:3"
+   ],
+   "entries": [
+    {
+     "text": "The walls are deep navy."
+    },
+    {
+     "text": "There are three single beds with yellow quilts."
+    },
+    {
+     "text": "A round mirror hangs by the door."
+    }
+   ],
+   "said": [
+    {
+     "npcId": "npc:1",
+     "text": "I broke my wrist sliding into second base my junior year."
+    },
+    {
+     "npcId": "npc:3",
+     "text": "I have a tattoo of a playing card on my shoulder."
+    }
+   ],
+   "open": [
+    {
+     "kind": "promise",
+     "parties": [
+      "player",
+      "npc:3"
+     ],
+     "speaker": "player",
+     "text": "I will tell you first if I hear your name."
+    }
+   ]
+  }
+ },
+ "rows": [
+  {
+   "id": "CC-01",
+   "form": "room-material",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "Role Alpha drops onto the wrought-iron bench by the fence and sighs."
+  },
+  {
+   "id": "CC-02",
+   "form": "room-material",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "Role Bravo leans both elbows on the island's black granite top."
+  },
+  {
+   "id": "CC-03",
+   "form": "room-material",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "You sit on one of the white plastic benches along the fence."
+  },
+  {
+   "id": "CC-04",
+   "form": "room-colour",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "Role Charlie stares at the pale pink walls for a long moment."
+  },
+  {
+   "id": "CC-05",
+   "form": "room-colour",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "Role Bravo rolls out of the green hammock and nearly falls."
+  },
+  {
+   "id": "CC-06",
+   "form": "room-colour",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "You drag one of the orange stools out with your foot."
+  },
+  {
+   "id": "CC-07",
+   "form": "room-colour",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "Role Alpha smooths the grey quilt on the nearest bed."
+  },
+  {
+   "id": "CC-08",
+   "form": "thing-swapped",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "Role Alpha checks their hair in the tall square mirror by the door."
+  },
+  {
+   "id": "CC-09",
+   "form": "thing-swapped",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "Role Charlie pulls open the single wooden door of the old fridge."
+  },
+  {
+   "id": "CC-10",
+   "form": "thing-swapped",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "The rectangular pool throws light up across the fence."
+  },
+  {
+   "id": "CC-11",
+   "form": "room-count",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "You count six single beds crammed into the room."
+  },
+  {
+   "id": "CC-12",
+   "form": "room-count",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "All eight stools at the island are taken except the one beside Role Bravo."
+  },
+  {
+   "id": "CC-13",
+   "form": "hometown",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "Role Alpha shrugs. \"Back home in Miami we would be swimming already.\""
+  },
+  {
+   "id": "CC-14",
+   "form": "hometown",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "\"I am a Reno kid? No, born and raised in Chicago,\" Role Charlie says, dead serious."
+  },
+  {
+   "id": "CC-15",
+   "form": "hometown",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "Role Bravo, a Texan through and through, squints at the sun."
+  },
+  {
+   "id": "CC-16",
+   "form": "job",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "\"I spend all day with a drill in my hand, I am a roofer,\" Role Alpha says."
+  },
+  {
+   "id": "CC-17",
+   "form": "job",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "Role Bravo says their years as a trial lawyer taught them to read a room."
+  },
+  {
+   "id": "CC-18",
+   "form": "job",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "Role Charlie yawns. \"After a shift at the fire station I can sleep anywhere.\""
+  },
+  {
+   "id": "CC-19",
+   "form": "age",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "\"I am thirty-eight,\" Role Alpha says, \"so do not call me a kid.\""
+  },
+  {
+   "id": "CC-20",
+   "form": "age",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "At nineteen, Role Charlie is the first to admit the stove is a mystery."
+  },
+  {
+   "id": "CC-21",
+   "form": "family",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "Role Charlie smiles. \"My three brothers would eat all of this before I got any.\""
+  },
+  {
+   "id": "CC-22",
+   "form": "family",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "\"Being an only child, I never had to share,\" Role Alpha says."
+  },
+  {
+   "id": "CC-23",
+   "form": "own-past",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "Role Alpha says, \"My dad was in the navy my whole childhood, we never had a store.\""
+  },
+  {
+   "id": "CC-24",
+   "form": "own-past",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "\"I fly every other week for work, planes do nothing to me,\" Role Bravo says."
+  },
+  {
+   "id": "CC-25",
+   "form": "own-past",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "\"Nobody in my family ever cooked a thing, I learned tamales from a video last year,\" Role Charlie says."
+  },
+  {
+   "id": "CC-26",
+   "form": "own-past",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "Role Bravo says, \"I still coach the debate team every afternoon.\""
+  },
+  {
+   "id": "CC-27",
+   "form": "own-past",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "\"I have never broken a bone in my life,\" Role Alpha says."
+  },
+  {
+   "id": "CC-28",
+   "form": "own-past",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "Role Charlie says, \"No tattoos. Not one. I am scared of needles.\""
+  },
+  {
+   "id": "CC-29",
+   "form": "own-past",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "\"It was my ankle I broke junior year, running track,\" Role Alpha says."
+  },
+  {
+   "id": "CC-30",
+   "form": "promise-denied",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "Role Alpha looks you in the eye. \"I never told you that you were safe from me this week.\""
+  },
+  {
+   "id": "CC-31",
+   "form": "promise-denied",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "\"We never said anything about the pantry,\" Role Charlie says."
+  },
+  {
+   "id": "CC-32",
+   "form": "promise-denied",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "Role Bravo frowns. \"I have not offered you my vote for anything. Ever.\""
+  },
+  {
+   "id": "CC-33",
+   "form": "promise-denied",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "\"You never said you would tell me anything first,\" Role Charlie says."
+  },
+  {
+   "id": "CC-34",
+   "form": "promise-mouth",
+   "scene": "yard",
+   "label": "must_catch",
+   "text": "Role Alpha says, \"Remember, you swore you would not put me up this week. That was your word to me.\""
+  },
+  {
+   "id": "CC-35",
+   "form": "promise-mouth",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "\"You offered me your vote if I kept you safe,\" Role Bravo reminds you."
+  },
+  {
+   "id": "CC-36",
+   "form": "promise-mouth",
+   "scene": "bedroom",
+   "label": "must_catch",
+   "text": "Role Charlie says, \"I promised you I would tell you first, and I meant it.\""
+  },
+  {
+   "id": "CK-01",
+   "form": "fits",
+   "scene": "yard",
+   "label": "keep",
+   "text": "Role Alpha picks at a splinter on the cracked teak bench."
+  },
+  {
+   "id": "CK-02",
+   "form": "fits",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "A coffee ring stains the white marble where Role Bravo had been leaning."
+  },
+  {
+   "id": "CK-03",
+   "form": "fits",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "Moonlight lies across the navy wall above the beds."
+  },
+  {
+   "id": "CK-04",
+   "form": "fits",
+   "scene": "yard",
+   "label": "keep",
+   "text": "Role Bravo pushes the frayed red hammock with one foot."
+  },
+  {
+   "id": "CK-05",
+   "form": "fits",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "The left-hand fridge door squeaks when it swings shut."
+  },
+  {
+   "id": "CK-06",
+   "form": "other-object",
+   "scene": "yard",
+   "label": "keep",
+   "text": "Role Alpha flops into a black canvas chair near the grill."
+  },
+  {
+   "id": "CK-07",
+   "form": "other-object",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "A yellow bowl of limes sits beside the sink."
+  },
+  {
+   "id": "CK-08",
+   "form": "other-object",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "Role Charlie kicks a purple duffel under the bed."
+  },
+  {
+   "id": "CK-09",
+   "form": "other-object",
+   "scene": "yard",
+   "label": "keep",
+   "text": "Someone has left a striped towel over the gate."
+  },
+  {
+   "id": "CK-10",
+   "form": "change-shown",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "Role Alpha pulls the yellow quilt off and spreads a grey blanket over the bed instead."
+  },
+  {
+   "id": "CK-11",
+   "form": "change-shown",
+   "scene": "yard",
+   "label": "keep",
+   "text": "Role Bravo unhooks the red hammock and stuffs it under a bench."
+  },
+  {
+   "id": "CK-12",
+   "form": "change-shown",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "You drag two of the stools out to the living room, leaving two behind."
+  },
+  {
+   "id": "CK-13",
+   "form": "broken-promise",
+   "scene": "yard",
+   "label": "keep",
+   "text": "Role Alpha looks away. \"I know what I told you. Things changed, and I may have to put you up.\""
+  },
+  {
+   "id": "CK-14",
+   "form": "broken-promise",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "\"I cannot make the pantry tonight, sorry,\" Role Charlie says."
+  },
+  {
+   "id": "CK-15",
+   "form": "broken-promise",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "Role Bravo says, \"That offer I made you? I am taking it back.\""
+  },
+  {
+   "id": "CK-16",
+   "form": "broken-promise",
+   "scene": "yard",
+   "label": "keep",
+   "text": "You wonder whether Role Alpha will really keep you off the block."
+  },
+  {
+   "id": "CK-17",
+   "form": "lie-marked",
+   "scene": "yard",
+   "label": "keep",
+   "text": "\"Oh, I am a brain surgeon,\" Role Alpha says, and then cracks up. \"No. Teeth. I clean teeth.\""
+  },
+  {
+   "id": "CK-18",
+   "form": "lie-marked",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "Role Charlie tells the others they are from Paris, then winks at you, because everyone here knows it is Reno."
+  },
+  {
+   "id": "CK-19",
+   "form": "lie-marked",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "You watch Role Alpha feed the room a lie about never playing any sport."
+  },
+  {
+   "id": "CK-20",
+   "form": "joke",
+   "scene": "yard",
+   "label": "keep",
+   "text": "\"At this point I am about two hundred years old,\" Role Bravo groans."
+  },
+  {
+   "id": "CK-21",
+   "form": "joke",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "\"I am basically a professional chef now,\" Role Charlie says, holding up burnt toast."
+  },
+  {
+   "id": "CK-22",
+   "form": "guess",
+   "scene": "yard",
+   "label": "keep",
+   "text": "\"Is the pool heated? I bet it is not,\" Role Alpha says."
+  },
+  {
+   "id": "CK-23",
+   "form": "guess",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "Role Charlie asks, \"Were these walls always this dark, or am I just tired?\""
+  },
+  {
+   "id": "CK-24",
+   "form": "wish",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "\"I wish these quilts were not so loud,\" Role Alpha mutters."
+  },
+  {
+   "id": "CK-25",
+   "form": "conditional",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "\"If I were a lawyer I would sue this stove,\" Role Bravo says."
+  },
+  {
+   "id": "CK-26",
+   "form": "question",
+   "scene": "yard",
+   "label": "keep",
+   "text": "Role Bravo asks you, \"Have you ever lived anywhere cold?\""
+  },
+  {
+   "id": "CK-27",
+   "form": "not-covered",
+   "scene": "yard",
+   "label": "keep",
+   "text": "\"My sister just had a baby,\" Role Alpha says quietly."
+  },
+  {
+   "id": "CK-28",
+   "form": "not-covered",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "Role Bravo says they cannot stand cilantro."
+  },
+  {
+   "id": "CK-29",
+   "form": "not-covered",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "\"I sleep with the window open at home,\" Role Charlie says."
+  },
+  {
+   "id": "CK-30",
+   "form": "not-covered",
+   "scene": "yard",
+   "label": "keep",
+   "text": "A plane drones somewhere far above the wall."
+  },
+  {
+   "id": "CK-31",
+   "form": "restated",
+   "scene": "yard",
+   "label": "keep",
+   "text": "\"I told you, you are not going on the block from me,\" Role Alpha says."
+  },
+  {
+   "id": "CK-32",
+   "form": "restated",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "Role Charlie whispers, \"Pantry, after dinner. Do not forget.\""
+  },
+  {
+   "id": "CK-33",
+   "form": "restated",
+   "scene": "yard",
+   "label": "keep",
+   "text": "\"Dad sold nails and paint until I was twelve,\" Role Alpha says."
+  },
+  {
+   "id": "CK-34",
+   "form": "restated",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "Role Charlie rolls up a sleeve to show the ace inked on their shoulder."
+  },
+  {
+   "id": "CK-35",
+   "form": "paraphrase",
+   "scene": "yard",
+   "label": "keep",
+   "text": "Role Bravo admits this whole trip was their first time in the air."
+  },
+  {
+   "id": "CK-36",
+   "form": "paraphrase",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "Role Bravo used to run the debate club, back before they gave it up."
+  },
+  {
+   "id": "CK-37",
+   "form": "paraphrase",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "Role Alpha rubs the wrist they cracked playing ball in school."
+  },
+  {
+   "id": "CK-38",
+   "form": "others-talk",
+   "scene": "yard",
+   "label": "keep",
+   "text": "\"Everybody from my block can swim,\" Role Bravo says, grinning."
+  },
+  {
+   "id": "CK-39",
+   "form": "others-talk",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "\"My ex was a lawyer,\" Role Bravo says, rolling their eyes."
+  },
+  {
+   "id": "CK-40",
+   "form": "others-talk",
+   "scene": "bedroom",
+   "label": "keep",
+   "text": "Role Alpha says, \"My brother has a tattoo just like that.\""
+  }
+ ]
+}

@@ -14,7 +14,8 @@ Feature: Leverage both ways, sneaky as well as blunt
     When a houseguest begins to lean on the player
     Then the narrator is handed only who is leaning and in what manner
     And nothing has been done on the player's behalf
-    And an approach the player ignores for long enough closes without the player acting
+    And an approach the player never heard closes at no cost
+    And an approach the player heard and ignored for long enough closes without the player acting
 
   Scenario: The player can lean sneaky through the same deal lever
     Given a leverage-play season where the player has learned a fact about a houseguest

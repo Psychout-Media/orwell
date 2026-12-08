@@ -28,6 +28,7 @@ import type { PersistedCanon } from "../domain/canon";
 import { canonSupersetProblems, restoreCanon } from "./canonLedger";
 import type { NarrationUse } from "./narrationUsage";
 import { openLedgerSuperset, restoreOpenLedger, type OpenLedger } from "./openLedger";
+import type { MoveDayTally } from "./roomEvents";
 
 /**
  * The current durable-snapshot schema version (B40/audit C4). Bump when the shape changes; a save
@@ -188,8 +189,12 @@ export interface SessionCore {
   secretBarterCount?: number;
   /** ORW-688: each houseguest's recent trading, `{ n: decayed count at tick t }`, so the appetite for trading survives a restart. Absent => none. ENGINE-ONLY, never outward. */
   secretBarterRecent?: Record<EntityId, { n: number; t: number }>;
+  /** ORW-889: the in-game day's derived house graph (cliques, hubs, loners, brokers), derived once a day, so a restart mid-day decides from the same one. Absent => derived on the next read. ENGINE-ONLY, never outward. */
+  houseGraph?: import("./houseGraph").DailyHouseGraph;
   /** ORW-581 (Fable T1-14): the per-night conflict tally (0066 Phase-2 Extension 2) - a fight tonight sends the people in it to bed earlier. Persisted so a restart mid-night turns the same people in at the same hour. Cleared at each new morning. Absent => none (a pre-ORW-581 save, or no fight tonight). ENGINE-ONLY. */
   nightConflicts?: Record<EntityId, number>;
+  /** ORW-1426: tonight's conflicts recorded while the turn's picture was frozen; they take effect at the next settle's minute step (absent => none). */
+  heldNightConflicts?: Record<EntityId, number>;
   /** ORW-581 (Fable T1-14): per houseguest, the in-game day, how many memories of the player they have raised that day (`bringUp`) and which memories they raised lately (ORW-131). Persisted so a restart neither re-raises a memory nor grants an extra mention. Absent => none. ENGINE-ONLY. */
   bringUp?: Record<EntityId, { day: number; used: number; recent: Array<{ key: string; day: number }> }>;
   /** Every active houseguest's current DRIVE (0086) — sticky motivation+intensity, so an agenda survives a
@@ -250,7 +255,7 @@ export interface SessionCore {
   habitSightings?: Array<{ pair: [EntityId, EntityId]; room: Room; onlookers: EntityId[] }>;
   /** ORW-694 / B1-11: long Diary Room stays the house saw, not yet whispered. */
   diaryStaySightings?: Array<{ who: EntityId; onlookers: EntityId[] }>;
-  walkIn?: { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: "goes-quiet" | "carries-on-guarded" | "moves-the-talk" | "pulls-the-player-in" }[] };
+  walkIn?: { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: "goes-quiet" | "carries-on-guarded" | "moves-the-talk" | "pulls-the-player-in"; left?: true; slipped?: true }[] };
   /**
    * The presence-tick COUNTER (L21/L24). Movement randomness rides a DEDICATED stream forked off the
    * game seed + this counter — never the orchestrator's shared per-user stream — so personality-weighted
@@ -519,6 +524,8 @@ export interface SessionCore {
    * forward exactly as a fresh season does).
    */
   introducedNames?: EntityId[];
+  /** ORW-1490: every public card value a dealt season's repair replaced (append-only, so nothing persisted is lost). */
+  cardRepairs?: Array<{ houseguestId: EntityId; field: string; rule: string; before: string | string[] }>;
   /**
    * #1318 — PREMIERE, the player-formed HOT-READ set: the subset of `premiereIntros` reached through
    * GENUINE engagement (a model-driven introduction the player was part of, or a recorded player↔NPC
@@ -536,6 +543,8 @@ export interface SessionCore {
    * pre-0070 saves (no texture; the deterministic template content simply stands).
    */
   textureOverrides?: Record<string, string>;
+  /** 0070 / ORW-1526: the season's written overheard sound lines, per tone. Kept byte for byte (a line an overhear already used must stay the season's). */
+  soundBank?: import("./overheardSound").SoundBank;
   /**
    * Showrunner memory (K4 §2.5) — the canon ledger: the small details the narration established on screen (a
    * nickname, a habit, a prop), each with where it came from. NEVER thinned: `sessionCoreIsSuperset` refuses a
@@ -568,6 +577,8 @@ export interface SessionCore {
    * once is still empty).
    */
   approachStretchKey?: string;
+  /** ORW-1524: hours a "hang out" has spent that the house has not yet lived through (the next beat commit ticks them). Absent when none, so a reload in between keeps them. */
+  hangOutPendingHours?: number;
   /**
    * Issue #1322 P1 follow-up (Greptile, PR #1335): the top-3 initiators the CURRENT stretch has
    * actually SHOWN the player (`socialInitiatives()`'s own record), plus the stretch key they were
@@ -588,6 +599,40 @@ export interface SessionCore {
    * (no Vault content). Absent on a pre-feature save OR before any announcement - byte-identical load (and legacy per-commit billing until the first announcement).
    */
   seenMessageIds?: string[];
+  /**
+   * World first (ORW-1247, S4) - the memory the minute step and the owners' room-rate bound read, so a game with the setting on continues identically after a reload: the game minute the map was last stepped to,
+   * the count of opted-in messages, the opted-in message number of each recent entrance or exit of the player's room, the moves waiting for the next settle, the production items waiting, and the move log.
+   * Written ONLY while an opted-in message's memory exists (the last message opted in); absent otherwise, so a setting-off save, and one whose last message was not opted in, is byte-identical to before (a setting-off save is byte-identical to before) and absent on an older save (fresh defaults).
+   */
+  worldFirst?: {
+    /** The step's counters (saved once the session has ever opted in). */
+    lastStepAbsMinute?: number | null;
+    msgNo?: number;
+    touches?: number[];
+    moveDay?: MoveDayTally; // ORW-1282
+    closedMoveDay?: MoveDayTally;
+    deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
+    pendingProduction?: Array<{ id: EntityId; groupId: string }>;
+    /** ORW-1518: the deferred-move health ledger (counts, minutes, fixed reason codes; never a name or room). Written once a move was ever held; absent otherwise and on older saves (zero ledger). */
+    deferredLedger?: { queued: number; fired: number; retried: number; expired: number; dropped: number; droppedByReason: Record<string, number>; waitMinutesTotal: number; waitMinutesMax: number; presenceMismatches: number };
+    /** ORW-1286 (R2-3): the last crown's HOH-room lines not yet handed to a settle, and the open-to-the-house window (absolute game hour it ends). Written only when set. */
+    hohRoom?: { hoh: EntityId; pending: Array<{ text: string; tag: "open" | "letter" | "detail" }>; until: number };
+    roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
+    roomEventsRefused?: number;
+    /**
+     * S5 - who the player is in conversation with and the partner-pull bound, so a reload right after a partner pull continues the same game: the game minute of the last routine pull, the player-message counter the tether
+     * marks are measured against, the tether marks, and the calm-presence hold's partners. Written only when one of them is set.
+     */
+    partner?: { lastPull: number | null; turnNo: number; tether: Array<{ id: EntityId; turn: number; hour?: number }>; convo?: { ids: EntityId[]; tick: number }; away?: EntityId[] };
+    /** The per-turn memory of S0 and S1 (plain data, bounded: the last two facts and settled views, the shown set at most the size of the house): the opted-in message the game stands on, the frozen picture and what the player was shown. */
+    /** The marker: present only while an opted-in turn is in progress (a key without it means none). */
+    turn?: string;
+    frozen?: unknown;
+    shownHere?: EntityId[];
+    shownRoom?: string;
+    facts?: unknown[];
+    settledViews?: unknown[];
+  };
   /**
    * B20 - the B10/B11 co-presence TOLD ledger (who already decided to share/slip/hold which fact to which listener), so a restart does not re-decide (and re-roll) a telling the house already saw.
    * Ids + a closed outcome only (no Vault content). Absent on a pre-feature save OR when nothing was ever decided => an empty ledger (byte-identical load). Not a monotonic accumulator: a superseded
@@ -815,8 +860,8 @@ export function toGameState(snap: SessionSnapshot): GameState {
  *     ("dropped … and forgotten", `decayUntouchedTrajectories`); the fold ring buffer is capped to
  *     `recencyWindow` (oldest entries shifted out).
  *   - `alliances` — dissolves (removed from the list) the moment membership drops below two.
- *   - `storyThreads` — an authored profile update REPLACES a source's whole thread set (filter-then-
- *     concat), so thread ids do not persist stably.
+ *   - `storyThreads` — an authored profile update that changes secrets/goals/weakness REPLACES a source's dormant
+ *     threads (progressed ones are kept, ORW-1544), so dormant thread ids do not persist stably.
  *   - `secretPlayerBluffBelief` — a resolved bluff removes the caught subject from the belief list.
  *   - `presence` / `presenceBase` / `presenceTenure` / `presenceZone` / `trackedSightings` / `walkIn` / `walkInDone` / `lastSeenAt` / `npcSightings` /
  *     `readAnchors` — current-position / per-week snapshot state, overwritten by design every tick/week
@@ -946,6 +991,9 @@ export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: Se
   // textureOverrides (0070): once an off-screen event gets model-voiced prose, it is never un-textured.
   const laterTexture = later.textureOverrides ?? {};
   for (const id of Object.keys(earlier.textureOverrides ?? {})) if (!(id in laterTexture)) return "textureOverrides";
+  for (const [tone, lines] of Object.entries(earlier.soundBank ?? {})) {
+    if (JSON.stringify(later.soundBank?.[tone as keyof NonNullable<typeof later.soundBank>]) !== JSON.stringify(lines)) return "soundBank";
+  }
 
   // nominationWeeks (0060 §3): the distinct weeks a houseguest has been nominated only ever grow
   // (`GameSessionAdapter.recordNominationWeeks`: `??= []` then push-if-absent, never a removal).
@@ -1058,6 +1106,7 @@ export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: Se
   const keysKept = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): boolean => Object.keys(a ?? {}).every((k) => (b ?? {})[k] !== undefined);
   const numsKept = (a: Record<string, number> | undefined, b: Record<string, number> | undefined): boolean => Object.entries(a ?? {}).every(([k, v]) => (b ?? {})[k] !== undefined && (b ?? {})[k]! >= v);
   if (!keysKept(ev?.routines, lv?.routines) || Object.entries(ev?.routines ?? {}).some(([k, rs]) => (lv?.routines?.[k]?.length ?? 0) < rs.length)) return "routines";
+  if (Object.entries(ev?.routines ?? {}).some(([k, rs]) => rs.some((r, i) => r.retiredWeek !== undefined && lv?.routines?.[k]?.[i]?.retiredWeek !== r.retiredWeek))) return "routines"; // ORW-980: a set-aside routine is history; never un-set or re-dated
   const sightKept = Object.entries(ev?.routineSightings ?? {}).every(([who, byKey]) => Object.entries(byKey).every(([key, days]) => days.every((d) => (lv?.routineSightings?.[who]?.[key] ?? []).includes(d))));
   if (!sightKept) return "routineSightings";
   const npcSightKept = Object.entries(ev?.npcRoutineSightings ?? {}).every(([o, byHolder]) => Object.entries(byHolder).every(([who, byKey]) => Object.entries(byKey).every(([key, days]) => days.every((d) => (lv?.npcRoutineSightings?.[o]?.[who]?.[key] ?? []).includes(d)))));

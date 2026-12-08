@@ -13,7 +13,7 @@ import { seedFor } from "../support/fastCheckSeed";
  */
 const SETUP = fileURLToPath(new URL("../support/fastCheckSeed.ts", import.meta.url));
 const VITEST = fileURLToPath(new URL("../../node_modules/vitest/vitest.mjs", import.meta.url));
-const FAST_CHECK = fileURLToPath(new URL("../../node_modules/fast-check/lib/esm/fast-check.js", import.meta.url));
+const FAST_CHECK = fileURLToPath(new URL("../../node_modules/fast-check/lib/fast-check.js", import.meta.url));
 
 function nestedRun(withSetup: boolean): { status: number | null; values: string[]; out: string } {
   const dir = mkdtempSync(join(tmpdir(), "fc-replay-"));

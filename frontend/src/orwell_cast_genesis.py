@@ -44,7 +44,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Awaitable, Callable, Optional
+
+from src import log_rings
+from src import orwell_retry_policy as RP  # ORW-1470: the one failure policy (retry until right, then record)
 
 try:  # the structured logger if present; a no-op stand-in keeps this importable in isolation
     from loguru import logger
@@ -519,21 +523,23 @@ def render_slot_directive(hid: str, d: dict) -> str:
             "the dealt vocation family).") if d.get("physical") else ""
     big = (" BIG PERSONALITY — write them genuinely loud/reactive/unfiltered; do NOT let the accent tone "
            "them down.") if d.get("amplified") else ""
+    _hand = d.get("ledger") if isinstance(d.get("ledger"), dict) else {}
+    # ORW-1127: with a dealt hand, the slot's face comes from that hand (fitted to heritage and age), not the independent pool.
+    _feature = _hand.get("facialFeatures") or d.get("lookFeature")
     look = ("look: visible tattoos ARE part of their look (one of the cast's few inked houseguests — "
             "make the ink specific and personal)") if d.get("ink") else (
-        f"look: NO visible tattoos; distinguishing feature, if any: {d.get('lookFeature')}")
+        f"look: NO visible tattoos; distinguishing feature, if any: {_feature}")
     # T0-6: the dealt FacetLedger hand rides the card as an extra fixed-input clause (absent in a
     # legacy/no-ledger card ⇒ byte-identical output — back-compatible with every existing caller).
     hand = d.get("ledger")
     hand_clause = ""
     if isinstance(hand, dict):
-        try:
+        def _render():
             from src.orwell_facet_ledger import render_hand
-            rendered = render_hand(hand)
-            if rendered:
-                hand_clause = f" DEALT FACETS: {rendered}."
-        except Exception:  # pragma: no cover - defensive: a ledger hiccup never breaks the card
-            hand_clause = ""
+            return render_hand(hand, hometown=not d.get("dealtHometown"))  # ORW-995: a dealt hometown replaces the size/region hint
+        rendered = _retry_sync("cast-genesis:facet-render", _render)  # ORW-1478 (GN8)
+        if rendered is not _FAILED and rendered:
+            hand_clause = f" DEALT FACETS: {rendered}."
     # ORW-532: the engine dealt this slot's SURNAME (Census frequency, fitted to the heritage) and the birth decade is
     # known from the age: both are fixed anchors; the writer picks only the GIVEN name.
     name_clause = ""
@@ -541,13 +547,20 @@ def render_slot_directive(hid: str, d: dict) -> str:
         name_clause = (f" NAME ANCHORS (fixed): the surname is {d.get('dealtSurname')}; the person was born around "
                        f"{d.get('birthYear')}. Pick a given name that people born then, with this surname and this "
                        "background, are really given; answer exactly 'GivenName " + str(d.get("dealtSurname")) + "'.")
+    # ORW-995: the engine dealt this slot's HOMETOWN (census frequency); the card shows it, so the writer describes it and never picks one.
+    town_clause = ""
+    if d.get("dealtHometown"):
+        town_clause = (f" HOMETOWN (fixed): {d.get('dealtHometown')}. Write the biography and background from this town; "
+                       "do not choose a different one.")
+        if str(d.get("dealtHometown")).startswith("outside "):  # ORW-1012 (owner: metro areas, never a named suburb)
+            town_clause += " They are from the area around that city, not the city itself: do not name a particular suburb or town."
     return (f"{hid} — cast as: {d.get('role')} ({d.get('roleNote')}); archetype tag: {d.get('archetype')}; "
             f"age ~{d.get('ageLo')}-{d.get('ageHi')} (name from that birth era); {accent}; "
             f"energy: {d.get('energy')}; register: {d.get('register')}; "
             f"expressiveness: {d.get('expressiveness')}; reactivity: {d.get('emotionalRegister')}; "
             f"self-awareness: {d.get('selfAwareness')}; social-gravity: {d.get('socialGravity')}; "
             f"{look}."
-            + phys + big + hand_clause + name_clause)
+            + phys + big + hand_clause + town_clause + name_clause)
 
 
 # ── the envelope vocabulary (mirrors src/engine/castGenesis.ts + genesisConstants.ts) ───────────────────
@@ -645,7 +658,7 @@ _SYSTEM = (
     '  "identity": ONE vivid sentence capturing who this person IS — their concept in your own words '
     "(this is what the show voices; make each unmistakably distinct). The identity is printed beside the card, and "
     "the card's gender, exact age and look are fixed in LATER steps, so write it with NO pronouns and NO gendered words "
-    "(use the name or the role), NO number of years (never \"a 24-year-old\"), and NO face or body features (teeth, "
+    "(use the role), NO number of years (never \"a 24-year-old\"), and NO face or body features (teeth, "
     "tattoos, glasses, scars, hair); the show is Orwell, never Big Brother or BB.\n"
     '  "archetype": use EXACTLY the archetype tag given in this houseguest\'s casting card (do not '
     "substitute a different one).\n"
@@ -653,10 +666,10 @@ _SYSTEM = (
     "casting card's DEALT vocation family (a PHYSICAL COMPETITOR card means a physically credible job in "
     "that family); favor castable, story-rich jobs over generic desk work, and NEVER a job already listed "
     "as taken by an earlier houseguest.\n"
-    '  "hometown": a US hometown (city, state) that fits the season\'s regional flavor. Every houseguest '
-    "comes from a DIFFERENT city — never reuse a hometown listed as taken, and never default to the same "
-    "famous metro: suburbs, small cities, and towns are exactly as castable as big cities (a real cast "
-    "comes from Chula Vista, Waco, and Kenosha as often as from Chicago or San Diego).\n"
+    '  "hometown": the HOMETOWN (fixed) the casting card gives this houseguest, copied exactly (the engine dealt it '
+    "at census frequency and the card shows it; whatever you write here is ignored, so write the biography and "
+    "background from that town). When a card gives none, a US hometown (city, state) that fits the season\'s "
+    "regional flavor, a DIFFERENT city for every houseguest.\n"
     '  "demeanor": a short phrase for how they carry themselves (e.g. "warm but guarded").\n'
     '  "background": a short phrase of life context.\n'
     '  "biography": a 2-3 sentence presentable backstory (their life outside the house), written with NO pronouns '
@@ -695,6 +708,32 @@ _SYSTEM = (
     "markdown, no ```json fences, no preamble. The first character MUST be '{' and the last MUST be '}'."
 )
 
+GENESIS_REPAIR_ROUNDS = 2          # ORW-1478: after the slots, a missing slot or a field dropped for a collision is re-asked this many rounds (the named cap), each after a growing wait
+GENESIS_REPAIR_BUDGET_S = 25.0     # ORW-1478: the most the repair rounds may spend (waits included); game start never waits longer than this for them
+GENESIS_RESIDUAL_ROUNDS = 1        # ORW-1478: re-rolls past GENESIS_MAX_REROLLS while the engine still reports violations (the named cap), after a growing wait
+GENESIS_RESIDUAL_BUDGET_S = 60.0   # ORW-1478: the most the residual re-rolls may add
+_REPAIR_FIELDS = ("name", "hometown", "vocation")
+_FAILED = object()
+
+
+def _retry_sync(step: str, fn, *, owner: Optional[str] = None, item: Optional[str] = None):
+    """ORW-1478 (GN8/GN9/GN10): a steering helper that raised is asked once more; a second failure is RECORDED (gave-up-at-cap: the card stands without it), never swallowed. Returns the value, or ``_FAILED``."""
+    last: Optional[BaseException] = None
+    for _ in range(2):
+        try:
+            return fn()
+        except Exception as e:  # failsoft-ok: asked once more below; a second failure is recorded
+            last = e
+    try:
+        log_rings.record_soft_failure(step, RP._exc_reason(last) if last is not None else "failed", corrected=None, outcome=log_rings.OUTCOME_GAVE_UP, user=owner, item=item)
+    except Exception:  # failsoft-ok: the recorder's own WARN already carried it
+        pass
+    return _FAILED
+
+
+GENESIS_SLOT_BACKOFF_RETRIES = 1   # ORW-1470: after the immediate strict retry, one more after a short growing wait
+GENESIS_SLOT_BUDGET_S = 20.0       # ORW-1470: the most one slot may spend retrying inline (the 15 slots run in waves, concurrently)
+
 _STRICT_RETRY = (
     "Your previous reply did not contain a parseable JSON object. Reply now with ONLY the JSON object — "
     "start with '{', end with '}', no prose, no markdown, no fences."
@@ -702,22 +741,22 @@ _STRICT_RETRY = (
 
 
 def _job_over_cap(job: str, used_jobs: list, n: int) -> bool:
-    try:
+    def _ask():
         from src import orwell_cast_realism as _R
         return bool(_R.job_offenders(job, used_jobs, n))
-    except Exception:  # failsoft-ok: the realism table never breaks genesis
-        return False
+    r = _retry_sync("cast-genesis:realism-table", _ask)  # ORW-1478 (GN9): asked twice, then recorded; the job then stands unchecked
+    return False if r is _FAILED else r
 
 
 _JOB_TEXT_FIELDS = ("identity", "biography", "background")
 
 
 def _all_family_jobs() -> list:
-    try:
+    def _ask():
         from src.orwell_facet_ledger import FAMILY_JOBS
         return [j for jobs in FAMILY_JOBS.values() for j in jobs]
-    except Exception:  # failsoft-ok
-        return []
+    r = _retry_sync("cast-genesis:realism-table", _ask)  # ORW-1478 (GN9)
+    return [] if r is _FAILED else r
 
 
 def _final_job_pass(entries: list, npcs: list, directives, spread: int = 0) -> int:
@@ -843,19 +882,19 @@ def build_genesis_messages(roster: list, brief: dict,
         sibling_hands = [d.get("ledger") for hid, d in directives.items()
                          if hid not in ids and isinstance(d, dict) and isinstance(d.get("ledger"), dict)]
         if sibling_hands:
-            try:
+            def _taken():
                 from src.orwell_facet_ledger import render_taken
-                taken_line = render_taken(sibling_hands)
-                if taken_line:
-                    lines.append(taken_line)
-            except Exception:  # pragma: no cover - defensive: never break the prompt over the ledger
-                pass
+                return render_taken(sibling_hands)
+            taken_line = _retry_sync("cast-genesis:facet-render", _taken)  # ORW-1478 (GN8)
+            if taken_line is not _FAILED and taken_line:
+                lines.append(taken_line)
     if violation_feedback:
         lines.append(
             "Your previous proposal had these problems (fix EXACTLY these, keep everything else): "
             + violation_feedback)
     lines.append("Return the cast-genesis JSON now (npcs + ties). JSON only.")
-    return [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": "\n".join(lines)}]
+    from src.orwell_prompt_check import guard_messages  # ORW-1476: a prompt that contradicts itself is repaired and recorded before it is sent
+    return guard_messages([{"role": "system", "content": _SYSTEM}, {"role": "user", "content": "\n".join(lines)}], "cast-genesis")
 
 
 def _extract_json(text: str) -> Optional[dict]:
@@ -1183,7 +1222,7 @@ GENESIS_CHUNK_SIZE = 15
 
 async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, valid_ids: set,
                                    feedback: Optional[str], chunk_size: int,
-                                   directives: Optional[dict] = None) -> dict:
+                                   directives: Optional[dict] = None, owner: Optional[str] = None) -> dict:
     """Gather a whole-cast proposal by authoring ONE houseguest per LLM call, run in WAVES of
     ``chunk_size`` concurrent calls (bounded concurrency), then COMBINE into one ``{npcs, ties}`` for a
     single atomic write-back. Each call is proposed with ONLY its own id valid (it can't hallucinate a
@@ -1206,26 +1245,157 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
     used_jobs: list = []     # 2026-07-21: the running vocation ledger
     tied: set = set()
     any_ok = False
+    owed: dict = {}  # ORW-1478: id -> the fields a collision dropped from that houseguest's answer
 
-    async def _author_one(entry: dict, ledger_snapshot: list, facets_snapshot: dict) -> Optional[dict]:
+    def _credit_down() -> bool:
+        try:
+            from src import orwell_provider_credit
+            return orwell_provider_credit.any_blocked("text")
+        except Exception:
+            return False
+
+    async def _author_one(entry: dict, ledger_snapshot: list, facets_snapshot: dict, extra_note: Optional[str] = None) -> Optional[dict]:
         """Author ONE houseguest (its own single-id call), retried alone once on a miss. Best-effort."""
         one_ids = {str(entry.get("id"))}
+        try:  # ORW-1019: the text provider is out of credit: author nothing (no call, no retry) rather than a cast with no model
+            from src import orwell_provider_credit
+            if orwell_provider_credit.any_blocked("text"):
+                return None
+        except Exception:
+            pass
         messages = build_genesis_messages([entry], brief, feedback, directives, ledger_snapshot,
                                           facets_snapshot)
+
+        async def _ask(note):
+            # ORW-1470: the first ask is the plain one; every retry is the strict-JSON ask with the failure named
+            _t = await llm_fn(messages + ([{"role": "user", "content": extra_note}] if extra_note else []) + ([{"role": "user", "content": _STRICT_RETRY + " " + note}] if note else []))
+            return parse_genesis_proposal(_t or "", one_ids)
+        # retry ONLY this houseguest (never re-grind the cast): at once with the strict ask, then after a short growing wait, inside the inline budget;
+        # a slot that is still failing is recorded (cast-genesis:slot-failed) and the engine floors it. A provider out of credit ends the retries at once.
+        out = await RP.run_with_retry(_ask, step="cast-genesis:slot-failed", check=lambda p: None if p else "no-usable-proposal",
+                                      owner=owner, item=str(entry.get("id")), backoff_retries=GENESIS_SLOT_BACKOFF_RETRIES,
+                                      budget_s=GENESIS_SLOT_BUDGET_S, give_up_if=_credit_down)
+        return (out.value if out.ok else None) or None
+
+    def _admit(npc: dict) -> list:
+        """The committed-facet dedupe for ONE proposed houseguest (ORW-1478: moved out of the loop unchanged; it now also says which fields it dropped, so they can be asked again)."""
+        dropped: list = []
+        # 2026-07-21 / T0-6: the committed-facet dedupe. Beyond feeding the ledgers forward,
+        # a DUPLICATE committed hometown (every houseguest comes from a different city) or an
+        # exact-duplicate vocation is DROPPED from the entry so the engine floors that one
+        # field — zero duplicate committed hometowns even in a full-wide single wave (the
+        # engine's cross-cast dedupe backstop still stands behind this).
+        town = npc.get("hometown")
+        if isinstance(town, str) and town.strip():
+            t = town.strip()
+            if t.lower() in {x.lower() for x in used_towns}:
+                npc.pop("hometown", None); dropped.append("hometown")  # collision — the engine floors this slot's town
+            else:
+                used_towns.append(t)
+        job = npc.get("vocation")
+        if isinstance(job, str) and job.strip():
+            j = job.strip()
+            if j.lower() in {x.lower() for x in used_jobs}:
+                npc.pop("vocation", None); dropped.append("vocation")  # collision — the engine floors this slot's job
+            elif _job_over_cap(j, used_jobs, len(entries)):
+                # ORW-480: a job sector already full, or a job word already used. The slot's own dealt example jobs come
+                # first (an ordinary job of its family that fits the caps); only when none fits does the engine floor the slot.
+                alt = _fitting_example_job(npc.get("id"), directives, used_jobs, len(entries))
+                if alt:
+                    npc["vocation"] = alt
+                    used_jobs.append(alt)
+                else:
+                    npc.pop("vocation", None); dropped.append("vocation")
+                for k in _JOB_TEXT_FIELDS:
+                    npc.pop(k, None)  # the identity, biography and background were written around the job that was refused
+            else:
+                used_jobs.append(j)
+        name = npc.get("name")
+        if isinstance(name, str) and name.strip():
+            toks = name.strip().lower().split()
+            given = toks[0] if toks else ""
+            surname = toks[-1] if toks else ""
+            full = name.strip().lower()
+            if full in used_full or (given and given in used_given) or (surname and surname in used_surname):
+                npc.pop("name", None); dropped.append("name")  # collision — drop the name; the engine floors it
+            else:
+                used_full.add(full)
+                used_display.append(name.strip())  # feed forward to the next wave (F3 ledger)
+                if given:
+                    used_given.add(given)
+                if surname:
+                    used_surname.add(surname)
+        return dropped
+
+    async def _repair_pass() -> None:
+        """ORW-1478 (GN2, GN5, GN6): a houseguest whose slot never answered, or whose name / town / job a collision dropped, is asked AGAIN (that houseguest only, never the whole cast) after a growing wait, up to
+        GENESIS_REPAIR_ROUNDS rounds inside GENESIS_REPAIR_BUDGET_S. Nothing is loosened: a repeat is dropped exactly as before, and what is still owed at the cap is RECORDED (gave-up-at-cap), not left to the engine's floor in silence."""
+        t0 = time.monotonic()
+        fixed: set = set()
+        for rnd in range(1, GENESIS_REPAIR_ROUNDS + 1):
+            have = {str(n.get("id")): n for n in combined_npcs}
+            missing = [e for e in entries if str(e.get("id")) not in have]
+            owing = {i: f for i, f in owed.items() if f and i in have}
+            if not missing and not owing:
+                break
+            if _credit_down():
+                break
+            wait = RP.backoff_wait_s(rnd)
+            if (time.monotonic() - t0) + wait > GENESIS_REPAIR_BUDGET_S:
+                break
+            await RP._default_sleep(wait)
+            ledger_snapshot = list(used_display)
+            facets_snapshot = {"hometowns": list(used_towns), "vocations": list(used_jobs), "castSize": len(entries)}
+            targets = missing + [e for e in entries if str(e.get("id")) in owing]
+
+            async def _redo(e: dict):
+                hid = str(e.get("id"))
+                note = None
+                if hid in owing:
+                    note = ("Your earlier answer for this houseguest repeated a " + ", ".join(owing[hid]) + " that another houseguest already has. Answer again; every "
+                            + ", ".join(owing[hid]) + " must be different from the ones already taken in this cast.")
+                return await _author_one(e, ledger_snapshot, facets_snapshot, extra_note=note)
+            results = await asyncio.gather(*[_redo(e) for e in targets])
+            for e, prop in zip(targets, results):
+                hid = str(e.get("id"))
+                if not prop:
+                    continue
+                for npc in prop.get("npcs") or []:
+                    if str(npc.get("id")) != hid:
+                        continue
+                    if hid in have:  # only the owed fields are taken from the new answer; everything else the first answer wrote stands
+                        probe = {"id": hid, **{f: npc[f] for f in owing.get(hid, []) if f in npc}}
+                        again = _admit(probe)
+                        for f in owing.get(hid, []):
+                            if f in probe and f not in again:
+                                have[hid][f] = probe[f]
+                                if f == "vocation":
+                                    for k in _JOB_TEXT_FIELDS:
+                                        if k in npc:
+                                            have[hid][k] = npc[k]
+                        owed[hid] = [f for f in owing.get(hid, []) if f not in have[hid]]
+                        if not owed[hid]:
+                            fixed.add(hid)
+                    else:
+                        owed[hid] = _admit(npc)
+                        combined_npcs.append(npc)
+                        fixed.add(hid)
+                        have[hid] = npc
+        have = {str(n.get("id")): n for n in combined_npcs}
+        for e in entries:
+            hid = str(e.get("id"))
+            if hid not in have:
+                _record_repair("cast-genesis:slot-missing", "no-usable-proposal-at-cap", log_rings.OUTCOME_GAVE_UP, hid)
+            elif owed.get(hid):
+                _record_repair("cast-genesis:field-dropped", "collision:" + ",".join(owed[hid]), log_rings.OUTCOME_GAVE_UP, hid)
+            elif hid in fixed:
+                _record_repair("cast-genesis:slot-repaired", "asked-again", log_rings.OUTCOME_FIXED, hid)
+
+    def _record_repair(step: str, why: str, outcome: str, hid: str) -> None:
         try:
-            text = await llm_fn(messages)
-        except Exception as e:
-            logger.warning(f"[cast-genesis] npc {entry.get('id')} llm failed: {e}")
-            text = ""
-        prop = parse_genesis_proposal(text or "", one_ids)
-        if not prop:
-            try:  # retry ONLY this houseguest once (strict-JSON) — never re-grind the cast
-                text = await llm_fn(messages + [{"role": "user", "content": _STRICT_RETRY}])
-            except Exception as e:
-                logger.warning(f"[cast-genesis] npc {entry.get('id')} strict retry failed: {e}")
-                text = ""
-            prop = parse_genesis_proposal(text or "", one_ids)
-        return prop or None
+            log_rings.record_soft_failure(step, why, corrected=("re-asked" if outcome == log_rings.OUTCOME_FIXED else None), outcome=outcome, user=owner, item=hid)
+        except Exception:  # failsoft-ok: the recorder's own WARN carried it
+            pass
 
     waves = [entries[i:i + concurrency] for i in range(0, len(entries), concurrency)] if entries else []
     for wave in waves:
@@ -1239,51 +1409,9 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
                 continue
             any_ok = True
             for npc in prop.get("npcs") or []:
-                # 2026-07-21 / T0-6: the committed-facet dedupe. Beyond feeding the ledgers forward,
-                # a DUPLICATE committed hometown (every houseguest comes from a different city) or an
-                # exact-duplicate vocation is DROPPED from the entry so the engine floors that one
-                # field — zero duplicate committed hometowns even in a full-wide single wave (the
-                # engine's cross-cast dedupe backstop still stands behind this).
-                town = npc.get("hometown")
-                if isinstance(town, str) and town.strip():
-                    t = town.strip()
-                    if t.lower() in {x.lower() for x in used_towns}:
-                        npc.pop("hometown", None)  # collision — the engine floors this slot's town
-                    else:
-                        used_towns.append(t)
-                job = npc.get("vocation")
-                if isinstance(job, str) and job.strip():
-                    j = job.strip()
-                    if j.lower() in {x.lower() for x in used_jobs}:
-                        npc.pop("vocation", None)  # collision — the engine floors this slot's job
-                    elif _job_over_cap(j, used_jobs, len(entries)):
-                        # ORW-480: a job sector already full, or a job word already used. The slot's own dealt example jobs come
-                        # first (an ordinary job of its family that fits the caps); only when none fits does the engine floor the slot.
-                        alt = _fitting_example_job(npc.get("id"), directives, used_jobs, len(entries))
-                        if alt:
-                            npc["vocation"] = alt
-                            used_jobs.append(alt)
-                        else:
-                            npc.pop("vocation", None)
-                        for k in _JOB_TEXT_FIELDS:
-                            npc.pop(k, None)  # the identity, biography and background were written around the job that was refused
-                    else:
-                        used_jobs.append(j)
-                name = npc.get("name")
-                if isinstance(name, str) and name.strip():
-                    toks = name.strip().lower().split()
-                    given = toks[0] if toks else ""
-                    surname = toks[-1] if toks else ""
-                    full = name.strip().lower()
-                    if full in used_full or (given and given in used_given) or (surname and surname in used_surname):
-                        npc.pop("name", None)  # collision — drop the name; the engine floors it
-                    else:
-                        used_full.add(full)
-                        used_display.append(name.strip())  # feed forward to the next wave (F3 ledger)
-                        if given:
-                            used_given.add(given)
-                        if surname:
-                            used_surname.add(surname)
+                _dropped = _admit(npc)
+                if _dropped:
+                    owed[str(npc.get("id"))] = _dropped
                 combined_npcs.append(npc)
             for tie in prop.get("ties") or []:
                 if len(combined_ties) >= GENESIS_TIE_BUDGET:
@@ -1295,6 +1423,8 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
                 combined_ties.append(tie)
                 tied.add(a)
                 tied.add(b)
+    if any_ok and combined_npcs:
+        await _repair_pass()
     if not any_ok or not combined_npcs:
         return {}
     _final_job_pass(entries, combined_npcs, directives)
@@ -1307,7 +1437,7 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
 
 
 async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: WriteFn,
-                            *, chunk_size: Optional[int] = None) -> dict:
+                            *, chunk_size: Optional[int] = None, owner: Optional[str] = None) -> dict:
     """Propose the WHOLE cast skeleton → parse → write back (recordCastGenesis) → bounded re-roll
     (≤GENESIS_MAX_REROLLS), echoing the engine's structured re-roll violations back to the model.
     Best-effort + fail-soft: any failure leaves the engine's deterministic FLOOR cast in place
@@ -1334,13 +1464,21 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
     # aligned to the slots' `physical` flags so a PHYSICAL COMPETITOR slot always holds a physically
     # credible dealt family. Fail-soft: a ledger hiccup leaves the plain cards (steering only).
     if slot_list:
-        try:
+        def _mint_hands():
             from src.orwell_facet_ledger import mint_facet_ledger
-            hands = mint_facet_ledger(seed, len(roster_ids), [bool(s.get("physical")) for s in slot_list])
-            if hands and len(hands) == len(slot_list):
-                slot_list = [{**s, "ledger": hands[i]} for i, s in enumerate(slot_list)]
-        except Exception as e:  # pragma: no cover - defensive
-            logger.warning(f"[cast-genesis] facet-ledger mint failed (plain cards stand): {e}")
+            # ORW-1127: the look is dealt from each slot's heritage and age (the engine's dealt card), not as independent dice.
+            _by = {str(n.get("id")): n for n in (roster or []) if isinstance(n, dict) and n.get("id")}
+            people = []
+            for _i, _hid in enumerate(roster_ids):
+                _c = _by.get(_hid) or {}
+                _age = _c.get("age")
+                if not isinstance(_age, int) or isinstance(_age, bool):
+                    _age = (slot_list[_i].get("ageLo", 0) + slot_list[_i].get("ageHi", 0)) // 2 or None
+                people.append({"ethnicity": _c.get("ethnicity"), "age": _age})
+            return mint_facet_ledger(seed, len(roster_ids), [bool(s.get("physical")) for s in slot_list], people)
+        hands = _retry_sync("cast-genesis:facet-ledger-mint", _mint_hands, owner=owner)  # ORW-1478 (GN8): asked twice, then recorded; the plain cards stand (steering only)
+        if hands is not _FAILED and hands and len(hands) == len(slot_list):
+            slot_list = [{**s, "ledger": hands[i]} for i, s in enumerate(slot_list)]
     # ORW-532: the dealt surname and the birth year ride each card as fixed name anchors.
     if slot_list:
         by_id = {str(n.get("id")): n for n in (roster or []) if isinstance(n, dict) and n.get("id")}
@@ -1351,6 +1489,9 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
             age = card.get("age")
             if len(parts) >= 2 and isinstance(age, int) and 18 <= age <= 99:
                 s_ = {**s_, "dealtSurname": " ".join(parts[1:]), "birthYear": 2026 - age}
+            town = card.get("hometown")
+            if isinstance(town, str) and town.strip():
+                s_ = {**s_, "dealtHometown": town.strip()}
             anchored.append(s_)
         slot_list = anchored
     directives = {hid: slot_list[i] for i, hid in enumerate(roster_ids)} if slot_list else None
@@ -1360,10 +1501,17 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
     # ledger dealing disjoint hands, the live path runs one full-cast-wide wave, chunk_size == cast
     # size, which the old `< len(valid_ids)` bound wrongly demoted to a single whole-cast call).
     _chunked = isinstance(chunk_size, int) and chunk_size > 0
-    for attempt in range(1 + GENESIS_MAX_REROLLS):
+    _loop_start = time.monotonic()
+    for attempt in range(1 + GENESIS_MAX_REROLLS + GENESIS_RESIDUAL_ROUNDS):
+        if attempt > GENESIS_MAX_REROLLS:
+            # ORW-1478 (GN4): the engine still reports violations after the usual re-rolls: ask again after a growing wait, up to GENESIS_RESIDUAL_ROUNDS more, only while the inline budget lasts
+            _wait = RP.backoff_wait_s(attempt - GENESIS_MAX_REROLLS)
+            if (time.monotonic() - _loop_start) + _wait > GENESIS_RESIDUAL_BUDGET_S:
+                break
+            await RP._default_sleep(_wait)
         if _chunked:
             proposal = await _gather_chunked_proposal(roster, brief, llm_fn, valid_ids, feedback, chunk_size,
-                                                      directives)
+                                                      directives, owner=owner)
             if not proposal:
                 logger.debug("[cast-genesis] every chunk failed — keeping the deterministic floor")
                 best["reason"] = "no-usable-proposal"
@@ -1421,6 +1569,12 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
     if best.get("accepted"):
         logger.info(f"[cast-genesis] committed skeleton for {best['committed']} houseguest(s) "
                     f"after {best['rerolls']} re-roll(s) (residual violations tolerated — engine floored the rest)")
+        if feedback:  # ORW-1478 (GN4): re-rolls spent and violations remain: recorded as what it is (gave up at the named cap), never a log line alone
+            try:
+                log_rings.record_soft_failure("cast-genesis:residual-violations", "violations-remain-after-%d-rerolls" % best.get("rerolls", 0), corrected=None,
+                                              outcome=log_rings.OUTCOME_GAVE_UP, user=owner, item=str(seed))
+            except Exception:  # failsoft-ok: the recorder's own WARN carried it
+                pass
     return best
 
 
@@ -1460,12 +1614,29 @@ def strict_failed(user: Optional[str]) -> bool:
 def genesis_committed(user: Optional[str], seed) -> bool:
     """True iff genesis already committed a skeleton for this user's CURRENT warmed seed — the
     idempotency guard shared by the pre-warm kick and the pre-finalize belt (no duplicate sketch call)."""
-    return seed is not None and _COMMITTED.get(_key(user)) == seed
+    if seed is None:
+        return False
+    if _COMMITTED.get(_key(user)) == seed:
+        return True
+    # ORW-1205: the latch above is process memory; a restart during casting used to re-author the whole skeleton
+    # for the SAME season (new names and looks, so every approved photo was discarded and shot again).
+    def _read():
+        from src import orwell_warm_ledger
+        return orwell_warm_ledger.step_done(user, seed, orwell_warm_ledger.GENESIS)
+    done = _retry_sync("cast-genesis:warm-ledger-read", _read, owner=user)  # ORW-1478 (GN10): asked twice, then recorded; a failed read is the in-memory answer
+    if done is not _FAILED and done:
+        _COMMITTED[_key(user)] = seed
+        return True
+    return False
 
 
 def _mark_committed(user: Optional[str], seed, committed: int) -> None:
     if seed is not None:
         _COMMITTED[_key(user)] = seed
+        def _write_mark():  # ORW-1205: durable, so a restart never re-authors this season's skeleton
+            from src import orwell_warm_ledger
+            orwell_warm_ledger.mark_step(user, seed, orwell_warm_ledger.GENESIS)
+        _retry_sync("cast-genesis:warm-ledger-write", _write_mark, owner=user)  # ORW-1478 (GN10): asked twice, then recorded
 
 
 def reset_state(user: Optional[str] = None) -> None:
@@ -1479,6 +1650,11 @@ def reset_state(user: Optional[str] = None) -> None:
     else:
         _STRICT_FAILED.discard(_key(user))
         _COMMITTED.pop(_key(user), None)
+        try:  # ORW-1205: the durable record of this season's skeleton goes with it (a new season starts clean)
+            from src import orwell_warm_ledger
+            orwell_warm_ledger.clear(user)
+        except Exception:  # failsoft-ok: best-effort (a new season's seed replaces the record anyway)
+            pass
         for k in [k for k in _IN_FLIGHT if k[0] == _key(user)]:
             _IN_FLIGHT.pop(k, None)
 
@@ -1607,10 +1783,11 @@ async def _run_genesis_once(roster: list, seed: int, owner: Optional[str], *,
 
     async def _write(proposal: dict) -> dict:
         # ORW-532: the engine keeps the dealt surname and refuses a name on the recent-seasons memory.
-        try:
+        def _avoid():
             from src.orwell_engine import _avoid_args
-            avoid = _avoid_args(owner, None)
-        except Exception:
+            return _avoid_args(owner, None)
+        avoid = _retry_sync("cast-genesis:avoid-args", _avoid, owner=owner)  # ORW-1478 (GN9): asked twice, then recorded; the write goes on without the recent-seasons memory
+        if avoid is _FAILED:
             avoid = {}
         return await orwell_engine.record_cast_genesis({**proposal, **avoid, "keepDealtSurname": True}, user=owner)
 
@@ -1618,7 +1795,7 @@ async def _run_genesis_once(roster: list, seed: int, owner: Optional[str], *,
     # flight) — maximizing per-NPC independence + killing cross-call name collisions; a failed call is
     # retried alone. The combined proposal is still written back in one atomic call (the engine's
     # cross-cast dedupe + variance floor stay authoritative).
-    result = await seed_cast_genesis(roster, seed, llm_fn, write or _write, chunk_size=GENESIS_CHUNK_SIZE)
+    result = await seed_cast_genesis(roster, seed, llm_fn, write or _write, chunk_size=GENESIS_CHUNK_SIZE, owner=owner)
     # STRICT: a run that committed NOTHING (all already logged inside seed_cast_genesis) is ledgered
     # loudly + latches the pre-finalize gate. Soft: byte-identical legacy silent floor.
     if isinstance(result, dict) and result.get("accepted") and int(result.get("committed") or 0) > 0:
@@ -1627,3 +1804,30 @@ async def _run_genesis_once(roster: list, seed: int, owner: Optional[str], *,
         _fail_loud("cast genesis committed nothing (model or write-back failed)",
                    detail=f"result={result}")
     return result
+
+
+# ── ORW-1478 (GN11): the finalize's wall-clock backstop released the turn onto the floor and said nothing ────────────────────────────
+WALL_CLOCK_KIND = "cast-genesis-run"
+
+
+def note_wall_clock(owner: Optional[str], seed) -> bool:
+    """The pre-finalize kick ran past its wall-clock backstop: the turn goes on with the engine's floor cast (the shielded run keeps going), and the run is LISTED (substitute-in-place-retry-pending, an open fault) until it commits."""
+    return RP.defer_now("cast-genesis:wall-clock", "no-commit-within-the-wall-clock-backstop", kind=WALL_CLOCK_KIND, owner=owner, item=str(seed), payload={"seed": seed},
+                        substitute="floor-cast-until-the-run-commits")
+
+
+async def _redo_run(owner: Optional[str], item: str, payload: dict) -> None:
+    """The worker redoes a genesis run that outlived the wall-clock backstop: done when it has committed (the shielded run may have finished by itself), dropped when the season has moved on."""
+    seed = (payload or {}).get("seed")
+    if genesis_committed(owner, seed):
+        return
+    from src import orwell_engine
+    warm = await orwell_engine.pre_seed_cast(seed=None, user=owner)
+    if not (isinstance(warm, dict) and warm.get("warmed") and warm.get("house") and warm.get("seed") == seed):
+        raise RP.Obsolete()
+    await run_genesis(warm.get("house") or [], seed, owner)
+    if not genesis_committed(owner, seed):
+        raise RP.RetryFailure("no-commit")
+
+
+RP.register_handler(WALL_CLOCK_KIND, _redo_run)

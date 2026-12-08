@@ -167,13 +167,15 @@ export class DealLedger {
     duration?: { expiresWeek?: number; vague?: boolean },
     witnesses?: EntityId[],
     third?: EntityId,
+    moreThirds?: readonly EntityId[],
+    evict?: readonly EntityId[],
   ): Deal {
     const deal: Deal = {
       id: `deal:${++this.seq}`,
       parties,
       kind,
       terms,
-      condition: conditionFor(kind, parties, third),
+      condition: conditionFor(kind, parties, third, moreThirds, evict),
       status: "open",
       ...(madeEventId ? { madeEventId } : {}),
       ...(madeWeek !== undefined ? { madeWeek } : {}),
@@ -315,6 +317,25 @@ export class DealLedger {
     // week-roll advance as a "degradation" on every attempt - the game froze at the end of the first eviction whenever an untested conditional / undelivered information deal was open (found live 2026-11-12).
     for (const d of untested) d.status = "lapsed";
     return resolved;
+  }
+
+  /**
+   * ORW-1123 - the season is over (the crown): close every deal still open, once. A season-scoped promise (final-two, target-other, protect-third) binds "until broken or the
+   * season ends"; nothing closed it at the end, so the one promise that was fully honoured (two partners who reached the final two together) stayed "open" forever and no
+   * season-scoped deal ever ended kept. Now: a deal never broken whose parties both reached the final two ran its whole course, so it is KEPT; an untested one (a conditional
+   * pact, an undelivered information promise) or one with a party who is not a finalist LAPSES (neutral). Status only, the same as `expireWeekScoped`'s kept-at-term (the
+   * season is over: there is no play left for a reputation or favor fold to act on). Pure over the ledger; no rng. Returns what it closed.
+   */
+  settleAtSeasonEnd(finalists: readonly EntityId[]): { kept: Deal[]; lapsed: Deal[] } {
+    const kept: Deal[] = [], lapsed: Deal[] = [];
+    const fin = new Set(finalists);
+    for (const deal of this.deals) {
+      if (deal.status !== "open") continue;
+      const untested = deal.kind === "conditional" || (deal.kind === "information" && !deal.delivered);
+      if (!untested && deal.parties.every((p) => fin.has(p))) { deal.status = "kept"; kept.push(deal); }
+      else { deal.status = "lapsed"; lapsed.push(deal); }
+    }
+    return { kept, lapsed };
   }
 
   /**

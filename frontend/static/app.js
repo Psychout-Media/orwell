@@ -2,6 +2,8 @@
 // Orwell UI — Main Application Orchestrator
 // ES6 module — entry point, no exports (wires all modules together)
 // ============================================
+import { scrollBehavior } from './js/orwellMotion.js';
+import { installSessionGuard } from './js/sessionGuard.js';
 import Storage from './js/storage.js';
 import uiModule from './js/ui.js';
 import workspaceModule from './js/workspace.js';
@@ -58,17 +60,7 @@ window.cookbookModule = cookbookModule;
 // draft (sessionStorage, survives same-tab navigation) and the last-open session id
 // (Storage 'lastSessionId', localStorage) are both untouched by this redirect, so signing
 // back in resumes the same session with the same draft restored.
-const _origFetch = window.fetch;
-window.fetch = async function(...args) {
-  const res = await _origFetch.apply(this, args);
-  if (res.status === 401 && !String(args[0]).includes('/api/auth/') &&
-      !window.location.pathname.startsWith('/login')) {
-    try { window._orwellComposerDraftFlush && window._orwellComposerDraftFlush(); } catch (_) {}
-    try { sessionStorage.setItem('orwell-session-expired-notice', String(Date.now())); } catch (_) {}
-    window.location.href = '/login';
-  }
-  return res;
-};
+installSessionGuard(window); // ORW-1460: the first 401 latches a signed-out state; polls stop, one redirect (static/js/sessionGuard.js)
 
 // Search settings
 
@@ -3382,6 +3374,12 @@ function initializeEventListeners() {
     textarea.addEventListener('input', () => {
       uiModule.autoResize(textarea);
     });
+    // ORW-1142: hide the placeholder while an IME / dictation composition is open and size the box as it grows.
+    textarea.addEventListener('compositionstart', () => textarea.classList.add('is-composing'));
+    textarea.addEventListener('compositionend', () => {
+      textarea.classList.remove('is-composing');
+      uiModule.autoResize(textarea);
+    });
     textarea.addEventListener('paste', () => {
       setTimeout(() => uiModule.autoResize(textarea), 1);
     });
@@ -3598,7 +3596,7 @@ function startOrwellApp() {
       if (delta < -50) {
         const hist = document.getElementById('chat-history');
         if (hist) {
-          hist.style.scrollBehavior = 'smooth';
+          hist.style.scrollBehavior = scrollBehavior();
           hist.scrollTop = hist.scrollHeight;
           // Reset after animation
           setTimeout(() => { hist.style.scrollBehavior = ''; }, 300);
@@ -4232,7 +4230,9 @@ function startOrwellApp() {
       .catch(e => console.warn('loadSessions error:', e))
       .finally(() => {
         const loader = document.getElementById('app-loader');
-        if (loader) { loader.style.opacity = '0'; setTimeout(() => loader.remove(), 300); }
+        // ORW-1204: a boot that failed (server unreachable) keeps the loader up with its plain error and Reload button.
+        const _bootFailed = !!(window.OrwellBoot && window.OrwellBoot.failed && window.OrwellBoot.failed());
+        if (loader && !_bootFailed) { try { if (window.OrwellBoot && window.OrwellBoot.done) window.OrwellBoot.done(); } catch (_) {} loader.style.opacity = '0'; setTimeout(() => loader.remove(), 300); }
         // macOS sign-in transition (phase b): the app shell is now revealed (the
         // loader is fading out), so play the staggered surface slide-in — ONCE,
         // and only when we arrived from a fresh login (the flag was captured +

@@ -107,6 +107,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   commands.setSceneMemorySink((holders, kind, subject) => session.rememberPlayerScene(holders, kind, subject));
   // B4: a recorded casual assurance ("you're safe with me") is kept on the live state (flag-gated, default ON; `ORWELL_ASSURANCES=0` turns it off).
   commands.setAssuranceSink((a) => session.recordAssurance(a));
+  // 0212 / ORW-1340: a vote pact put to the room (opt-in, `ORWELL_BLOC_PACT=1`; the engine decides who agrees and who keeps it).
+  commands.setPactSink((p) => session.recordBlocPact(p));
   // ORW-586: a typed promise on a recorded scene becomes a termed open-ledger entry (+ its assurance row), the engine validating everything (flag-gated, `ORWELL_PROMISE_TERMS`, default ON).
   commands.setPromiseSink((p) => {
     const before = session.assuranceCount();
@@ -115,6 +117,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   });
   // ORW-612 part C: the player's own claim about a third person (flag-gated: ORWELL_PROMISE_TERMS + the open ledger).
   commands.setStatementSink((s) => session.recordPlayerStatement(s));
+  // ORW-988: what houseguests take in of the player's own talk (took part, saw, overheard, was confided in); engine-only, nothing returns.
+  commands.setPlayerSceneSink((scene) => session.notePlayerScene(engine.knowledge, scene));
   // B24: an NPC's tell about the player (a recorded chat scene) is held as a belief by each named listener (flag-gated, default ON; `ORWELL_HEARD_ABOUT_ME=0` turns it off).
   commands.setHeardAboutMeSink((h) => session.recordHeardAboutMe(h));
   // Phase 2 (duration-based clock): a recorded social scene that proposed how long it FELT hands its
@@ -124,10 +128,12 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // 0077 Phase 2: the live sub-zone reader, so co-presence witnessing in a big room (the backyard, the
   // lounge) is earshot-scoped — the far end of the yard is not auto-witnessed. Unwired ⇒ pre-0077 behavior.
   commands.setZoneProvider((id) => session.currentZone(id));
+  commands.setEavesdropperProvider(() => session.talkEavesdroppers()); // ORW-1523: a houseguest asked to give a private talk some room who only seemed to
+  commands.setGatheredProvider(() => session.houseEventGathered()); // ORW-1167: a whole-house event is one room for earshot
   // Phase 2 of "the player can play offense" (0085 follow-on): a LANDED evict-shaped pitch the player
   // makes (recordInteraction's aboutEdges, Phase 1) folds into the player's OWN persistent campaign,
   // mirroring formCampaigns/advanceCampaign/campaignTilt — self-gated by the session's own campaign flag.
-  commands.setPlayerTalkNote((withIds, kind, named) => session.notePlayerTalk(withIds, kind, named));
+  commands.setPlayerTalkNote((withIds, kind, named, parties) => session.notePlayerTalk(withIds, kind, named, parties));
   commands.setPlayerCampaignFold((target, holder) => session.foldPlayerCampaignMove(target, holder));
   // #1419 — the player-side social-fatigue fold: a recorded scene's INITIATOR moves the needle
   // ASYMMETRICALLY when sleep-deprived (WARMING folds dampened, SOURING amplified — "harder to scheme
@@ -141,12 +147,6 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // power gate unlocks on real engagement rather than a name merely name-dropped in the move-in narration
   // (which only the FE regex belt marks, meet-list-only). The session no-ops this outside the premiere.
   commands.setPlayerReadSink((npcIds) => session.notePremiereReads(npcIds));
-  // #1792 — Producer Read: a substantive recorded interaction computes an ExchangeAccounting fact,
-  // stashed for the ONE-SHOT moment-prompt delivery. Gate: checked at call time (below), so OFF
-  // ⇒ nothing is stashed ⇒ byte-identical.
-  // The sink is ALWAYS wired and gated at CALL time (not at sandbox build), so the runtime dial / a per-session setter
-  // can turn the layer off after the sandbox exists; OFF ⇒ `computeExchangeAccounting` is pure and nothing is stashed.
-  commands.setProducerReadSink((acc) => { if (session.producerReadEnabledNow()) session.stashExchangeAccounting(acc); });
   // L27/L27b/0024: every recorded social scene is indexed into each houseguest's SEMANTIC recall
   // memory, so later story/narrative is built from the store recalled (ADR 0003), never the chat
   // window. Routed through the session's `recordSceneMemory` — NOT engine.soul.recordToSoul directly —
@@ -160,6 +160,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   session.setNpcKnowledgeProviders({
     known: (id) => engine.knowledge.knownTo(id),
     suspicions: (id) => engine.knowledge.suspicionsOf(id),
+    learn: (id, fact) => { engine.knowledge.seedBelief(id, fact, "overheard"); }, // ORW-1171: a slipped private tie reaches the people in earshot who were not in on it
   });
   // The season record (0048/B56): the recap reads the PUBLIC record; the retrospective reads the
   // hidden side THROUGH the session's finished-state gate (the one sanctioned Vault seam).
@@ -193,7 +194,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
       npcIds,
       cue,
       embed: engine.embed,
-    }).moments,
+    }),
   );
   // Reserve twists (0025/B53): the loaded schedule is SEALED into the Vault — the audit copy no
   // player or admin surface can reach (0001 holds structurally), and 0048's unsealing payoff.
@@ -442,7 +443,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   session.setPlayerKnowledgeReader(() =>
     engine.knowledge.knownTo(PLAYER).map((f) => ({
       id: f.id, content: f.content, subject: f.subject, factId: f.factId, pathway: f.pathway,
-      distortion: f.distortion, confidence: f.confidence, hops: f.hops,
+      distortion: f.distortion, confidence: f.confidence, hops: f.hops, ...(f.sounded !== undefined ? { sounded: f.sounded } : {}), ...(f.gist !== undefined ? { gist: f.gist } : {}),
     })),
   );
   // 0093/0099 — surface an EXPOSED/TRADED secret INTO a houseguest's knowledge through the in-game
@@ -593,6 +594,14 @@ export class GameSessionRegistry {
   private static readonly DEFAULT_MAX_RESIDENT = 64;
 
   private readonly sandboxes = new Map<string, UserSandbox>();
+  /**
+   * ORW-1475: the save version each resident sandbox was built from (0 = built fresh, no save). A STANDBY engine (the new build
+   * waiting to take over) compares it with the newest version on disk and reloads a game the owner has saved since.
+   */
+  private readonly loadedVersion = new Map<string, number>();
+  /** ORW-1475: false while this process must not write (a standby engine, or one that has handed its games over). Unset = always allowed. */
+  private writeGate?: () => boolean;
+  setWriteGate(gate: () => boolean): void { this.writeGate = gate; }
   private readonly maxResident: number;
 
   /** R3 — per-user mutation revision; bumped on every commit and every sandbox replacement. */
@@ -855,7 +864,9 @@ export class GameSessionRegistry {
     if (!sb) {
       sb = buildUserSandbox(user);
       let resumedFromSave = false;
+      let builtFromVersion = 0;
       if (this.saveStore?.hasSave(user)) {
+        builtFromVersion = this.saveStore.latestVersionOf?.(user) ?? 0; // read BEFORE the load: a save landing meanwhile makes the next catch-up reload, never skip
         const snap = this.saveStore.loadLatest(user);
         // Resume from the durable save — but an incompatible/corrupt snapshot must REJECT into a fresh
         // sandbox (B40/B35), never crash the resume. The bad save is left on disk for inspection.
@@ -882,6 +893,7 @@ export class GameSessionRegistry {
       }
       this.wireHooks(user, sb);
       this.sandboxes.set(user, sb);
+      this.loadedVersion.set(user, resumedFromSave ? builtFromVersion : 0);
       this.bumpRev(user); // R3 — a freshly built/resumed object graph; never reuse a prior life's cache
       // Review of #2720: a sandbox resumed from disk must have a non-degradation baseline BEFORE its first
       // player-turn commit, whichever path built it (the boot warm-up, or a request that arrives first).
@@ -896,6 +908,40 @@ export class GameSessionRegistry {
   }
 
   /**
+   * ORW-1475: drop a resident sandbox WITHOUT saving it (the disk copy is the truth). For a standby engine whose copy is older than the
+   * owner's newest save, or whose owner rotated the user's season away.
+   */
+  dropSandbox(user: string): boolean {
+    const sb = this.sandboxes.get(user);
+    if (!sb) return false;
+    sb.engine.soul.discardPending();
+    this.sandboxes.delete(user);
+    this.snapshotCache.delete(user);
+    this.rev.delete(user);
+    this.loadedVersion.delete(user);
+    this.resumedTick.delete(user);
+    try { this.onUnload?.(user); } catch { /* releasing a baseline never breaks the drop */ }
+    return true;
+  }
+
+  /**
+   * ORW-1475: bring a resident sandbox up to the newest save on disk. True when it reloaded. A sandbox that is not resident is not built
+   * here (`sandboxFor` builds it on first use); a store that cannot report versions never reloads.
+   */
+  reloadIfStale(user: string): boolean {
+    if (!this.sandboxes.has(user)) return false;
+    const latest = this.saveStore?.latestVersionOf?.(user);
+    if (latest === undefined) return false;
+    if (latest === (this.loadedVersion.get(user) ?? 0)) return false;
+    this.dropSandbox(user);
+    this.sandboxFor(user);
+    return true;
+  }
+
+  /** ORW-1475: the version a resident sandbox was loaded from (undefined when it is not resident). */
+  loadedVersionOf(user: string): number | undefined { return this.sandboxes.has(user) ? (this.loadedVersion.get(user) ?? 0) : undefined; }
+
+  /**
    * Idle-sandbox LRU unload (audit R4): resident sandboxes were never evicted — +1.6MB RSS per
    * user, permanently. With a durable store, a sandbox provably rebuilds from its save, so beyond
    * `maxResident` the least-recently-used ones are saved and dropped from memory; their next
@@ -908,7 +954,7 @@ export class GameSessionRegistry {
     while (this.sandboxes.size > this.maxResident) {
       const next = this.sandboxes.entries().next().value;
       if (next === undefined || next[0] === current) return; // never unload the sandbox being served
-      this.saveUser(next[0]); // park the latest state before dropping the object graph
+      if (!this.writeGate || this.writeGate()) this.saveUser(next[0]); // park the latest state before dropping the object graph (a process that must not write has nothing newer than disk to park)
       // G12: the parked graph's queued soul-index work is derived state for indexes about to be
       // garbage (the resume re-derives them) — drop it from the shared breathing lane.
       next[1].engine.soul.discardPending();
@@ -917,6 +963,7 @@ export class GameSessionRegistry {
       // rev; a later resume rebuilds the sandbox (rev bumps) and re-exports fresh.
       this.snapshotCache.delete(next[0]);
       this.rev.delete(next[0]);
+      this.loadedVersion.delete(next[0]);
       try { this.onUnload?.(next[0]); } catch { /* releasing a baseline never breaks the unload */ }
     }
   }

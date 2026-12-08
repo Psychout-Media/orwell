@@ -263,9 +263,13 @@ def test_transactional_adopt_or_regenerate_never_grafts_a_closed_facet_conflict(
 
     written = _run(A.author_cast([npc], llm_fn, write_fn, concurrency=1))
     assert written == 1
-    assert calls["n"] == 2, "expected exactly one regenerate attempt on top of the first call"
+    # ORW-1481: the regenerate, then the biography is re-asked through the retry policy (the call, one at once, one after a wait);
+    # still conflicting, the card is written without it and listed for the retry list.
+    from src import orwell_retry_policy as RP
+    assert calls["n"] == 2 + 1 + RP.IMMEDIATE_RETRIES + A.FIELD_REASK_BACKOFF_RETRIES
     assert "biography" not in written_profiles[0], (
         "a biography that still conflicts after the regenerate must be DROPPED, never committed")
+    assert [(f["kind"], f["item"]) for f in RP.open_faults() if f["reason"] != "look-missing"] == [(A.AUTHORING_FIELDS_KIND, "npc:1")]  # (ORW-1483: a look-missing item is its own, tested there)
     # physicalCharacteristics still committed — the engine's per-field guard is the backstop for it.
     assert "physicalCharacteristics" in written_profiles[0]
 
@@ -316,14 +320,18 @@ def test_every_slot_gets_a_state_inside_its_region_and_a_cast_never_repeats_one(
         assert len(set(states)) == 15, (seed, states)
 
 
+# ORW-1127: skin, hair and face are now dealt as one coherent look (tests/test_orw1127_coherent_look.py), so they are outside this isolation pin
+_LOOK_KEYS = ("state", "jobExamples", "skinToneCue", "hair", "lookGroup", "lookKind", "lookMixedWith", "lookSource", "hairTexture", "hairColour", "eyes", "faceFeature", "facialFeatures")
+
+
 def test_dealing_the_state_moves_no_other_dealt_value():
     import hashlib
     import json
     h = hashlib.sha256()
     for seed in (1, 2, 3, 77, 2026, 4242):
         for hand in L.mint_facet_ledger(seed, 15):
-            h.update(json.dumps({k: v for k, v in hand.items() if k not in ("state", "jobExamples")}, sort_keys=True).encode())
-    assert h.hexdigest() == "f821b75007415c00593bdc333ad2fca75ada950738ca8ec6ed5182323226df89"  # equal to the hash over the same hands on main
+            h.update(json.dumps({k: v for k, v in hand.items() if k not in _LOOK_KEYS}, sort_keys=True).encode())
+    assert h.hexdigest() == "c6787c48c893490e3819292a5ec53b90d7729b41f3528c3fff59283d344aa6d6"  # equal to the hash over the same hands on main, less the look keys ORW-1127 now deals together
 
 
 def test_the_hand_names_the_state_and_the_taken_list_names_the_states_in_play():
@@ -358,8 +366,8 @@ def test_every_slot_gets_three_distinct_example_jobs_inside_its_family_and_no_ot
         assert all(len(hand["jobExamples"]) == 3 for hand in ledger if hand["vocationFamily"] in L.FAMILY_JOBS)  # an outlier family has none
         assert all(set(hand["jobExamples"]) <= set(L.FAMILY_JOBS[hand["vocationFamily"]]) for hand in ledger if hand["vocationFamily"] in L.FAMILY_JOBS)
         for hand in ledger:
-            h.update(json.dumps({k: v for k, v in hand.items() if k not in ("state", "jobExamples")}, sort_keys=True).encode())
-    assert h.hexdigest() == "f821b75007415c00593bdc333ad2fca75ada950738ca8ec6ed5182323226df89"  # equal to the hash over the same hands on main
+            h.update(json.dumps({k: v for k, v in hand.items() if k not in _LOOK_KEYS}, sort_keys=True).encode())
+    assert h.hexdigest() == "c6787c48c893490e3819292a5ec53b90d7729b41f3528c3fff59283d344aa6d6"  # equal to the hash over the same hands on main, less the look keys ORW-1127 now deals together
 
 
 def test_the_hand_offers_the_example_jobs():

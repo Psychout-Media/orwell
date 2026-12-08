@@ -1,6 +1,7 @@
 // static/js/chatRenderer.js
 // Extracted from chat.js — message rendering, sources, images, metrics
 
+import { scrollBehavior } from './orwellMotion.js';
 import uiModule from './ui.js';
 import markdownModule, { svgifyEmoji as _svgifyEmoji } from './markdown.js';
 import { addAITTSButton } from './tts-ai.js';
@@ -12,7 +13,7 @@ import { matchModelKey } from './model/matchKey.js';
 import { isNarrow } from './platform.js';
 import { ORWELL_TOOL_BEATS, orwellBeatOutcome, orwellBeatNodeView, orwellAdvanceView, isGameBuild, orwellBeatIsSilent, ORWELL_MAX_VISIBLE_BEATS, gameNarrator, orwellCeremonySlate, orwellRenderCeremonySlate } from './orwellToolBeats.js';
 import { detectOocAside } from './orwellOocAside.js';
-import { weekChapterCardHtml } from './orwellChapters.js';
+import { weekChapterCardHtml, dayRecapCardHtml } from './orwellChapters.js';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>';
 const REPORT_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>';
@@ -1936,7 +1937,7 @@ export function displayMetrics(messageElement, metrics) {
                 const msgs = document.querySelectorAll('#chat-history .msg');
                 for (const m of msgs) {
                   if (m.querySelector('.body')?.textContent.includes('Conversation compacted')) {
-                    m.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    m.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
                     break;
                   }
                 }
@@ -2467,6 +2468,7 @@ export function addMessage(role, content, modelName, metadata) {
     const wrap = document.createElement('div');
     wrap.className = 'msg ' + (role === 'user' ? 'msg-user' : 'msg-ai');
     if (metadata && metadata.kind === 'week-chapter') wrap.dataset.kind = 'week-chapter';  // ORW-275: styled as a card, no footer actions
+    if (metadata && metadata.kind === 'day-recap') wrap.dataset.kind = 'day-recap';  // ORW-1165: the day's summary, styled as its own card, no footer actions
 
     const r = document.createElement('div');
     r.className = 'role';
@@ -2549,7 +2551,8 @@ export function addMessage(role, content, modelName, metadata) {
       }
     }
 
-    wrap.dataset.raw = text;
+    // ORW-1361: Copy after a reload equals Copy live: the same function as the live path (game build: ids redacted, tool-markup tail cut; unchanged elsewhere)
+    wrap.dataset.raw = role === 'assistant' ? markdownModule.scrubMachineryForPersistence(text) : text;
     if (metadata?._db_id) wrap.dataset.dbId = metadata._db_id;
     if (metadata?._seq != null) wrap.dataset.seq = String(metadata._seq);          // ADR 0008
     if (metadata?.client_msg_id) wrap.dataset.clientMsgId = metadata.client_msg_id; // ADR 0008
@@ -2584,9 +2587,9 @@ export function addMessage(role, content, modelName, metadata) {
       b.innerHTML = sourcesPrefix + thinkHtml + findingsSuffix;
     } else if (role === 'user') {
       // USER-AUTHORED TEXT: render with the base markdown renderer, NOT
-      // processWithThinking. In the game build, processWithThinking runs the
-      // MODEL-reasoning leak scrubbers (scrubReasoningPreamble / redactRawIds)
-      // regardless of role, and those drop whole leading lines that match the
+      // processWithThinking. In the game build, processWithThinking used to run the
+      // MODEL-reasoning leak scrubbers (reasoning-line drop, since removed by ORW-1361)
+      // regardless of role, and those dropped whole leading lines that matched the
       // reasoning-preamble pattern ("I'll …", "Let me …", "I need …", "So I …").
       // A player message is verbatim by the owner's hard rule — what they typed
       // goes in the bubble, every time — and never contains <think> blocks,
@@ -2797,6 +2800,11 @@ export function addMessage(role, content, modelName, metadata) {
     if (role === 'assistant' && metadata && metadata.kind === 'week-chapter' && metadata.recap) {
       const _cardBody = wrap.querySelector('.body');
       if (_cardBody) _cardBody.innerHTML = weekChapterCardHtml(metadata, esc);
+    }
+    // ORW-1165: the day-in-review row is shown as its own labelled card (the stored content is the plain-text fallback for clients that do not know the kind).
+    if (role === 'assistant' && metadata && metadata.kind === 'day-recap' && metadata.recap) {
+      const _drBody = wrap.querySelector('.body');
+      if (_drBody) _drBody.innerHTML = dayRecapCardHtml(metadata, esc);
     }
     box.appendChild(wrap);
 

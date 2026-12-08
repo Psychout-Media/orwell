@@ -7,6 +7,7 @@ engine side, not here). Endpoint comes from ``ORWELL_ENGINE_MCP_URL``.
 import asyncio
 import logging
 import os
+import re
 import time
 
 import httpx
@@ -139,7 +140,7 @@ def _clear_error() -> None:
 # anti-stale ladders do not climb against it.
 _INTEGRITY_REFUSAL: dict = {}
 _REFUSED_TURN: dict = {}
-_MUTATING_OK_CLEARS = frozenset({"advanceGame", "submitDecision", "turnIn", "nap", "createCharacter", "noteMessage", "runCompetition"})
+_MUTATING_OK_CLEARS = frozenset({"advanceGame", "submitDecision", "turnIn", "nap", "createCharacter", "noteMessage", "runCompetition", "settleWorld"})  # ORW-1247 (world first): settleWorld is a committing write like noteMessage
 
 
 def _is_structured_nap_refusal(name: str, data) -> bool:
@@ -661,6 +662,20 @@ def _note_ledger_write(user: str | None, name: str, res) -> None:
         pass
 
 
+# ORW-1461: on 12-04, when cast authoring finished, every engine-backed GET (state, roster, status, health) waited ~1.4 s
+# and all were released together, while routes that do not call the engine answered in 3-9 ms: the event loop was free,
+# the wait was on the engine. Nothing named which engine call was slow, so a call slower than ENGINE_SLOW_MS now logs one
+# warning with the tool name, its time and how many engine calls were in flight when it started (names and counts only).
+ENGINE_SLOW_MS = 1000
+_ENGINE_INFLIGHT = {"n": 0}
+
+
+def _note_engine_time(name: str, started_with: int, ms: int, ok: bool) -> None:
+    if ms >= ENGINE_SLOW_MS:
+        logger.warning("[engine] slow call: %s took %d ms (%s; %d other engine call(s) in flight when it started)",
+                       name, ms, "ok" if ok else "failed", started_with)
+
+
 async def _call(name: str, args: dict | None = None, user: str | None = None, timeout: float | None = None, *, quiet: bool = False) -> dict:
     """G1b: every engine call flows through the I/O tap — what was written and
     what came back (or the failure) — feeding the /admin/status viewer.
@@ -675,14 +690,22 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
     from src import log_rings as _rings
     t0 = _t.monotonic()
     res = None
+    # ORW-1206 Fix B: a write whose text names someone outside this season's house is refused before it reaches the engine
+    # (the engine checks the ids a write carries, not the names in its text). Raises UnknownHouseguestError; logged as a soft-fail.
+    from src import orwell_roster_guard
+    await orwell_roster_guard.check_write(name, args, user)
     if name not in engine_read_cache.PURE_READS:
         engine_read_cache.invalidate(user)  # ORW-166: a possible mutation starts - nothing cached for this user may be served or joined
     if name in _DISCLOSURE_TOOLS:
         _DISCLOSURE_TURN[_disclosure_key(user)] = True  # N-17: an engine disclosure was attempted this turn (set before the call so a mid-turn stream sees it)
+    _started_with = _ENGINE_INFLIGHT["n"]
+    _ENGINE_INFLIGHT["n"] += 1
+    _ok = False
     try:
         try:
             res = await (_call_inner(name, args, user=user, timeout=timeout, quiet=True) if quiet
                          else _call_inner(name, args, user=user, timeout=timeout))
+            _ok = True
             if name not in engine_read_cache.PURE_READS:
                 # Deliberate trade-off (review of #2743): a write that TIMED OUT or failed client-side is NOT counted, although the engine may have applied it. Counting it would hide a real
                 # dropped fold behind a write that never landed; not counting errs toward the louder alarm (a false `sync:dropped-fold` that the ORW-439 beatLog explanation then classifies).
@@ -707,6 +730,9 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
             _rings.record_io(name, args, False, int((_t.monotonic() - t0) * 1000),
                              f"{type(e).__name__}: {e}", user=user)
         raise
+    finally:
+        _ENGINE_INFLIGHT["n"] -= 1
+        _note_engine_time(name, _started_with, int((_t.monotonic() - t0) * 1000), _ok)
 
 
 async def _call_inner(name: str, args: dict | None = None, user: str | None = None, timeout: float | None = None, *, quiet: bool = False) -> dict:
@@ -730,6 +756,8 @@ async def update_casting(fields: dict | None = None, user: str | None = None) ->
                # normalizes synonyms (pronouns/gender/…) and validates the value; dropping it
                # here silently severed the schema-advertised field from the engine (PR #1346).
                "genderPresentation",
+               # ORW-1176: the player's age and look, asked during casting ("unstated" = declined).
+               "playerAge", "playerAppearance",
                # The cast photo is the FIRST casting step (optional/skippable): the FE records
                # how it was handled — "uploaded" (photo finalized) or "skipped". A plain string
                # scalar, so the generic `elif str(value).strip()` branch below carries it through.
@@ -806,6 +834,7 @@ async def create_character(player_name: str | None = None, *, archetype=None, st
         args["interviewNotes"] = [str(n) for n in interview_notes if str(n).strip()]
     if seed is not None:
         args["seed"] = seed
+        args["isolateSeason"] = True  # ORW-921: an explicit seed is a test or a replay; a restart carries nothing of the dead season, so the seed deals the same season on any stack
     args.update(_avoid_args(user, seed))
     if confirm_restart:
         args["confirmRestart"] = True
@@ -856,6 +885,8 @@ DECISION_KINDS: frozenset = frozenset({
     "deal-offer",
     # ORW-596 — the player's own answer (vote: deny | admit | redirect, statement: their words) to an NPC's public accusation at a house meeting. Open state like a deal offer, never a card.
     "meeting-answer",
+    # ORW-743 - the player tells the room the thing it is talking about, first (statement: their own words, verbatim). Open state, never a card.
+    "say-it-first",
     # ORW-281 4a — a WATCH step of a staged ceremony. NOT a decision: it is answered by advanceGame (Continue); the engine REFUSES submitDecision for it
     # (typed). It lives in the union only because the engine's pending-kind union carries it; card-only, never model-submittable.
     "ceremony-step",
@@ -866,12 +897,13 @@ DECISION_KINDS: frozenset = frozenset({
 # low-stakes / in-chat kinds (an allow-list, so a NEW decision kind is card-only by default — fail closed):
 #   comp-intent / comp-round — the player's competition approach (the engine owns the outcome);
 #   deal-offer               — the in-chat accept/decline of an NPC's open offer (a light social choice);
-#   meeting-answer           — the player's own in-chat answer to an accusation at a house meeting (their words; open state, never a card).
+#   meeting-answer           — the player's own in-chat answer to an accusation at a house meeting (their words; open state, never a card);
+#   say-it-first             — ORW-743: the player tells the room, in their own words, what it has been talking about about them (open state, never a card).
 # Every other kind (nominations, veto-decision, secret-veto, eviction-vote, tie-break, final-eviction,
 # goodbye-message, finale-*, juror-*, exit-interview, replacement, houseguests-choice, self-evict) is bound
 # ONLY by the player's own confirm on its card (POST /api/orwell/decision or the WS relay — unchanged).
 # `tests/test_a6_model_submit_gate.py` pins this set and its parity with the card's HIGH_STAKES_KINDS.
-MODEL_SUBMITTABLE_KINDS: frozenset = frozenset({"comp-intent", "comp-round", "deal-offer", "meeting-answer"})
+MODEL_SUBMITTABLE_KINDS: frozenset = frozenset({"comp-intent", "comp-round", "deal-offer", "meeting-answer", "say-it-first"})
 CARD_ONLY_KINDS: frozenset = DECISION_KINDS - MODEL_SUBMITTABLE_KINDS
 
 
@@ -1117,21 +1149,16 @@ async def record_producer_profile(overlay: dict, user: str | None = None) -> dic
 
 
 async def get_offscreen_scene_skeletons(user: str | None = None) -> list:
-    """Feature 0070: read the Vault-free SKELETONS of off-screen scenes recorded this tick — public
-    participant ids + nature + the current template/voiced prose only (no hidden attributes, no
-    relationship numbers). The FE driver (``orwell_offscreen_texture``) voices each and writes prose
-    back via :func:`record_offscreen_scene_texture`. Returns ``[]`` on any non-list reply."""
+    """Feature 0070 / ORW-1526: the sound-line batches the engine still wants: ``{tone, brief, wanted}``.
+    A fixed set of tones; it says nothing about any off-screen scene. Returns ``[]`` on any non-list reply."""
     result = await _call("getOffscreenSceneSkeletons", {}, user=user)
     return result if isinstance(result, list) else []
 
 
-async def record_offscreen_scene_texture(event_id: str, content: str, user: str | None = None) -> dict:
-    """Feature 0070: write model-voiced prose BACK onto an already-recorded, already-HIDDEN off-screen
-    event (the FE-driven write-back keeps the ENGINE the source of truth). CONTENT ONLY — the engine
-    refuses any field that would pierce the closed set (witness set, hidden flag, relationship
-    numbers). Returns ``{ ok: bool }``."""
-    return await _call("recordOffscreenSceneTexture",
-                       {"eventId": event_id, "content": content}, user=user)
+async def record_offscreen_scene_texture(tone: str, lines: list, user: str | None = None) -> dict:
+    """Feature 0070 / ORW-1526: write one tone's sound lines BACK; the engine screens and keeps them.
+    Returns ``{ ok: bool }``."""
+    return await _call("recordOffscreenSceneTexture", {"tone": tone, "lines": lines}, user=user)
 
 
 async def competition_staging_view(user: str | None = None) -> dict | None:
@@ -1184,17 +1211,78 @@ async def pipeline_cast(user: str | None = None, timeout: float | None = None) -
         raise
 
 
+# ORW-997: per user, whether the latest staged-premiere release (an arrival or a toast batch) was already voiced by an earlier reply. Set by the FE's per-turn premiere hook; read by `get_moment_prompt` so
+# the moment prompt marks the entrance `voiced` (the narrator never plays the same release twice, and is not handed upcoming speakers).
+_ENTRANCE_VOICED: dict = {}
+
+
+def set_entrance_voiced(user, voiced: bool) -> None:
+    """ORW-997: record whether the latest staged-premiere release was already voiced (False clears it)."""
+    k = str(user or "")
+    if voiced:
+        _ENTRANCE_VOICED[k] = True
+    else:
+        _ENTRANCE_VOICED.pop(k, None)
+
+
+# ORW-1336 / ORW-1335: the player's own line this turn (and the story's previous reply), per user, so the moment prompt can say who the
+# line is aimed at and who it asks about. Set once per player message before the framing; cleared on a turn with no player line.
+_DEAL_PITCH: dict = {}
+
+
+def set_deal_pitch(user, value: bool | None) -> None:
+    """ORW-1291 (TC-3.3, behind ORWELL_READING_CALL): whether the reading found a deal pitch this turn. Only an explicit False is ever sent (`dealPitch`); None/True send nothing, so the request is today's. Never raises."""
+    k = str(user or "")
+    if value is False:
+        _DEAL_PITCH[k] = False
+    else:
+        _DEAL_PITCH.pop(k, None)
+
+
+_PLAYER_LINE: dict = {}
+_PLAYER_LINE_MAX = 4000
+_PREV_REPLY_MAX = 4000
+
+
+def set_player_line(user, text: str | None, previous_reply: str | None = None) -> None:
+    """ORW-1336: remember this turn's player line for ``getMomentPrompt`` (None or blank clears it). Never raises."""
+    k = str(user or "")
+    if not isinstance(text, str) or not text.strip():
+        _PLAYER_LINE.pop(k, None)
+        return
+    entry = {"playerLine": text[:_PLAYER_LINE_MAX]}
+    if isinstance(previous_reply, str) and previous_reply.strip():
+        entry["previousReply"] = previous_reply[-_PREV_REPLY_MAX:]
+    _PLAYER_LINE[k] = entry
+
+
 async def get_moment_prompt(moment: str | None = None, user: str | None = None, timeout: float | None = None,
-                            brief: dict | None = None) -> dict:
+                            brief: dict | None = None, world_first: bool = False, snapshot_id: str | None = None,
+                            prose_toolless: bool = False) -> dict:
     """The managed system prompt to inject for this user's current (or given) moment.
 
     ``brief`` (Showrunner memory, ORWELL_SHOW_BRIEF): when given, the engine also returns ``showBrief`` — the
-    terminal Show Brief for this turn. Omitted (the default) ⇒ the call and its response are byte-identical."""
+    terminal Show Brief for this turn. Omitted (the default) ⇒ the call and its response are byte-identical.
+    ORW-1247 (world first): ``world_first=True`` (only ever passed under ``settings.world_first_enabled()``) sends ``worldFirst`` (the narrator prompt stops inviting ``feltMinutes``) and ``snapshot_id`` sends the
+    ``snapshotId`` ``settleWorld`` returned for this turn; False / None send nothing, so the request is exactly main's."""
     args: dict = {}
     if moment:
         args["moment"] = moment
+    if world_first is True:
+        args["worldFirst"] = True
+        if isinstance(snapshot_id, str) and snapshot_id:
+            args["snapshotId"] = snapshot_id
+    if prose_toolless is True:
+        args["proseToolless"] = True  # ORW-1328: the standing instructions drop the calling guidance for tools the request does not hold
     if brief is not None:
         args["brief"] = brief
+    if _ENTRANCE_VOICED.get(str(user or "")):
+        args["entranceVoiced"] = True  # ORW-997
+    if _DEAL_PITCH.get(str(user or "")) is False:
+        args["dealPitch"] = False  # ORW-1291
+    _pl = _PLAYER_LINE.get(str(user or ""))
+    if _pl:
+        args.update(_pl)  # ORW-1336 / ORW-1335: who the player's line is aimed at, read by the engine
     try:
         from src.zero_clocks import zero_clocks_on
         if zero_clocks_on():
@@ -1232,7 +1320,32 @@ async def run_competition(comp_type: str | None = None, participant_ids: list | 
     return await _call("runCompetition", args, user=user)
 
 
-async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, user: str | None = None) -> dict:
+_WITNESS_ID_RE = re.compile(r"(?:player|npc:\d+)")
+
+
+def witness_set_for(initiator, with_ids) -> tuple:
+    """ORW-1022: the engine refuses a whole recordInteraction when witnessSet is not an array of houseguest ids
+    ('player' or 'npc:<n>'). A bare string or single id is coerced to a one-entry list (iterating it char by char
+    produced the refused shape), entries that are not ids are dropped. Returns (witness_list, dropped_count)."""
+    if isinstance(with_ids, (str, int)) and not isinstance(with_ids, bool):
+        with_ids = [with_ids]
+    elif not isinstance(with_ids, (list, tuple, set)):
+        with_ids = []
+    init = initiator if isinstance(initiator, str) and _WITNESS_ID_RE.fullmatch(initiator) else "player"
+    dropped = 0
+    witness = [init]
+    for w in with_ids:
+        if isinstance(w, str) and _WITNESS_ID_RE.fullmatch(w.strip()):
+            if w.strip() not in witness:
+                witness.append(w.strip())
+        else:
+            dropped += 1
+    if "player" not in witness:
+        witness.append("player")
+    return witness, dropped
+
+
+async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, fold_onto: str | None = None, own_secret: bool = False, user: str | None = None) -> dict:
     """Record a player-present scene as an engine event (player-witnessed → the player's
     knowledge, never the Vault). An optional `kind` folds the hidden relationship impact (0023);
     an optional Vault-free `consequence` descriptor (ADR 0005) lets the caller PROPOSE which
@@ -1250,9 +1363,16 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
     AT-MOST-ONCE: under sustained two-window concurrency two turns can drain the same deferred fold and
     re-drive it, and the key is what stops that from double-folding the hidden layer (CAS alone can't —
     both re-drives carry a valid reconciled token). Absent ⇒ byte-identical to the pre-key path."""
-    witness = [initiator] + [w for w in (with_ids or []) if w != initiator]
-    if "player" not in witness:
-        witness.append("player")
+    witness, _dropped_w = witness_set_for(initiator, with_ids)
+    if _dropped_w:
+        try:  # ORW-1022: a counted, visible degrade: ids the engine would have refused the whole write over
+            from src import log_rings
+            log_rings.record_soft_failure(
+                "engine-write:witness-ids-dropped",
+                f"recordInteraction: dropped {_dropped_w} witness entr(ies) that are not houseguest ids",
+                corrected="invalid-ids-dropped")
+        except Exception:  # failsoft-ok: the health record must never break the write
+            pass
     req: dict = {"initiator": initiator, "witnessSet": witness, "content": content}
     if kind:
         req["kind"] = kind
@@ -1262,6 +1382,8 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
         req["expectedBeatSeq"] = expected_beat_seq
     if idempotency_key is not None:
         req["idempotencyKey"] = idempotency_key
+    if isinstance(fold_onto, str) and fold_onto:  # ORW-1314: the fold lands on the scene event already recorded at display (no second event)
+        req["foldOnto"] = fold_onto
     # Phase 2 (duration-based clock): the LLM's proposal for how long this scene FELT, in in-game minutes.
     # The engine clamps it and advances the day clock by that bounded duration (pacing-only; clock-gated).
     # Guard finite + bounded (mirrors the auto-record belt): a NON-FINITE proposal (`float('inf')`/nan,
@@ -1275,8 +1397,14 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
         req["assurance"] = {k: v for k, v in assurance.items() if k in ("kind", "from")}
     # B24 (ORWELL_HEARD_ABOUT_ME): an NPC in the scene TOLD the others something about the player ({nature: targeting|betrayal, from: the teller npc id}). Closed nature only, forwarded ONLY when
     # well-formed; the engine owns how far each listener believes it and ignores it unless the flag is on (absent / flag off => byte-identical). Never free text, never a number.
+    if own_secret is True:  # ORW-988: the player confided something about themself (only `true` crosses)
+        req["ownSecret"] = True
     if isinstance(heard_about_me, dict) and heard_about_me.get("nature") in ("targeting", "betrayal"):
         req["heardAboutMe"] = {k: v for k, v in heard_about_me.items() if k in ("nature", "from")}
+    # 0212 / ORW-1340: a vote pact put to the room ({target: a houseguest id, from?: the proposer's id}). Forwarded ONLY when well-formed; the engine checks the vote is live and the target is a nominee, decides who
+    # agrees and who keeps it, and ignores it unless ORWELL_BLOC_PACT=1 (absent / flag off => byte-identical). Never free text, never a number.
+    if isinstance(pact, dict) and isinstance(pact.get("target"), str) and pact.get("target"):
+        req["pact"] = {k: v for k, v in pact.items() if k in ("target", "from") and isinstance(v, str) and v}
     # ORW-586 / 0187: a TYPED promise the scene carried ({what: a closed promise kind, from?: the promiser's id, subject?: who it concerns}). Forwarded ONLY when well-formed; the engine validates the ids and presence again,
     # judges kept or broken itself, and ignores it unless ORWELL_PROMISE_TERMS is on (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(promise, dict) and isinstance(promise.get("what"), str) and promise.get("what"):
@@ -1390,7 +1518,7 @@ async def end_of_session_summary(user: str | None = None) -> dict:
     return await _call("endOfSessionSummary", {}, user=user)
 
 
-async def advance_game(expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None) -> dict:
+async def advance_game(expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None, toast_batches: int | None = None) -> dict:
     """Advance the weekly loop by one beat (HOH→noms→veto→ceremony→eviction→finale).
     NPC beats resolve automatically; returns the beat event, any pending player decision,
     and the public status. Vault-free.
@@ -1405,6 +1533,8 @@ async def advance_game(expected_beat_seq: int | None = None, idempotency_key: st
         args["expectedBeatSeq"] = expected_beat_seq
     if idempotency_key is not None:
         args["idempotencyKey"] = idempotency_key
+    if toast_batches is not None and toast_batches > 1:
+        args["toastBatches"] = int(toast_batches)  # ORW-997: a watch-only toast circle flows several batches in one advance
     return await _call("advanceGame", args, user=user)
 
 
@@ -1420,7 +1550,20 @@ async def submit_decision(decision: dict, expected_beat_seq: int | None = None, 
         payload["expectedBeatSeq"] = expected_beat_seq
     if idempotency_key is not None:
         payload["idempotencyKey"] = idempotency_key
-    return await _call("submitDecision", payload, user=user)
+    try:
+        return await _call("submitDecision", payload, user=user)
+    except EngineToolError as e:
+        # ORW-1063: the engine REFUSES a decision it cannot record (kind mismatch, garbled answer, unconfirmed leave, nothing open) with
+        # "decision refused (<reason>)". Count each refusal in the sync ledger's belt counters (reason names only), then re-raise so the
+        # relay (card, socket, model tool) surfaces the refusal and the card stays open. Nothing is cached for it (the engine throws before any key is stored).
+        _m = re.search(r"decision refused \(([a-z-]+)\)", str(e))
+        if _m:
+            try:
+                from src.orwell_sync_ledger import note_belt as _note_belt
+                _note_belt(user, "decision-refused-" + _m.group(1))
+            except Exception:  # pragma: no cover - telemetry must never hurt the app
+                pass
+        raise
 
 
 async def request_self_eviction(user: str | None = None) -> dict:
@@ -1476,7 +1619,7 @@ async def nap(hours: float | None = None, expected_beat_seq: int | None = None, 
     return await _call("nap", args, user=user)
 
 
-async def hang_out(expected_beat_seq: int | None = None, max_beats: int | None = None, user: str | None = None, max_minutes: float | None = None, until_band_end: bool = False, until_clock: float | None = None) -> dict:
+async def hang_out(expected_beat_seq: int | None = None, max_beats: int | None = None, user: str | None = None, max_minutes: float | None = None, until_band_end: bool = False, until_clock: float | None = None, until_event: bool = False, bare_next: bool = False) -> dict:
     """"Hang out until X" - the player's safe fast-forward. The ENGINE runs up to 8 short (15-30 in-game minute) beats and decides
     the stop reason (``stopReason`` + Vault-free public ``detail``): the scheduled event coming due, the player being pulled,
     an NPC approaching, something observed, or bedtime. ``{"ok": false, "reason": ...}`` (no state change) when the flag/clock
@@ -1492,6 +1635,10 @@ async def hang_out(expected_beat_seq: int | None = None, max_beats: int | None =
         args["untilBandEnd"] = True
     if until_clock is not None:  # ORW-734a: the player's stated wall-clock time (0..24); the engine resolves it on its own clock
         args["untilClock"] = until_clock
+    if until_event:  # ORW-1054: a wait for the next scheduled event runs to it in one call (the engine clamps the clock to it)
+        args["untilEvent"] = True
+    if bare_next:  # ORW-1089: a bare "next" with nothing due
+        args["bareNext"] = True
     return await _call("hangOut", args, user=user)
 
 
@@ -1593,12 +1740,14 @@ async def form_alliance(name: str, members: list, expected_beat_seq: int | None 
     return await _call("formAlliance", args, user=user)
 
 
-async def join_alliance(alliance_id: str, expected_beat_seq: int | None = None, user: str | None = None, name: str | None = None) -> dict:
+async def join_alliance(alliance_id: str, expected_beat_seq: int | None = None, user: str | None = None, name: str | None = None, inviter: str | None = None) -> dict:
     """Feature 0107 Phase B — the player ACCEPTS an NPC's pitch and joins their named alliance. The
     engine is the single authority: only a live pitch (the player is `knownTo` but not yet a member)
     AND a close-enough bond with the founder lets them in — a cold "add me" is refused. 0065 Part A —
     the optional `expected_beat_seq` CAS token threads in only when provided."""
-    args: dict = {"allianceId": alliance_id}
+    args: dict = {"allianceId": alliance_id} if alliance_id else {}
+    if inviter:
+        args["inviter"] = inviter  # ORW-1178: the houseguest who invited the player and heard the yes; the engine joins the alliance they are really in (or founds one with them)
     if name:
         args["name"] = name  # ORW-509: the group's own name, authored by the narrator; the engine accepts it only under its naming rules
     if expected_beat_seq is not None:
@@ -1691,18 +1840,65 @@ async def call_in_favor(npc_id: str, ask: str | None = None, expected_beat_seq: 
 
 
 async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool | None = None,
-                            expected_beat_seq: int | None = None, user: str | None = None) -> dict:
+                            expected_beat_seq: int | None = None, user: str | None = None, invited: bool | None = None, alone: bool | None = None) -> dict:
     """ORW-727b - the player asks a houseguest for a private word, or to come over. The engine picks the room, asks the
     houseguest's own consent and places both; returns the Vault-free `{outcome, room?, roomName?}` (never a reason or a number);
     null (None) pre-game or for an unknown houseguest."""
-    args: dict = {"npcId": npc_id}
+    args: dict = {"npcId": npc_id} if npc_id else {}
+    if alone:
+        args["alone"] = True  # ORW-1167: the player goes off on their own; the engine picks an empty private room and keeps everyone else out
     if room:
         args["room"] = room
     if private is not None:
         args["private"] = bool(private)
+    if invited:
+        args["invited"] = True  # ORW-1174: the houseguest in the player's room just invited the player along: their invitation is their consent
     if expected_beat_seq is not None:
         args["expectedBeatSeq"] = expected_beat_seq
     return await _call("askToTalkAlone", args, user=user)
+
+
+async def ask_for_privacy(npc_ids: list | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None) -> dict:
+    """ORW-1523 - the player asks whoever walked in for some privacy. Each one decides in the engine; returns the Vault-free `{outcome, answers: [{id, name, left}]}`, or None when no game is being played."""
+    args: dict = {}
+    if npc_ids:
+        args["npcIds"] = list(npc_ids)
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = idempotency_key
+    return await _call("askForPrivacy", args, user=user)
+
+
+async def dispose_ask(npc_id: str, topic: str, subject: str | None, user: str | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None) -> dict:
+    """ORW-1293 (TC-3.5): the player's question to a houseguest, answered by the engine before the settle. What the houseguest says travels in the world block; this returns only a receipt
+    `{outcome: answered|refused, reason?}`, or None outside a world-first message."""
+    args: dict = {"npcId": str(npc_id), "topic": str(topic)}
+    if subject is not None:  # a vote question names nobody
+        args["subject"] = str(subject)
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = idempotency_key
+    return await _call("disposeAsk", args, user=user)
+
+
+async def dispose_promise(what: str, to: list, subject: str | None = None, text: str | None = None, conditional: bool = False,
+                          expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None) -> dict:
+    """ORW-1294 (TC-3.6): the player's promise, disposed by the engine at once. The engine takes who heard it from its own earshot read and refuses a conditional;
+    returns the Vault-free `{outcome: recorded|refused, reason?, what, to, heardBy}` (names only); null pre-game."""
+    args: dict = {"what": what, "to": list(to)}
+    if subject:
+        args["subject"] = subject
+    if text:
+        args["text"] = text[:400]
+    if conditional:
+        args["conditional"] = True
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = idempotency_key
+    return await _call("disposePromise", args, user=user)
 
 
 async def accuse_tie(a_id: str, b_id: str, expected_beat_seq: int | None = None,
@@ -1786,6 +1982,11 @@ async def knowledge_scope_manifest(user: str | None = None):
     return await _call("knowledgeScopeManifest", {}, user=user)
 
 
+async def record_card_repair(houseguest_id: str, repairs: list, user: str | None = None) -> dict:
+    """ORW-1490: mend one houseguest's public card text in a dealt season (an empty list asks only for the trait codes)."""
+    return await _call("recordCardRepair", {"houseguestId": houseguest_id, "repairs": repairs}, user=user)
+
+
 async def record_look_extras(houseguest_id: str, look: dict, user: str | None = None) -> dict:
     """ORW-369 (the running-season portrait upgrade): store ONE existing houseguest's ``wardrobe`` (2-3 short
     pieces) and ``onCamera`` line and ``photoHair`` through the look-only engine tool. Merges only those three cleaned fields into the
@@ -1800,12 +2001,41 @@ async def record_look_extras(houseguest_id: str, look: dict, user: str | None = 
     return await _call("recordLookExtras", args, user=user)
 
 
-async def record_room_canon(room_id: str, feature: str, user: str | None = None) -> dict:
+async def room_canon_of(room_id: str, user: str | None = None) -> dict:
+    """ORW-1311 (TC-5.1): the room's established details as ``{entries: [{id, text}]}`` (public canon, the same lines the Show Brief lists), so the extraction can name the one a new feature contradicts."""
+    return await _call("roomCanonOf", {"roomId": room_id}, user=user)
+
+
+async def record_room_canon(room_id: str, feature: str, user: str | None = None, contradicts: str | None = None) -> dict:
     """ORW-223 (Showrunner memory, canon ledger v1): write ONE narrated texture feature of a room BACK to the engine as
     append-only canon (``recordRoomCanon``). Sends exactly ``{roomId, feature}``; the engine re-validates the room, the
     120-char cap and the content fence (no events, outcomes, secrets, places, devices, relationships, numbers) and
     answers ``{accepted, reason?, entryId?}``. Vault-free; played games only."""
-    return await _call("recordRoomCanon", {"roomId": room_id, "feature": feature}, user=user)
+    args: dict = {"roomId": room_id, "feature": feature}
+    if contradicts:
+        args["contradicts"] = contradicts  # ORW-1311: the model's proposal (an established detail's id); the engine verifies it and answers contradicts-canon
+    return await _call("recordRoomCanon", args, user=user)
+
+
+#: ORW-1250 (step 5, R2): the message id the engine heard for each user's latest player message (``noteMessage``), kept so the end-of-turn recorder can name the SHOWN reply it belongs to. Memory only; a missing id means "skip".
+_NOTED_MESSAGE_ID: dict = {}
+
+
+def stash_noted_message_id(user: str | None, message_id: str | None) -> None:
+    if message_id:
+        if len(_NOTED_MESSAGE_ID) > 2000:
+            _NOTED_MESSAGE_ID.clear()
+        _NOTED_MESSAGE_ID[user or ""] = str(message_id)
+
+
+def noted_message_id(user: str | None) -> str | None:
+    return _NOTED_MESSAGE_ID.get(user or "")
+
+
+async def record_texture(message_id: str, items: list, user: str | None = None) -> dict:
+    """ORW-1250 / ORW-1317: hand a shown reply's items to the engine in one call (``recordTexture``). Sends exactly ``{messageId, items}``, each item ``{type, entry}``; the front end sends ``ownLife``
+    (``{npcId, category, text}``). The engine re-validates each item, records at most once per message id, and answers ``{accepted, reason?, repeated?, results?}``. Vault-free; played games only."""
+    return await _call("recordTexture", {"messageId": str(message_id), "items": list(items)}, user=user)
 
 
 async def record_narration_use(text: str, user: str | None = None) -> dict:
@@ -1815,18 +2045,28 @@ async def record_narration_use(text: str, user: str | None = None) -> dict:
     return await _call("recordNarrationUse", {"text": text}, user=user)
 
 
-async def record_open_ledger(entry: dict, user: str | None = None) -> dict:
-    """ORW-407 (open ledger, first slice): keep ONE commitment or claim made to or by the player, as free text
-    (``recordOpenLedger``). Sends ``{text, speaker, addressedTo, kind}`` plus, when present, ``parties`` (a group pact) and ``about`` (free text); the engine re-validates, derives the
-    witnesses from its own presence, de-duplicates, and answers ``{accepted, reason?, entryId?, duplicate?}``. Vault-free;
-    played games only; changes no relationship number."""
+def open_ledger_args(entry: dict) -> dict:
+    """The exact ``recordOpenLedger`` arguments for one cleaned open-ledger entry (shared by ``record_open_ledger`` and the ORW-1250 ``record_texture`` door, so the two never drift)."""
     args = {"text": entry["text"], "speaker": entry["speaker"], "addressedTo": list(entry["addressedTo"]), "kind": entry["kind"]}
     if entry.get("parties"):  # slice 2: a group pact (optional)
         args["parties"] = list(entry["parties"])
     if entry.get("about"):  # slice 2: who or what a claim concerns, free text (optional)
         args["about"] = entry["about"]
+    if entry.get("due"):  # ORW-1177: a dated plan's day (today or tomorrow) and part of day; the engine counts the day itself
+        args["due"] = dict(entry["due"])
+    if entry.get("discreet") is True:  # ORW-1316: said aside, so the engine records only the speaker and those named as hearers
+        args["discreet"] = True
     if entry.get("claim"):  # 0155 (ORW-330 slice 6): the structured claim, when the entry is one; the engine gives it its truth
         args["claim"] = dict(entry["claim"])
+    return args
+
+
+async def record_open_ledger(entry: dict, user: str | None = None) -> dict:
+    """ORW-407 (open ledger, first slice): keep ONE commitment or claim made to or by the player, as free text
+    (``recordOpenLedger``). Sends ``{text, speaker, addressedTo, kind}`` plus, when present, ``parties`` (a group pact) and ``about`` (free text); the engine re-validates, derives the
+    witnesses from its own presence, de-duplicates, and answers ``{accepted, reason?, entryId?, duplicate?}``. Vault-free;
+    played games only; changes no relationship number."""
+    args = open_ledger_args(entry)
     return await _call("recordOpenLedger", args, user=user)
 
 
@@ -1863,6 +2103,21 @@ async def move_to(room: str, expected_beat_seq: int | None = None, user: str | N
     if expected_beat_seq is not None:
         args["expectedBeatSeq"] = expected_beat_seq
     return await _call("moveTo", args, user=user)
+
+
+async def search_for_houseguest(name: str, max_legs: int | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None, follow: bool = False):
+    """ORW-934: the player is looking for a named houseguest. The engine walks the search leg by leg (one real step into a neighbouring room each, billing the clock, the house moving meanwhile) and returns
+    ``{search: {target, outcome, reason, legs, minutes}, whereabouts, beatSeq}``. Nobody is teleported. Optional args are sent only when given."""
+    args: dict = {"name": str(name)}
+    if max_legs is not None:
+        args["maxLegs"] = int(max_legs)
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = str(idempotency_key)
+    if follow:
+        args["follow"] = True  # ORW-1520: the player goes after them
+    return await _call("searchForHouseguest", args, user=user)
 
 
 async def move_houseguest(houseguest_id: str, room: str, user: str | None = None):
@@ -1916,11 +2171,76 @@ async def get_portrait_prompt(houseguest_id: str, user: str | None = None) -> di
     return await _call("getPortraitPrompt", {"id": houseguest_id}, user=user)
 
 
-async def note_message(message_id: str, user: str | None = None) -> dict:
+#: ORW-1357: users whose NEXT noteMessage opts into the zone-aware reading (set by the web tier just before the call, consumed by it). A module flag, so the function's signature is unchanged.
+_ZONE_AWARE_NEXT: set = set()
+
+
+def mark_zone_aware(user: str | None) -> None:
+    _ZONE_AWARE_NEXT.add(user or "")
+
+
+async def note_reply_delivered(text: str, user: str | None = None) -> dict:
+    """ORW-1160: the reply just reached the player (called at the one save point, after every check and redo). The engine records each houseguest move the narration made that this reply names as SHOWN
+    (kept in the saved state), so the next brief does not announce it again; a move this reply never names stays unshown and is announced. No game fact changes and beatSeq does not move."""
+    return await _call("noteReplyDelivered", {"text": str(text or "")}, user=user)
+
+
+async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None, world_first: bool = False) -> dict:
     """Announce ONE player message to the engine clock (per-message pacing): the engine steps
     the in-game clock one message-step, idempotent per ``message_id`` (a retry / two-window
-    re-drive bills nothing). Returns ``{ accepted }``. Closed-set time only, no Vault."""
-    return await _call("noteMessage", {"messageId": str(message_id)}, user=user)
+    re-drive bills nothing). Returns ``{ accepted }``. Closed-set time only, no Vault.
+    ORW-1159: ``with_ids`` names the houseguests of a scene fold still staged from the last reply; they are
+    in the conversation, so the engine keeps them in the player's room through the tick this message steps.
+    ORW-1247 (world first): ``world_first=True`` (only ever passed when ``settings.world_first_enabled()``) sends the per-turn opt-in ``worldFirst``; False sends nothing, so the request is exactly main's."""
+    ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
+    # ORW-1157: bed trades between houseguests are a live-game rule the web tier opts in to on every message (ORWELL_BED_TRADES=0 turns them off); headless and seeded drivers never pass it.
+    _bed_trades = os.getenv("ORWELL_BED_TRADES", "1").strip().lower() not in ("0", "false", "off", "no")
+    zone = (user or "") in _ZONE_AWARE_NEXT
+    _ZONE_AWARE_NEXT.discard(user or "")
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"bedTrades": True} if _bed_trades else {}), **({"worldFirst": True} if world_first is True else {}), **({"zoneAware": True} if zone else {})}, user=user)
+
+
+async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None, approach: str | None = None) -> dict:
+    """ORW-1357: make the player's own zone follow what the player DID inside a zoned room, once per live player message, before the briefing is built. ``text`` is read only by the engine's own "walk over to X" parser;
+    ``call_over`` are the houseguests the player calls over, ``addressed`` the one the message is addressed to (a name merely mentioned sets none). Zone only: never a room, no game time, no random draw.
+    Returns ``{moved, zone, with, who?, refused?}``; idempotent per ``message_id``. Calling it also opts this message into the engine's zone-aware reading."""
+    ids = [str(i) for i in (call_over or []) if isinstance(i, str) and i]
+    args: dict = {"messageId": str(message_id)}
+    if isinstance(text, str) and text.strip():
+        args["text"] = text
+    if ids:
+        args["callOver"] = ids
+    if addressed:
+        args["addressed"] = str(addressed)
+    if approach:
+        args["approach"] = str(approach)  # ORW-1520
+    return await _call("joinConversation", args, user=user)
+
+
+async def summon_houseguest(houseguest_id: str, message_id: str, user: str | None = None):
+    """ORW-1247 S9 (TC-2.10, world first only): the player called a houseguest who is in ANOTHER room, in the message announced with ``note_message(world_first=True)``. The engine decides whether they come
+    (free and near: an arrival at this turn's settle; free and far: on the way, the arrival at the next settle; otherwise not coming, with only what the player could see or hear). Call BEFORE the settle.
+    Returns ``{outcome, cue, lead?}`` or ``None`` when the rule does not apply. The answer reaches the narrator through the world block's ``summon`` field; nothing here is hidden state."""
+    return await _call("summonHouseguest", {"id": str(houseguest_id), "messageId": str(message_id)}, user=user)
+
+
+async def settle_world(message_id: str, user: str | None = None, world_first: bool = True, timeout: float | None = None) -> dict:
+    """ORW-1247 (world first, S2): ask the engine to settle the world for ONE player message, once, after every engine write that comes before the narrator. Idempotent per ``message_id`` (a retry returns the
+    stored view). Returns ``{ snapshotId, minutes, deferredApplied }``; ``snapshotId`` names the frozen view the prompt and the reply check both read. Public facts only, no Vault."""
+    return await _call("settleWorld", {"messageId": str(message_id), **({"worldFirst": True} if world_first is True else {})}, user=user,
+                       timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+
+
+async def turn_facts(snapshot_id: str, user: str | None = None, timeout: float | None = None) -> dict | None:
+    """ORW-1247 (world first, S2): what ``settleWorld`` froze under ``snapshot_id``: ``{ snapshotId, room, here, awake, asleep, partOfDay, mustVoice }`` (ids, public facts only), or None when the engine no
+    longer holds it (a restart: snapshots are memory-only). A pure read."""
+    res = await _call("turnFacts", {"snapshotId": str(snapshot_id)}, user=user, timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+    return res if isinstance(res, dict) and res.get("snapshotId") else None
+
+
+async def mark_competition_voiced(user: str | None = None) -> dict:
+    """ORW-1189: at the END of a narrated turn, tell the engine the reply voiced every exit of the staged competition (persisted on the competition, so a restart keeps the told list). No clock step. Returns ``{ marked }``."""
+    return await _call("markCompetitionVoiced", {}, user=user)
 
 
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:
@@ -2289,13 +2609,19 @@ def last_pending(user=None):
     return _LAST_PENDING.get(user or "")
 
 
-async def resolve_player_move(text: str, idempotency_key: str | None = None, user: str | None = None) -> dict:
+async def resolve_player_move(text: str, idempotency_key: str | None = None, user: str | None = None, previous_reply: str | None = None, skip: list | None = None, max_legs: int | None = None) -> dict:
     """ORW-419 (intent-first moves): ask the engine to resolve the PLAYER'S OWN move from their message text, BEFORE the
     narrator runs. The engine parses the words, moves the player through the same code as ``moveTo`` (a comp/ceremony pin
     refuses it in fiction) and records the Vault-free ``playerMove`` ``{from, to}`` / ``{refused, reason}`` on the turn
     state. Returns ``{playerMove, whereabouts, beatSeq}``; ``playerMove`` is null when the words held no clear move (the
     post-reply move belt stays the fallback). The key is sent only when given, so a retry re-drive de-dups."""
     args: dict = {"text": str(text)}
+    if previous_reply:
+        args["previousReply"] = str(previous_reply)[-6000:]  # ORW-1003: for "head over there" / "I follow her"
     if idempotency_key:
         args["idempotencyKey"] = str(idempotency_key)
+    if skip:  # ORW-1014: the act-first round already decided this message's move and/or bed claim; the other resolvers in the seam still run
+        args["skip"] = [str(x) for x in skip if x in ("move", "bed")]
+    if max_legs is not None:  # ORW-1135: the act-first caller caps the legs of the search it commits (and takes the 'right here' result for a target already in the room)
+        args["maxLegs"] = int(max_legs)
     return await _call("resolvePlayerMove", args, user=user)

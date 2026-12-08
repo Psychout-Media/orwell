@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FEATURE_FLAGS, bootFlagsFromEnv } from "../../src/featureFlags";
+import { FEATURE_FLAGS, bootFlagsFromEnv, type FeatureFlagDef } from "../../src/featureFlags";
 
 /**
  * B45 - the ORWELL_* FLAG INVENTORY: one generated table (`docs/FLAG-INVENTORY.md`) and the drift gate behind it. Built from the code, never typed by hand:
@@ -28,6 +28,9 @@ export const OPERATIONAL_ENV: Readonly<Record<string, string>> = {
   ORWELL_ENGINE_TIMEOUT: "engine call timeout",
   ORWELL_ENGINE_RESPONSE_BUDGET_MS: "engine response budget",
   ORWELL_ENGINE_MULTIUSER: "reject a missing x-orwell-user",
+  ORWELL_ENGINE_SLOT: "ORW-1475 names this engine's release slot (blue/green); set, it shares the data dir with the live engine and starts as a read-only standby; unset = the plain single engine",
+  ORWELL_ENGINE_STANDBY: "ORW-1475 with a slot: 1 starts the engine as a standby that follows the owner's saves and writes nothing; unset or 0 = it claims the data dir at boot only if no engine owns it yet",
+  ORWELL_ENGINE_OWNER_FILE: "ORW-1475 path of the engine-owner record (default <data dir>/.engine-owner.json): the one engine that may write a game",
   ORWELL_PORT: "legacy port fallback",
   ORWELL_EMBEDDINGS: "embedding provider selector",
   ORWELL_EMBED_CACHE: "embedding model cache dir",
@@ -40,8 +43,7 @@ export const OPERATIONAL_ENV: Readonly<Record<string, string>> = {
 /** Raw `process.env` BEHAVIOUR reads that are not on /health (found by the gate): the doc lists them under their own heading, with kind, default and reason - they are NOT operational config. */
 export const RAW_BEHAVIOUR: Readonly<Record<string, { kind: "toggle" | "seam" | "knob"; default: string; reason: string }>> = {
   ORWELL_COMP_THEMES: { kind: "toggle", default: "ON", reason: "themed competition variety; =0 turns it off" },
-  ORWELL_GEN_COMPETITIONS: { kind: "toggle", default: "off", reason: "generative competitions (#1400); the God-Mode dial also sets it per sandbox" },
-  ORWELL_MEMORY_CALLBACKS: { kind: "toggle", default: "see memoryCallbackConstants", reason: "memory callbacks (narrator lines), read through MEMORY_CALLBACKS_ENV" },
+  ORWELL_MEMORY_CALLBACKS: { kind: "toggle", default: "ON", reason: "memory callbacks (narrator lines), read by the front end; =0 turns it off" },
   ORWELL_DISABLE_DIVERSITY: { kind: "seam", default: "off", reason: "TEST SEAM (#338 RNG-isolation golden test): =1 skips the diversity pass" },
   ORWELL_HANGOUT_P_SCALE: { kind: "knob", default: "1", reason: "live-verification knob (A15): scales the hang-out stop chances; the deploy never sets it" },
   ORWELL_WANT_MOVEMENT_K: { kind: "knob", default: "1", reason: "calibration-measurement override of the want-movement strength; the deploy never sets it" },
@@ -91,6 +93,28 @@ export function undeclaredReads(): string[] {
   const declared = declaredNames();
   return envNamesReadInSrc().filter((n) => !declared.has(n));
 }
+
+/** ORW-1522 (built means on): registry flags that are OFF on an unset env and whose comment block lacks `ships-off: ORW-<card>`. Only the `strict` and `loose` parsers are off when unset. */
+export function unmarkedOffFlags(source: string = read("src/featureFlags.ts"), flags: readonly FeatureFlagDef[] = FEATURE_FLAGS): string[] {
+  const lines = source.split("\n");
+  return flags.filter((f) => f.parser === "strict" || f.parser === "loose").filter((f) => {
+    let i = lines.findIndex((l) => l.includes(`envKey: '${f.envKey}'`));
+    let comment = "";
+    while (--i >= 0 && lines[i]!.trim().startsWith("//")) comment += lines[i];
+    return !/ships-off: ORW-\d+/.test(comment);
+  }).map((f) => f.envKey);
+}
+
+/** `process.env.ORWELL_X === "1"|"true"` reads in src that are neither a registry flag (checked above) nor a declared operational var, seam or knob. */
+export function undeclaredOptInReads(): string[] {
+  const known = new Set([...FEATURE_FLAGS.map((f) => f.envKey), ...Object.keys(OPERATIONAL_ENV), ...Object.entries(RAW_BEHAVIOUR).filter(([, r]) => r.kind !== "toggle").map(([n]) => n)]);
+  const found = new Set<string>();
+  for (const f of walk(join(ROOT, "src"))) for (const m of stripComments(readFileSync(f, "utf8")).matchAll(/process\.env(?:\.|\[["'])(ORWELL_[A-Z0-9_]+)(?:["']\])?\s*===\s*["'](?:1|true)["']/g)) if (!known.has(m[1]!)) found.add(m[1]!);
+  return [...found].sort();
+}
+
+/** Deploy defaults that would write a switch OFF onto a box. */
+export const deployOffValues = (): string[] => [...deployDefaults()].filter(([, v]) => /^(0|false|off|no)$/i.test(v)).map(([n]) => n);
 
 export function renderInventory(): string {
   const dep = deployDefaults();

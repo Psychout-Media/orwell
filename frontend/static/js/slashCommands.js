@@ -9,6 +9,7 @@ window.cancelActiveTour = function cancelActiveTour() {
   document.body?.classList.remove('tour-active');
 };
 
+import { scrollBehavior } from './orwellMotion.js';
 import Storage from './storage.js';
 import uiModule from './ui.js';
 import sessionModule from './sessions.js';
@@ -2070,10 +2071,10 @@ async function _cmdDemo(args, ctx) {
       const halos = breathing ? targets.map(makeHalo) : [];
       // Reset tooltip into the "pre-fade" state so the new step phases in.
       tooltip.classList.remove('tour-fade-in');
-      targets[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      targets[0].scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
       tooltip.innerHTML = `<div class="tour-text">${text}</div>
-        ${breathing ? '<div style="font-size:0.72rem;opacity:0.35;margin-bottom:6px">Click the highlighted element to continue</div>' : ''}
+        ${breathing ? '<div style="font-size:max(11px, 0.72rem);opacity:0.35;margin-bottom:6px">Click the highlighted element to continue</div>' : ''}
         <div class="tour-nav" style="${breathing ? 'justify-content:center' : ''}">
           ${breathing ? '' : `<button class="ow-btn${isFirst ? ' is-disabled' : ''}"${isFirst ? ' disabled aria-disabled="true"' : ''} data-act="back">\u2190</button>`}
           <button class="ow-btn ow-btn-plain" data-act="skip">${stepOpts.finishLabel ? 'finish tour' : 'skip tour'}</button>
@@ -2402,11 +2403,11 @@ async function _cmdTourCompare(args, ctx) {
       const target = document.querySelector(sel);
       if (!target) return resolve('skip');
       _halos.push(_makeHalo(target));
-      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
       tooltip.classList.remove('tour-fade-in');
       const hint = advanceOnClick
-        ? '<div style="font-size:0.72rem;opacity:0.45;margin-bottom:6px;">Click the highlighted element to continue.</div>'
+        ? '<div style="font-size:max(11px, 0.72rem);opacity:0.45;margin-bottom:6px;">Click the highlighted element to continue.</div>'
         : '';
       tooltip.innerHTML =
         '<div class="tour-text">' + text + '</div>' + hint +
@@ -2683,7 +2684,7 @@ async function _cmdTourCookbook(args, ctx) {
       const target = document.querySelector(sel);
       if (!target) return resolve('skip');
       _halos.push(_makeHalo(target));
-      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
       tooltip.classList.remove('tour-fade-in');
       tooltip.innerHTML =
@@ -2912,7 +2913,7 @@ async function _cmdTourTheme(args, ctx) {
         _halos.push(_makeHalo(target));
         const extra = extraSel ? document.querySelector(extraSel) : null;
         if (extra) _halos.push(_makeHalo(extra));
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
         tooltip.classList.remove('tour-fade-in');
         tooltip.innerHTML =
@@ -3148,7 +3149,7 @@ async function _cmdTourSettings(args, ctx) {
         const target = document.querySelector(sel);
         if (!target) return resolve('skip');
         _halos.push(_makeHalo(target));
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
         tooltip.classList.remove('tour-fade-in');
         tooltip.innerHTML =
@@ -3372,7 +3373,7 @@ async function _cmdTourGallery(args, ctx) {
         const target = document.querySelector(sel);
         if (!target) return resolve('skip');
         _halos.push(_makeHalo(target));
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
         tooltip.classList.remove('tour-fade-in');
         tooltip.innerHTML =
@@ -3577,7 +3578,7 @@ async function _cmdTourNotes(args, ctx) {
         const target = document.querySelector(sel);
         if (!target) return resolve('skip');
         _halos.push(_makeHalo(target));
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
         tooltip.classList.remove('tour-fade-in');
         tooltip.innerHTML =
@@ -3769,7 +3770,7 @@ async function _cmdTourBrain(args, ctx) {
         const target = document.querySelector(sel);
         if (!target) return resolve('skip');
         _halos.push(_makeHalo(target));
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
         tooltip.classList.remove('tour-fade-in');
         tooltip.innerHTML =
@@ -3950,7 +3951,7 @@ async function _runTaskTour(steps, doneText, opts) {
       setTimeout(() => {
         const target = document.querySelector(step.sel);
         if (!target) return resolve('skip');
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
         halos.push(makeHalo(target));
         tooltip.classList.remove('tour-fade-in');
         tooltip.innerHTML =
@@ -4190,7 +4191,7 @@ async function _cmdTourResearch(args, ctx) {
       const target = document.querySelector(sel);
       if (!target) return resolve('skip');
       _halos.push(_makeHalo(target));
-      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
       tooltip.classList.remove('tour-fade-in');
       tooltip.innerHTML =
@@ -4398,7 +4399,7 @@ async function _cmdTourLibrary(args, ctx) {
       const target = document.querySelector(sel);
       if (!target) return resolve(optional ? 'next' : 'skip');
       _halos.push(_makeHalo(target));
-      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
 
       tooltip.classList.remove('tour-fade-in');
       tooltip.innerHTML =
@@ -4603,7 +4604,7 @@ function _showSetupSpotlight(selector, duration = 1800, options = {}) {
   _ensureSetupSpotlightStyles();
   const target = _visibleSetupTarget(selector);
   if (!target) return Promise.resolve();
-  target.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest', inline: 'nearest' });
   const halo = document.createElement('div');
   halo.className = 'setup-spotlight-halo';
   if (options.breathe) halo.classList.add('breathing');
@@ -5076,7 +5077,7 @@ async function _cmdAscii(args, ctx) {
   };
   const chars = text.toUpperCase().split('').map(c => (FONT[c] || FONT['?']).split('\n'));
   const rows = [0,1,2,3,4].map(r => chars.map(c => c[r] || '     ').join(' '));
-  _eggRender(`<pre style="color:var(--red);font-size:10px;line-height:1.15;background:none;border:none;padding:0;margin:0;animation:egg-fade 0.3s ease-out">${rows.join('\n')}</pre>`);
+  _eggRender(`<pre style="color:var(--red);font-size:11px;line-height:1.15;background:none;border:none;padding:0;margin:0;animation:egg-fade 0.3s ease-out">${rows.join('\n')}</pre>`);
   if (!document.getElementById('egg-styles')) { const s=document.createElement('style');s.id='egg-styles';s.textContent='@keyframes egg-spin{0%{transform:rotateY(0) scale(0.5);opacity:0}50%{transform:rotateY(540deg) scale(1.2)}100%{transform:rotateY(720deg) scale(1)}} @keyframes egg-shake{0%,100%{transform:rotate(0)}25%{transform:rotate(-8deg)}75%{transform:rotate(8deg)}} @keyframes egg-fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}';document.head.appendChild(s); }
   return true;
 }
@@ -5901,11 +5902,25 @@ function _fuzzyMatch(typed, maxDist) {
 
 // ── Command prefix ──────────────────────────────────────────────
 
-function _isCmd(str) { return str.startsWith('/') || str.startsWith('!'); }
+// ORW-1359 (row 19): in the game build the player's line is speech to the house. Only an EXACT command
+// NAME from GAME_SLASH_KEEP is captured (aliases are not); no fuzzy match, no skill lookup, no refusal reply for any other word.
+// Everything else that starts with "/" or "!" ("/me shrugs", "!!! what?", "/ no way") is sent as speech.
+function _isGameKeepCommand(str) {
+  const word = str.slice(1).split(/\s+/)[0].toLowerCase();
+  return GAME_SLASH_KEEP.has(word);  // the keep-set's own names only: an alias such as /say or /r is ordinary speech here
+}
+
+function _isCmd(str) {
+  if (!(str.startsWith('/') || str.startsWith('!'))) return false;
+  if (!_gameBuildOn()) return true;
+  return _isGameKeepCommand(str);
+}
 
 // ── Main dispatcher ───────────────────────────────────────────────
 
 async function handleSlashCommand(input) {
+  // ORW-1359: belt for every caller (chat.js asks isCommand first): in the game build a non-keep line is speech, not ours.
+  if (_gameBuildOn() && !_isGameKeepCommand(input)) return false;
   const parts = input.slice(1).split(/\s+/);
   const rawCmd = parts[0].toLowerCase();
   let args = parts.slice(1);
@@ -5913,7 +5928,13 @@ async function handleSlashCommand(input) {
   let _userShown = false;
   // Tag the echoed command with source:'slash' so it renders in the transcript
   // but is excluded from LLM context (get_context_messages), like the replies.
-  function _showUser() { if (!_userShown) { _userShown = true; _addMessage('user', input); _persistMsg('user', input, { source: 'slash' }); } }
+  function _showUser() {
+    if (!_userShown) {
+      _userShown = true; _addMessage('user', input); _persistMsg('user', input, { source: 'slash' });
+      // ORW-1359: say plainly that this was a command and the house never heard it.
+      if (_gameBuildOn()) slashReply('That was a command. It was not said to the house.');
+    }
+  }
 
   try {
     // --- Check for --help / -h on any command ---

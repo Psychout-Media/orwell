@@ -47,9 +47,9 @@
 #   ORWELL_TRIGGERS             Trigger secrets erupting (0091).
 #   ORWELL_SECRET_PACING        Dormant-secret paced drip (0092).
 #   ORWELL_JURY_HOUSE           Jury grudges accumulating (0100).
+#   ORWELL_JURY_HOUSE_PACING    The juror-player's jury house paced like the show: few talks a day, arrival news, ceremony catch-up (ORW-745).
 #   ORWELL_TRAITORS_FURY        Jury bearing thresholds (#1790).
 #   ORWELL_PRODUCER_PUSHBACK    0210 / ORW-669 (Theme C slice 3): in the player's own Diary Room the producer may raise a said-vs-did contradiction from the player's own recorded public record (a promise, then an act against the same houseguest); facts to the narrator, no outcome change, nothing reaches any houseguest (a played game only). ON; `=0` is the kill switch.
-#   ORWELL_PRODUCER_READ        Post-scene exchange accounting (#1792).
 #   ORWELL_DEAL_WITNESSES      Formation-witness collateral on deals (#1802).
 #   ORWELL_SEEDED_TIE_SURFACING Seeded pre-show ties surfacing (0059 §5).
 #       (The five above are the B2 2026-07-05 "living house" activation; the God-Mode "Living house"
@@ -70,6 +70,7 @@
 #   ORWELL_ADVANCE_GATE         The engine holds an ordinary advanceGame (typed held) until the schedule says an event is due; played games only (ORW-97).
 #   ORWELL_WEEK_CHAPTERS        Week chapters (ORW-275) - the bed on eviction night closes the week with a recap.
 #   ORWELL_COMP_MECHANICS_PLUS  Expanded competition mechanics (0126) — 12 => 30 no-repeat pool.
+#   ORWELL_COMP_MECHANICS_MORE  The 20 more competition mechanics (ORW-530) — 30 => 50 pool (needs ORWELL_COMP_MECHANICS_PLUS).
 #   ORWELL_COMP_MIXED           Mixed-type/HYBRID competitions (0127) — secondary aptitude blended (65/35).
 #   ORWELL_COMP_REACTIONS       ORW-580: while a staged competition runs, the houseguests who are not still in it cheer, taunt or sulk (one public reaction per hour; a played game only; =0 opts out).
 #   ORWELL_FINAL_HOH_THREE_PART Three-part Final HOH (0128, #2045) - endurance / physical+mental hybrid / quiz instead of one Final-3 comp. PO ruling 2026-11-04:
@@ -119,6 +120,8 @@
 #   ORWELL_PREMIERE_ONE_STEP    ORW-705 (PT-10): in a played game a premiere entrance or toast release costs the player's one message-step, not that plus a 9-minute premiere step (14 min a message). ON.
 #   ORWELL_COMING_CLEAN         Coming clean, nuanced (0203) — confess a lie before it is caught, loop an ally in.
 #   ORWELL_COMP_INTENT          NPC competition intent (0006b) — derived compete/throw/play-safe.
+#   ORWELL_GEN_COMPETITIONS     Generative competitions (#1400, ORW-748) — the model dresses each week's competition in theme + premise + per-round fiction OVER the engine's fixed roll;
+#       outcome-neutral (stagedTrajectoryNeutral), one utility call per competition. Engine default ON too; `=0` turns it off.
 #   ORWELL_MYTH_MAKING          NPC myth-making (0101) — a rare notable player act becomes house folklore
 #       and diffuses NPC-to-NPC (owner ruling 2026-07-17: on). Hidden-knowledge layer only; own isolated
 #       rng, folds NO relationship edge — the seeded comp/vote spine is byte-identical even while ON.
@@ -137,6 +140,7 @@
 #       (2026-07-21, #1779). With it unset `secretBarterTick` returns before drawing anything (the
 #       dedicated barter-rng stream never advances, no secret changes hands) — the seeded comp/vote/jury
 #       spine is byte-identical — see `secretBarterConstants.ts:14-18`.
+#   ORWELL_PLAYER_FACTS         ORW-988: houseguests come to hold hidden things about the player - from the player's talk (took part, saw, overheard), what the player confides, and one rumour seeded by the casting interview's private answer; who picks up and spreads follows the houseguest (a played game only; =0 opts out).
 #   ORWELL_SECRET_BREAKS        0204 / ORW-647: the night it all comes out - a fact enough houseguests hold breaks in front of the awake house, or its subject blows it up when pressured and volatile; the room re-reads them, kept-out houseguests hold a grudge (a played game only; =0 opts out).
 #   ORWELL_SHOWMANCES           0207 / Theme A (ORW-660/661): heart against game - a houseguest whose showmance partner and alliance pull apart at a nomination or vote chooses by their own nature (a bounded nudge to the feeling-keep term) and is shaken either way; a showmance that ends in the house is the worst rupture (the heaviest grudge, the deepest strain); the player is in one only by their own acts (needs ORWELL_BOND_FEELINGS and ORWELL_GRUDGES; a played game only; =0 opts out).
 #   ORWELL_SHOWMANCE_PACING     0207 / ORW-736: a showmance is a slow build over weeks - each stage needs days together and chemistry accrued, can stall or fade, is noticed in steps, and a public couple forms only late (a played game only; =0 opts out).
@@ -186,6 +190,7 @@ ORWELL_CLAIMS_TO_PLAYER=1
 ORWELL_COMING_CLEAN=1
 ORWELL_COMP_INTENT=1
 ORWELL_COMP_MECHANICS_PLUS=1
+ORWELL_COMP_MECHANICS_MORE=1
 ORWELL_COMP_MIXED=1
 ORWELL_COMP_REACTIONS=1
 ORWELL_CONFESSIONAL_DEPTH=1
@@ -193,6 +198,7 @@ ORWELL_COUCH_WATCH=1
 ORWELL_COUPLE_TOLD=1
 ORWELL_COVER_SLIPS=1
 ORWELL_CREDIBILITY=1
+ORWELL_DAYBREAK_FATIGUE=1
 ORWELL_DAY_CONDENSE=1
 ORWELL_DEAL_COUNTER=1
 ORWELL_DEAL_DEPTH=1
@@ -220,6 +226,10 @@ ORWELL_EVICTED_TAKE=1
 ORWELL_FAVORS=1
 ORWELL_FINAL_HOH_THREE_PART=1
 ORWELL_FORGIVENESS=1
+ORWELL_GEN_COMPETITIONS=1
+ORWELL_COMP_EFFORT_SHOWN=1
+ORWELL_SEASON_QUIZ=1
+ORWELL_SPEECH_TILT=1
 ORWELL_GOAL_MOOD=1
 ORWELL_GOAL_PLANS=1
 ORWELL_GOSSIP_BELIEFS=1
@@ -245,6 +255,7 @@ ORWELL_HOUSE_NORMS=1
 ORWELL_HOUSE_TOUR=1
 ORWELL_JUROR_PROFILES=1
 ORWELL_JURY_HOUSE=1
+ORWELL_JURY_HOUSE_PACING=1
 ORWELL_JURY_MEMORY=1
 ORWELL_LEVERAGE_PLAYS=1
 ORWELL_LIES_CAUGHT=1
@@ -261,6 +272,7 @@ ORWELL_MOOD_CONTAGION=1
 ORWELL_MOOD_CUE=1
 ORWELL_MOOD_DEAL=1
 ORWELL_MOOD_VETO=1
+ORWELL_MORNING_ANCHOR=1
 ORWELL_MORNING_APPROACH=1
 ORWELL_MULTI_NIGHT_FATIGUE=1
 ORWELL_MYTH_MAKING=1
@@ -287,11 +299,11 @@ ORWELL_PERCEIVED_BONDS=1
 ORWELL_PHILOSOPHIES=1
 ORWELL_PLAYER_AIMED=1
 ORWELL_PLAYER_DOSSIER=1
+ORWELL_PLAYER_FACTS=1
 ORWELL_PLAYER_SCENE_MOVES=1
 ORWELL_PREMIERE_ENTRANCES=1
 ORWELL_PREMIERE_ONE_STEP=1
 ORWELL_PRODUCER_PUSHBACK=1
-ORWELL_PRODUCER_READ=1
 ORWELL_PROMISE_TERMS=1
 ORWELL_REACTIVE_TWISTS=1
 ORWELL_REPLACEMENT_TERMS=1
@@ -300,7 +312,10 @@ ORWELL_REUNION=1
 ORWELL_ROOM_CANON=1
 ORWELL_ROOM_LIFE=1
 ORWELL_ROUTINES=1
+ORWELL_ROUTINE_CHANGE=1
 ORWELL_ROUTINE_HAUNTS=1
+ORWELL_SAY_IT_FIRST=1
+ORWELL_BOND_MENTOR_PUPPET=1
 ORWELL_RUMOR_SUBJECTS=1
 ORWELL_SAID_ALOUD_MEMORY=1
 ORWELL_SCHEME_TARGETS=1

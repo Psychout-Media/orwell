@@ -47,12 +47,15 @@ let repo = "";
 const shas: string[] = [];
 let rootOnly = "";
 
+/** Building a repository is a dozen git processes; on a loaded runner that has passed the 10 s hook default. */
+const GIT_SETUP_MS = 60_000;
+
 beforeAll(() => {
   repo = newRepo("resolve-base-");
   for (let i = 0; i < 3; i++) shas.push(commit(repo, { "f.txt": String(i) }, `c${i}`));
   rootOnly = newRepo("resolve-base-root-");
   commit(rootOnly, { "f.txt": "only" }, "root");
-});
+}, GIT_SETUP_MS);
 
 describe("changes-job diff base, per event", () => {
   it("pull_request uses the PR base sha", () => expect(base(repo, { EVENT_NAME: "pull_request", PR_BASE: shas[0]! })).toBe(shas[0]));
@@ -81,7 +84,7 @@ const lines = YML.slice(start).split("\n");
 const end = lines.findIndex((l) => l.trim() !== "" && !l.startsWith(" ".repeat(10)));
 const FILTER = lines.slice(0, end).map((l) => l.replace(/^ {10}/, "")).join("\n");
 
-type Filters = Record<"engine" | "frontend" | "fe_render" | "deploy" | "heavy", string>;
+type Filters = Record<"engine" | "frontend" | "fe_render" | "deploy" | "heavy" | "web", string>;
 
 function filters(env: Record<string, string>): Filters {
   const out = join(mkdtempSync(join(tmpdir(), "gh-output-")), "out");
@@ -90,8 +93,8 @@ function filters(env: Record<string, string>): Filters {
   expect(r.status, r.stderr).toBe(0);
   return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((l) => l.split("="))) as Filters;
 }
-const ALL_TRUE = { engine: "true", frontend: "true", fe_render: "true", deploy: "true", heavy: "true" };
-const ALL_FALSE = { engine: "false", frontend: "false", fe_render: "false", deploy: "false", heavy: "false" };
+const ALL_TRUE = { engine: "true", frontend: "true", fe_render: "true", deploy: "true", heavy: "true", web: "true" };
+const ALL_FALSE = { engine: "false", frontend: "false", fe_render: "false", deploy: "false", heavy: "false", web: "false" };
 
 let fRepo = "";
 let fBase = "";
@@ -102,11 +105,12 @@ beforeAll(() => {
   fRepo = newRepo("changes-filter-");
   mkdirSync(join(fRepo, "ci"));
   copyFileSync(SCRIPT, join(fRepo, "ci", "resolve-base.sh"));
+  copyFileSync(fileURLToPath(new URL("../../ci/path-lanes.sh", import.meta.url)), join(fRepo, "ci", "path-lanes.sh")); // ORW-1044: the mapping the filter step calls
   fBase = commit(fRepo, { "src/a.ts": "a", "frontend/app.py": "a", "docs/notes.md": "a", ".github/workflows/ci.yml": "a" }, "base");
   docsOnly = commit(fRepo, { "docs/notes.md": "b" }, "docs only");
   writeFileSync(join(fRepo, "ci", "resolve-base.sh"), readFileSync(SCRIPT, "utf8") + "# edited\n");
   ciOnly = commit(fRepo, {}, "ci/ only");
-});
+}, GIT_SETUP_MS);
 
 describe("changes-job path filters (the real script from ci.yml)", () => {
   it("a PR touching only ci/ runs every lane (ci/ counts like the workflow file)", () =>

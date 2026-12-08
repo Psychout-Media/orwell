@@ -42,6 +42,7 @@
       #${ID} .ow-fin-text { flex: 1 1 auto; }
       #${ID} .ow-fin-text b { font-weight: 600; }
       #${ID} .ow-fin-sub { display: block; opacity: .65; font-size: .76rem; margin-top: .15rem; }
+      #${ID} .ow-fin-wait .op-status[data-state="working"], #${ID} .ow-fin-wait .op-status[data-state="stage"] { display: none; }
       @keyframes ow-finalizing-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
       @keyframes ow-finalizing-pulse {
         0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand-color, var(--red, #e06c75)) 55%, transparent); }
@@ -72,9 +73,22 @@
         '<span class="ow-fin-dot" aria-hidden="true"></span>' +
         '<span class="ow-fin-text"><b>Production is finalizing your casting…</b>' +
         '<span class="ow-fin-sub">Settling you into the house — hang tight.</span></span>';
+      // ORW-1204: the same wait on the shared status line, silent while it is merely working (this card IS the working text) and
+      // shown once it runs past the limit: "taking longer than usual" with a Reload button, so the cutover never waits without an end.
+      try {
+        const P = window.OrwellProgress;
+        if (P) {
+          const wh = document.createElement("div");
+          wh.className = "ow-fin-wait";
+          wh.style.cssText = "flex:1 1 100%";
+          el.style.flexWrap = "wrap";
+          el.appendChild(wh);
+          P.create({ id: "finalizing", host: wh, label: "Finalizing your casting...", slowMs: 45000 }).start("Finalizing your casting...");
+        }
+      } catch (_) {}
       box.appendChild(el);
       // Keep it in view without yanking the player away from earlier transcript.
-      try { el.scrollIntoView({ block: "end", behavior: "smooth" }); } catch (_) {}
+      try { el.scrollIntoView({ block: "end", behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : "auto" }); } catch (_) {}
     } catch (_) { /* fail open — the chat is unaffected */ }
   }
 
@@ -82,6 +96,7 @@
     try {
       const el = document.getElementById(ID);
       if (el) el.remove();
+      try { if (window.OrwellProgress) { const c = window.OrwellProgress.get("finalizing"); if (c) c.destroy(); } } catch (_) {}
     } catch (_) {}
   }
 

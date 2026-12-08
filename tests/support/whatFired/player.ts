@@ -15,8 +15,10 @@ import { createHash } from "node:crypto";
  */
 export type Call = (name: string, args: Record<string, unknown>) => Promise<any>;
 
-/** One row of a season's trace: the message index, the event count, a hash of the newest event, and (at sample points) a digest of the whole saved state. */
-export interface TraceRow { i: number; ev: number; last: string; st?: string }
+/** One row of a season's trace: the message index, the event count, a hash of the newest event, (at sample points) a digest of the whole saved state, and (ORW-1196) `nv`, a running
+ * hash of every player-channel tool result so far: what the narrator is handed (a game-state view, a decision's result). A flag that only changes what the narrator is told (a sealed
+ * beat's facts, a view field) changes no event and no saved state, so without it the ablation could not see such a flag at all. Older traces have no `nv` and are not compared on it. */
+export interface TraceRow { i: number; ev: number; last: string; st?: string; nv?: string }
 
 export interface PlayOpts {
   seed: number;
@@ -45,6 +47,8 @@ export interface PlayOpts {
   after?: (ctx: { sess: any; engine: any; call: Call }) => void | Promise<void>;
   /** ORW-741: called after every message with the live session (engine-side, in-process) and the player-channel caller; returning true ends the season early. The real-path tests use it to stop at the first moment the feature under test has fired: nothing is hand-set, the season is played. */
   watch?: (ctx: { sess: any; engine: any; call: Call; msg: number }) => boolean | Promise<boolean>;
+  /** ORW-1196: keep the narrator-view hash (TraceRow.nv; default on). A run that never compares on it (a restart check) can switch it off: hashing every tool result costs time. */
+  narratorView?: boolean;
   /** compare against this trace as the run goes and STOP at the first difference (the ablation's early exit). */
   against?: readonly TraceRow[];
 }
@@ -79,6 +83,8 @@ export interface SeasonRecord {
   noEffect: Record<string, number>;
   /** social actions the script tried, by tool */
   tried: Record<string, number>;
+  /** ORW-991 (leftover of ORW-749): each deal the player pitched, by the houseguest's announced consent stance just before the pitch (the narrator's `dealConsent` tell) and the outcome: `<stance>><accepted|refused>`. A pitch accepted against "will-decline" contradicts what the narrator was told (target 0). */
+  dealStances?: Record<string, number>;
   /** the game week the player left the game (evicted), when they did: a season where the player goes early exercises the late game only as a spectator */
   playerOutWeek?: number;
   /** ORW-741: generic footprints of what the season reached (counts), derived from the saved state and the post-season views, not from a list of features: see `milestonesOf`. */
@@ -153,6 +159,10 @@ export class StallWatch {
 
 const SCENES = ["bonding", "strategy", "gossip", "conflict", "alliance"] as const;
 const DEALS = ["safety", "final-two", "vote"] as const;
+/** ORW-1099: every deal kind a player can ask for (the nine single promises and the two-part package). The surviving player asks each once a season, from the hostile weeks on, so the nightly report can say whether each one works. */
+export const ALL_DEAL_KINDS = ["safety", "vote", "final-two", "target-other", "comp-throw", "veto-save", "protect-third", "conditional", "information", "package"] as const;
+/** ORW-1099: how many times a kind is tried before the player gives up on it for the season (a deal can be illegal at the moment it is asked: no vote to give, the same deal already live). */
+const DEAL_TRIES = 3;
 /** ORW-778: the game week from which the scripted player plays its hostile and risky moves (fights, accusations, exposing, confronting, and making deals: a houseguest may take a deal with a plan to break it, and the first scripted seasons showed a player with many deals flipped on by most of the house). Before it the player is a pleasant floater building a base. */
 export const HOSTILE_FROM_WEEK = 9;
 
@@ -164,8 +174,10 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   // the production clock (a fixed-epoch logical play-clock) in BOTH the in-memory and the durable run, so the only difference a comparison can see is the save and the restart
   const mk = (): Runtime => composeRuntime(opts.saveDir ? { saveStore: new FileSaveStore(opts.saveDir), seed } : { seed });
   let rt = mk();
+  let narratorView = "-"; // ORW-1196: the running hash of the player-channel results (see TraceRow.nv)
+  const trackView = opts.narratorView !== false;
   const bind = (): { call: Call; admin: Call } => ({
-    call: (n, a) => rt.registry.resolver()("player", user).callTool(n, a) as Promise<any>,
+    call: async (n, a) => { const r = await (rt.registry.resolver()("player", user).callTool(n, a) as Promise<any>); if (trackView) narratorView = hash(`${narratorView}|${n}|${stable(r)}`); return r; },
     admin: (n, a) => rt.registry.resolver()("admin", user).callTool(n, a) as Promise<any>,
   });
   let { call, admin } = bind();
@@ -188,6 +200,15 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       return r;
     } catch { rec.refused[tool] = (rec.refused[tool] ?? 0) + 1; return null; }
   };
+  /** ORW-991: a deal the player pitches, noted against the houseguest's announced consent stance (a pure engine read, no side effect) just before it. */
+  const pitchDeal = async (req: Record<string, unknown>): Promise<any> => {
+    const stance: string = (typeof req.with === "string" ? sess().dealConsentStanceFor?.(req.with) : undefined) ?? "none";
+    const d = await social("makeDeal", req);
+    const key = `${stance}>${d && !d.refused ? "accepted" : "refused"}`;
+    rec.dealStances = rec.dealStances ?? {};
+    rec.dealStances[key] = (rec.dealStances[key] ?? 0) + 1;
+    return d;
+  };
   /** a read: not counted as something the player tried. */
   const read = async (tool: string, args: Record<string, unknown>): Promise<any> => { try { return await call(tool, args); } catch { return null; } };
 
@@ -204,6 +225,10 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   let lastPendingKey = "", repeats = 0;
   const stamp: Array<{ msg: number; week: number; out: boolean }> = [];
   const factIds: string[] = [];
+  /** ORW-1099 (surviving player only): the facts the player really holds about a houseguest (never a Diary Room note, which the engine refuses to wield), for the secret levers. */
+  const facts: Array<{ id: string; subject: string }> = [];
+  const spentFacts = new Set<string>(); const tradedTo = new Set<string>();
+  const dealTries = new Map<string, number>(); const dealMade = new Set<string>();
   let allianceId: string | undefined;
 
   const pass = async (tag: string): Promise<void> => { // the held night, played the way a person plays it: hang out through the day, turn in at night
@@ -229,7 +254,9 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const p = r?.pending as PendingDecision | null | undefined;
     if (!p) { lastPendingKey = ""; repeats = 0; return; }
     rec.pendingKinds[p.kind] = (rec.pendingKinds[p.kind] ?? 0) + 1;
-    const key = `${p.kind}|${r.status?.week ?? ""}|${(p.options ?? []).map((o) => o.id).join(",")}`;
+    // ORW-1562: every watch step of a staged ceremony is its own `ceremony-step` card, so the step is part of what makes it "the same card again".
+    const c = (p.kind as string) === "ceremony-step" ? sess().live?.ceremony : undefined;
+    const key = `${p.kind}|${r.status?.week ?? ""}|${(p.options ?? []).map((o) => o.id).join(",")}${c ? `|${c.kind}:${c.at}` : ""}`;
     if (key === lastPendingKey) { repeats++; rec.pendingRepeats[p.kind] = Math.max(rec.pendingRepeats[p.kind] ?? 0, repeats); } else { lastPendingKey = key; repeats = 0; }
     if ((p.kind as string) === "ceremony-step") { await must("advanceGame", {}, msg); return; }
     const veto = p.kind === "veto-decision" || rnd() < 0.4 ? "always-use-veto" : "never-use-veto"; // a player on the block (or holding the veto) uses it // a varied player: sometimes uses the veto
@@ -270,7 +297,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const lobby = async (npcId: string, deal: (typeof DEALS)[number] | null): Promise<void> => {
       if (!present.includes(npcId)) await social("askToTalkAlone", { npcId });
       await social("recordInteraction", { initiator: "player", witnessSet: ["player", npcId], content: "I make my case for staying and ask what they need from me", kind: "strategy" });
-      if (deal && week >= HOSTILE_FROM_WEEK) { const d = await social("makeDeal", { with: npcId, kind: deal, terms: "keep me off the block" }); if (d && !d.refused) dealtWith.add(npcId); }
+      if (deal && week >= HOSTILE_FROM_WEEK) { const d = await pitchDeal({ with: npcId, kind: deal, terms: "keep me off the block" }); if (d && !d.refused) dealtWith.add(npcId); }
     };
     if (hoh && hoh !== "player" && noms.length === 0) { await lobby(hoh, t % 3 === 0 ? "safety" : null); return true; } // the window before nominations is short: every talk goes to the HOH
     if (noms.includes("player")) {
@@ -287,12 +314,38 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     return false;
   };
 
+  /** ORW-1099: a held fact whose subject is still in the house, for each secret lever (the surviving player only). */
+  const outNow = (): Set<string> => new Set<string>((sess().live?.evictionOrder ?? []) as string[]);
+  const usable = (): Array<{ id: string; subject: string }> => { const out = outNow(); return facts.filter((x) => !out.has(x.subject)); };
+  /** a trade needs a secret about a third party the recipient has not been given yet */
+  const tradeFact = (recipient: string): string | undefined => usable().find((x) => x.subject !== recipient && !spentFacts.has(x.id) && !tradedTo.has(`${x.id}|${recipient}`))?.id;
+  /** the NPC confronted is the subject of the fact when the player holds one about them, else any fact still about someone in the house */
+  const confrontFact = (npc: string): string | undefined => { const u = usable(); return (u.find((x) => x.subject === npc) ?? u[0])?.id; };
+  const exposeFact = (): string | undefined => usable().find((x) => !spentFacts.has(x.id))?.id;
+  /** ORW-1099: ask the next deal kind not yet made this season (each kind is tried up to DEAL_TRIES times). True when the turn was used. */
+  const askNextDealKind = async (npc: string, other: string): Promise<boolean> => {
+    // the kind tried least so far goes next, so a kind the houseguests keep refusing cannot starve the others of turns
+    const kind = ALL_DEAL_KINDS.filter((k) => !dealMade.has(k) && (dealTries.get(k) ?? 0) < DEAL_TRIES && !(k === "protect-third" && other === npc)).sort((a, b) => (dealTries.get(a) ?? 0) - (dealTries.get(b) ?? 0))[0];
+    if (!kind) return false;
+    dealTries.set(kind, (dealTries.get(kind) ?? 0) + 1);
+    const req: Record<string, unknown> = { with: npc, kind, terms: "let's look after each other" };
+    if (kind === "protect-third") req["third"] = other;
+    if (kind === "comp-throw" || kind === "veto-save") req["direction"] = "ask";
+    if (kind === "package") req["parts"] = [{ kind: "safety" }, { kind: "information" }];
+    rec.tried[`deal:${kind}`] = (rec.tried[`deal:${kind}`] ?? 0) + 1;
+    const d = await pitchDeal(req);
+    if (d && !d.refused) { dealtWith.add(npc); dealMade.add(kind); } else rec.refused[`deal:${kind}`] = (rec.refused[`deal:${kind}`] ?? 0) + 1;
+    return true;
+  };
+
   const talk = async (t: number): Promise<void> => {
     const wa = await read("whereabouts", {});
     const present: string[] = (wa?.present ?? []).map((x: { id: string }) => x.id).filter((id: string) => id !== "player");
     // answer an approach first: a houseguest who came to the player is spoken to (a bonding approach warmly, a probing one carefully)
     const inits = (await read("socialInitiatives", {})) as Array<{ houseguest: { id: string }; motive: string }> | null;
     if (inits?.length) { const a = inits[0]!; await social("recordInteraction", { initiator: a.houseguest.id, witnessSet: ["player", a.houseguest.id], content: a.motive === "bond" ? "they came over to talk and we got along" : "they came over to feel me out and I gave little away", kind: a.motive === "bond" ? "bonding" : "strategy" }); }
+    // ORW-1117: the surviving player takes a one-hour daytime nap now and then, so the nap lever (flag ORWELL_NAP) is reached and the nightly ablation can measure it (the lever refuses by itself outside its window)
+    if (opts.survive === true && t % 24 === 11 && ["morning", "afternoon"].includes(sess().live?.timeOfDay)) { const n = await social("nap", { hours: 1 }); if (n?.ok === true) return; }
     if (present.length === 0) { await social("hangOut", { maxBeats: 2 }); return; }
     if (opts.survive === true && await survive(t, present)) return;
     const npc = present[t % present.length]!, other = present[(t + 1) % present.length]!;
@@ -300,7 +353,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const hostile = opts.survive !== true || week >= HOSTILE_FROM_WEEK;
     switch (t % 16) {
       case 0: case 5: case 9: case 13: await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we talk about home and laugh for a while", kind: SCENES[t % SCENES.length] }); break;
-      case 1: if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we get to know each other over a long talk", kind: "bonding" }); else { const d = await social("makeDeal", { with: npc, kind: DEALS[(t >> 4) % DEALS.length], terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(npc); } break;
+      case 1: if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we get to know each other over a long talk", kind: "bonding" }); else if (opts.survive === true && await askNextDealKind(npc, other)) break; else { const d = await pitchDeal({ with: npc, kind: DEALS[(t >> 4) % DEALS.length], terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(npc); } break;
       case 2: await social("confide", { npcId: npc }); break;
       case 3: await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "I tell them they are safe with me this week", kind: "alliance", assurance: { kind: "safe" } }); break;
       case 4: await social("recordInteraction", { initiator: npc, witnessSet: ["player", npc], content: "they tell me I am safe with them this week", kind: "alliance", assurance: { kind: "vote" } }); break;
@@ -310,8 +363,14 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       case 10: if (hostile && present.length >= 2 && t % 48 === 10) await social("accuseTie", { aId: npc, bId: other }); break;
       case 11: await social("callInFavor", { npcId: npc }); break;
       case 12: await social("diaryRoom", { entry: "I think I am in a decent spot this week." }); break;
-      case 14: { const f = factIds[t % Math.max(1, factIds.length)]; if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we trade stories and laugh", kind: "bonding" }); else if (f) await social("tradeSecret", { toNpcId: npc, factId: f }); else await social("tradeSecret", { toNpcId: npc, bluff: true, subject: other }); break; }
-      default: { const f = factIds[0]; if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we sit together and talk about the week", kind: "bonding" }); else if (f) await social(t % 32 === 15 ? "confront" : "exposeSecret", t % 32 === 15 ? { npcId: npc, factId: f } : { factId: f }); else await social("moveTo", { room: "kitchen" }); }
+      case 14: { const f = opts.survive === true ? tradeFact(npc) : factIds[t % Math.max(1, factIds.length)]; if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we trade stories and laugh", kind: "bonding" }); else if (f) { const r = await social("tradeSecret", { toNpcId: npc, factId: f }); if (opts.survive === true && r && !r.refused) tradedTo.add(`${f}|${npc}`); } else await social("tradeSecret", { toNpcId: npc, bluff: true, subject: other }); break; }
+      default: {
+        const confronting = t % 32 === 15;
+        const f = opts.survive === true ? (confronting ? confrontFact(npc) : exposeFact()) : factIds[0];
+        if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we sit together and talk about the week", kind: "bonding" });
+        else if (f) { const r = await social(confronting ? "confront" : "exposeSecret", confronting ? { npcId: npc, factId: f } : { factId: f }); if (opts.survive === true && !confronting && r && r.exposed === true) spentFacts.add(f); }
+        else await social("moveTo", { room: "kitchen" });
+      }
     }
   };
 
@@ -343,12 +402,15 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     if (msg % talkEvery === 0) await talk(msg / talkEvery | 0);
     if (msg % 40 === 20) { // learn what the player knows: the facts a secret trade or confrontation can use
       const d = await read("getVisibleStateFor", { entity: "player" });
-      for (const f of (d?.knowledge ?? []) as Array<{ id?: string }>) if (f.id && !factIds.includes(f.id) && factIds.length < 24) factIds.push(f.id);
+      for (const f of (d?.knowledge ?? []) as Array<{ id?: string; pathway?: string; subject?: string }>) {
+        if (f.id && !factIds.includes(f.id) && factIds.length < 24) factIds.push(f.id);
+        if (opts.survive === true && f.id && f.pathway !== "diary-room" && f.subject && f.subject !== "player" && !facts.some((x) => x.id === f.id) && facts.length < 40) facts.push({ id: f.id, subject: f.subject });
+      }
     }
     if (msg % advEvery === advEvery - 1) {
       const r = await must("advanceGame", {}, msg); rec.advances++;
       advanceOutcome = r === null ? "refused" : "ok";
-      if (r?.held) await pass(`h${msg}`); else await answer(r);
+      if (r?.held) { if (r.held.next !== "premiere-arrival" && r.held.next !== "champagne-circle") await pass(`h${msg}`); } else await answer(r); // ORW-1524: production owns the premiere's timing; the player just keeps talking
       if (r?.finished) finished = true;
       await faultsNow();
     }
@@ -359,12 +421,12 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const out = !!sess().live?.evictionOrder?.includes(sess().house?.player?.id);
     if (out && rec.playerOutWeek === undefined) rec.playerOutWeek = week;
     while (stampedUpTo < evs.length) stamp[stampedUpTo++] = { msg, week, out };
-    const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]) };
+    const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]), ...(trackView ? { nv: narratorView } : {}) };
     if (msg % sampleEvery === 0) row.st = sampleState();
     rec.trace.push(row);
     if (opts.against) { // the ablation's early exit: the first row that differs from the baseline is where the toggled flag first changed the game
       const b = opts.against[msg];
-      if (!b || b.ev !== row.ev || b.last !== row.last || (b.st !== undefined && row.st !== undefined && b.st !== row.st)) { rec.stopped = "diverged"; rec.divergedAt = msg; msg++; break; }
+      if (!b || b.ev !== row.ev || b.last !== row.last || (b.st !== undefined && row.st !== undefined && b.st !== row.st) || (b.nv !== undefined && b.nv !== row.nv)) { rec.stopped = "diverged"; rec.divergedAt = msg; msg++; break; }
     }
     if (opts.watch && (await opts.watch({ sess: sess(), engine: rt.registry.sandboxFor(user).engine, call, msg }))) { rec.stopped = "watched"; msg++; break; }
     const stalled = stallWatch.note(msg, { week, phase: gs?.phase, day: gs?.dayNumber, pending: gs?.pending?.kind ?? null }, advanceOutcome);

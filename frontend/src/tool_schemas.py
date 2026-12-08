@@ -1313,7 +1313,17 @@ FUNCTION_TOOL_SCHEMAS = [
                         },
                         "required": ["kind"],
                     },
+                    "pact": {
+                        "type": "object",
+                        "description": "Optional. Set ONLY when, in the scene, someone explicitly put a vote pact to the others present: 'let's all vote out <nominee> this week'. `target` is the nominee's id; `by` is 'player' (default) when the player proposed it, else the id of the houseguest in the scene who proposed it to the player. Never for hints, hopes or a lone opinion. The engine decides who agrees and whether anyone keeps it.",
+                        "properties": {
+                            "target": {"type": "string", "description": "The id of the nominee the pact would vote out."},
+                            "by": {"type": "string", "description": "'player', or the houseguest id (in withIds) who proposed it."},
+                        },
+                        "required": ["target"],
+                    },
                     "actor": {"type": "string", "description": "Optional. Set ONLY when a houseguest, not the player, did the act `kind` names to the player: that houseguest's id (it must be in withIds). Omit it when the player did it."},
+                    "ownSecret": {"type": "boolean", "description": "Optional. true ONLY when the player confided to the houseguests in the scene something private about the player's own self or past that they had been keeping to themself. They hold it and may pass it on."},
                     "heardAboutMe": {
                         "type": "object",
                         "description": "Optional. Set ONLY when a houseguest in the scene TOLD the other houseguests present something about the player: that the player is gunning for them (targeting) or has betrayed someone (betrayal). `by` is the teller's id (in withIds, never the player). The engine decides how far each listener believes it.",
@@ -1419,7 +1429,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "submitDecision",
-            "description": "Resolve the player's pending game decision and continue — ONLY for the competition approach (comp-intent / comp-round), the in-chat deal-offer answer and the player's own answer to an accusation at a house meeting (meeting-answer), using the `kind` from the pending decision. Every other binding choice (nominations, vetoes, votes, goodbye messages, finale picks, self-evict…) is committed ONLY by the player's own confirm on its decision card: present it and WAIT; submitting it here is refused. The engine validates legality server-side.",
+            "description": "Resolve the player's pending game decision and continue — ONLY for the competition approach (comp-intent / comp-round), the in-chat deal-offer answer, the player's own answer to an accusation at a house meeting (meeting-answer) and the player saying first, in their own words, what the house is talking about about them (say-it-first), using the `kind` from the pending decision. Every other binding choice (nominations, vetoes, votes, goodbye messages, finale picks, self-evict…) is committed ONLY by the player's own confirm on its decision card: present it and WAIT; submitting it here is refused. The engine validates legality server-side.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1430,6 +1440,7 @@ FUNCTION_TOOL_SCHEMAS = [
                         "enum": sorted(_DECISION_KINDS - {"ceremony-step"}),  # a watch step is answered by advanceGame; the engine always refuses it here, so never offer it to the model (ORW-281 4a)
                         "description": "Only comp-intent / comp-round (send `intent`), deal-offer (send `vote`: accept | decline) and meeting-answer "
                                        "(send `vote`: deny | admit | redirect, and `statement`: the player's own words, as they wrote them) "
+                                       "and say-it-first (send `statement`: the player's own words to the room, exactly; only when the player chose to say it) "
                                        "are submittable here. deal-offer answers a houseguest's STANDING offer in the "
                                        "chat — it is not a pending decision card. Every other kind is committed ONLY by "
                                        "the player's own confirm on its decision card and is refused by this tool.",
@@ -1440,7 +1451,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "save": {"type": "string", "description": "Card-only (veto-decision): committed on the player's card; refused here."},
                     "replacement": {"type": "string", "description": "Card-only (replacement): committed on the player's card; refused here."},
                     "vote": {"type": "string", "description": "deal-offer: accept | decline. meeting-answer: deny | admit | redirect. Every other vote kind (eviction-vote, juror-vote, goodbye-message, exit-interview…) is card-only and refused here."},
-                    "statement": {"type": "string", "description": "meeting-answer: the player's own words, kept as given. Card-only (finale-statement, juror-question, goodbye-message text): committed on the player's card; refused here."},
+                    "statement": {"type": "string", "description": "meeting-answer / say-it-first: the player's own words, kept as given. Card-only (finale-statement, juror-question, goodbye-message text): committed on the player's card; refused here."},
                     "appeal": {"type": "string", "enum": ["own-game", "mend", "connect", "discredit-rival"], "description": "Card-only (finale-answer): committed on the player's card; refused here."},
                     "intent": {"type": "string", "enum": ["compete", "throw", "play-safe"], "description": "comp-intent / comp-round: the player's declared approach for the competition, asked ONCE up front (round 1) — committed before the competition resolves and locked. The elimination rounds then play out as drama; the player is NOT re-asked each round (the up-front approach is the binding one)."},
                 },
@@ -1572,6 +1583,21 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "searchForHouseguest",
+            "description": "ORW-934: the player is LOOKING FOR a named houseguest. The game walks the player through the house leg by leg on a sensible route (the last recorded sighting first, then nearby rooms); each leg costs clock time and the houseguest may move meanwhile. Nobody is teleported. It ends when the houseguest is found, is somewhere the player cannot go (the Diary Room, a shut door), a house event comes due, the player walks in on a private talk, or it is bedtime. Returns the ordered legs (room, who was there) and the outcome. Voice the legs as ONE compressed passage and invent no sighting that is not in the legs. When the turn's facts already carry a PLAYER SEARCH line the walk is done: voice it, do not call this again.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The houseguest the player is looking for, as the player said the name."},
+                    "maxLegs": {"type": "integer", "description": "Optional: stop after this many legs (the player said to stop or to just check nearby)."},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "premiereIntros",
             "description": "PREMIERE ONLY (#380): the meet-everyone progress — who the player has met and who is STILL to introduce (the stragglers are met in motion), each with their OBSERVABLE public persona (archetype/strategy/background/age/presentation/demeanor — never the soul, a number, or how the player feels). This is a READ, never a checklist — with the entrances OFF the champagne circle already met the whole house (0111); with the staged entrances ON, `complete` is false and `remaining` lists anonymous placeholders only until the last arrival. NEVER run a meet-everyone roll-call from it; use it to pick who deserves a DEEPER scene. First power is REACHABLE once a couple of hot reads form and nobody is invisible, WITHOUT every formal introduction first; returns null outside the premiere.",
             "parameters": {"type": "object", "properties": {}},
@@ -1696,14 +1722,15 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "joinAlliance",
-            "description": "Feature 0107 — when an NPC has PITCHED the player into a named alliance and the player accepts in the scene, call joinAlliance({allianceId}) so they're enrolled. Only a live pitch the player is close enough to the founder for takes; a cold 'add me' is refused — voice the refusal. Pitches and their allianceId surface on gameStatus.alliancePitches.",
+            "description": "Feature 0107 — when an NPC has PITCHED the player into a named alliance and the player accepts in the scene, call joinAlliance({allianceId}) (or joinAlliance({inviter}) when the invitation was voiced in the scene and no pitch id is on gameStatus) so they're enrolled. Only a live pitch the player is close enough to the founder for takes; a cold 'add me' is refused — voice the refusal. Pitches and their allianceId surface on gameStatus.alliancePitches.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "allianceId": {"type": "string", "description": "The id of the alliance the player was pitched (from gameStatus.alliancePitches)."},
+                    "allianceId": {"type": "string", "description": "The id of the alliance the player was pitched (from gameStatus.alliancePitches). Omit only when you pass `inviter`."},
+                    "inviter": {"type": "string", "description": "ORW-1188. Instead of allianceId: the id of the houseguest who invited the player and heard the yes in the scene. The engine joins the alliance that houseguest is really in, or founds one with them; a cold 'add me' is still refused."},
                     "name": {"type": "string", "description": "Optional. The name THIS group would give itself, invented from who they are and how they came together (never a houseguest's name, not one already in use). The engine accepts it only under its naming rules; otherwise its own name stands."},
                 },
-                "required": ["allianceId"],
+                "required": [],
             },
         },
     },
@@ -1727,7 +1754,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "askToTalkAlone",
-            "description": "ORW-727b — when the player asks a houseguest for a private word, or to come over, call askToTalkAlone({ npcId, room?, private? }). Asking for a private word (the default): the game picks the room (the one the player named when it is private and empty, else the nearest private one), moves the player and the houseguest there, and nobody else can come in; set room only when the player named a place. Asking the houseguest to come to them or to find them: set private to false; the houseguest goes to room (the player's own room when none is named) and the player does not move. The houseguest may DECLINE on their own read of the player: returns { outcome, room?, roomName? } with outcome accepted, declined, occupied or gathered. Voice only that result: on accepted, the two are in that room now and the scene that follows is theirs alone; on declined, they stay where they are and say no in character, never a reason; on occupied or gathered, nothing moved. When the state shows openTalkAsk, that houseguest asked the player for a private word: call this lever the moment the player says yes.",
+            "description": "ORW-727b — when the player asks a houseguest for a private word, or to come over, call askToTalkAlone({ npcId, room?, private? }). Asking for a private word (the default): the game picks the room (the one the player named when it is private and empty, else the nearest private one), moves the player and the houseguest there (nothing locks the room: others may walk in later); set room only when the player named a place. Asking the houseguest to come to them or to find them: set private to false; the houseguest goes to room (the player's own room when none is named) and the player does not move. The houseguest may DECLINE on their own read of the player: returns { outcome, room?, roomName? } with outcome accepted, declined, occupied or gathered. Voice only that result: on accepted, the two are in that room now and the two start out alone there; on declined, they stay where they are and say no in character, never a reason; on occupied or gathered, nothing moved. When the state shows openTalkAsk, that houseguest asked the player for a private word: call this lever the moment the player says yes.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1736,6 +1763,17 @@ FUNCTION_TOOL_SCHEMAS = [
                     "private": {"type": "boolean", "description": "True (the default) for a private word; false when the player asks the houseguest to come to them or find them."},
                 },
                 "required": ["npcId"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "askForPrivacy",
+            "description": "ORW-1523 — when the player asks someone who walked in (or anyone nearby) to give them some privacy, to come back in a few minutes, or says they will find them later, call askForPrivacy({ npcIds? }): npcIds are the ones asked; leave it out for everyone here who is not in the talk. Each one decides by who they are and may refuse. Returns { outcome, answers: [{ id, name, left }] } with outcome asked, nobody or gathered. Voice only that: one with left true steps out, one with left false stays and can still hear. Never decide it yourself.",
+            "parameters": {
+                "type": "object",
+                "properties": {"npcIds": {"type": "array", "items": {"type": "string"}, "description": "The houseguests being asked (from the roster); omit for everyone here who is not in the talk."}},
             },
         },
     },
@@ -1924,8 +1962,10 @@ FUNCTION_TOOL_SCHEMAS = [
                             "winner was crowned — the post-season reunion) and the player asks to run it "
                             "back in chat. This ends the finished season and starts a fresh one; the front "
                             "end advances their season counter. Omit it during a normal first-time casting "
-                            "(it no-ops/refuses on a started game). Never use it to reset a LIVE season — "
-                            "a mid-season restart is the player's own confirmed act in the app (New Chat or Settings), never a chat one."
+                            "(it no-ops/refuses on a started game). Over a LIVE season it is the player's own confirmed act: when they ask in chat "
+                            "to end it and start over, say once, out of fiction, that this ends the current season, and on their yes call this with "
+                            "confirmRestart=true. Never set it without that yes, and never refuse the request: the in-chat restart and the app's "
+                            "New Season button are the same door."
                         ),
                     },
                     "keepCharacter": {
@@ -2008,6 +2048,14 @@ FUNCTION_TOOL_SCHEMAS = [
                             "closest of these (never required; \"unstated\" records that they chose not to say, and is never re-asked). "
                             "Never inferred from their name — only record this from what they actually said."
                         ),
+                    },
+                    "playerAge": {
+                        "type": "string",
+                        "description": "Their age as a number, from what they said (ORW-1176). \"unstated\" records that they chose not to say. Never guessed.",
+                    },
+                    "playerAppearance": {
+                        "type": "string",
+                        "description": "Their look in their own words: build, hair, what they usually wear (ORW-1176). \"unstated\" records that they chose not to say. Never guessed from a name or a photo.",
                     },
                 },
                 "required": [],
@@ -2122,6 +2170,23 @@ def with_deal_depth_kinds(schemas: list) -> list:
     return out
 
 
+def without_felt_minutes(schemas: list) -> list:
+    """World first (TC-2.2): under ``ORWELL_WORLD_FIRST`` the model is not offered `feltMinutes` on any tool (the clock is the engine's alone). OFF (default) => the SAME list object, so every
+    setting-off request is byte-identical; ON => a copy with the property removed from a deep copy of each tool that has it; the shared base is never mutated."""
+    from src.settings import world_first_enabled
+    if not world_first_enabled():
+        return schemas
+    import copy
+    out = []
+    for s in schemas:
+        props = s.get("function", {}).get("parameters", {}).get("properties") if isinstance(s, dict) else None
+        if isinstance(props, dict) and "feltMinutes" in props:
+            s = copy.deepcopy(s)
+            s["function"]["parameters"]["properties"].pop("feltMinutes", None)
+        out.append(s)
+    return out
+
+
 # The Diary-Room reads are flag-gated engine tools (ORWELL_PLAYER_DOSSIER → `playerDossier`, ORWELL_BOOTH_RECEIPTS →
 # `boothReceipts`): with the flag OFF the engine returns an empty result — a DEAD tool — so the model is not sent a
 # schema for it. Only an EXPLICIT False (a probed flag) drops the tool: unprobed / unknown / ON keep today's list.
@@ -2166,10 +2231,13 @@ ORWELL_GAME_TOOLS = frozenset({
     "callInFavor",
     # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided consent and room).
     "askToTalkAlone",
+    "askForPrivacy",  # ORW-1523: asking whoever walked in to give a talk some room (engine-decided)
     # B64/0049: the Vault-free presence read (who's here, who's one room over).
     "whereabouts",
     # L21/L24: the player directs their own movement (the engine never auto-relocates a person).
     "moveTo",
+    # ORW-934: looking for a houseguest walks the house leg by leg (the engine plays it out; nobody is teleported).
+    "searchForHouseguest",
     # PREMIERE meet-everyone (#380): the premiere-only meet-everyone tracker — the read + the mark.
     "premiereIntros", "markHouseguestMet",
     # B56/0048: the reunion reads — the public recap + the post-season Vault unsealing.

@@ -116,6 +116,16 @@ export interface HiddenElement {
   lastFiredWeek?: number;
 }
 
+/** ORW-1423: where a houseguest born outside the 50 states and DC was born, and the age they came (dealt in bornAbroad.ts). */
+export interface BornAbroad {
+  /** The birth place as the survey names it ("Mexico", "Philippines", "Puerto Rico"). */
+  place: string;
+  /** The age they came to the 50 states (always below their current age). */
+  arrivedAge: number;
+  /** Puerto Rico: born on the island, a US citizen by birth, not an immigrant. */
+  island?: true;
+}
+
 export interface Character {
   archetype: Archetype;
   strategyStyle: StrategyStyle;
@@ -228,6 +238,12 @@ export interface Character {
   ethnicity?: string;
   genderPresentation?: "man" | "woman" | "nonbinary";
   outOrientation?: string;
+  /**
+   * ORW-1423: where the houseguest was born when it was outside the 50 states and DC, and the age they came. Dealt from
+   * the FINAL heritage and age on its own side stream (src/engine/bornAbroad.ts), so the place agrees with the heritage.
+   * Absent for someone born in the 50 states. Public, Vault-free, descriptive only. Optional: older saves load without it.
+   */
+  bornAbroad?: BornAbroad;
   /**
    * Seeded, typed HIDDEN elements (B50) — engine-side secrets the public persona may match or wildly
    * diverge from. NEVER projected to the player (the NPC card carries name + status only); they surface
@@ -961,6 +977,7 @@ export function generateHouse(
   // so every dial that already coexisted, every signature and lexicon) is byte-identical to before.
   const voiceFixRng = new SeededRandom(hashSeed(`voice-fix:${npcs.map((n) => n.name).join("|")}`));
   const stressTellCounts = new Map<string, number>();
+  const voiceDialCounts = new Map<string, number>(); // ORW-480: humor and energy spread across the cast (MAX_PER_SPREAD_DIAL)
   // 0085: deal the static INFLUENCE aptitudes (persuasiveness/susceptibility) cast-wide off a names-keyed
   // side rng — archetype-correlated, byte-stable, off the main stream (no calibration impact). Engine-only.
   const influenceRng = new SeededRandom(hashSeed(`influence:${npcs.map((n) => n.name).join("|")}`));
@@ -974,7 +991,7 @@ export function generateHouse(
     n.character.demeanor = demeanors[i]!;
     n.character.appearance = withBuild(n.character.appearance, builds[i]!);
     n.character.presentation = presentations[i]!;
-    n.character.voice = generateVoice(voiceRng, n.character.archetype, { fixRng: voiceFixRng, tellCounts: stressTellCounts, demeanor: n.character.demeanor });
+    n.character.voice = generateVoice(voiceRng, n.character.archetype, { fixRng: voiceFixRng, tellCounts: stressTellCounts, demeanor: n.character.demeanor, dialCounts: voiceDialCounts });
     n.character.influence = generateInfluence(influenceRng, n.character.archetype);
   });
   return { npcs, acceptance };
@@ -1006,6 +1023,10 @@ export interface OobeInput {
    * from the Character entirely (never a fabricated default — mirrors every other OOBE field here).
    */
   genderPresentation?: "man" | "woman" | "nonbinary";
+  /** ORW-1176: the player's age, from the casting interview. Absent ⇒ 0 (the engine invents no canon for a name-only intake). */
+  age?: number;
+  /** ORW-1176: the player's look in their own words, from the casting interview. Absent ⇒ "" (never improvised from a name hash). */
+  appearance?: string;
 }
 
 /** Per-disposition emotional volatility seed (the emotional-modifier baseline, decision 0001). Exported so
@@ -1051,6 +1072,24 @@ export function resolveStrategyStyle(
   if (known && requested && (spec.styles as readonly string[]).includes(requested)) return { applied: requested as StrategyStyle };
   const applied = spec.styles[0]!;
   return known && requested ? { applied, adjusted: { requested, applied } } : { applied };
+}
+
+/**
+ * ORW-1075 - a save written before #3247 can hold a canonical player style that is not the one the player chose (the engine replaced a style outside the
+ * archetype's pair with the pair's first entry). The player's own words ride on `persona.strategyStyle`. When those words name one of the archetype's allowed
+ * styles (case, spaces and hyphens ignored) and the stored style differs, the stored style is repaired to the chosen one. Idempotent; a persona that names
+ * no allowed style, an unauthored archetype, or an already-matching style changes nothing. Returns the style it applied, or undefined when nothing changed.
+ */
+export function repairPlayerStrategyStyle(player: { character: { archetype: string; strategyStyle: StrategyStyle }; persona?: { strategyStyle?: string }; archetypeDefaulted?: boolean }): StrategyStyle | undefined {
+  if (player.archetypeDefaulted) return undefined;
+  const spec = SPEC_OF.get(player.character.archetype as Archetype);
+  const words = player.persona?.strategyStyle;
+  if (!spec || typeof words !== "string") return undefined;
+  const key = (t: string): string => t.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-+|-+$/g, "");
+  const chosen = spec.styles.find((st) => key(st) === key(words));
+  if (!chosen || chosen === player.character.strategyStyle) return undefined;
+  player.character.strategyStyle = chosen;
+  return chosen;
 }
 
 /**
@@ -1107,8 +1146,8 @@ export function runPlayerOOBE(input: OobeInput): PlayerCharacter {
       background: input.backstory?.trim() || "",
       // No name-hash appearance (#529): the human authored no look, so it stays empty — the portrait
       // is never improvised from a name hash.
-      appearance: "",
-      age: 0,
+      appearance: input.appearance?.trim() || "",
+      age: Number.isInteger(input.age) && (input.age as number) > 0 ? (input.age as number) : 0,
       presentation: "",
       // The player authors their own hidden material (`privateStrategy`); the typed hidden-element pool
       // is for generated NPCs only, so the player's stays empty.
@@ -1139,6 +1178,8 @@ export function startNewGame(
     backstory?: string; privateStrategy?: string; motivation?: string; interviewNotes?: string[];
     /** How the player presents (issue #1326) — OPTIONAL, mirrors a houseguest's public facet. */
     genderPresentation?: "man" | "woman" | "nonbinary";
+    /** ORW-1176: the casting interview's age and look answers, as recorded ("unstated" = the player declined). */
+    playerAge?: string; playerAppearance?: string;
     /** NAME-1 (#547): prior seasons' names this game's new cast should avoid (bounded, fail-soft). */
     priorCastNames?: readonly string[];
     /** ORW-508: recent-seasons avoid sets (hometowns, vocations); absent for seeded headless runs. */
@@ -1147,8 +1188,10 @@ export function startNewGame(
 ): GameHouse {
   const rng = new SeededRandom(opts.seed);
   const npcs = generateHouse(rng, opts.priorCastNames, opts.avoid).npcs;
+  const look = resolvePlayerLook(opts.seed, opts.playerAge, opts.playerAppearance);
   const player = runPlayerOOBE({
     name: opts.playerName,
+    ...look,
     ...(opts.archetype ? { archetype: opts.archetype } : {}),
     ...(opts.strategyStyle ? { strategyStyle: opts.strategyStyle } : {}),
     ...(opts.personaArchetype ? { personaArchetype: opts.personaArchetype } : {}),
@@ -1160,6 +1203,28 @@ export function startNewGame(
     ...(opts.genderPresentation ? { genderPresentation: opts.genderPresentation } : {}),
   });
   return { player, npcs };
+}
+
+/**
+ * ORW-1176: turn the casting interview's age and look answers into the player's age and appearance. Only fields the interview
+ * RECORDED are touched (an intake that never asked leaves age 0 / look blank, as before). A stated age (18 to 99) and a stated
+ * look are used as given. A recorded "unstated" (the player declined) or an unreadable age takes the producer's seeded draw from
+ * the same generator the cast uses, on its own side stream, so the season never opens with age 0 or a blank look.
+ */
+export function resolvePlayerLook(seed: number, rawAge?: string, rawLook?: string): { age?: number; appearance?: string } {
+  const out: { age?: number; appearance?: string } = {};
+  const ageText = (rawAge ?? "").trim();
+  const lookText = (rawLook ?? "").trim();
+  if (!ageText && !lookText) return out;
+  let drawn: { appearance: string; age: number } | null = null;
+  const draw = () => (drawn ??= generateAppearance(new SeededRandom(hashSeed(`${seed}:player-look`))));
+  if (ageText) {
+    const m = /\d{1,3}/.exec(ageText);
+    const n = m ? parseInt(m[0], 10) : NaN;
+    out.age = n >= 18 && n <= 99 ? n : draw().age;
+  }
+  if (lookText) out.appearance = lookText.toLowerCase() === "unstated" ? draw().appearance : lookText;
+  return out;
 }
 
 // --- Helpers for the spec's invariants ----------------------------------------

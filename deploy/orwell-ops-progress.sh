@@ -72,7 +72,13 @@ _ops_progress_write() {
     printf '"total":%s,'     "${total:-0}"
     printf '"message":"%s",' "$message"
     printf '"running":%s,'   "${running:-false}"
-    printf '"ok":%s,'        "${ok:-false}"
+    printf '"ok":%s,'        "${ok:-false}"   # ok may be the literal null (ORW-1074: cancelled)
+    # ORW-1048: one explicit outcome word beside the older running/ok/error fields (those stay, readers unchanged).
+    local outcome=failed
+    if [[ "${running:-false}" == true ]]; then outcome=running
+    elif [[ "${ok:-false}" == true ]]; then outcome=ok
+    elif [[ "${ok:-false}" == null ]]; then outcome=cancelled; fi
+    printf '"outcome":"%s",' "$outcome"
     printf '"error":"%s",'   "$error"
     printf '"ts":"%s"'       "$ts"
     printf '}\n'
@@ -104,4 +110,10 @@ ops_progress_done() {
 ops_progress_fail() {
   local reason="${1:-failed}"
   _ops_progress_write "${ORWELL_OPS_ACTION:-ops}" "${ORWELL_OPS_STEP:-0}" "${ORWELL_OPS_TOTAL:-0}" "FAILED: ${reason}" false false "$reason"
+}
+
+# ORW-1074: the run was cancelled on purpose before it changed anything: ok is null (neither success nor failure).
+ops_progress_cancel() {
+  local reason="${1:-cancelled}"
+  _ops_progress_write "${ORWELL_OPS_ACTION:-ops}" "${ORWELL_OPS_STEP:-0}" "${ORWELL_OPS_TOTAL:-0}" "CANCELLED: ${reason}" false null ""
 }

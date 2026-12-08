@@ -106,3 +106,34 @@ def test_T19_a_clear_move_must_move_the_player_before_the_reply(tmp_path):
     data = json.loads((run / "judge" / "report.json").read_text())
     t19 = sorted(f["turn"] for group in data["findings"].values() for f in group if f["check"] == "T19")
     assert t19 == ["turn-1", "turn-3"]
+
+
+def _card_log(tmp_path, through_the_card):
+    """A played log around the player's own nominations card: the card is open, then the nominees appear. Answered through the card, the answer is its own card-only line
+    (no message) before the next chat turn; bypassed, the chat message itself closes the card and commits the nominees."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    house = [{"id": f"h{i}", "name": n, "status": "active"} for i, n in enumerate(["Aa Bb", "Cc Dd", "Ee Ff", "Ii Jj"])]
+
+    def read(card, noms):
+        state = {"phase": "nominations", "week": 1, "timeOfDay": "afternoon", "dayNumber": 2, "player": {"id": "p", "name": "Gg Hh"}, "house": house,
+                 "pending": {"kind": card} if card else None}
+        status = {"pending": {"kind": card} if card else None, "hoh": {"name": "Gg Hh"}, "nominees": [{"name": n} for n in noms], "finished": False, "winner": None}
+        return {"state": state, "status": status, "whereabouts": {"whereabouts": {"room": "hoh-room", "present": []}}}
+    scene = "The room goes quiet as the keys sit on the table and every face turns, waiting to see whose name will be called first this afternoon. " * 2
+    lines = [dict({"n": 0, "msg": None, "bubbles": []}, **read("nominations", []))]
+    if through_the_card:
+        lines.append(dict({"n": 1, "msg": None, "bubbles": []}, **read(None, ["Aa Bb", "Cc Dd"])))
+    lines.append(dict({"n": 2, "msg": "I put Aa Bb and Cc Dd up.", "bubbles": [scene + " Aa Bb and Cc Dd are on the block."], "secs": 3.0}, **read(None, ["Aa Bb", "Cc Dd"])))
+    (tmp_path / "turns.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+    return tmp_path
+
+
+def test_a_choice_made_in_the_chat_instead_of_the_card_fails_t8_and_one_made_through_the_card_does_not(tmp_path):
+    bypass = _card_log(tmp_path / "bypass", False)
+    assert jt.main(["--run-dir", str(bypass)]) == 1
+    data = json.loads((bypass / "judge" / "report.json").read_text())
+    assert "T8" in {f["check"] for group in data["findings"].values() for f in group}
+    card = _card_log(tmp_path / "card", True)
+    jt.main(["--run-dir", str(card)])
+    data = json.loads((card / "judge" / "report.json").read_text())
+    assert "T8" not in {f["check"] for group in data["findings"].values() for f in group}

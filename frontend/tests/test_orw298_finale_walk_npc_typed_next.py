@@ -24,21 +24,25 @@ def test_npc_final_hoh_continue_then_typed_next_then_the_whole_finale():
         with sync_playwright() as pw:
             b = _launch(pw)
             page = _open(b, stack)
-            c1 = wait_card(page, "Final 2 eviction \u00b7 1 of 2")
+            # ORW-1195 (Ryne's ruling 2026-12-01): the third-place evictee gets goodbyes and an exit interview, so the final-eviction ceremony is 5 steps (decision/choose, result, goodbye, goodbye, exit-interview), not 2.
+            c1 = wait_card(page, "Final 2 eviction \u00b7 1 of 5")
             assert c1["watch"] and c1["confirm"] == "Continue" and not c1["options"], c1
             assert not __import__("re").search(r"evict(s|ed) ", c1["text"]), f"the decision step must not name the result: {c1['text']!r}"
             before = beat_seq(stack)
             click_continue(page)                                   # (a) the Continue button -> /api/orwell/ceremony-continue
             wait_beat_after(stack, before, "Continue on the decision step")
-            c2 = wait_card(page, "2 of 2")
+            c2 = wait_card(page, "2 of 5")
             p2 = pending(stack)
             assert p2 and p2["kind"] == "ceremony-step" and p2["ceremony"]["stepId"] == "result", p2
             before = beat_seq(stack)
             typed_next(page, stack)                                # (b) a typed 'next' advances exactly ONE step: the result step closes, nothing else is skipped
             wait_beat_after(stack, before, "typed next on the result step")
-            no_watch_card(page, "after the result step")
+            # ORW-1297: exactly ONE step, as the Continue button makes (test_orw298_finale_walk_npc_continue_both): the result step closes and the next card is the houseguests' goodbyes, "3 of 5" (ORW-1195),
+            # a watch step the player sees. Until ORW-1297 this walk landed on the player's own goodbye card instead: on this auth-off stack the end-of-turn backstop never saw the pre-resolve's mark
+            # and committed more steps itself after the reply, skipping the goodbyes watch step (beatSeq 594 -> 599 for one typed 'next'). Nothing stranded: the ceremony is not left on the result step.
+            wait_card(page, "3 of 5")
             p3 = pending(stack)
-            assert not p3 or p3["kind"] != "ceremony-step", f"the ceremony must be closed after the result: {p3}"
+            assert p3 and p3["kind"] == "ceremony-step" and p3["ceremony"]["stepId"] != "result", f"one typed 'next' closes the result step and stops at the next watch step: {p3}"
             assert (eng_state(stack).get("phase") or "").startswith("finale"), eng_state(stack).get("phase")
             trace = []
             _finish(page, stack, trace, want_kinds=("finale-statement", "finale-answer"), forbid_kinds=("juror-vote", "juror-question"))

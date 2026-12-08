@@ -175,6 +175,7 @@ def build_effective_tool_policy(
     *,
     disabled_tools: Optional[Iterable[str]] = None,
     last_user_message: object = "",
+    game_turn: bool = False,
 ) -> ToolPolicy:
     """Compose the effective policy for one agent turn.
 
@@ -187,7 +188,10 @@ def build_effective_tool_policy(
     hidden: Set[str] = set()
     reasons = {tool: "Tool is disabled for this request." for tool in disabled}
 
-    guide_reason = detect_guide_only_turn(last_user_message)
+    # ORW-1359 (row 15): in a game turn the player's message is speech to the houseguests, not a request to
+    # the agent, so "don't use tools like that on me" must not switch off the game tools (the engine would
+    # record nothing that turn). Ordinary chat is unchanged.
+    guide_reason = None if game_turn else detect_guide_only_turn(last_user_message)
     if guide_reason:
         all_tools = known_tool_names()
         disabled.update(all_tools)

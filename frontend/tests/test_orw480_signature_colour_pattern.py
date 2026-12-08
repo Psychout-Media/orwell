@@ -201,7 +201,7 @@ def test_the_audit_gives_a_card_with_no_signature_and_no_wardrobe_one_rewrite_ea
     written = []
 
     replies = ['{"wardrobe": ["rust flannel shirt", "canvas work pants"], "lookSignature": "a woven shell necklace"}',
-               '{"lookSignature": "a plain cap"}']
+               '{"lookSignature": "a plain steel watch"}']  # ORW-1469: a cap with no cap in the wardrobe now fails the look check
 
     async def llm(messages):
         if "casting director of a reality show" in messages[0]["content"]:

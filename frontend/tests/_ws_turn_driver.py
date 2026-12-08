@@ -7,7 +7,9 @@ re-serialised as SSE text, so substring assertions like '"type": "message_saved"
 No Origin header is sent, which the server's CSWSH guard allows for a non-browser client."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import time
 from typing import Optional
 
@@ -54,13 +56,41 @@ def _dropped(exc: BaseException) -> bool:
     return isinstance(exc, (ConnectionClosed, EOFError, ConnectionError, OSError))
 
 
+def _test_node() -> str:
+    return (os.environ.get("PYTEST_CURRENT_TEST") or "").rsplit(" (", 1)[0]
+
+
+# ORW-480: a walk that plays SEVERAL seasons in one test (`_a64_walk._walk_seeded_week` and test_orw785 take the first season whose built precondition holds) sends the same helper ids in every
+# season ("p0h-first", "a64-1", ...). Scoped to the test alone, the second season's first line was a repeat of the first season's (ORW-1223): acked without a run, and the walk waited for a
+# reply that never came. `season_scope(token)` adds the season to the scope of the running test's ids from then on; set once per season, before its first line.
+_SEASON: dict = {}
+
+
+def season_scope(token: str) -> None:
+    _SEASON.clear()
+    _SEASON[_test_node()] = token
+
+
+def _scoped_id(client_msg_id: str) -> str:
+    """ORW-1223: the server treats a clientMsgId the user already stored (answered, or in another chat) as handled and never runs it again. The real-stack
+    fixtures are module-scoped (one DB per module), so a fixed id a helper reuses in every test (a warm-up line) would be a repeat from the second test on.
+    Scope a caller's id to the running test: the same id within one test stays the same id (B15's same-id retry), a new test gets a new one. Within a test, a
+    season set by `season_scope` is part of the scope too (a new season gets new ids)."""
+    node = _test_node()
+    season = _SEASON.get(node)
+    if not node and not season:
+        return client_msg_id
+    key = f"{node}#{season}" if season else node
+    return f"{client_msg_id}-{hashlib.sha1(key.encode()).hexdigest()[:8]}"
+
+
 def ws_turn(fbase: str, session_id: str, text: str, *, mode: str = "agent", timeout: float = 180.0,
             headers: Optional[dict] = None, client_msg_id: Optional[str] = None, collect: bool = True) -> dict:
     """Drive ONE turn over the socket. Returns {"canonical", "events", "text", "saved", "done", "body", "reconnects"}; raises WsTurnError on a typed refusal or a timeout.
     `collect=False` returns as soon as the turn is accepted (the run is kicked; the caller does not read the stream)."""
     from websockets.sync.client import connect
     deadline = time.time() + timeout
-    cmid = client_msg_id or f"drv_{int(time.time() * 1000)}"
+    cmid = _scoped_id(client_msg_id) if client_msg_id else f"drv_{int(time.time() * 1000)}"
     out: dict = {"canonical": session_id, "events": [], "text": "", "saved": [], "done": False, "body": "", "reconnects": 0}
     accepted = False  # the server acked the turn: a later drop only re-subscribes, it never resends
     while True:

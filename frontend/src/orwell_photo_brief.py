@@ -16,11 +16,14 @@ first and last name are scrubbed from every text sent to the writer and a brief 
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
 import re
 from typing import Awaitable, Callable, Optional, Union
+
+from src import orwell_retry_policy as RP  # ORW-1470: a failed brief call is retried before the floor shot card stands, and a floor is recorded
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +128,7 @@ SYSTEM = (
     "or mid-motion); natural and not acted. This sentence alone says how they stand or sit and what their hands are doing.\n"
     "inFrame: an array of exactly two OBJECTS in the frame that belong to their life in this place, taken from their sheet; not clothes or jewellery or nails they are wearing and not the signature item.\n"
     "wear: what they wear today, taken from their wardrobe, in their own everyday clothes, dressed for the dealt season and weather as a real person would: no tank top, shorts, sundress or flip-flops on a winter or cold, wet or windy day, and no parka, heavy coat or knit hat on a hot one.\n"
-    "signature: when the sheet has a lookSignature, write exactly that; otherwise one object or detail of theirs that makes them memorable and fits their life; it is not one of the clothes listed in wear and it must show in a half-length frame (head to mid-torso with the hands): never footwear or anything below the belt. Anything worn (jewellery, painted nails, a chain, a patch on a sleeve) is part of wear, not an object.\n"
+    "signature: when the sheet has a lookSignature, write exactly that; otherwise one object or detail of theirs that makes them memorable and fits their life; it is not one of the clothes listed in wear and it must show in a half-length frame (head to mid-torso with the hands): never footwear or anything below the belt. A signature you choose yourself that is worn (jewellery, painted nails, a chain, a patch on a sleeve) is part of wear, not an object; a lookSignature from the sheet is still written exactly, and then it counts as part of wear.\n"
     "timeLight: the time of day, the light and the weather. The anchors given for each person (the facet of life to feature, the time, the season and weather, the "
     "energy, and the body: how they stand or sit in the frame) are fixed facts: follow them (doing follows the body anchor: not squared and centred with the hands clasped or folded unless the anchor says so); if the weather does not fit the town and season, keep the time and use the nearest plausible weather. When the weather is cold, wet or windy "
     "and their clothes would not do for it, add a layer from their own style (a jacket, an overshirt, a cardigan), as a real person would.\n"
@@ -239,7 +242,8 @@ def build_messages(cards: list, anchors: dict, used: Optional[dict] = None) -> l
     payload = {"cast": cast, "maxCharacters": LIMITS}
     if used and any(used.values()):
         payload["alreadyUsed"] = used
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
+    from src.orwell_prompt_check import guard_messages  # ORW-1476
+    return guard_messages([{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], "photo-brief")
 
 
 # ---------------------------------------------------------------------------------------------------- the checks (narrow, deterministic)
@@ -340,11 +344,16 @@ def _quote_in_sheet(quote: str, sheet_norm: str) -> bool:
     return False
 
 
+def _town_name(card: Optional[dict]) -> str:
+    """The hometown's own words: "outside Denver, CO" names Denver, and "outside" is no part of a town's name (ORW-1012)."""
+    return str((card or {}).get("hometown") or "").removeprefix("outside ")
+
+
 def _tie_words(text: str, card: Optional[dict] = None) -> set:
     """Content words of a phrase for the tie check, plus the person's hometown words (a town name counts at any length)."""
     out = _cw(text)
     if card:
-        town = {w.lower() for w in re.findall(r"[A-Za-z\u02bb']{3,}", str(card.get("hometown") or ""))}
+        town = {w.lower() for w in re.findall(r"[A-Za-z\u02bb']{3,}", _town_name(card))}
         out |= {w for w in _norm(text).split() if w in town}
     return out
 
@@ -546,7 +555,7 @@ def objects_from_where(card: dict, where: str, sig_text: str = "", wear: str = "
     """Up to two objects from the place sentence itself: the things it names after the place (its first clause): 'the dock behind her shop, wooden pilings and a moored dinghy' gives
     'wooden pilings' and 'a moored dinghy'. Never a person, a garment, the signature or the clothes."""
     parts = [p.strip(" .") for p in re.split(r",|;|\bwith\b|\band\b|\bbeside\b|\balong\b", str(where or ""))][1:]
-    town = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", str(card.get("hometown") or ""))}
+    town = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", _town_name(card))}
     out: list = []
     sig = _obj_tokens(sig_text)
     for part in parts:
@@ -963,23 +972,54 @@ def build_editor_messages(cards: list, anchors: dict, briefs: dict, failures: di
     payload = {"rewrite": bad, "alreadyAccepted": kept, "alreadyUsed": used_summary({i: b for i, b in briefs.items() if i not in failures}), "maxCharacters": LIMITS}
     if top:
         payload["complete"] = top
-    return [{"role": "system", "content": EDITOR_SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
+    from src.orwell_prompt_check import guard_messages  # ORW-1476
+    return guard_messages([{"role": "system", "content": EDITOR_SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], "photo-brief-editor")
 
 
-async def _call(llm_fn: LlmFn, messages: list, ledger: list, kind: str) -> dict:
+BRIEF_CALL_BUDGET_S = 15.0   # ORW-1470: the most one brief call may spend retrying inline (the whole step is also bounded by BRIEF_STEP_TIMEOUT_S)
+BRIEF_CALL_BACKOFF_RETRIES = 1
+_CALL_USER: contextvars.ContextVar = contextvars.ContextVar("photo_brief_user", default=None)  # set by apply_briefs so a failure is recorded against the player
+
+
+def _record_brief_failure(kind: str, why: str, user, outcome: Optional[str] = None, item: Optional[str] = None) -> None:
+    """ORW-1470: a brief step that ended on the engine's floor is no longer silent. Recorded as what it is. ORW-1484: with an ``outcome`` it states how it ended (retried-and-fixed / substitute-in-place-retry-pending / gave-up-at-cap)."""
     try:
-        text = await llm_fn(messages)
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (no brief: the floor shot card stands)
-        logger.info(f"[photo-brief] {kind} call failed: {type(e).__name__}")
-        ledger.append({"kind": kind, "ok": False})
-        return {}
-    ledger.append({"kind": kind, "ok": True})
+        from src import log_rings
+        log_rings.record_soft_failure(kind, why, user=user, **({"outcome": outcome} if outcome else {}), **({"item": item} if item else {}))
+    except Exception:  # failsoft-ok: the record must never break the shoot; the recorder already WARN-logs first
+        pass
+
+
+BRIEF_KIND = "photo-brief-cast"   # ORW-1484: the retry-list kind for a cast whose briefs are not all authored (the handler is registered at the bottom of this file)
+
+
+def list_unbriefed(user, step: str, why: str, n: int = 0) -> bool:
+    """ORW-1484 (PB2 to PB7, PB9): people are shot on the engine's own prompt for now; the cast is LISTED so the worker authors the missing briefs again (growing waits, a named cap)
+    and the record says substitute-in-place-retry-pending. One item per user: the handler finds who is still unbriefed itself."""
+    return RP.defer_now(step, why, kind=BRIEF_KIND, owner=user, item="cast", payload={"n": int(n)}, substitute="engine-floor-prompt")
+
+
+def _json_obj(text) -> dict:
     try:
         from src import orwell_cast_authoring as A
         obj = A._extract_json(text or "") or {}
-    except Exception:
+    except Exception:  # failsoft-ok: an unreadable reply is an empty answer; the caller (run_with_retry) retries it and records a persistent failure
         obj = {}
     return obj if isinstance(obj, dict) else {}
+
+
+async def _call(llm_fn: LlmFn, messages: list, ledger: list, kind: str) -> dict:
+    """One brief model call. ORW-1470: a raised call or a reply that is not a JSON object is tried again at once with the failure named, then once more after a
+    short growing wait; a call that is still failing is recorded (photo-brief:<kind>-call) and the caller falls to the next pass or the engine's floor."""
+    async def _once(note):
+        return await llm_fn(messages + ([{"role": "user", "content": note + " Answer with the JSON object only."}] if note else []))
+    out = await RP.run_with_retry(_once, step="photo-brief:%s-call" % kind, check=lambda t: None if _json_obj(t) else "not-json",
+                                  owner=_CALL_USER.get(), backoff_retries=BRIEF_CALL_BACKOFF_RETRIES, budget_s=BRIEF_CALL_BUDGET_S)
+    ledger.append({"kind": kind, "ok": bool(out.ok or not str(out.reason or "").startswith("raised:"))})
+    if not out.ok:
+        logger.info(f"[photo-brief] {kind} call failed: {out.reason}")
+        return {}
+    return _json_obj(out.value)
 
 
 def _objects_of(raw: dict, i: str) -> list:
@@ -1089,7 +1129,8 @@ async def _objects_pass(cards: list, anchors: dict, accepted: dict, llm_fn: LlmF
     avoid = sorted({*taken["objects"], *taken["signatures"]})
     payload = {i: {**sheet_of(by_id[i]), "anchors": anchors.get(i, {}), "alreadyInFrame": accepted[i].get("inFrame") or [], "needCount": n,
                    "notAnyOf": avoid + [accepted[i].get("wear", ""), str(accepted[i].get("signature") or "")]} for i, n in need.items() if i in by_id}
-    raw = await _call(llm_fn, [{"role": "system", "content": OBJECTS_SYSTEM}, {"role": "user", "content": json.dumps({"needObjects": payload}, ensure_ascii=False)}], ledger, "objects")
+    from src.orwell_prompt_check import guard_messages  # ORW-1476
+    raw = await _call(llm_fn, guard_messages([{"role": "system", "content": OBJECTS_SYSTEM}, {"role": "user", "content": json.dumps({"needObjects": payload}, ensure_ascii=False)}], "photo-brief-objects"), ledger, "objects")
     if diag is not None:
         diag["raw"] = raw
     landed = 0
@@ -1276,7 +1317,7 @@ def _lc(text: str, proper: Optional[set] = None) -> str:
 
 def proper_words(card: Optional[dict]) -> set:
     """Words that stay capitalised mid-sentence: those of the person's hometown."""
-    return {w.lower() for w in re.findall(r"[A-Za-z\u02bb']+", str((card or {}).get("hometown") or "")) if w}
+    return {w.lower() for w in re.findall(r"[A-Za-z\u02bb']+", _town_name(card)) if w}
 
 
 def brief_sentences(brief: dict, proper: Optional[set] = None) -> str:
@@ -1410,13 +1451,40 @@ def _insert_presentation(prompt: str, sentence: str) -> str:
     return prompt
 
 
+def _ensure_signature(prompt: str, card: Optional[dict]) -> str:
+    """ORW-1469: the card says what makes the person memorable (`lookSignature`); the photo must carry it. The engine's floor prompt never does (only a brief prints it), so a person on the floor path, or a brief that lost
+    its signature to a repair, would be shot without it while the card still claims it. When the card has one and the prompt does not already say it, add it once, as the card's own words, before the light sentence."""
+    sig = look_signature(card or {})
+    if not sig or not isinstance(prompt, str) or sig.lower().rstrip(".") in prompt.lower():
+        return prompt
+    sentence = f"Their one memorable detail, exactly as the sheet says and plainly visible: {sig}."
+    if " Light: " in prompt:
+        return prompt.replace(" Light: ", f" {sentence} Light: ", 1)
+    return f"{prompt.rstrip()} {sentence}"
+
+
+def _ensure_on_camera(prompt: str, card: Optional[dict]) -> str:
+    """ORW-1469: the card's `physicalCharacteristics.onCamera` line (how they come across on camera) reaches the writer of a brief, but the floor prompt (no brief) drops it when the person was dealt with a cast plan.
+    When the card has one and the prompt does not already say it, add it once, in the card's own words with the person's name scrubbed, before the light sentence."""
+    phys = (card or {}).get("physicalCharacteristics") if isinstance((card or {}).get("physicalCharacteristics"), dict) else {}
+    line = _scrub(phys.get("onCamera") or "", str((card or {}).get("name") or ""))
+    line = re.sub(r"\s+", " ", line).strip().rstrip(".")[:200]
+    if not line or not isinstance(prompt, str) or line.lower() in prompt.lower():
+        return prompt
+    sentence = f"On camera: {line}."
+    if " Light: " in prompt:
+        return prompt.replace(" Light: ", f" {sentence} Light: ", 1)
+    return f"{prompt.rstrip()} {sentence}"
+
+
 def final_prompt(floor_prompt: str, brief: Optional[dict], anchors: Optional[dict], card: Optional[dict] = None) -> str:
     """The brief when there is one, else the floor with this person's anchored light. Either way the card's presentation is stated outright."""
     if brief:
         out = _insert_body(compose_prompt(floor_prompt, brief, proper_words(card)), body_sentence((anchors or {}).get("body"), card))
     else:
-        out = floor_with_anchors(floor_prompt, anchors, card)
-    return _insert_presentation(out, presentation_sentence(card))
+        out = _ensure_on_camera(floor_with_anchors(floor_prompt, anchors, card), card)
+    from src.orwell_prompt_check import guard_text  # ORW-1476: the final photo prompt, checked against itself before it goes to the image model
+    return guard_text(_insert_presentation(_ensure_signature(out, card), presentation_sentence(card)), "photo-prompt")
 
 
 # ---------------------------------------------------------------------------------------------------- the production seam
@@ -1426,14 +1494,18 @@ MIN_CAST = 3
 
 def brief_enabled(user) -> bool:
     """The setting `portrait_brief_enabled` (default off until the briefs are approved on real photos)."""
-    try:
-        from src.settings import get_user_setting
-        v = get_user_setting("portrait_brief_enabled", owner=user or "", default=False)
-        if isinstance(v, str):
-            return v.strip().lower() in ("true", "1", "on", "yes")
-        return bool(v)
-    except Exception:
-        return False
+    last: Optional[BaseException] = None
+    for _ in range(2):  # ORW-1484 (PB1): a failed read of the setting is asked again; a second failure is recorded (the engine's own prompts stand), not silent
+        try:
+            from src.settings import get_user_setting
+            v = get_user_setting("portrait_brief_enabled", owner=user or "", default=False)
+            if isinstance(v, str):
+                return v.strip().lower() in ("true", "1", "on", "yes")
+            return bool(v)
+        except Exception as e:  # failsoft-ok: asked once more; recorded just below
+            last = e
+    _record_brief_failure("photo-brief:setting-read", RP._exc_reason(last) if last is not None else "failed", user, outcome="gave-up-at-cap", item="setting")
+    return False
 
 
 def _cache_path(user):
@@ -1445,21 +1517,29 @@ def _load_cache(user) -> dict:
     try:
         d = json.loads(_cache_path(user).read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
-    except Exception:
+    except FileNotFoundError:
+        return {}  # no brief has been saved yet: nothing to read
+    except Exception as e:  # failsoft-ok: the briefs are authored again; recorded (PB8) so a cache that cannot be read is never silent
+        _record_brief_failure("photo-brief:cache-read", RP._exc_reason(e), user, outcome="gave-up-at-cap", item="cache")
         return {}
 
 
 def _save_cache(user, cache: dict) -> None:
     import os
     import secrets
-    try:
-        path = _cache_path(user)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-        tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (an unsaved brief is authored again next time)
-        logger.info(f"[photo-brief] cache not saved: {type(e).__name__}")
+    last: Optional[BaseException] = None
+    for _ in range(2):  # ORW-1484 (PB8): a failed save is tried again; a second failure is recorded (an unsaved brief is authored again next time)
+        try:
+            path = _cache_path(user)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+            tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+            return
+        except Exception as e:  # failsoft-ok: asked once more; recorded just below
+            last = e
+    logger.info(f"[photo-brief] cache not saved: {type(last).__name__}")
+    _record_brief_failure("photo-brief:cache-write", RP._exc_reason(last) if last is not None else "failed", user, outcome="gave-up-at-cap", item="cache")
 
 
 def _sheet_key(card: dict) -> str:
@@ -1486,7 +1566,7 @@ def season_seed(user, cards: list) -> str:
     return hashlib.sha256(f"{user}|{key}".encode("utf-8")).hexdigest()[:16]
 
 
-async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, cards: Optional[list] = None, seed=None, timeout_s: Optional[float] = None) -> list:
+async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, cards: Optional[list] = None, seed=None, timeout_s: Optional[float] = None, defer: bool = True) -> list:
     """The engine's ``[{houseguestId, name, prompt}]`` with each person's clothes, setting, light and moment sentences replaced by their authored brief.
     Briefs are authored once for the whole cast (when 3 or more people lack one) and cached per user together with the anchors they were written for; a single re-shoot
     reuses both. Every changed entry also carries ``enginePrompt``, the engine's own prompt, which is what the staleness fingerprint is taken from.
@@ -1508,6 +1588,8 @@ async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, c
             if fn is None:
                 from src import orwell_cast_authoring as A
                 fn = await A.resolve_authoring_llm_fn(user, min_output_tokens=9000)
+            if fn is None and defer:  # ORW-1484 (PB2): no model for the brief step: the people are shot on the engine's prompt for now and the cast is listed
+                list_unbriefed(user, "photo-brief:no-model", "no model resolved for the brief step", len(fresh))
             if fn is not None:
                 cast = [by_id[i] for i in ids if i in by_id]
                 prior = {i: (cache.get(i) or {}).get("brief") for i in ids if i in by_id and (cache.get(i) or {}).get("sheet") == _sheet_key(by_id[i])}
@@ -1515,14 +1597,25 @@ async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, c
                     for i, b in part.items():
                         cache[i] = {"sheet": _sheet_key(by_id[i]), "brief": b, "anchors": deal.get(i)}
                     _save_cache(user, cache)
+                _CALL_USER.set(user)
                 try:
                     res = await asyncio.wait_for(author_briefs(cast, fn, seed=seed_val, anchors=deal, on_batch=_land, prior=prior), timeout=timeout_s or BRIEF_STEP_TIMEOUT_S)
                 except asyncio.TimeoutError:
                     logger.info("[photo-brief] timed out: the batches that landed are kept, the engine's own prompts stand for the rest")
+                    if defer:  # ORW-1484 (PB6): the step timed out: what landed is kept; the rest are listed and the worker authors them again
+                        list_unbriefed(user, "photo-brief:timeout", "the brief step timed out; the batches that landed are kept and the engine's own prompts stand for the rest", len(fresh))
+                    else:
+                        _record_brief_failure("photo-brief:timeout", "the brief step timed out", user)
                     res = {"briefs": {}}
                 for i, b in res["briefs"].items():
                     cache[i] = {"sheet": _sheet_key(by_id[i]), "brief": b, "anchors": deal.get(i)}
                 _save_cache(user, cache)
+                still = [i for i in fresh if (cache.get(i) or {}).get("sheet") != _sheet_key(by_id[i])]
+                if still and defer and res.get("briefs") is not None and res.get("floor") is not None:
+                    # ORW-1484 (PB4, PB5): people whose brief failed the checks (or whose objects pass gave nothing usable) stand on the engine's prompt now and are listed to be authored again
+                    list_unbriefed(user, "photo-brief:floor", "%d of %d people have no accepted brief" % (len(still), len(fresh)), len(still))
+                elif not still and defer:
+                    RP.resolve(BRIEF_KIND, user, "cast")
         out = []
         for e in prompts:
             i = str(e.get("houseguestId") or e.get("id")) if isinstance(e, dict) else ""
@@ -1534,6 +1627,49 @@ async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, c
             new = final_prompt(raw, b, anc, by_id.get(i)) if i in by_id else raw
             out.append({**e, "prompt": new, "enginePrompt": raw} if new != raw else e)
         return out
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (the engine's own shot card stands)
+    except Exception as e:  # failsoft-ok: best-effort-enrichment (the engine's own shot card stands); recorded just below
         logger.info(f"[photo-brief] skipped: {type(e).__name__}")
+        if defer:  # ORW-1484 (PB7): an outer failure: the engine's own prompts stand and the cast is listed
+            list_unbriefed(user, "photo-brief:apply-failed", f"the brief step raised {type(e).__name__}; the engine's own prompts stand")
+        else:
+            _record_brief_failure("photo-brief:apply-failed", f"the brief step raised {type(e).__name__}", user)
         return prompts
+
+
+# ── ORW-1484: the worker authors the missing briefs again ────────────────────────────────────────────────────────────────────
+async def _redo_briefs(owner, item: str, payload: dict) -> None:
+    """Author the briefs this cast still lacks (the ones already landed are kept) and cache them, so the next shot of each person is made from a brief. Done when nobody is unbriefed."""
+    import asyncio
+    cards = await _roster_cards(owner)
+    by_id = {str(c.get("id")): c for c in cards if isinstance(c, dict) and c.get("id")}
+    if len(by_id) < MIN_CAST:
+        raise RP.Obsolete()  # no cast of this size is warmed any more: the season moved on
+    cache = _load_cache(owner)
+    ids = list(by_id)
+    stale = [i for i in ids if (cache.get(i) or {}).get("sheet") != _sheet_key(by_id[i])]
+    if not stale:
+        return
+    from src import orwell_cast_authoring as A
+    fn = await A.resolve_authoring_llm_fn(owner, min_output_tokens=9000)
+    if fn is None:
+        raise RP.RetryFailure("no-model")
+    seed_val = season_seed(owner, list(by_id.values()))
+    deal = deal_anchors(list(by_id.values()), seed_val)
+    prior = {i: (cache.get(i) or {}).get("brief") for i in ids if i not in stale and (cache.get(i) or {}).get("brief")}
+
+    def _land(part: dict) -> None:
+        for i, b in part.items():
+            cache[i] = {"sheet": _sheet_key(by_id[i]), "brief": b, "anchors": deal.get(i)}
+        _save_cache(owner, cache)
+    _CALL_USER.set(owner)
+    try:
+        res = await asyncio.wait_for(author_briefs([by_id[i] for i in ids], fn, seed=seed_val, anchors=deal, on_batch=_land, prior=prior), timeout=BRIEF_STEP_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        raise RP.RetryFailure("timeout")
+    _land(res.get("briefs") or {})
+    left = [i for i in stale if (cache.get(i) or {}).get("sheet") != _sheet_key(by_id[i])]
+    if left:
+        raise RP.RetryFailure("unbriefed:%d" % len(left))
+
+
+RP.register_handler(BRIEF_KIND, _redo_briefs)

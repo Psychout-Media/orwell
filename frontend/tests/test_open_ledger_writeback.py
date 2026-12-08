@@ -29,8 +29,8 @@ def test_clean_entries_bounds_and_free_kind():
     out = ol.clean_entries(raw, {"npc:3"})
     assert out == [
         {"text": "I will keep you safe", "speaker": "npc:3", "addressedTo": ["player"], "kind": "an oath of loyalty"},
+        {"text": "npc to npc", "speaker": "npc:3", "addressedTo": [], "kind": "k"},  # ORW-1065: the bad id (self) is dropped, the entry kept
         {"text": "c", "speaker": "player", "addressedTo": ["npc:3"], "kind": "claim"},
-        {"text": "d", "speaker": "player", "addressedTo": ["npc:3"], "kind": "k"},
     ]  # capped at 3, kind is whatever the model said
     assert ol.clean_entries(None, {"npc:3"}) == [] and ol.clean_entries({"entries": "no"}, {"npc:3"}) == []
 
@@ -119,7 +119,9 @@ def test_group_pact_keeps_all_parties_and_a_plan_needs_no_addressee():
     assert out[0] == {"text": "If one of us wins the rest are safe", "speaker": "npc:3", "addressedTo": [], "kind": "group pact",
                       "parties": ["npc:3", "npc:4", "player"]}
     assert out[1] == {"text": "I will throw the next puzzle", "speaker": "npc:4", "addressedTo": [], "kind": "stated plan"}
-    assert [e["text"] for e in out] == ["If one of us wins the rest are safe", "I will throw the next puzzle", "lone party"]
+    # ORW-1065: the unknown party id is dropped, not the whole entry; one remaining party is no group
+    assert [e["text"] for e in out] == ["If one of us wins the rest are safe", "I will throw the next puzzle", "bad party"]
+    assert "parties" not in out[2]
     assert "parties" not in out[2]  # one party is just the speaker
 
 
@@ -298,7 +300,9 @@ def test_other_refusals_and_acceptances_do_not_record_full(monkeypatch):
 
     run(ol.capture_open_ledger(NARR, PRESENT, _entries_llm(2), other))
     run(ol.capture_open_ledger(NARR, PRESENT, _entries_llm(2), ok))
-    assert seen == []
+    # ORW-1065: a refusal other than "full" is no longer silent: one soft failure per reason, never the "full" one
+    assert seen == ["open-ledger:refused-not-present"]
+    assert ol.discard_counts().get("refused-not-present", 0) >= 2
 
 
 def test_prompt_is_behind_the_untrusted_fence_and_takes_spoken_deals_as_kind_deal():
@@ -350,3 +354,67 @@ def test_a_spoken_deal_is_kept_with_kind_deal_not_dropped():
     raw = {"entries": [{"text": "We go to the end together", "speaker": "player", "addressedTo": ["npc:1"], "kind": "Deal"}]}
     out = ol.clean_entries(raw, {"npc:1"})
     assert out == [{"text": "We go to the end together", "speaker": "player", "addressedTo": ["npc:1"], "kind": "Deal"}]
+
+
+def test_orw1065_discards_and_overflow_are_counted_and_one_bad_id_keeps_the_entry():
+    before = ol.discard_counts()
+    raw = {"entries": [
+        {"text": "I will keep you safe", "speaker": "npc:3", "addressedTo": ["player", "Dale"], "kind": "oath"},
+        {"text": "who", "speaker": "npc:9", "addressedTo": ["player"], "kind": "k"},
+        {"text": "a", "speaker": "player", "addressedTo": ["npc:3"], "kind": "k"},
+        {"text": "b", "speaker": "player", "addressedTo": ["npc:3"], "kind": "k"},
+        {"text": "c", "speaker": "player", "addressedTo": ["npc:3"], "kind": "k"},
+    ]}
+    out = ol.clean_entries(raw, {"npc:3"})
+    assert out[0]["addressedTo"] == ["player"]  # the unknown id went, the entry and the good id stayed
+    after = ol.discard_counts()
+
+    def d(k):
+        return after.get(k, 0) - before.get(k, 0)
+    assert d("addressee-id-dropped") == 1 and d("entry-speaker-not-present") == 1 and d("entries-over-cap") >= 1
+
+
+def test_orw1065_a_long_entry_keeps_its_first_sentence_when_that_fits_and_is_dropped_when_none_does():
+    before = ol.discard_counts()
+    long_tail = "I will keep you safe this week. " + "And then there is a long story about why, " * 8
+    raw = {"entries": [
+        {"text": long_tail, "speaker": "npc:3", "addressedTo": ["player"], "kind": "oath"},
+        {"text": "y" * 250, "speaker": "npc:3", "addressedTo": ["player"], "kind": "ramble"},
+    ]}
+    out = ol.clean_entries(raw, {"npc:3"})
+    assert [e["text"] for e in out] == ["I will keep you safe this week."]  # whole words, never cut mid-sentence
+    after = ol.discard_counts()
+    assert after.get("entry-long-first-sentence-kept", 0) - before.get("entry-long-first-sentence-kept", 0) == 1
+    assert after.get("entry-empty-long-or-duplicate", 0) - before.get("entry-empty-long-or-duplicate", 0) == 1
+
+
+def test_orw1065_due_and_open_items_the_caps_leave_out_are_counted():
+    import asyncio
+    before = ol.discard_counts()
+    items = [{"id": f"o{i}", "text": f"promise {i}"} for i in range(8)] + [{"id": f"d{i}", "text": f"due {i}", "due": "the vote happened"} for i in range(5)]
+
+    async def llm(_msgs):
+        return '{"entries": [], "resolutions": []}'
+
+    async def write(_e):
+        return {"ok": True}
+    asyncio.run(ol.capture_open_ledger("n" * 200, [{"id": "npc:1", "name": "A Houseguest"}], llm, write, open_items=items, resolve=write))
+    after = ol.discard_counts()
+    assert after.get("due-over-cap", 0) - before.get("due-over-cap", 0) == 2
+    assert after.get("open-over-cap", 0) - before.get("open-over-cap", 0) == 3
+
+
+def test_orw861_a_houseguest_repeating_the_players_line_is_not_credited_with_it():
+    """ORW-861: the player's own sentence quoted back by a houseguest used to be recorded as the houseguest's own claim and held against the player."""
+    said = "I heard that Dana is coming after you this week."
+    raw = {"entries": [
+        {"text": said, "speaker": "npc:3", "addressedTo": ["player"], "kind": "claim"},                   # the echo: dropped
+        {"text": "I heard that Dana is coming after you this week.", "speaker": "player", "addressedTo": ["npc:3"], "kind": "claim"},  # the player's own: kept
+        {"text": "I never said a word to anyone about it.", "speaker": "npc:3", "addressedTo": ["player"], "kind": "denial"},  # their own words: kept
+        {"text": "Deal.", "speaker": "npc:3", "addressedTo": ["player"], "kind": "deal"},                 # too short to be an echo: kept
+    ]}
+    out = ol.clean_entries(raw, {"npc:3"}, None, said)
+    assert [(e["speaker"], e["text"]) for e in out] == [
+        ("player", said), ("npc:3", "I never said a word to anyone about it."), ("npc:3", "Deal.")]
+    # without the player's message nothing is judged an echo (a turn with no player message sends exactly what it always did)
+    assert [e["speaker"] for e in ol.clean_entries(raw, {"npc:3"}) if e["text"] == said] == ["npc:3", "player"]

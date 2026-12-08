@@ -36,7 +36,7 @@
   // not re-homed on a live viewport resize for ANY window — the primary steady-state occlusion at
   // each tier is what's fixed; a rare resize-across-the-breakpoint case can be re-docked by hand).
   const railTier = () => {
-    try { return !(window.matchMedia && window.matchMedia("(max-width: 768px)").matches); }
+    try { return !(window.matchMedia && window.matchMedia("(max-width: 1099.98px)").matches); } // ORW-1415: below 1100px the rail is a closed overlay (ORW-1406), so a docked recap never showed
     catch (_) { return true; }
   };
   const ready = (fn) =>
@@ -99,6 +99,9 @@
         #orwell-retro .oretro-body { display: block; }
         @media (max-width: 768px) {
           #orwell-retro { width: auto !important; max-width: none !important; }
+        }
+        /* ORW-1415: the float's cap covers every no-rail tier: phones, and the tablet tier whose rail is a closed overlay. */
+        @media (max-width: 1099.98px) {
           /* #1371: on the narrow / no-rail tier the retrospective floats as a top sheet — cap the
              WINDOW so it can NEVER reach the bottom chrome. The room-strip (#orwell-notice-zone)
              sits DIRECTLY above the composer, so the retro must clear the WHOLE above-composer zone,
@@ -516,16 +519,22 @@
 
   async function tick() {
     if (document.hidden) { timer = setTimeout(tick, _pollDelay()); return; }
-    if (_win && _win.setLoading) _win.setLoading(true); // non-blocking refresh hint over the last recap
+    if (_win && _win.setLoading) _win.setLoading(true, { label: "Writing the recap..." }); // non-blocking refresh hint over the last recap
+    const _retry = () => { if (timer) { clearTimeout(timer); timer = null; } tick(); };
     try {
       const state = await getJSON("/api/orwell/state");
-      if (!state || !state.started) { _lastRecap = null; render(null); unsealed = null; _failures = 0; return; }
+      if (!state || !state.started) { _lastRecap = null; render(null); unsealed = null; _failures = 0; if (_win && _win.clearLoadError) _win.clearLoadError(); return; }
       const data = await getJSON("/api/orwell/recap");
-      _lastRecap = data ? data.recap : null;
+      // ORW-1204: the server's recap stage event: an error names itself (with Retry); otherwise the line clears.
+      const stg = data && data.stage;
+      if (stg && stg.type === "stage" && stg.state === "error" && _win && _win.setFailed) _win.setFailed(typeof stg.message === "string" && stg.message ? stg.message : "The recap could not be written.", _retry);
+      else if (_win && _win.clearLoadError) _win.clearLoadError();
+      if (!(stg && stg.state === "error" && _lastRecap)) _lastRecap = data ? data.recap : null;
       render(_lastRecap);
       _failures = 0;
     } catch (_) {
       _failures += 1;
+      if ((_failures >= 2 || !_lastRecap) && _win && _win.setFailed) _win.setFailed("The recap didn't load.", _retry); // ORW-1204
       if (window.OrwellReport) window.OrwellReport.fail("retrospective", "recap-poll", _); // G11: fail open, never silent
       // Reuse the last-good recap so a transient blip never blanks an open retrospective; only an
       // honest "no game / not finished" (the try-branch above) clears it. A new game clears it via
@@ -539,6 +548,7 @@
 
   // Seam for the headless gate (mirrors the other panels): build + show on demand.
   window._orwellRetroEnsure = () => { ensurePanel(); return true; };
+  window._orwellRetroTick = () => tick(); // ORW-1204: headless seam, one poll now (the browser test drives a slow / failed recap read)
 
   ready(() => {
     if (document.body && document.body.dataset.gameBuild !== "1") return;

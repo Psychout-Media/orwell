@@ -95,12 +95,20 @@ export interface RecordInteractionReq {
    * byte-identical to the legacy 7-way path.
    */
   kind?: string;
+  /** ORW-1314: the id of a scene event this caller already recorded (at display, no fold). The fold in this request lands on that event with its own witnesses; no second event, co-presence pass or overhear roll. An id that names no such event is ignored (a normal record). */
+  foldOnto?: string;
   /**
    * B4 (casual assurances, behind ORWELL_ASSURANCES, default ON): this scene carried a cheap promise - "you're safe with me" (`safe`), "you have my vote" (`vote`), "I'm with you"
    * (`loyal`). Only a RECORDED assurance exists to the engine. `from` defaults to the initiator (the player assuring the others); name an NPC speaker to record THEIR assurance to the
    * player; `sincerity` (0..1, default 1) lets a strategic lie be low. The ENGINE later decides whether it is kept (self-interested, personality-scaled) - the model never does.
    */
   assurance?: { kind: "safe" | "vote" | "loyal"; from?: EntityId; sincerity?: number };
+  /**
+   * 0212 / ORW-1340 (behind ORWELL_BLOC_PACT, opt-in): in this scene someone put a vote pact to the others present - "we all vote out `target` this week". `from` is the proposer (default the initiator; an NPC
+   * only when proposing to the player). The model proposes only that a pact was made: the ENGINE checks the vote is live and `target` is a nominee, decides who of the others present agrees, and later whether each
+   * member keeps it. The player is never bound. Refused or malformed => ignored, never an error.
+   */
+  pact?: { target: EntityId; from?: EntityId };
   /**
    * ORW-586 / 0187 (behind ORWELL_PROMISE_TERMS, default ON): this scene carried a TYPED promise (what the speaker said they would or would not do on the board). `what` is the closed engine set (`PROMISE_WHATS`,
    * `src/engine/promiseTerms.ts`); `subject` (optional) is who it concerns when that is not the person it was said to; `from` is the promiser (default the initiator). The ENGINE validates the ids and the presence of
@@ -121,6 +129,11 @@ export interface RecordInteractionReq {
    * listener believes it (the teller's reliability) and whether they mishear it - the model never does. Ignored unless the flag and the belief layer are on.
    */
   heardAboutMe?: { nature: "targeting" | "betrayal"; from?: EntityId };
+  /**
+   * ORW-988: the PLAYER confided something private about THEMSELF to the houseguests in the scene. They hold it as a thing about the player and may pass it on, by who they are.
+   * Only `true` crosses; the words are the scene's own. Ignored unless the player acted. Absent => the scene's kind alone decides what anyone takes in.
+   */
+  ownSecret?: true;
   /** Whose hidden opinion of the initiator moves (default: the other witnesses). */
   toward?: EntityId[];
   /**

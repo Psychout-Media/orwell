@@ -86,3 +86,26 @@ describe("BE-5 — recordImageBeat's expectedBeatSeq is shape-guarded at the MCP
     expect(res.eventId).toBeTruthy();
   });
 });
+
+describe("ORW-1386 - casting re-shoots keep their shown records before the first competition", () => {
+  const reshootCast = async (hoh: unknown) => {
+    const { server, commands } = playerServer();
+    commands.setBoardProvider(() => ({ week: 1, hoh }));
+    for (let i = 0; i < 15; i++) await server.callTool("recordImageBeat", { houseguestId: `npc:${i}`, imageRef: `move-in-${i}` });
+    let allowed = 0;
+    for (let i = 0; i < 15; i++) await server.callTool("recordImageBeat", { houseguestId: `npc:${i}`, imageRef: `reshoot-${i}` }).then(() => { allowed++; }, () => {});
+    return { server, allowed };
+  };
+
+  it("every houseguest's first re-shoot is recorded; second re-shoots are metered", async () => {
+    const { server, allowed } = await reshootCast(null);
+    expect(allowed).toBe(15);
+    let second = 0;
+    for (let i = 0; i < 15; i++) await server.callTool("recordImageBeat", { houseguestId: `npc:${i}`, imageRef: `again-${i}` }).then(() => { second++; }, () => {});
+    expect(second).toBe(IMAGE_BUDGET.perTurnCap);
+  });
+
+  it("once a head of household exists the first re-shoot is metered as before", async () => {
+    expect((await reshootCast({ id: "npc:1", name: "x" })).allowed).toBe(IMAGE_BUDGET.perTurnCap);
+  });
+});

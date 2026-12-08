@@ -118,7 +118,7 @@ snapshot skew:
   in `_pending_barrier_directive`) minimizes impossible claims at the source. A next-turn re-ground
   (the beat-signature checkpoint) survives ONLY as a supplementary belt to stop the model *repeating*
   an error — **never** as the player-facing fix, because a later correction leaves the original
-  conflict visible in the transcript (the constraint above forbids that).
+  conflict visible in the transcript (the constraint above forbids that). *(ORW-1263: this next-turn re-ground is retired by 0023 step 5 once TC-4.8 ships; 0023 restates this ruling 2, "scrubbed/regenerated, never corrected on a later turn".)*
 - **D4 — Pin the dual-map contract (ADR 0005).** Make explicit that `presence` is the **open**,
   player-facing/narratable occupancy (the gadget + narration + the D2 fold bind here) and
   `presenceBase` is the **closed**, calibration-neutral occupancy (seeded society pairing binds here).
@@ -180,6 +180,7 @@ snapshot skew:
    **engine records it** and keeps only the seeded baseline for calibration. The acceptance test is
    simply *consistent and dynamic* (PO: *"ultimately doesn't matter as long as it's consistent and
    dynamic"*). Confirms the ADR-0003/0005 lean.
+   *(ORW-1260, TC-0.1: owner ruling 1 is replaced by ADR 0023 principle 4 (Ryne confirmed the turn contract on 2026-12-03; the second owner's confirmation is still open): who places houseguests is one rule: the engine decides, the narrator voices. The narrated-arrivals-dropped-unless-summoned reversal in `agent_loop` (`_auto_move_npc`) had no decision record before 0023.)*
 2. **Enforcement strength (D3)?** → **Hard-fold, under an overriding "no visible historic conflicts"
    constraint** (PO: *"Hard-fold… we can't have visible historic conflicts"*). A legal narrated move
    is recorded into `presence` immediately, so the board agrees by the time the player reads the
@@ -208,6 +209,11 @@ snapshot skew:
    live-view degradation is visibly jarring, or (b) we want the moment-prompt grounding itself to defer
    the reshuffle in lockstep with the gadget (a single-source-of-truth win the FE-freeze cannot give).
    Until then the FE-freeze stands.
+
+   **Verified 2026-12-03 (ORW-748):** still deferred (ORW-1247, the turn contract's world-first step) and still true as written. The engine has no displayed/live
+   presence split (`src/engine/presence.ts`, `liveSeason.ts` and `GameSession.ts` carry no displayed-occupancy map), and
+   the FE-freeze stands. Pinned by `frontend/tests/test_adr0009_d1_freeze.py` (freeze view, model-moved and player-recenter
+   fall back to live) and the D4 dual-map guard. Neither revisit trigger is recorded as met.
 
 ## Verification (roadmap R4, #1415 — 2026-07-12)
 

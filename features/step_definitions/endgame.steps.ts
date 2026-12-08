@@ -43,6 +43,7 @@ When("the loop runs from Final 5 down to Final 2", function (this: BbWorld) {
       if (live.vetoField!.length !== vetoFieldSize(live.active.length)) this.egVetoFieldOk = false;
     }
     if (adv.event?.beat === "final-eviction") this.egSawFinalEviction = true;
+    if (adv.pending?.kind === "final-eviction") this.egSawFinalEviction = true; // the player is the final HOH: the eviction is their own card, answered below, never an advanceGame event
     if (adv.pending) resolvePending(adv.pending, (req) => s.submitDecision(req), { useVeto: true }); // the player plays the veto when they hold it, so replacements actually occur
     // AMEND 0045 (S1): the veto winner cannot be named replacement nominee - checked every week a replacement is named, alongside the field-size check.
     const live = s.snapshot().live!;

@@ -1,7 +1,7 @@
 import { mixShares, type MixScene } from "../houseMixDriver";
 import type { FlagInfo, FeatureInfo } from "./discover";
 import type { SeasonRecord } from "./player";
-import { MASKS } from "./player";
+import { MASKS, ALL_DEAL_KINDS } from "./player";
 import type { Difference, RestartVerdict } from "./compare";
 import { PHASES, BANDS, poolSeason, inBand, type Phase, type Kind, type Share } from "../wholeSeasonMix";
 
@@ -28,6 +28,12 @@ export interface Inputs {
 }
 
 export type FlagVerdict = "fires" | "ZERO" | "not-measured";
+/** ORW-1196: flags the scripted season cannot reach, and why. A ZERO for one of these is expected, not a dead flag; the report prints the reason beside it. Keep each reason short and true. */
+export const UNREACHABLE_IN_SCRIPT: Readonly<Record<string, string>> = {
+  ORWELL_VOICED_CLAIMS: "acts only once the front end echoes the narration (recordNarrationUse); the scripted player sends no narration",
+  ORWELL_SAY_IT_FIRST: "opens only when most of the house holds a secret about the player; the scripted player never comes to own one",
+  ORWELL_SEASON_MEMORY: "a returning player's reputation; the script plays one first season per account",
+};
 export interface FlagRow { envKey: string; source: string; defaultOn: boolean; verdict: FlagVerdict; firedIn: number; measuredIn: number; firstFire: number | null; specs: string[]; themes: string[] }
 export interface Summary {
   date: string;
@@ -168,9 +174,9 @@ export function renderMarkdown(s: Summary, d: Diff): string {
   const mixRows = (rows: MixRow[]): string => tbl(["week", "scenes", "bonding", "strategy", "gossip", "conflict"], rows.map((m) => [m.week, m.n, pct(m.bonding), pct(m.strategy), pct(m.gossip), pct(m.conflict)]));
   L.push("Whole-season target (ORW-702; bands from the whole-season mix constants module), pooled per phase over the played seasons (the player-in scenes; a phase the player never reached is read from the whole house and says so). A cell is `ok` inside its band, `OUT` outside:", "", phaseTable(s.mixByPhase, s.mixPhaseBasis), "");
   L.push("While the player is still in the game:", "", mixRows(s.mixByWeek), "", "Every scene, including the weeks after the player left (the house a spectator watches):", "", mixRows(s.mixByWeekAll));
-  L.push("", "## 1. What fired", "", "A flag FIRES when playing a season with it turned the other way from its default changes the played game (the event stream or the saved state) from some message on; ZERO means no change in any measured season. First fire is the median message where the two games first differ. Flags are discovered from the registry, not listed by hand.", "");
+  L.push("", "## 1. What fired", "", "A flag FIRES when playing a season with it turned the other way from its default changes the played game (the event stream, the saved state, or what the narrator is handed: every player-tool result) from some message on; ZERO means no change in any measured season. First fire is the median message where the two games first differ. Flags are discovered from the registry, not listed by hand.", "");
   L.push(`### Zero or near-zero flags (${zero.length})`, "");
-  L.push(zero.length ? tbl(["flag", "default", "source", "specs", "themes"], zero.map((f) => [`\`${f.envKey}\``, f.defaultOn ? "ON" : "off", f.source, f.specs.join(" ") || "-", f.themes.join(" ") || "-"])) : "none", "");
+  L.push(zero.length ? tbl(["flag", "default", "source", "specs", "themes", "why the script cannot reach it"], zero.map((f) => [`\`${f.envKey}\``, f.defaultOn ? "ON" : "off", f.source, f.specs.join(" ") || "-", f.themes.join(" ") || "-", UNREACHABLE_IN_SCRIPT[f.envKey] ?? "-"])) : "none", "");
   const near = fires.filter((f) => f.measuredIn > 1 && f.firedIn < f.measuredIn);
   L.push(`### Fires in only some seeds (${near.length})`, "", near.length ? tbl(["flag", "fired in", "first fire (message)"], near.map((f) => [`\`${f.envKey}\``, `${f.firedIn}/${f.measuredIn}`, f.firstFire ?? "-"])) : "none", "");
   L.push("### Specs (0049 and later) by what their flags did", "", tbl(["spec", "title", "flags", "verdict"], s.specs.map((x) => [x.id, x.title.replace(/\|/g, "/"), x.flags.length ? x.flags.map((f) => `\`${f.replace(/^ORWELL_/, "")}\``).join(" ") : "-", x.verdict])), "");
@@ -180,6 +186,8 @@ export function renderMarkdown(s: Summary, d: Diff): string {
   L.push(`### Milestones reached in the played seasons (${s.milestones.length})`, "", "Derived footprints, not a feature list: `state.<key>` = the size of a saved-state list or map at the end of the season; `view.<part>.<field>:<value>` = a kind, shape or action the post-season views carried (the edit's moments, the story shapes, the reunion); `pathway.<word>` = how the facts the player holds reached them (told, overheard, witnessed ...). A footprint a feature should leave and that is missing here is a feature that never fired in play.", "", tbl(["milestone", "per season", "seasons"], s.milestones.map((m) => [m.name, m.perSeason, `${m.seasons}/${s.seasons.length}`])), "");
   L.push(`### Saved-state keys that never became non-empty (${s.stateKeysNeverPopulated.length})`, "", s.stateKeysNeverPopulated.length ? s.stateKeysNeverPopulated.map((k) => `\`${k}\``).join(" ") : "none", "");
   L.push("### What the scripted player tried (a tool refused or without effect every time is a script gap or a dead lever)", "", tbl(["tool", "tried", "refused", "took no effect"], s.tools.map((t) => [t.tool, t.tried, t.refused, t.noEffect])), "");
+  const dealsNever = ALL_DEAL_KINDS.filter((k) => !s.tools.some((t) => t.tool === `deal:${k}` && t.tried > t.refused));
+  L.push(`### Deal kinds the scripted player got agreed (ORW-1099; a kind listed here was never made in these seasons)`, "", dealsNever.length ? `ZERO: ${dealsNever.join(", ")}` : "every kind was made at least once", "");
   return L.join("\n");
 }
 

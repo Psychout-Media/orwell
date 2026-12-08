@@ -1,9 +1,11 @@
 import type { ConfidenceDecision } from "./confidence";
 import type { DisclosureTier } from "./confidenceConstants";
 import { disclosureMotive, type ConfidenceSignals } from "./confidence";
-import { disclosureDecision, type Disclosure, type Spin } from "./disclosure";
+import { disclosureDecision, type Disclosure, type DisclosureInput, type Spin } from "./disclosure";
 import { CUNNING, LEAKY } from "./copresenceSpread";
-import type { StrategyStyle } from "./characterFactory";
+import type { StrategyStyle, HiddenElementKind } from "./characterFactory";
+import { severityOf } from "./leverage";
+import { LEVERAGE } from "./leverageConstants";
 
 /**
  * B33 (design 16.5 D1, "lite") - the ONE closed-set vocabulary for what an NPC did about telling the player something THIS beat: `confirm` (a pressed confidence was given, true or a lie), `slip` (the 0092 drip /
@@ -59,16 +61,29 @@ export interface RouteCtx {
 
 export function routeDisclosure(c: RouteCtx): Disclosure { return routeDisclosureFull(c).decision; }
 
+/** ORW-801: the cost of telling at the default severity (the literal the confide press used for every secret). */
+export const CONFIDE_RISK_AT_DEFAULT = 0.3;
+/**
+ * ORW-801 (leftover of ORW-798, the same read dodging's stakes use): the cost of telling a pressed confidence, from the held secret's PUBLIC severity (its kind, never its text). Scaled so a
+ * secret of the default severity costs exactly what the old literal did (0.3); a graver kind (a secret motive, a divergent persona) costs more to tell, a lighter one less. Pure, bounded 0..1.
+ */
+export function confideRisk(kind: HiddenElementKind | undefined): number {
+  return Math.max(0, Math.min(1, CONFIDE_RISK_AT_DEFAULT * (severityOf(kind) / LEVERAGE.defaultSeverity)));
+}
+
 /** The same routing with the spin the holder's cunning allows on a share (ORW-685): `truthful` = told straight; `spun` / `lie` = told with a slant. */
-export function routeDisclosureFull(c: RouteCtx): { decision: Disclosure; spin?: Spin } {
+export function routeDisclosureFull(c: RouteCtx): { decision: Disclosure; spin?: Spin } { return disclosureDecision(disclosureInputOf(c)); }
+
+/** The holder's-choice inputs a route is decided from (ORW-1293: `secretAskAnswer` takes the same ones). */
+export function disclosureInputOf(c: RouteCtx): DisclosureInput {
   const vol = c.volatility ?? 0.3;
-  return disclosureDecision({
+  return {
     motive: disclosureMotive(c.signals),
     holderTrustsListener: c.signals.npcTrust, listenerTrustsHolder: c.signals.playerTrust,
     risk: c.risk, audience: Math.max(0, c.audience), pressure: c.pressure,
     leakiness: (c.style ? LEAKY[c.style] ?? 0.3 : 0.3) + 0.2 * vol,
     cunning: c.style ? CUNNING[c.style] ?? 0.3 : 0.3, rattled: Math.max(0, vol - 0.5) * 2, roll: c.roll,
-  });
+  };
 }
 
 /** Apply the routed decision to an already-eligible confide result: share => confirm (unchanged); slip => confirm, recorded as a `slip`; hold => the press is deflected. */

@@ -246,6 +246,16 @@
         @media (max-width: 768px) {
           #orwell-cast .oc-portrait.oc-portrait-ph { max-width: min(88px, 26vw); margin-inline: auto; }
         }
+        /* ORW-1337 (casting in the background, stage 2): a face still being shot reads as IN PROGRESS, not broken:
+           the designed monogram stays, softly pulsing, with a small "Developing" tag. Reduced motion: no pulse. */
+        #orwell-cast .oc-portrait.oc-developing .oc-monogram { animation: ocDeveloping 2.4s ease-in-out infinite; }
+        @keyframes ocDeveloping { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
+        @media (prefers-reduced-motion: reduce) { #orwell-cast .oc-portrait.oc-developing .oc-monogram { animation: none; } }
+        #orwell-cast .oc-developing-tag {
+          position: absolute; left: 50%; bottom: .35rem; transform: translateX(-50%);
+          padding: .05rem .4rem; border-radius: 999px; font-size: max(11px, .62rem); letter-spacing: .04em;
+          background: rgba(0, 0, 0, .55); color: #fff; white-space: nowrap; pointer-events: none;
+        }
         #orwell-cast .oc-name { margin-top: .35rem; font-size: .78rem; line-height: 1.25; word-break: break-word; }
         #orwell-cast .oc-name b { color: var(--fg, #9cdef2); }
         #orwell-cast .oc-status {
@@ -319,7 +329,7 @@
         #orwell-cast .oc-pin .oc-pin-ic { flex-shrink: 0; opacity: .8; }
         #orwell-cast .oc-pin:hover .oc-pin-ic { opacity: 1; }
         #orwell-cast .oc-actions { margin-top: .8rem; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-        #orwell-cast .oc-backfill-note { font-size: .72rem; opacity: .65; line-height: 1.4; }
+        #orwell-cast .oc-backfill-note { font-size: max(11px, .72rem); opacity: .65; line-height: 1.4; }
         /* Narrow: the slot engine's sheet host owns the position; just fit. */
         @media (max-width: 768px) {
           #orwell-cast { width: auto !important; max-width: none !important; }
@@ -588,6 +598,22 @@
     syncBadge(entry); // M2-2: the role badge composites on portraits and monograms alike
   }
 
+  // ORW-1337: the "developing" state. A houseguest with no photo yet, while the cast's photos are still being shot,
+  // keeps the designed monogram with a "Developing" tag (in progress, never a broken image). It is DOM-only state the
+  // render loop re-syncs every poll; setPortrait clears the holder, so the tag never outlives the photo landing.
+  function syncDeveloping(entry, on) {
+    if (!entry || !entry.holder) return;
+    const tag = entry.holder.querySelector(".oc-developing-tag");
+    const want = !!on && !entry.portrait;
+    entry.holder.classList.toggle("oc-developing", want);
+    if (!want) { if (tag) tag.remove(); return; }
+    if (tag) return;
+    const t = document.createElement("span");
+    t.className = "oc-developing-tag";
+    t.textContent = "Developing";
+    entry.holder.appendChild(t);
+  }
+
   // M2-2: one badge slot per card, bottom-right of the portrait holder. Role precedence and
   // markup come from the shared kit; this only reconciles the DOM to entry.role.
   function syncBadge(entry) {
@@ -797,6 +823,8 @@
       let entry = _cards.get(key);
       if (entry) updateCard(entry, hg);
       else { entry = makeCard(hg); _cards.set(key, entry); }
+      // ORW-1337: a face still being shot (photos in progress for an active houseguest) shows the developing state.
+      syncDeveloping(entry, generating && !hg.isPlayer && !hg.portrait && (!hg.status || hg.status === "active"));
       desired.push(entry.el);
     }
     for (const [key, entry] of Array.from(_cards)) {
@@ -826,17 +854,25 @@
         getJSON("/api/orwell/roster"),
         getJSON("/api/orwell/status").catch(() => null),
       ]);
+      if (data && data.unavailable) throw new Error("roster unavailable"); // ORW-1417: not an empty house
       _roles = (window.OrwellMonogram && st) ? window.OrwellMonogram.rolesFrom(st) : {};
+      if (_win && _win.clearLoadError) _win.clearLoadError();
       render(data);
       _failures = 0; // recovered: the next render() restores the adaptive cadence
     } catch (_) {
-      // Fail open: keep whatever's shown; an empty first load shows the empty-state copy.
+      // Fail open: keep whatever's shown; with nothing to show (or a second miss) say it failed, with Retry.
       if (window.OrwellReport) window.OrwellReport.fail("cast", "roster-fetch", _); // G11: fail open, never silent
       _failures++;
       const el = document.getElementById(PANEL_ID);
-      if (el && !el.querySelector("#oc-grid").children.length) {
-        el.querySelector("#oc-empty").style.display = "";
-        el.querySelector("#oc-empty").textContent = "The cast list is offline right now.";
+      const bare = !!el && !el.querySelector("#oc-grid").children.length;
+      if (bare) el.querySelector("#oc-empty").style.display = "none";
+      if (_win && _win.setFailed && (bare || _failures >= 2)) {
+        _win.setFailed("The cast list didn't load.", () => {
+          // A failed read answered 200 is still held by the shared store and read cache: Retry must really ask again.
+          if (window.__orwellReadCoalesce) window.__orwellReadCoalesce.clear();
+          if (window.OrwellGame) window.OrwellGame.invalidate();
+          refreshRoster().then(scheduleNextPoll);
+        });
       }
     } finally {
       if (_win && _win.setLoading) _win.setLoading(false);

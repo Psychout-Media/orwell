@@ -382,6 +382,7 @@ def test_every_agent_loop_belt_notes_its_fire_as_a_real_call():
         '"forced-tool-choice:"',          # the ONE gated note site (live beat-force + casting force)
         '"auto-record-scene"',
         '"auto-record-deal"',
+        '"auto-record-deal-renewal"',     # ORW-987: a spoken renewal the model never recorded
         '"auto-answer-deal-offer"',
         '"auto-confide"',
         '"auto-expose-secret"',
@@ -420,6 +421,7 @@ def test_success_gated_belts_fire_only_after_the_helper_applied():
         ("_auto_move_player", '"auto-move-player"'),
         ("_auto_move_npc", '"auto-move-npc"'),
         ("_auto_record_deal", '"auto-record-deal"'),
+        ("_auto_record_deal", '"auto-record-deal-renewal"'),   # ORW-987: gated on the same helper's applied renewals
         ("_auto_answer_deal_offer", '"auto-answer-deal-offer"'),
         ("_auto_confide", '"auto-confide"'),
         ("_auto_expose_secret", '"auto-expose-secret"'),
@@ -617,3 +619,9 @@ def test_zero_tool_call_forced_round_records_exactly_one_ignored_attempt(monkeyp
     # forced call is NEVER an applied correction, so beltsFired must stay empty (the
     # success-gated `note_belt_fire` semantics this fix must not redefine).
     assert ledger.get_belt_totals("t04-zero-tool-owner") == {}
+
+
+@pytest.fixture(autouse=True)
+def _orw1297_world_first_off(monkeypatch):
+    """ORW-1297 slice 2: under world first the schedule moves the weekly beats and these narrator-advance belts stand down (pinned in test_orw1297_s2_belts_stand_down.py). This file pins the belt itself, so it runs with world first off."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")

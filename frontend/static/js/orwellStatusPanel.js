@@ -217,8 +217,7 @@ import { onNarrowChange } from './platform.js';
     try {
       const input = document.getElementById("message");
       if (!input) return;
-      const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      input.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+      input.scrollIntoView({ block: "center", behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : "auto" });
       input.focus();
     } catch (_) {}
   }
@@ -401,7 +400,7 @@ import { onNarrowChange } from './platform.js';
     body.innerHTML = `
         <div class="os-done" id="os-done" hidden><span id="os-done-label"></span><span id="os-done-winner"></span></div>
         <div class="os-premiere" id="os-premiere" hidden>
-          <div class="os-prem-obj">Move-in night<span class="os-prem-count" id="os-prem-count"></span></div>
+          <div class="os-prem-obj"><span id="os-prem-obj-title">Move-in night</span><span class="os-prem-count" id="os-prem-count"></span></div>
           <div class="os-prem-strip" id="os-prem-strip" role="group" aria-label="The premiere cast — tap a face to talk in chat" hidden></div>
           <div class="os-prem-left" id="os-prem-left" hidden></div>
         </div>
@@ -459,18 +458,21 @@ import { onNarrowChange } from './platform.js';
   };
   const phaseLabel = (p) => PHASE_LABELS[p] || String(p || "").replace(/-/g, " ");
 
-  // ORW-740a (came back from ORW-425 / ORW-705 / ORW-713): the panel's phase row names the event that belongs to TODAY, the SAME rule as the bubble stamp
-  // (`_format_game_moment`, routes/chat_helpers.py): ORW-258 (every event gets its own day: while the next event waits behind its night, `daySchedule.todaysEvent` names today's) and
-  // ORW-705 (from Day 2 on, a `premiere` phase whose next event is the HOH competition reads HOH). The row used the engine's raw `phase` (the NEXT event), so after every ceremony it
-  // read one event ahead of the reply stamp until the day rolled. Pure; reads only the public status + schedule.
+  // ORW-775: the phase row names the event the ENGINE says the header names (`daySchedule.headerPhase`, the ORW-258 / ORW-705 rules applied once, in the engine), the same value the reply stamp reads
+  // (`_format_game_moment`, routes/chat_helpers.py). No schedule (the clock off) => the plain phase.
+  let _heldHeader = null; // ORW-775: the last header the two reads agreed on
   function headerPhase(st) {
-    const gs = (st && st._state) || {};
-    const ds = gs.daySchedule;
-    let p = st && st.phase;
-    if (ds && typeof ds.todaysEvent === "string" && ds.todaysEvent) p = ds.todaysEvent;
-    const day = Number.isInteger(st && st.dayNumber) ? st.dayNumber : gs.dayNumber;
-    if (p === "premiere" && Number.isInteger(day) && day >= 2 && ds && ds.next === "hoh-competition") p = "hoh-competition";
-    return p;
+    // ORW-1162: one source for "when is it" (orwellWhen.js): before the first HOH starts the header names the premiere, not the comp that is hours away.
+    if (window.OrwellWhen) return window.OrwellWhen.headerPhase(st);
+    const ds = st && st._state && st._state.daySchedule;
+    return (ds && typeof ds.headerPhase === "string" && ds.headerPhase) || (st && st.phase);
+  }
+
+  // ORW-1448: the phase row. While today's event is over and the next waits behind its night, it reads "<event> done · <next> tomorrow" (the same words the reply stamp uses, routes/chat_helpers.py).
+  function phaseHeaderLabel(st) {
+    const label = phaseLabel(headerPhase(st));
+    const next = window.OrwellWhen && window.OrwellWhen.headerNextTomorrow ? window.OrwellWhen.headerNextTomorrow(st) : null;
+    return next ? label + " done \u00b7 " + phaseLabel(next).toLowerCase() + " tomorrow" : label;
   }
 
   // ADR 0006 — the in-game clock. A simple time-of-day graphic (no 12/24h), morning → late night.
@@ -589,7 +591,7 @@ import { onNarrowChange } from './platform.js';
     if (doneEl) doneEl.hidden = true;
 
     setText(el.querySelector("#os-week"), "Week " + st.week);
-    setText(el.querySelector("#os-phase"), phaseLabel(headerPhase(st)));
+    setText(el.querySelector("#os-phase"), phaseHeaderLabel(st));
     // ADR 0006: the in-game clock (ORWELL_TIME_OF_DAY is default-ON engine side and the FE setting time_of_day_enabled is True; absent timeOfDay ⇒ the chip simply stays hidden).
     { const todEl = el.querySelector("#os-tod"); const tod = todLabel(st.timeOfDay, st.earlyMorning) + (todLabel(st.timeOfDay, st.earlyMorning) && Number.isInteger(st.dayNumber) && st.dayNumber > 0 ? ", Day " + st.dayNumber : ""); // ORW-115: "Morning, Day 1" (time of day only, not minutes)
       if (todEl) { if (tod) { setText(todEl, tod); todEl.hidden = false; } else todEl.hidden = true; } }
@@ -672,6 +674,11 @@ import { onNarrowChange } from './platform.js';
     // Present iff the engine is in the premiere moment — no `complete` gate (the roster shows throughout
     // the premiere, even though the whole house is met at the toast).
     if (!prem || typeof prem !== "object") { clearPremiereStrip(el); wrap.hidden = true; return; }
+    // ORW-1162: the title follows the day ("Move-in night" only on the move-in night) and the face strip retires once everyone is met and the circle has closed.
+    const W = window.OrwellWhen;
+    const objEl = el.querySelector("#os-prem-obj-title");
+    if (objEl) objEl.textContent = (W && W.premiereTitle(state)) || "Move-in night";
+    if (W && !W.showCastStrip(state)) { clearPremiereStrip(el); wrap.hidden = false; return; }
     // No progress count and no still-to-meet list. Keep the elements in the DOM but empty/hidden; the roster
     // strip is the only content now. (ORW-196: while the staged entrances run, tiles of houseguests who have
     // not walked in yet are dimmed; from the toast on every tile is lit.)
@@ -984,7 +991,10 @@ import { onNarrowChange } from './platform.js';
         _catchupTimer = setTimeout(() => refresh(Math.max(stBeat, stateBeat)), 1000);
         return;
       }
-      st._state = Object.assign({}, st._state, { daySchedule: undefined });
+      // ORW-775: hold the last header both reads agreed on, rather than fall back to the raw phase (which names the NEXT event); the schedule's other lines stay hidden.
+      st._state = Object.assign({}, st._state, { daySchedule: _heldHeader ? { headerPhase: _heldHeader } : undefined });
+    } else {
+      _heldHeader = headerPhase(st) || null;
     }
     render(st);
     _catchupTries = 0;

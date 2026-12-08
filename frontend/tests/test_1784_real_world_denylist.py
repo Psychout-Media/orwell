@@ -52,12 +52,19 @@ def test_scrub_real_world_deny_function_is_exported():
 
 def test_pipeline_wired_in_process_with_thinking():
     md = _read("static", "js", "markdown.js")
-    assert "scrubRealWorldDeny(reply)" in md
+    # ORW-1361: the browser no longer runs the real-world sentence scrub on a game bubble (the server's list is the one check)
+    pwt = md[md.index("export function processWithThinking"):]
+    gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
+    gated = gated[:gated.index("let html = ''")]
+    assert "scrubRealWorldDeny(" not in gated
 
 
 def test_persistence_pipeline_wired():
     md = _read("static", "js", "markdown.js")
-    assert "scrubRealWorldDeny(cleaned)" in md
+    # ORW-1361: the Copy / read-aloud cache is the text as rendered; the sentence scrub no longer runs on it
+    fn = md[md.index("export function scrubMachineryForPersistence("):]
+    fn = fn[:fn.index("\n}\n")]
+    assert "scrubRealWorldDeny(" not in fn
 
 
 # ── Python round-trip: test _scrub_game_leak directly ───────────────────── #
@@ -152,13 +159,17 @@ def _run_js_scrub(cases):
     const rI = src.indexOf("const _REAL_WORLD_DENY_RE = new RegExp(");
     const rJ = src.indexOf(");", rI) + 1;
     const reDecl = src.slice(rI, rJ);
+    // ORW-1305: the network-context rule for the ambiguous names (Fox, ABC, Bravo)
+    const cI = src.indexOf("const _REAL_NETWORK_CONTEXT_RE = new RegExp(");
+    const cJ = src.indexOf(");", cI) + 1;
+    const ctxDecl = src.slice(cI, cJ);
     // Extract scrubRealWorldDeny function (stop before next export function)
     const fnI = src.indexOf("export function scrubRealWorldDeny(");
     const nxtExport = src.indexOf("export function", fnI + 1);
     const fnJ = nxtExport >= 0 ? nxtExport : fnI + 1000;
     const fnBody = src.slice(fnI, fnJ).replace("export function ", "function ");
     // Combine and run
-    const script = hostDecl + "\n" + netDecl + "\n" + reDecl + "\n" + fnBody;
+    const script = hostDecl + "\n" + netDecl + "\n" + ctxDecl + "\n" + reDecl + "\n" + fnBody;
     const casesArr = JSON.parse(process.argv[2]);
     const run = new Function("cases", script + "\n" +
       "let ok = true;" +

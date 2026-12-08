@@ -141,7 +141,7 @@
     st.id = "orwell-memory-css";
     st.textContent = `
       #orwell-memory { width: min(380px, 92vw); font-family: var(--ow-ui-font); }
-      #orwell-memory .omw-intro { font-size: .74rem; opacity: .62; line-height: 1.4; margin: 0 0 .5rem; }
+      #orwell-memory .omw-intro { font-size: .74rem; opacity: .75; line-height: 1.4; margin: 0 0 .5rem; }
       #orwell-memory .omw-group { margin: 0 0 .7rem; }
       #orwell-memory .omw-group-hd {
         font-weight: 600; color: var(--fg, #9cdef2); font-size: .82rem;
@@ -270,6 +270,7 @@
 
   // Test/headless drive seam (mirrors _orwellDealsDrive): render without a live engine.
   window._orwellMemoryEnsure = () => { ensurePanel(); return true; };
+  window._orwellMemoryOpen = () => { togglePanel(true); return true; }; // ORW-1204: headless seam, the interactive open (its loading line is what the browser test reads)
   window._orwellMemoryDrive = (items) => render(items || []);
 
   async function refresh(opts) {
@@ -278,18 +279,22 @@
     // (opts.loading), never on the 20-30s background poll — else the panel flickers
     // its "refreshing" chrome every tick. Matches dossier/cast/retrospective.
     const showLoad = !!(opts && opts.loading && _win && _win.setLoading);
-    if (showLoad) { try { _win.setLoading(true); } catch (_) {} }
+    if (showLoad) { try { if (_win.o) _win.o.loadingLabel = "Loading what you know..."; _win.setLoading(true); } catch (_) {} } // ORW-1204: the status line reads o.loadingLabel
     let data;
     try {
       data = await getJSON("/api/orwell/knowledge");
+      if (data && data.unavailable) throw new Error("knowledge unavailable"); // ORW-1417: not an empty memory
     } catch (_) {
       if (window.OrwellReport) window.OrwellReport.fail("memory", "knowledge-poll", _); // G11: fail open, never silent
       _failures += 1;
+      // ORW-1204: a failed read says so, with Retry (the last-good window stays up under it).
+      try { if (_win && _win.setFailed && (showLoad || _failures >= 2)) _win.setFailed("The memory wall didn't load.", () => refresh({ loading: true })); } catch (_) {}
       return; // keep the last-good window up through a transient hiccup
     } finally {
       if (showLoad) { try { _win.setLoading(false); } catch (_) {} }
     }
     _failures = 0;
+    try { if (_win && _win.clearLoadError) _win.clearLoadError(); } catch (_) {} // ORW-1204
     render((data && data.items) || []);
   }
 

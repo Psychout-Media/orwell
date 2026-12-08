@@ -1,0 +1,111 @@
+{
+ "phone-small": {
+  "sidebar-drawer": [
+   "escape",
+   "role-name"
+  ]
+ },
+ "phone": {
+  "sidebar-drawer": [
+   "escape",
+   "role-name"
+  ]
+ },
+ "tablet": {},
+ "laptop": {
+  "orwell-memory": [
+   "escape"
+  ],
+  "orwell-hall-of-fame": [
+   "escape"
+  ],
+  "orwell-finale": [
+   "escape"
+  ],
+  "orwell-cast": [
+   "escape"
+  ],
+  "orwell-retro": [
+   "escape"
+  ]
+ },
+ "tv": {
+  "orwell-memory": [
+   "escape"
+  ],
+  "orwell-hall-of-fame": [
+   "escape"
+  ],
+  "orwell-finale": [
+   "escape"
+  ],
+  "orwell-cast": [
+   "escape"
+  ],
+  "orwell-retro": [
+   "escape"
+  ]
+ },
+ "tv-4k": {
+  "orwell-memory": [
+   "escape"
+  ],
+  "orwell-hall-of-fame": [
+   "escape"
+  ],
+  "orwell-finale": [
+   "escape"
+  ],
+  "orwell-cast": [
+   "escape"
+  ],
+  "orwell-retro": [
+   "escape"
+  ]
+ },
+ "keyboard": {
+  "theme-modal": [
+   "nested-scroll"
+  ],
+  "settings-modal": [
+   "nested-scroll"
+  ],
+  "sidebar-drawer": [
+   "escape",
+   "role-name"
+  ]
+ },
+ "zoom-200": {
+  "theme-modal": [
+   "nested-scroll"
+  ],
+  "settings-modal": [
+   "nested-scroll"
+  ],
+  "sidebar-drawer": [
+   "escape",
+   "role-name"
+  ]
+ },
+ "text-200": {
+  "archive-modal": [
+   "tap-44"
+  ],
+  "theme-modal": [
+   "tap-44"
+  ],
+  "settings-modal": [
+   "nested-scroll",
+   "sideways"
+  ],
+  "sidebar-drawer": [
+   "escape",
+   "role-name"
+  ]
+ },
+ "landscape": {
+  "theme-modal": [
+   "nested-scroll"
+  ]
+ }
+}

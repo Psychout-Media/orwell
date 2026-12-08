@@ -56,6 +56,9 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_APPROACH_MEMORY', key: 'approachMemory', parser: 'defaultOn' },
   // B4 / #2017: casual assurances ("you're safe with me") recorded on scenes. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_ASSURANCES', key: 'assurances', parser: 'defaultOn' },
+  // 0212 / ORW-1340: the bloc vote pact (allies agree a target and vote it together, bound by personality and stakes). OPT-IN (`=1`) until the spec's calibration gates pass on a runner; unset/`=0` = byte-identical.
+  // ships-off: ORW-1340 the calibration gates and Ryne's open questions on spec 0212.
+  { envKey: 'ORWELL_BLOC_PACT', key: 'blocPact', parser: 'strict' },
   // ORW-723 (Ryne: "Depends on the person. For sure."): a vote promise's pull comes from the voter's own loyalty, honesty and bond to the nominee (not a fixed weight); loyal honest friends keep it, schemers often break it. Needs ORWELL_ASSURANCES. Played games only. `=0` restores the fixed weight byte for byte.
   { envKey: 'ORWELL_ASSURANCE_PULL', key: 'assurancePull', parser: 'defaultOn' },
   // ORW-624: the audience outside - a simulated public that judges from what would make the edit; felt as the crowd at a walk-out, a fan reward, America's Favorite. `=0` = no public.
@@ -94,6 +97,7 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_COMING_CLEAN', key: 'comingClean', parser: 'defaultOn' },
   { envKey: 'ORWELL_COMP_INTENT',            key: 'compIntent',             parser: 'defaultOn' },
   { envKey: 'ORWELL_COMP_MECHANICS_PLUS',    key: 'compMechanicsPlus',      parser: 'defaultOn' },
+  { envKey: 'ORWELL_COMP_MECHANICS_MORE',    key: 'compMechanicsMore',      parser: 'defaultOn' },
   { envKey: 'ORWELL_COMP_MIXED',             key: 'compMixed',              parser: 'defaultOn' },
   // The houseguests who are not in a running staged competition cheer, taunt or sulk through it (played games only). ON by default; `=0` turns it off.
   { envKey: 'ORWELL_COMP_REACTIONS',          key: 'compReactions',          parser: 'defaultOn' },
@@ -132,6 +136,7 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   // B32 / #2017 E5: chat betrayal/conflict feed the emotional arc and temperament drift gets a negativity bias (clash x1.5, bond x0.75) so hardening is reachable. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   // ORW-705 PT-10 (PO ruling 2026-11-19): a player who woke at their own early hour (bed + 8h, before the house's wake-up call) can `turnIn` to doze back to bed - the clock moves to the wake-up call and no later; a still-tired early-waking houseguest (the hidden rest meter) dozes back too and is out of the awake set until the call. A played game only. ON by default; `=0` restores the refusal.
   { envKey: 'ORWELL_DOZE_BACK_TO_BED', key: 'dozeBackToBed', parser: 'defaultOn' },
+  { envKey: 'ORWELL_DAYBREAK_FATIGUE',      key: 'dayBreakFatigue',        parser: 'defaultOn' },
   { envKey: 'ORWELL_ROUTINE_HAUNTS',         key: 'routineHaunts',           parser: 'defaultOn' },
   { envKey: 'ORWELL_DRIFT_FIX', key: 'driftFix', parser: 'defaultOn' },
   // B51 / AMEND 3b: the HOH's / veto holder's own drive (target adds, build protects) feeds its nomination and veto-save scores. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
@@ -192,11 +197,19 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   // 0156 / ORW-330 (theme 2 slice 7a): house meetings - an accusation in front of the house, the accused answers, each listener decides who to believe. NPCs call at most one a week; the player's call is slice 7b.
   { envKey: 'ORWELL_HOUSE_MEETINGS', key: 'houseMeetings', parser: 'defaultOn' },
   // 0180 / ORW-552 (Theme 3 slice 12 part 1): house norms - the house shuns a houseguest (or the player) it KNOWS broke their word (each observer's own held beliefs). `=0` = no shunning.
+  // ORW-655 (Ryne 2026-11-18): a competition's play-by-play shows effort as behaviour (who fights it out, who goes down without a fight; a skilled thrower can hide it). ON; `=0` = no effort line, byte-identical.
+  { envKey: 'ORWELL_COMP_EFFORT_SHOWN', key: 'compEffortShown', parser: 'defaultOn' },
+  // ORW-642 (Ryne 2026-11-17): a quiz competition asks questions from this season's own public record and gives the true answer on each drop. ON; `=0` = no question line, byte-identical.
+  { envKey: 'ORWELL_SEASON_QUIZ', key: 'seasonQuiz', parser: 'defaultOn' },
+  // ORW-644 (Ryne 2026-11-17): a nominee's plea at the eviction ceremony leans an UNDECIDED voter a little toward keeping them (small; a campaign is the main lever). ON; `=0` = no speech lean, byte-identical.
+  { envKey: 'ORWELL_SPEECH_TILT', key: 'speechTilt', parser: 'defaultOn' },
   { envKey: 'ORWELL_HOUSE_NORMS', key: 'houseNorms', parser: 'defaultOn' },
   // ORW-654 / 0206: the SELF-GUIDED TOUR - once the player has walked in they explore the house freely, the houseguests mostly gather in the open common area with a few wandering, and the first entry into each room hands the narrator that room's card (the season's own name and look for it). The champagne circle is called after the tour. A played game only. `=0` restores the held premiere.
   { envKey: 'ORWELL_HOUSE_TOUR', key: 'houseTour', parser: 'defaultOn' },
   { envKey: 'ORWELL_JUROR_PROFILES',          key: 'jurorProfiles',          parser: 'defaultOn' },
   { envKey: 'ORWELL_JURY_HOUSE',             key: 'juryHouse',              parser: 'defaultOn' },
+  // ORW-745 (0129 leftovers): the juror-player's jury house paced like the show - a few talks a day, news when a juror arrives, a catch-up on the public ceremonies since the player left. ON by default; `=0` restores unlimited askJuror and no news, byte-identical.
+  { envKey: 'ORWELL_JURY_HOUSE_PACING', key: 'juryHousePacing', parser: 'defaultOn' },
   // B26-jury layer. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_JURY_MEMORY', key: 'juryMemory', parser: 'defaultOn' },
   // 0202 / ORW-645: leverage in two registers - a houseguest who holds a secret about someone may lean on them blunt (an explicit demand) or sneaky (quiet pressure), or simply keep it; the player can lean either way too (a `manner` on makeDeal's leverage). Played games only. ON by default; `=0` turns it off, byte-identical.
@@ -231,6 +244,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   // A22: NPC approaches during the Day-1 social morning after the toast. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_MORNING_APPROACH', key: 'morningApproach', parser: 'defaultOn' },
   { envKey: 'ORWELL_MULTI_NIGHT_FATIGUE',    key: 'multiNightFatigue',      parser: 'defaultOn' },
+  // ORW-748 / Ryne's standing rule "if it's built, turn it on" (2026-11-05): generative competitions (#1400) are ON by default; `=0` turns them off, and the God-Mode dial flips it per sandbox.
+  { envKey: 'ORWELL_GEN_COMPETITIONS', key: 'genCompetitions', parser: 'defaultOn' },
   { envKey: 'ORWELL_MYTH_MAKING',            key: 'mythMaking',             parser: 'defaultOn' },
   // 0148 / ORW-417 (Ryne 2026-11-15): the player's daytime nap (`nap` lever). ON by default; `=0` makes the lever refuse 'not available' (byte-identical).
   { envKey: 'ORWELL_NAP', key: 'nap', parser: 'defaultOn' },
@@ -272,13 +287,13 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_PLAYER_AIMED', key: 'playerAimed', parser: 'defaultOn' },
   { envKey: 'ORWELL_PLAYER_DOSSIER', key: 'playerDossier', parser: 'defaultOn' },
   // ORW-614 (P-11): flirt, strategy and gossip scenes move a houseguest's mood and memory like the four scene kinds that already did (the player's scenes and those between houseguests read one table). Played games only. `=0` = those kinds move nothing.
+  { envKey: 'ORWELL_PLAYER_FACTS', key: 'playerFacts', parser: 'defaultOn' },
   { envKey: 'ORWELL_PLAYER_SCENE_MOVES', key: 'playerSceneMoves', parser: 'defaultOn' },
   { envKey: 'ORWELL_PREMIERE_ENTRANCES',   key: 'premiereEntrances',      parser: 'defaultOn' },
   // ORW-705 / PT-10: in a played game an entrance or toast release is billed by the player's message alone (one message-step), not that step plus a 9-minute premiere step on top (14 minutes a message). `=0` = the old double bill.
   { envKey: 'ORWELL_PREMIERE_ONE_STEP', key: 'premiereOneStep', parser: 'defaultOn' },
   // ORW-669 / 0210 C3: in the player's own Diary Room the producer may raise a said-vs-did contradiction from the player's own recorded public record (a promise, then an act against the same houseguest); facts to the narrator, no outcome or relationship change, nothing reaches any houseguest. A played game only. `=0` opts out.
   { envKey: 'ORWELL_PRODUCER_PUSHBACK', key: 'producerPushback', parser: 'defaultOn' },
-  { envKey: 'ORWELL_PRODUCER_READ', key: 'producerRead', parser: 'defaultOn' },
   // 0187 / ORW-586: promises BIND: an open-ledger entry may carry a typed term the engine judges from board facts (kept/broken + trust fold); a model may only withdraw it. Needs ORWELL_ASSURANCES. `=0` turns it off.
   { envKey: 'ORWELL_PROMISE_TERMS', key: 'promiseTerms', parser: 'defaultOn' },
   // 0025 reactive twists: default-ON (PO ruling 2026-11-03, "I want to know if this breaks the game"; the FE `secret-veto` card is built, #2015). `=0`/`false`/`off`
@@ -297,6 +312,14 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_ROOM_LIFE', key: 'roomLife', parser: 'defaultOn' },
   // 0209 / ORW-651 (Ryne approved 2026-11-17): each houseguest's routines (a time, a place, an act, composed from the character) shape where they are and what they do in a free hour, replacing the named-habit pull; the player learns one by seeing it on three separate days. Played games only; `=0` = the old habit branch.
   { envKey: 'ORWELL_ROUTINES', key: 'routines', parser: 'defaultOn' },
+  // 0209 / ORW-980: routines change as the houseguest changes: the ally an eviction blindsides sets one routine aside and takes up another (the same act elsewhere or at another time, or a new act). Additive: the old row stays, flagged with its week. Played games with routines on only; `=0` = no routine is ever set aside.
+  { envKey: 'ORWELL_ROUTINE_CHANGE', key: 'routineChange', parser: 'defaultOn' },
+  // 0209 slice 7.1 / ORW-979: the morning anchor: before the house's wake-up call, a houseguest already up whose own routines make them an early riser keeps their morning routine, no roll, unless the hour takes them to the player (where the player who is up early finds them). Nobody is woken. Played games with routines on only; `=0` = the ordinary hour.
+  { envKey: 'ORWELL_MORNING_ANCHOR', key: 'morningAnchor', parser: 'defaultOn' },
+  // ORW-743 (0204 part 2): when a fact about the player is closing in, the narrator is told one bit (people are talking about the player) and the player may say it first in their own words (submitDecision say-it-first). ON by default; `=0` = no card.
+  { envKey: 'ORWELL_SAY_IT_FIRST', key: 'sayItFirst', parser: 'defaultOn' },
+  // ORW-1079 (Ryne 2026-11-26, ORW-763): mentor and puppet-master bonds lead votes; a mentor shields their protege. ON by default; `=0` = no lean, no shield (byte-identical).
+  { envKey: 'ORWELL_BOND_MENTOR_PUPPET', key: 'bondMentorPuppet', parser: 'defaultOn' },
   // ORW-688: a scene or thread rumor carries who it is ABOUT, so barter (0099), leverage (0202) and the night it all comes out (0204) can match it; an old save's rumors are backfilled from their own fields. Played games only. ON by default; `=0` leaves rumors subject-less (byte-identical).
   { envKey: 'ORWELL_RUMOR_SUBJECTS', key: 'rumorSubjects', parser: 'defaultOn' },
   // ORW-578 (b): a reason an NPC gave aloud at a public act is kept as a witnessed event (the said kind in words only; never the real reason). ON by default; `=0` turns it off.

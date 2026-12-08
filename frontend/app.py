@@ -1,4 +1,5 @@
 # app.py — slim orchestrator
+import re
 import mimetypes
 import os
 
@@ -89,13 +90,18 @@ from src.secret_redaction import install_log_redaction as _install_log_redaction
 _install_log_redaction()
 
 # ========= APP =========
+def _release_version() -> str:
+    from src.orwell_version import get_version
+    return get_version()
+
+
 # Lifespan is defined below (after all helpers it references are in scope)
 # and passed to FastAPI so we can use the modern context-manager lifecycle
 # instead of the deprecated @app.on_event("startup"/"shutdown") decorators.
 app = FastAPI(
     title="AI Chat Application",
     description="Comprehensive AI chat with memory, research, and multi-modal capabilities",
-    version="1.0.0",
+    version=_release_version(),   # the one release version (src/orwell_version.py), same as /api/version
 )
 
 # ========= CORS =========
@@ -131,17 +137,19 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts_from_env(o
 app.add_middleware(SecurityHeadersMiddleware)
 
 
-# ========= REQUEST TIMEOUT (FALLBACK FOR HUNG HANDLERS) =========
-# If a single request takes longer than REQUEST_HARD_TIMEOUT, abort it and
-# return 504 instead of holding the event loop hostage. Whitelisted paths
-# (streaming, long-running shell exec, research) are exempt because they
-# legitimately stay open. Without this, a single hung subprocess.run or
-# missing-timeout httpx call locks up the entire server for everyone.
+# ========= REQUEST LIMIT (ORW-1472: never an error for work that finished) =========
+# After REQUEST_HARD_TIMEOUT seconds with no answer started, the request is answered 202 + X-Orwell-Pending
+# and the handler KEEPS RUNNING (the old limit only stopped waiting: the handler ran on and its real answer
+# was replaced by a 504). The finished answer is held and
+# GET /api/request-result/<token> hands it over; static/js/orwellPendingResult.js polls it for the page.
+# A handler still running at REQUEST_HANDLER_CEILING is stopped and recorded (record_soft_failure), and the
+# poll says so. A repeat carrying X-Orwell-Request-Id never runs the handler twice. See src/request_limit.py.
+# Whitelisted paths (streaming, long-running shell exec, research) are exempt because they legitimately stay open.
 import asyncio as _asyncio
-from starlette.middleware.base import BaseHTTPMiddleware as _BaseHTTPMiddleware
-from starlette.responses import JSONResponse as _JSONResponse
+from src.request_limit import RequestLimitMiddleware as _RequestLimitMiddleware
 
 REQUEST_HARD_TIMEOUT = float(os.getenv("REQUEST_HARD_TIMEOUT", "45"))
+REQUEST_HANDLER_CEILING = float(os.getenv("REQUEST_HANDLER_CEILING", "600"))
 _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/chat",            # streaming
     "/api/shell/stream",    # SSE
@@ -160,23 +168,17 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     # the browser; letting it run to completion is the whole point.
     "/api/orwell/prewarm-cast",
 )
-
-
-class _RequestTimeoutMiddleware(_BaseHTTPMiddleware):
-    async def dispatch(self, request, call_next):
-        path = request.url.path or ""
-        if any(path.startswith(p) for p in _TIMEOUT_EXEMPT_PREFIXES):
-            return await call_next(request)
-        try:
-            return await _asyncio.wait_for(call_next(request), timeout=REQUEST_HARD_TIMEOUT)
-        except _asyncio.TimeoutError:
-            return _JSONResponse(
-                {"detail": f"Request exceeded {REQUEST_HARD_TIMEOUT:.0f}s timeout"},
-                status_code=504,
-            )
-
-
-app.add_middleware(_RequestTimeoutMiddleware)
+# Routes whose repeat after a FAILED run (a hang stopped at the ceiling) is safe by their own code, so the page retries them:
+# the decision carries the card's idempotency key (the engine replays a duplicate verbatim), the cast-photo and conclude-season
+# calls are idempotent by design, and the studio generate buys nothing for a repeated request id (ORW-1455/1463).
+_RETRY_SAFE_AFTER_FAILURE = (
+    "/api/orwell/decision",
+    "/api/orwell/casting/photo",
+    "/api/orwell/conclude-season",
+    "/api/orwell/portrait/studio/generate",
+)
+app.add_middleware(_RequestLimitMiddleware, limit=REQUEST_HARD_TIMEOUT, ceiling=REQUEST_HANDLER_CEILING,
+                   exempt_prefixes=_TIMEOUT_EXEMPT_PREFIXES, retry_safe_paths=_RETRY_SAFE_AFTER_FAILURE)
 
 # ========= AUTH =========
 from routes.auth_routes import setup_auth_routes, SESSION_COOKIE
@@ -222,6 +224,9 @@ if AUTH_ENABLED:
         # ORW-971: held seasons and owed season-start steps, for deploy/orwell-doctor.sh (no login there). The handler answers a DIRECT loopback connection only and
         # sends every other caller to require_admin; owner ids, ages, counts and machine words, never game or cast content.
         "/api/admin/season-holds",
+        "/api/admin/provider-credit",
+        # ORW-1470: casting steps still open (substitute in place, retry pending or gave up), for the doctor. Direct loopback only, else require_admin; kinds, ids and counts.
+        "/api/admin/cast-open-faults",
         # ORW-396: the client failure beacon (POST) promises "always 204": it must work logged-out (login page / expired session).
         # Already per-client rate-limited and field-capped in the handler; it logs three clipped strings and touches no game data.
         "/api/orwell/fe-report",
@@ -419,8 +424,30 @@ if AUTH_ENABLED:
 else:
     logger.info("Auth middleware disabled (set AUTH_ENABLED=true to enable)")
 
+# ORW-1050: outermost, so the duration covers auth + every inner middleware.
+from core.middleware import AccessTimingMiddleware
+app.add_middleware(AccessTimingMiddleware)
+
 # ========= STATIC FILES =========
 os.makedirs(STATIC_DIR, exist_ok=True)
+
+
+def _build_stamp_enabled() -> bool:
+    """ORW-146: build-stamped static URLs need a real build id; "unknown" (no git) or ORWELL_STATIC_IMMUTABLE=0
+    (local dev with uncommitted edits, where the SHA does not move) leaves every asset on `no-cache`."""
+    if os.environ.get("ORWELL_STATIC_IMMUTABLE", "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    from src.orwell_version import get_build as _b
+    return _b() not in ("", "unknown")
+
+
+def _is_build_stamped(scope) -> bool:
+    if not _build_stamp_enabled():
+        return False
+    from urllib.parse import parse_qs
+    from src.orwell_version import get_build as _b
+    qs = parse_qs((scope.get("query_string") or b"").decode("latin-1"))
+    return qs.get("b", [None])[-1] == _b()
 
 
 class _RevalidatingStatic(StaticFiles):
@@ -433,10 +460,52 @@ class _RevalidatingStatic(StaticFiles):
     return a cheap 304 (ETag/Last-Modified are preserved)."""
 
     async def get_response(self, path, scope):
-        resp = await super().get_response(path, scope)
+        resp = await self._asset_response(path, scope)
+        if resp is None:
+            resp = await super().get_response(path, scope)
+        if path.startswith("_bundle/") and resp.status_code == 200:
+            # ORW-1015: a bundle's name carries its content hash, so it can never change under that name.
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return resp
         if path.endswith((".js", ".css", ".html")):
             resp.headers["Cache-Control"] = "no-cache"
+            if _is_build_stamped(scope) and resp.status_code == 200:
+                # ORW-146: a URL the shell stamped with THIS build's id (`?b=<build>`) can never change
+                # content while that build runs, and a deploy changes the id, so the browser may keep it
+                # for a year with no conditional request at all.
+                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return resp
+
+
+    async def _asset_response(self, path, scope):
+        """ORW-1015: a generated classic-script bundle, or a minified stylesheet; None = serve the file as it is (also on any doubt)."""
+        from src import static_assets as _sa
+        if not _sa.bundling_enabled():
+            return None
+        from starlette.responses import Response
+        if path.startswith(_sa.BUNDLE_PREFIX):
+            body = _sa.get_bundle(path[len(_sa.BUNDLE_PREFIX):])
+            if body is None:
+                # a bundle named by a page shell from before a restart: rebuild the shells, then look again
+                for page in ("index.html",):
+                    try:
+                        _html_template(os.path.join(STATIC_DIR, page))
+                    except Exception:  # failsoft-ok: a miss stays a 404
+                        pass
+                body = _sa.get_bundle(path[len(_sa.BUNDLE_PREFIX):])
+            if body is None:
+                return Response("not found", status_code=404, media_type="text/plain")
+            return Response(body, media_type="text/javascript")
+        if path.endswith(".css") and ".." not in path:
+            hit = _sa.minified_css_file(os.path.join(STATIC_DIR, path))
+            if hit is None:
+                return None
+            body, etag = hit
+            inm = dict(scope.get("headers") or []).get(b"if-none-match", b"").decode("latin-1")
+            if etag in [t.strip() for t in inm.split(",")]:
+                return Response(status_code=304, headers={"ETag": etag})
+            return Response(body, media_type="text/css", headers={"ETag": etag})
+        return None
 
 
 # ORW-164 S1: gzip ONLY the static mount (text assets >= 1000 B when the client sends Accept-Encoding:
@@ -528,7 +597,7 @@ rag_available = rag_manager is not None
 if rag_available:
     logger.info("Vector document RAG initialized")
 else:
-    logger.info(
+    logger.debug(  # ORW-1027: expected on the game build (no ChromaDB); the one startup summary line below says so
         "Vector document RAG not available at startup "
         "(ChromaDB may not be reachable yet — routes will retry lazily)"
     )
@@ -612,6 +681,10 @@ app.include_router(setup_workspace_routes())
 from routes.orwell_routes import setup_orwell_routes
 app.include_router(setup_orwell_routes())
 
+# /play: the new React front end, served beside the classic UI (own routes only; no shared state).
+from routes.play_routes import setup_play_routes
+app.include_router(setup_play_routes())
+
 # Multi-platform gateway (feature 0072): lets a player reach their game from messaging
 # platforms (Telegram, etc.) over the Vault-free MCP player channel.
 # Mounted unconditionally — the Telegram adapter is a no-op when TELEGRAM_BOT_TOKEN is
@@ -647,6 +720,8 @@ app.include_router(setup_admin_calibration_routes())
 from routes.admin_health_routes import setup_admin_health_routes, setup_admin_status_page
 app.include_router(setup_admin_health_routes())
 app.include_router(setup_admin_status_page())  # G1b: the self-contained ops page at /admin/status
+from routes.admin_live_check_routes import setup_admin_live_check_routes  # ORW-1145: deploy hold + pre-cast test account for a dev live check
+app.include_router(setup_admin_live_check_routes())
 
 # Admin one-click Update — pull latest → rebuild engine → refresh FE deps → restart both. The
 # operator's deploy-merged-fixes button on the admin status page. Behind require_admin; the
@@ -922,6 +997,24 @@ mount_optional(app, "companion", setup_companion_routes())
 _HTML_TEMPLATE_CACHE: Dict[tuple, str] = {}
 
 
+# ORW-146: classic <script src> and stylesheet <link href> URLs under /static get `?b=<build>`, so
+# _RevalidatingStatic can serve them `immutable` for a year and a deploy (new build id) busts them. ES-module
+# tags and modulepreload are left alone: modules import each other by bare path, and a second URL for the same
+# module would load it twice.
+_STAMP_RE = re.compile(
+    r'(<script (?:defer )?src="|<link rel="stylesheet" href=")(/static/[^"?#]+\.(?:js|css))(")')
+
+
+def _stamp_static_urls(html: str, build: str) -> str:
+    if not _build_stamp_enabled():
+        return html
+    import urllib.parse as _up
+    q = _up.quote(build, safe="")
+    # ORW-1015: the hand-edited `?v=<date>` cache busters (game-trim.css, three deferred scripts) give way to the build stamp, so they too are immutable
+    html = re.sub(r'((?:<script defer src="|<link rel="stylesheet" href=")/static/[^"?#]+\.(?:js|css))\?v=\d+(")', r"\1\2", html)
+    return _STAMP_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}?b={q}{m.group(3)}", html)
+
+
 def _html_template(file_path: str) -> str:
     """The page shell with every per-build transform applied and the `{{CSP_NONCE}}` placeholder still in place."""
     from src.orwell_version import get_build as _fe_build
@@ -934,6 +1027,9 @@ def _html_template(file_path: str) -> str:
         _zc = False
     key = (file_path, st.st_mtime_ns, st.st_size, _fe_build(), game_build_enabled(), ws_transport_enabled(),
            tuple(dropped_script_srcs()), _zc)
+    if not _build_stamp_enabled():  # ORW-1015: no real build id (local dev): an edited script must rebuild the bundle
+        from src import static_assets as _sa0
+        key = key + (_sa0.files_fingerprint(STATIC_DIR),)
     cached = _HTML_TEMPLATE_CACHE.get(key)
     if cached is not None:
         return cached
@@ -945,6 +1041,7 @@ def _html_template(file_path: str) -> str:
     from src.orwell_version import get_build as _fe_build
     import html as _html_esc
     html = html.replace("{{BUILD_ID}}", _html_esc.escape(_fe_build(), quote=True))
+    html = _stamp_static_urls(html, _fe_build())
     from src.settings import strip_dropped_scripts, game_build_enabled, ws_transport_enabled
     html = strip_dropped_scripts(html)
     if game_build_enabled():
@@ -985,6 +1082,9 @@ def _html_template(file_path: str) -> str:
         # (ORWELL_GAME_BUILD=0 debugging) the full workspace must come back, so strip the link.
         import re as _re
         html = _re.sub(r'<link[^>]*game-trim\.css[^>]*>\s*(<!--[^>]*-->)?', "", html, count=1)
+    # ORW-1015: cacheable module URLs (import map) and one bundle per run of classic scripts; falls back to the page as is.
+    from src import static_assets as _sa
+    html = _sa.transform_page(html, STATIC_DIR, _fe_build(), _build_stamp_enabled(), tuple(dropped_script_srcs()))
     _HTML_TEMPLATE_CACHE[key] = html
     return html
 
@@ -993,7 +1093,16 @@ def _serve_html_with_nonce(request: Request, file_path: str) -> HTMLResponse:
     """Serve an HTML file with the CSP nonce injected and (game build, feature 0032) the dropped
     verticals' <script> tags removed so their JS is never shipped. Template cached per ORW-175."""
     nonce = getattr(request.state, "csp_nonce", "")
-    return HTMLResponse(_html_template(file_path).replace("{{CSP_NONCE}}", nonce))
+    body = _html_template(file_path).replace("{{CSP_NONCE}}", nonce)
+    # ORW-146: the shell is ~250 KB of text; gzip it for clients that accept it. Only this one buffered
+    # response is compressed (never the SSE/WS paths).
+    hdrs = getattr(request, "headers", None)  # some unit tests hand in a bare stub request
+    if hdrs is not None and "gzip" in hdrs.get("accept-encoding", "").lower():
+        import gzip as _gzip
+        raw = _gzip.compress(body.encode("utf-8"), compresslevel=5)
+        return HTMLResponse(raw, headers={"Content-Encoding": "gzip", "Vary": "Accept-Encoding",
+                                          "Content-Length": str(len(raw))})
+    return HTMLResponse(body, headers={"Vary": "Accept-Encoding"})
 
 @app.get("/")
 async def serve_index(request: Request):
@@ -1024,14 +1133,12 @@ async def serve_login(request: Request):
 
 @app.get("/api/version")
 async def get_version():
-    # Version is derived from the deployed checkout's git history — the highest
-    # merged PR number, rendered v{PR/100} (e.g. PR #360 -> v3.60). Computed once
-    # and cached; falls back to a committed string when git is unavailable. See
-    # src/orwell_version.py.
+    # Day-numbered release version (MAJOR.DAY.N), stamped at deploy time into
+    # frontend/BUILD_INFO.json by deploy/orwell-update.sh. See src/orwell_version.py
+    # and docs/decisions/0026-day-numbered-release-versioning.md.
     from src.orwell_version import get_version as _fe_version
     from src.orwell_version import get_build as _fe_build
-    # "build" = the deployed commit's short SHA (changes on EVERY deploy, unlike the
-    # PR-derived "version"); the page shell compares its stamped copy against this (ORW-203).
+    # "build" = the deployed commit's short SHA (changes on EVERY deploy); the page shell compares its stamped copy against this (ORW-203).
     return {"version": _fe_version(), "build": _fe_build()}
 
 @app.get("/api/health")
@@ -1086,6 +1193,16 @@ app.router.lifespan_context = _lifespan
 async def _startup_event():
     global upload_cleanup_task
     logger.info("Application starting up...")
+    try:  # ORW-1247: the deployed world-first state, readable from the journal (a boolean and its source only, never a value)
+        from src.settings import world_first_startup_line as _wf_line
+        logger.info(_wf_line())
+    except Exception:  # failsoft-ok: a log line must never block startup
+        pass
+    try:  # ORW-1461: log the code that holds the event loop when any stall passes 250 ms
+        from src import loop_lag_guard as _llg
+        _llg.start()
+    except Exception:  # failsoft-ok: observability (the app runs without the guard)
+        pass
     try:  # ORW-406: a fresh process has no turn in flight; clear a stale signal left by the last one
         from src.turn_inflight import publish_inflight as _pub_inflight
         _pub_inflight(0)
@@ -1151,6 +1268,14 @@ async def _startup_event():
             _startup_tasks.append(_resume_task)
     except Exception as _e:  # failsoft-ok: resume is recovery bookkeeping, never a startup blocker
         logger.warning("season-start checklist resume skipped: %s", _e)
+    # ORW-1470: the casting retry list (items whose real step has not yet succeeded; survives a restart) is drained on its own schedule.
+    try:
+        from src import orwell_retry_policy
+        _rp_task = orwell_retry_policy.start_worker()
+        if _rp_task is not None:
+            _startup_tasks.append(_rp_task)
+    except Exception as _e:  # failsoft-ok: a worker that did not start is reported on the next line and never blocks startup
+        logger.warning("casting retry worker not started: %s", _e)
     # Always-on monitor that auto-continues the agent when a background bash
     # job (#!bg) finishes — re-invokes the turn with the job output.
     try:
@@ -1158,6 +1283,36 @@ async def _startup_event():
         _startup_tasks.append(start_bg_monitor())
     except Exception as _e:
         logger.warning("Failed to start background-job monitor: %s", _e)
+    try:  # ORW-1289: the ops-file trigger for the reading-call corpus check (no admin login; the app runs it with its own config)
+        from src import reading_corpus_run
+        _startup_tasks.append(asyncio.create_task(reading_corpus_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the reading-corpus ops watcher: %s", _e)
+    try:  # ORW-1249 C.2: the ops-file trigger for the fact judge's measurement (no admin login; the app runs it with its own config)
+        from src import one_check_judge_run
+        _startup_tasks.append(asyncio.create_task(one_check_judge_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the fact-judge ops watcher: %s", _e)
+    try:  # ORW-1530: the ops-file trigger for the speech-clock rule's measurement
+        from src import one_check_speech_run
+        _startup_tasks.append(asyncio.create_task(one_check_speech_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the speech-clock ops watcher: %s", _e)
+    try:  # ORW-1531: the ops-file trigger for the canon judge's measurement
+        from src import one_check_canon_run
+        _startup_tasks.append(asyncio.create_task(one_check_canon_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the canon-judge ops watcher: %s", _e)
+    try:  # ORW-1531: the ops-file trigger for the one check's rewrite probe (real narrator calls, counts only)
+        from src import one_check_rewrite_probe
+        _startup_tasks.append(asyncio.create_task(one_check_rewrite_probe.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the rewrite-probe ops watcher: %s", _e)
+    try:  # ORW-1019: the hourly read-only provider balance check (warns under the configured line)
+        from src import orwell_provider_balance
+        _startup_tasks.append(asyncio.create_task(orwell_provider_balance.run_forever()))
+    except Exception as _e:  # failsoft-ok: a balance check never blocks startup
+        logger.warning("Failed to start the provider balance check: %s", _e)
     # MCP servers can be slow or blocked by local tooling. Connect them after
     # the web server is accepting traffic instead of delaying the whole UI.
     async def _startup_mcp_connections():
@@ -1210,7 +1365,9 @@ async def _startup_event():
     else:
         logger.info(
             "Game build: RAG ToolIndex not wired (fixed permissioned allowlist + "
-            "keyword-fallback tool selection; set CHROMADB_HOST to enable RAG)."
+            "keyword-fallback tool selection; set CHROMADB_HOST to enable RAG). "
+            "Startup summary: vector document RAG off and python-magic fallback are expected here; "
+            "their detail lines are DEBUG or once-per-process INFO, so any WARNING in a clean start is real."
         )
     # Warmup: ping all known LLM endpoints to prime connections
     async def _warmup_endpoints():
@@ -1440,9 +1597,27 @@ async def _startup_event():
 
 async def _shutdown_event():
     logger.info("Application shutting down...")
+    try:
+        from src import loop_lag_guard as _llg_stop
+        _llg_stop.stop()
+    except Exception:  # failsoft-ok: observability
+        pass
+    try:  # ORW-1355: running turns and their after-reply work get a bounded grace (not cancelled at once), so the stop never stores a half-processed turn
+        from src import turn_inflight as _ti_stop
+        _left = await _ti_stop.wait_idle(_ti_stop.shutdown_grace_s())
+        if _left:
+            logger.warning("shutdown grace over with %d turn(s)/task(s) still running", _left)
+    except Exception:  # failsoft-ok: the stop must always proceed
+        pass
     try:  # ORW-954: flush the pacing counters (the entrance cadence) now - the debounced turn-end save may still be waiting on its timer
         from src import belt_state_persist as _bsp_shutdown
         _bsp_shutdown.save_now()
+    except Exception:  # failsoft-ok: best-effort durability
+        pass
+    try:  # ORW-1508: write any retry-list snapshot still pending on the writer thread. uvicorn re-raises SIGTERM after its graceful shutdown with the
+        # default handler back in place, so the process dies by the signal and atexit never runs; this hook is the flush the service's stop gets.
+        from src import orwell_retry_policy as _rp_shutdown
+        await asyncio.to_thread(_rp_shutdown.flush)
     except Exception:  # failsoft-ok: best-effort durability
         pass
     if upload_cleanup_task:

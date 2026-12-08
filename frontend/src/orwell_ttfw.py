@@ -5,7 +5,7 @@ reaches the consumer. ``ttfw_ms`` goes into a bounded in-memory ring and one JSO
 
 JSONL line (``<DATA_DIR>/ttfw.jsonl``, append-only, ids / ints ONLY - no narration, no names)::
 
-    {"ts": float epoch, "sid": 10-hex sha1 of the session id | null, "ttfw_ms": int}
+    {"ts": float epoch, "sid": 10-hex sha1 of the session id | null, "ttfw_ms": int, "whole_ms": int}  (whole_ms: ORW-1276, message to the whole reply handed to the client)
 
 Nothing here can affect a turn: every failure is swallowed.
 """
@@ -57,6 +57,18 @@ class TurnRecord:
         self.session_id = session_id
         self.t_turn_start: float = clock()
         self.t_first_word: Optional[float] = None
+        self.t_whole: Optional[float] = None  # ORW-1276: the whole reply has left the loop (the stream's end)
+
+    def whole_reply(self) -> None:
+        if self.t_whole is None:
+            self.t_whole = self.clock()
+
+    @property
+    def whole_ms(self) -> Optional[int]:
+        """ORW-1276 (TC-0.17): message to the whole reply handed to the client, in ms; None until the stream ends."""
+        if self.t_whole is None:
+            return None
+        return max(0, int(round((self.t_whole - self.t_turn_start) * 1000)))
 
     def first_word(self) -> None:
         if self.t_first_word is None:
@@ -73,6 +85,7 @@ class TurnRecord:
             "ts": round(time.time(), 3),
             "sid": _hash(self.session_id),
             "ttfw_ms": self.ttfw_ms,
+            "whole_ms": self.whole_ms,
         }
 
 
@@ -102,19 +115,55 @@ def note_stream_event(rec: Optional[TurnRecord], evt: Any) -> None:
         return
 
 
+#: ORW-1252 review fix: the JSONL file is bounded like the sync ledger (which keeps the newest rows per user): past ``JSONL_MAX_BYTES`` the writer keeps only the newest
+#: ``JSONL_KEEP_LINES`` lines, and the reader looks at a bounded tail (seek from the end), so a health poll costs the same all season.
+JSONL_MAX_BYTES = 1_000_000
+JSONL_KEEP_LINES = 4000
+_TAIL_BYTES_PER_LINE = 128
+
+
+def _tail_lines(path: str, max_lines: int) -> "list[bytes]":
+    """The last ``max_lines`` complete lines of ``path`` (one implementation, in the stdlib-only report module)."""
+    from src import orwell_accuracy_report
+    return orwell_accuracy_report.tail_lines(path, max_lines)
+
+
+def median_ttfw_ms(max_lines: int = 2000) -> Optional[int]:
+    """ORW-1252: the median ``ttfw_ms`` of the last ``max_lines`` timing lines (None when there are none). Never raises."""
+    try:
+        from src import orwell_accuracy_report
+        return orwell_accuracy_report.median_ttfw_ms(jsonl_path(), max_lines)
+    except Exception:  # failsoft-ok: no timing file yet
+        return None
+
+
+def _trim_jsonl(path: str) -> None:
+    """Keep only the newest ``JSONL_KEEP_LINES`` lines once the file passes ``JSONL_MAX_BYTES``. Caller holds ``_LOCK``."""
+    if os.path.getsize(path) <= JSONL_MAX_BYTES:
+        return
+    keep = _tail_lines(path, JSONL_KEEP_LINES)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(b"\n".join(keep) + b"\n")
+    os.replace(tmp, path)
+
+
 def end_turn(rec: Optional[TurnRecord], token: Any = None) -> Optional[dict]:
     """Write the turn line (ring + JSONL) if the turn was narrated. Never raises."""
     line = None
     try:
         if rec is not None and rec.t_first_word is not None:
+            rec.whole_reply()  # ORW-1276: the stream is over; the whole reply is out
             line = rec.line()
             with _LOCK:
                 _RING.append(line)
             try:
                 path = jsonl_path()
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-                with open(path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(line, separators=(",", ":")) + "\n")
+                with _LOCK:
+                    with open(path, "a", encoding="utf-8") as f:
+                        f.write(json.dumps(line, separators=(",", ":")) + "\n")
+                    _trim_jsonl(path)
             except Exception as e:  # failsoft-ok: a full disk must not hurt the turn
                 logger.debug("ttfw: jsonl write failed: %s", e)
     except Exception as e:  # failsoft-ok

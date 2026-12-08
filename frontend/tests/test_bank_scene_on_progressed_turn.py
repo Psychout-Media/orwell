@@ -26,6 +26,12 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
+@pytest.fixture(autouse=True)
 def _reset_belt_state():
     """The belt ladders keep per-owner module state (silent-force streak, stall level, anti-stale holds);
     earlier forced advances in this file would otherwise trip the anti-stale CAP and hold the next one."""

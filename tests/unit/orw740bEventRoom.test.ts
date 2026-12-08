@@ -29,6 +29,9 @@ function harness(seed: number, user: string) {
   return sb;
 }
 
+/** The session's live state without serialising the whole game (a snapshot() per step is what made this walk take ~29 s). */
+const liveOf = (s: unknown): { hoh?: unknown; finished?: boolean; pending?: unknown } | undefined => (s as { live?: { hoh?: unknown; finished?: boolean; pending?: unknown } }).live;
+
 function resolveLegally(s: Pick<GameSession, "submitDecision">, p: NonNullable<AdvanceView["pending"]>): void {
   if (p.kind === "nominations") s.submitDecision({ kind: "nominations", choice: [p.options[0]!.id, p.options[1]!.id] });
   else if (p.kind === "veto-decision") s.submitDecision({ kind: "veto-decision", use: false });
@@ -44,7 +47,8 @@ describe("ORW-740b - the event room is ONE engine read", () => {
   it("the staging function: ceremonies in the living room, competitions in the backyard (a played game), nothing otherwise", () => {
     for (const k of ["nominations", "veto-draw", "veto-ceremony", "eviction"]) expect(eventStagingRoom(k, true)).toBe("living-room");
     for (const k of ["hoh-competition", "veto-competition"]) { expect(eventStagingRoom(k, true)).toBe("backyard"); expect(eventStagingRoom(k, false)).toBeNull(); }
-    expect(eventStagingRoom("champagne-circle", true)).toBeNull();
+    expect(eventStagingRoom("champagne-circle", true)).toBe("living-room"); // ORW-1175 (Ryne 11-28): the circle is a whole-house event staged in the living room in a played game (it used to stage nowhere)
+    expect(eventStagingRoom("champagne-circle", false)).toBeNull(); // a headless sim keeps no gather
     expect(eventStagingRoom(undefined, true)).toBeNull();
   });
 
@@ -55,14 +59,14 @@ describe("ORW-740b - the event room is ONE engine read", () => {
     const seen: Array<{ next: string; stage: string | undefined; said: string; named: string; seated: string | undefined }> = [];
     // the opening beats (premiere, the first HOH) run through the plain advance path, as in the 0118 tests
     for (let i = 0; i < 120; i++) {
-      if (s.perConversationClockLive() && s.snapshot().live?.hoh !== undefined) break;
+      if (s.perConversationClockLive() && liveOf(s)?.hoh !== undefined) break;
       const a = s.advanceGame();
       if (a.pending) resolveLegally(s, a.pending);
       if (a.finished) break;
     }
     let steps = 0;
-    while (seen.length < 5 && steps++ < 1500) {
-      const live = s.snapshot().live;
+    while (seen.length < 3 && steps++ < 1500) { // ORW-985: the first three due events (the HOH competition, the nominations, the veto competition) already cover both staging rooms; the walk to a fifth cost most of the time {
+      const live = liveOf(s); // ORW-985: the adapter's own live state, not a full snapshot() copy per step
       if (!live || live.finished) break;
       const pend = live.pending as AdvanceView["pending"] | undefined | null;
       if (pend) { resolveLegally(s, pend); continue; }
@@ -97,7 +101,7 @@ describe("ORW-740b - the event room is ONE engine read", () => {
       expect(e.said, `${e.next}: the due line names that room, not a fixed one`).toContain(e.named || (want === "backyard" ? "backyard" : "living room"));
       expect(e.seated, `${e.next}: the advance seats the player in the staging room`).toBe(want);
     }
-  });
+  }, 90_000); // ORW-985: its own ceiling, like the other long played-game tests: CI's shard 1/10 ran it at 66 s under load
 
   it("flag OFF is the old wording, byte for byte: 'the living room' for every event, no stagingRoom", () => {
     const sb = harness(13, "u-740b-off");

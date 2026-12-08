@@ -26,7 +26,8 @@ ALLOWED = {
     "pending.offer.from.id", "pending.offer.from.name", "pending.offer.kind", "pending.offer.terms", "pending.ceremony.kind", "pending.ceremony.step", "pending.ceremony.of",
 }
 STATE_PATH_ROOTS = {"started", "finished", "week", "phase", "moment", "timeOfDay", "earlyMorning", "dayNumber", "unarrivedCount", "player", "house", "asleep", "awake", "deals", "premiere",
-                    "daySchedule", "watching", "casting", "castingHouse", "enterHouse", "ceremony"}
+                    "daySchedule", "watching", "casting", "castingHouse", "enterHouse", "ceremony",
+                    "ownCharacters"}  # ORW-751: the player's own earlier characters (season number + name), served by /state; the new-season panel reads them
 
 
 def _paths(v, p=""):
@@ -121,7 +122,7 @@ def test_a_stale_beat_reconcile_answers_with_the_closed_state_not_the_raw_read(c
     async def fake_state(user=None):
         return {"beatSeq": 50, "phase": "eviction", "week": 3, "house": [dict(_ref(), trust=S)], "flavourSeed": {"note": S}, "pending": {"kind": "ceremony-step", "by": S}}
 
-    async def fake_handle(user, e):
+    async def fake_handle(user, e, caller=None):
         return None
     monkeypatch.setattr(orwell_engine, "advance_game", fake_advance)
     monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)

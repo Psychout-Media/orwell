@@ -16,7 +16,7 @@ export const DESIRE = {
   baseline: 0.15,
   /** An approach fires when urgency reaches this. */
   threshold: 0.5,
-  weight: { campaign: 1.0, plea: 1.3, probe: 0.7, "check-in": 0 } as const,
+  weight: { campaign: 1.0, plea: 1.3, probe: 0.7, "check-in": 0, gossip: 0 } as const,
   /** ORW-340: a houseguest whose OWN GOAL brought them to the player (an hourly plan that names the player) approaches at this urgency (over the threshold, under a milestone's peak), once rested. */
   goalUrgency: 1.0,
   /** ORW-340: how long a goal-driven plan stays a live reason to approach, in in-game hours (it lapses if no conversation opens the door). */
@@ -25,6 +25,12 @@ export const DESIRE = {
   goalMinTrust: 0.25,
   /** ORW-423 (played games only): at most this many CONSECUTIVE approaches of the same purpose (desire) reach the player in one stretch; the next one is HELD: the player is not interrupted. What that houseguest does next comes from THEIR OWN sheet (ORW-452 point 2, `heldApproach.ts`): come straight back (the want is kept), wait (the want is spent with the normal 3-hour cooldown) or give up (a second cooldown). */
   streakCap: 2,
+  /** ORW-1319 (TC-6.2, the one tunable constant): approaches per game day. Under `min`, the per-week press damping may not keep that day's best candidate under the threshold (a plea or a probe on the eviction day and the new Head of Household's day still comes); at `max` the next one is held back like a same-purpose streak. */
+  perDay: { min: 3, max: 5 },
+  /** ORW-1319: the urge of a houseguest with news worth bringing: over the threshold, under their own goal and a milestone's peak. */
+  newsUrgency: 0.9,
+  /** ORW-1319: how long after coming over the news is still theirs to tell, in in-game hours. */
+  newsFreshHours: 1,
   /** ORW-423: in-game hours without any approach that end a stretch (the cap releases). */
   streakQuietHours: 2,
 } as const;

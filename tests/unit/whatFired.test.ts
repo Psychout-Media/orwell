@@ -7,8 +7,8 @@ import { FEATURE_FLAGS } from "../../src/featureFlags";
 import { discoverFlags, discoverFeatures, commentsByFlag, tagsOf } from "../support/whatFired/discover";
 import { firstDifference, restartPoints, restartVerdict } from "../support/whatFired/compare";
 import { buildSummary, diffSummaries, renderMarkdown, assertClean, GUARD_REFERENCE, LOOP_REPEATS, type Inputs } from "../support/whatFired/report";
-import { phaseTable } from "../support/whatFired/report";
-import { scrub, type SeasonRecord, type TraceRow } from "../support/whatFired/player";
+import { phaseTable, UNREACHABLE_IN_SCRIPT } from "../support/whatFired/report";
+import { scrub, ALL_DEAL_KINDS, type SeasonRecord, type TraceRow } from "../support/whatFired/player";
 
 /** ORW-729: the what-fired tool's own machinery under CI (the nightly itself never runs here). */
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -71,6 +71,13 @@ describe("the diff against the last report", () => {
   });
 });
 
+describe("ORW-1196: flags the script cannot reach", () => {
+  it("are listed with a reason, and every one is a real registry flag", () => {
+    const known = new Set(discoverFlags().map((f) => f.envKey));
+    for (const [k, why] of Object.entries(UNREACHABLE_IN_SCRIPT)) { expect(known.has(k)).toBe(true); expect(why.length).toBeGreaterThan(20); }
+  });
+});
+
 describe("the save/restart comparer", () => {
   const row = (i: number, over: Partial<TraceRow> = {}): TraceRow => ({ i, ev: i * 2, last: `h${i}`, ...over });
   const base = [row(0), row(1, { st: "s1" }), row(2), row(3, { st: "s3" })];
@@ -80,6 +87,13 @@ describe("the save/restart comparer", () => {
     expect(firstDifference(base, [row(0), row(1, { st: "s1" }), row(2, { last: "x" }), row(3)])).toEqual({ at: 2, field: "last-event" });
     expect(firstDifference(base, [row(0), row(1, { st: "s1", ev: 99 }), row(2), row(3)])).toEqual({ at: 1, field: "events" });
     expect(firstDifference(base, base.slice(0, 3))).toEqual({ at: 3, field: "length" });
+  });
+  it("ORW-1196: names a narrator-view difference, which a restart comparison can skip", () => {
+    const nvBase = base.map((r) => ({ ...r, nv: `v${r.i}` }));
+    const changed = nvBase.map((r) => (r.i === 2 ? { ...r, nv: "other" } : r));
+    expect(firstDifference(nvBase, changed)).toEqual({ at: 2, field: "narrator-view" });
+    expect(firstDifference(nvBase, changed, { narratorView: false })).toBeNull();
+    expect(firstDifference(base, changed)).toBeNull(); // an older trace without the hash is never compared on it
   });
   it("picks the same restart points for the same seed, inside the season", () => {
     expect(restartPoints(7, 3, 500)).toEqual(restartPoints(7, 3, 500));
@@ -185,5 +199,17 @@ describe("ORW-741: the milestone footprints are derived, not listed", () => {
     expect(md).toContain("### Milestones reached in the played seasons (1)");
     expect(md).toContain("| state.secretBreaks | 1.5 | 1/2 |");
     expect(() => assertClean(md)).not.toThrow();
+  });
+});
+
+describe("ORW-1099: the report flags a deal kind the scripted player never got agreed", () => {
+  it("lists every kind with no agreed deal as ZERO, and drops a kind once one was made", () => {
+    const render = (over: Partial<SeasonRecord>): string => { const cur = buildSummary(inputs({ seasons: [season(1, over)] })); return renderMarkdown(cur, diffSummaries(null, cur)); };
+    const md0 = render({ tried: { makeDeal: 4, "deal:safety": 2 }, refused: { "deal:safety": 2 } });
+    expect(md0).toMatch(/ZERO: .*safety/);
+    const md1 = render({ tried: { makeDeal: 4, "deal:safety": 2 }, refused: { "deal:safety": 1 } });
+    expect(md1).toMatch(/ZERO: /);
+    expect(md1.match(/ZERO: ([^\n]*)/)![1]).not.toContain("safety");
+    expect(ALL_DEAL_KINDS).toHaveLength(10);
   });
 });

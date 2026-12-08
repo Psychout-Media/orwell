@@ -1,3 +1,9 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GameSessionRegistry } from "../../src/composition/registry";
+import { FileSaveStore } from "../../src/adapters/engine/FileSaveStore";
+import type { SessionSnapshot } from "../../src/engine/sessionSnapshot";
 import { describe, it, expect } from "vitest";
 import { bootPlayed, playNight, nightRows, outcomeFingerprint } from "../support/longNightDriver";
 
@@ -7,6 +13,14 @@ import { bootPlayed, playNight, nightRows, outcomeFingerprint } from "../support
  * evictees and HOHs with the compression on or off (the clock never touches an outcome); a save mid-night resumes identically; the narrator is told the night's shape.
  */
 type Any = Record<string, any>;
+/** ORW-985: the mid-night save test plays a whole season up to the night through a registry, which saves a ~1 MB snapshot on each of ~3,400 commits (about 26 ms each, 90 s of a 95 s test). Only the save taken at the
+ *  mid-night point matters to the reload, so this store keeps just the newest snapshot in memory and writes it to the real FileSaveStore directory once, when asked. The reload below still goes through a NEW registry
+ *  over a plain FileSaveStore on that directory (the real loadLatest and the real session + engine-store restore). */
+class LatestOnlyStore extends FileSaveStore {
+  private latest = new Map<string, SessionSnapshot>();
+  saveFor(user: string, snapshot: SessionSnapshot): void { this.latest.set(user, snapshot); }
+  writeThrough(): void { for (const [user, snap] of this.latest) super.saveFor(user, snap); }
+}
 const SEEDS = [5, 7]; // played to the end by the player (seed 11 became a spectator seed when ORW-868 gave the unauthored player the cast-mean stats)
 const SPECTATOR_SEED = 23; // the player is voted out in the first eviction and watches the night
 
@@ -62,23 +76,32 @@ describe("ORW-652 the double eviction is one long night", () => {
     }
   });
 
-  it("a save taken mid-night resumes identically and keeps the long-night marker", () => {
-    const seed = 7; // ORW-868: was 11, which became a spectator seed with the cast-mean player stats
-    const whole = wholeNight(seed, true);
-    const s = bootPlayed(seed, true);
-    const mid = playNight(s, (row) => row.twist === "running" && row.beat === "veto-competition");
-    expect(mid.fired).toBe(false);
-    const core = JSON.parse(JSON.stringify(s.snapshot()));
-    expect(core.live.longNight).toBe(true);
-    const s2 = bootPlayed(seed + 1000, true); // an unrelated session, then loaded from the save
-    s2.restore(core);
-    expect(s2.snapshot().live.longNight, "the marker survives a restore").toBe(true);
-    const rest = playNight(s2);
-    expect(rest.fired).toBe(true);
-    expect(JSON.stringify(s2.live.evictionOrder)).toBe(JSON.stringify(whole.session.live.evictionOrder));
-    expect(rest.holdsInNight).toEqual([]);
-    expect(new Set(nightRows(rest).map((x) => x.day)).size).toBe(1);
-  });
+  it("a save taken mid-night resumes identically and keeps the long-night marker (through the durable save: the registry reloads the session AND the engine stores)", () => {
+    // ORW-1109: the resume goes through the real durable path (a registry over a FileSaveStore directory, reloaded by a NEW registry), the way the game resumes after a restart. (The earlier version loaded only the SESSION
+    // snapshot into an unrelated session whose own relationship store differed, so a later vote could differ for reasons that were not the night's: a test artifact, ORW-1104.)
+    for (const seed of [7, 5]) {
+      const whole = wholeNight(seed, true);
+      const dir = mkdtempSync(join(tmpdir(), "orw1109-"));
+      const store = new LatestOnlyStore(dir);
+      const s = new GameSessionRegistry(store).sandboxFor("u").session as unknown as Any;
+      s.setLongNightEnabled(true); s.createCharacter({ playerName: "P", seed }); s.noteMessage({ messageId: "m0" });
+      const core = s.snapshot();
+      core.live.twistPlan = { doubleEvictionAtActive: 12, doubleEvictionArmed: true, secretVetoStreak: 9, secretVetoArmed: false, battleBackAtJury: 9, battleBackArmed: false };
+      s.restore(core);
+      const mid = playNight(s, (row) => row.twist === "running" && row.beat === "veto-competition");
+      expect(mid.fired, `seed ${seed}: saved mid-night`).toBe(false);
+      expect(s.snapshot().live.longNight, `seed ${seed}`).toBe(true);
+      store.writeThrough(); // the one real write: the save taken at the mid-night point
+      const s2 = new GameSessionRegistry(new FileSaveStore(dir)).sandboxFor("u").session as unknown as Any; // a NEW registry loads the save
+      s2.setLongNightEnabled(true);
+      expect(s2.snapshot().live.longNight, `seed ${seed}: the marker survives the reload`).toBe(true);
+      const rest = playNight(s2);
+      expect(rest.fired, `seed ${seed}`).toBe(true);
+      expect(JSON.stringify(s2.live.evictionOrder), `seed ${seed}: the resumed night ends with the same eviction order as the uninterrupted one`).toBe(JSON.stringify(whole.session.live.evictionOrder));
+      expect(rest.holdsInNight, `seed ${seed}`).toEqual([]);
+      expect(new Set(nightRows(rest).map((x) => x.day)).size, `seed ${seed}`).toBe(1);
+    }
+  }, 900_000);
 
   it("nobody turns in during the night, and the narrator is handed its shape from public facts", () => {
     const s = bootPlayed(7, true);

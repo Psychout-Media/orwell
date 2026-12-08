@@ -18,6 +18,12 @@ LOOSE = "Contestant Alpha shrugs and says they will think about it, maybe, somet
 
 
 @pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
+@pytest.fixture(autouse=True)
 def _reset():
     from src import agent_loop as al
     for name in ("_SILENT_FORCE_ADVANCE_STREAK", "_ADVANCE_STALL_LEVEL", "_ADVANCE_STALL_FLAGS",
@@ -45,6 +51,7 @@ def _turn(monkeypatch, *, round1_tools, narration, extraction, user_msg):
     import src.tool_index as ti
 
     monkeypatch.setenv("ORWELL_GAME_BUILD", "1")
+    monkeypatch.setenv("ORWELL_RECORD_TEXTURE", "0")  # these count the DEAL extractor's calls; the one recorder call (ORW-1317) is its own
     monkeypatch.setattr(al, "get_setting", lambda key, default=None: default)
     monkeypatch.setattr(ti, "get_tool_index", lambda: None)
     monkeypatch.setattr(al, "_loop_break_streak_update", lambda *a, **k: False)
@@ -73,6 +80,7 @@ def _turn(monkeypatch, *, round1_tools, narration, extraction, user_msg):
         return False
 
     monkeypatch.setattr(al, "_auto_record_scene", fake_record)
+    monkeypatch.setattr(al, "_auto_record_promise", fake_record)  # ORW-860: the typed-promise back-fill has its own extraction; out of scope here
 
     async def fake_exec(block, **k):  # the narrator's own tool calls (gathering / scene log), never a deal
         seen["tools"].append(block.tool_type)

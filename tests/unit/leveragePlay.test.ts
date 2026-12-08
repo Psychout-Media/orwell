@@ -103,6 +103,7 @@ describe("leverage plays in the live house", () => {
     for (let i = 0; i < 60 && !(g.live.leveragePlays ?? []).some((p) => p.target === PLAYER); i++) run(1);
     const p = (g.live.leveragePlays ?? []).find((x) => x.target === PLAYER)!;
     const before = g.rel.edge(p.holder, PLAYER).trust;
+    p.voicedDay = g.live.dayNumber; // the player heard it (ORW-959; the voicing path is orw959UnvoicedDemand.test.ts)
     run(LEVERAGE_PLAY.answerDays + 1);
     const after = (g.live.leveragePlays ?? []).find((x) => x.id === p.id)!;
     expect(after.status).toBe(p.manner === "blunt" ? "refused" : "lapsed");

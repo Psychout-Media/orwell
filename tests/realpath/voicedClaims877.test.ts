@@ -40,9 +40,9 @@ function toFirstTell(seed: number, sandbox: string): { s: Peek; tell: { speaker:
 
 describe("ORW-877 REAL PATH: the player hears a told claim only if the narration voiced it", () => {
   it("unvoiced: never enters the player's knowledge and leaves the day's slot free; voiced: enters it exactly once", () => {
-    const { seed, sandbox } = firstSeedWhereSync((sd, sb) => (toFirstTell(sd, sb) ? true : undefined), { from: 1, to: 4, hint: [7], sandbox: (x) => `t931-${x}`, what: "a tell handed to the narrator" });
+    // ORW-1043: the game the scan stopped IS the first copy (stopped before this turn's echo, untouched since), so it is not played a second time
+    const { seed, sandbox, at: quiet } = firstSeedWhereSync(toFirstTell, { from: 1, to: 4, hint: [1, 9], sandbox: (x) => `t931-${x}`, what: "a tell handed to the narrator" });
     // the narration does not voice it
-    const quiet = toFirstTell(seed, sandbox)!;
     expect(toPlayer(quiet.s, quiet.tell.speaker), "held at the prompt build: not yet in the player's knowledge").toHaveLength(quiet.before);
     quiet.s.recordNarrationUse({ text: QUIET });
     expect(toPlayer(quiet.s, quiet.tell.speaker), "an unvoiced tell never enters the player's knowledge").toHaveLength(quiet.before);
@@ -61,10 +61,14 @@ describe("ORW-877 REAL PATH: the player hears a told claim only if the narration
   }, 600_000);
 
   it("a session that never echoes (headless) tells at the prompt build, as before", () => {
-    const g = playedGame({ seed: 1, user: "t877-1" });
-    const s = g.s as unknown as Peek;
-    let hit: { id: string } | undefined;
-    g.playUntil(() => !!(hit = (s.presentKnowledgeForPrompt() ?? []).find((x) => x.tellsYou)), 900, "a tell");
-    expect(toPlayer(s, hit!.id).length).toBeGreaterThan(0);
+    // ORW-1104: scanned (bounded), not pinned to seed 1: whether a tell reaches the prompt within 900 turns is a property of the seeded season.
+    const found = firstSeedWhereSync((seed, sandbox) => {
+      const g = playedGame({ seed, user: sandbox });
+      const s = g.s as unknown as Peek;
+      let hit: { id: string } | undefined;
+      try { g.playUntil(() => !!(hit = (s.presentKnowledgeForPrompt() ?? []).find((x) => x.tellsYou)), 900, "a tell"); } catch (e) { if (/before a tell|never reached|not reached/i.test(String((e as Error).message))) return undefined; throw e; }
+      return { s, hit: hit! };
+    }, { from: 1, to: 12, hint: [3, 1], sandbox: (x) => `t877-${x}`, what: "a tell handed to the narrator at the prompt build in a headless session" });
+    expect(toPlayer(found.at.s, found.at.hit.id).length).toBeGreaterThan(0);
   }, 600_000);
 });

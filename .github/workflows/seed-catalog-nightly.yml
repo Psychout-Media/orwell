@@ -1,0 +1,95 @@
+name: seed-catalog-nightly
+
+# ORW-1013 (Ryne: "why testing takes so long... speed it up without lowering standards"). Every night, on main, every played-season seed scan (firstSeedWhere: each test's
+# precondition) records the first few seeds that reach it (ORWELL_SEED_CATALOG_RECORD), across the scan's own range, unbounded by the default cap. The lines merge into ONE
+# catalog artifact (`seed-catalog`, keyed by the precondition's words and the sandbox naming). CI's test-unit and heavy-sims legs fetch the latest one
+# (.github/actions/seed-catalog) and each scan tries main's current qualifiers first, then its own hints, then its range: a fix that shifts seasons usually finds a
+# seed at once instead of costing a re-hint round. Same preconditions, same assertions, same bound (ORW-967). A missing catalog changes nothing.
+# A test that fails here still records what it found (the catalog is about seeds, not verdicts); this job is never a required check.
+# ORW-1198: also on every merge to main (the newest main wins; an older run is cancelled), so the catalog tracks main within one merge, not one night. A scan main's own run cannot
+# reach is probed over 1..60 (ci/seed-scan-rescue.mjs); if no seed reaches its moment the leg FAILS naming it: the moment is gone on main, a behaviour change, never a hint to edit.
+on:
+  schedule:
+    - cron: "41 3 * * *" # 03:41 UTC nightly
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seed-catalog-nightly
+  cancel-in-progress: true
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180 # ORW-1198: plus the probe step; record mode is about 3x a plain run (measured: 6 scanning files 2056 s vs about 460 s plain); a leg of about 10 files is about 60 min
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [0, 1, 2, 3]
+    name: record leg ${{ matrix.leg }}/4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: play this leg's scanning test files in record mode
+        env:
+          ORWELL_SEED_CATALOG_RECORD: ${{ github.workspace }}/catalog-lines
+          ORWELL_SEED_MISS_LOG: ${{ runner.temp }}/seed-misses.jsonl
+          LEG: ${{ matrix.leg }}
+        run: |
+          set -u
+          files=$(grep -rlE "firstSeedWhere|firstSeedsWhere|firstStops?\(|wfScan" tests --include='*.test.ts' | grep -v "tests/unit/firstSeedWhere.test.ts" | sort | awk -v leg="$LEG" 'NR % 4 == leg')
+          echo "$files"
+          for f in $files; do npx vitest run "$f" --testTimeout=3600000 > /dev/null 2>&1 || echo "::notice::$f did not pass on main tonight (its seeds are still recorded)"; done
+          ls catalog-lines 2>/dev/null | wc -l
+      # ORW-1198: every scan that found nothing inside its bound is probed over 1..60 on main; its seeds join the catalog, and a scan no seed reaches fails this leg.
+      - name: probe the scans main missed (fails if a moment is gone)
+        env:
+          ORWELL_SEED_MISS_LOG: ${{ runner.temp }}/seed-misses.jsonl
+          ORWELL_SEED_PROBE_TMP: ${{ runner.temp }}
+          SEED_PROBE_PARALLEL: "4"
+        run: |
+          if [ ! -s "$ORWELL_SEED_MISS_LOG" ]; then echo "every scan found its seeds inside its bound"; exit 0; fi
+          node ci/seed-scan-rescue.mjs --misses "$ORWELL_SEED_MISS_LOG" --out "$RUNNER_TEMP/probed.json"
+          mkdir -p catalog-lines
+          node -e 'const j=require(process.argv[1]); const fs=require("fs"); for (const [key, seeds] of Object.entries(j.probed||{})) fs.appendFileSync("catalog-lines/catalog-probed.jsonl", JSON.stringify({ key, seeds })+"\n");' "$RUNNER_TEMP/probed.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-lines-${{ matrix.leg }}
+          path: catalog-lines/
+          if-no-files-found: ignore
+
+  merge:
+    needs: record
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4   # the merge script lives in ci/ (ORW-1445); a sparse checkout of that one folder is enough
+        with:
+          sparse-checkout: ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: catalog-lines-*
+          path: catalog-lines
+          merge-multiple: true
+      - name: merge into one catalog
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          node ci/seed-catalog-merge.mjs catalog-lines out/seed-catalog.json   # ORW-1445: a torn line is skipped and counted, never fatal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seed-catalog
+          path: out/seed-catalog.json
+          retention-days: 30

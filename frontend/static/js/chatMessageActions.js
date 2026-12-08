@@ -378,6 +378,7 @@ export async function regenerateFrom(aiMsgElement) {
     aiMsgElement.remove();
 
     chatState._hideUserBubble = true;
+    chatState._playerRewrite = true;   // ORW-1275: counted as a player-asked rewrite, never in the redo rate
     _handleChatSubmit(null, userText); // headless regen — no composer puppeteering
 
   } catch (err) {

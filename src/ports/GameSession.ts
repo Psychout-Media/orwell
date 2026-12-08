@@ -1,13 +1,14 @@
+import type { BornAbroad } from "../engine/bornAbroad";
 import type { EntityId } from "../domain/ids";
 import type { Room } from "../domain/house";
 import type { PhysicalCharacteristics } from "../domain/physicalCharacteristics";
 import type { VoiceProfile } from "../domain/voiceProfile";
-import type { ExchangeAccounting } from "../engine/producerRead";
 import type { Receipt } from "../engine/receipts";
 import type { PullQuoteWeek } from "../engine/pullQuoteReel";
 import type { StructuralMilestone } from "../engine/daySchedule";
 import type { TimeOfDay } from "../engine/timeOfDay";
 import type { DiaryCallView } from "../engine/diaryCalls";
+import type { DiscretionView } from "../engine/discretion";
 export type { DiaryCallView };
 import type { PushbackView } from "../engine/producerPushback";
 export type { PushbackView };
@@ -131,6 +132,8 @@ export interface HouseguestCard {
    */
   vocation?: string;
   hometown?: string;
+  /** ORW-1423: born outside the 50 states and DC: the place and the age they came (Puerto Rico: `island`, moved to the mainland). Absent when born in the 50 states. Public. */
+  bornAbroad?: BornAbroad;
   /**
    * The observable public DEMEANOR / voice register (L28) — how this houseguest comes across in the
    * room (blunt, deadpan, anxious, grandiose…). Public, Vault-free: the narrator voices THIS stored
@@ -369,6 +372,8 @@ export interface CompetitionStagingView {
   week: number;
   /** The drawn 0042 library format (endurance/puzzle/quiz/skill/crapshoot/social), when known. */
   format?: string;
+  /** ORW-938: `library` is the game the house has ALREADY been told; the authored exit lines must be ways of going out of that game. */
+  announced?: true;
   /** The full field that competed (names). */
   participants: NamedRef[];
   /** The FIXED winner (name) — decided up front; the fiction dresses this, it can never change it. */
@@ -478,6 +483,9 @@ export interface PipelineCastView {
 
 export interface GameStateView {
   started: boolean;
+  /** ORW-1285 (world first S7, TC-2.8): set on the NARRATION view only, when this turn's world block (built from the frozen snapshot) goes to the narrator. The game context, the hard constraints and the
+   * Show Brief then point at that block instead of listing who is here, so the prompt holds one list of who is where. Never on the getGameState / HUD view. */
+  worldBlockOn?: true;
   /**
    * The monotonic per-sandbox beat counter (0065 Part A) — increments by one on every committed state
    * mutation; stable on a no-op. NOT secret (a counter carries no Vault content), so it crosses freely.
@@ -488,6 +496,8 @@ export interface GameStateView {
   beatSeq: number;
   /** N-17 vs 0092 - present only after the engine has surfaced something to the player off the tool path (a confidant slip / gossip chain): a counter and the source's PUBLIC id, never content. The FE treats a change as "an engine delivery happened". */
   surfacedToPlayer?: { n: number; sourceId: EntityId };
+  /** ORW-751 (0208 rule 1): once a season the player played has ended, their OWN previous characters, name and season number only (the same list the narrator is handed), oldest first: the facts behind the new-season choice screen. Absent otherwise. Vault-free: the player's own authored characters. */
+  ownCharacters?: ReadonlyArray<{ season: number; name: string }>;
   week: number;
   phase: string;
   /**
@@ -608,6 +618,8 @@ export interface GameStateView {
    * player has no recorded move (it is replaced or cleared by the next `resolvePlayerMove`, so a turn that skips that call carries the previous one). Words and room names only, never a number. The narrator VOICES it; it never decides it.
    */
   playerMove?: PlayerMoveView;
+  /** ORW-934: the search the engine walked for the player on this message (only on the message it was made for): the ordered legs, who was in each room and how it ended. The narrator voices it as one passage. */
+  playerSearch?: HouseSearchWalk;
   /** ORW-473: the player walked in on a private talk this turn (only on the message it happened on). */
   walkedIn?: WalkedInView;
   player: PlayerCard | null;
@@ -648,20 +660,39 @@ export interface GameStateView {
   returningHouseguests?: Array<{ name: string; seasonsAgo: number; placement: number; juror: boolean }>;
   /** 0148: the one-shot "while you slept" read the narrator gets on the first prompt after a nap (Vault-free: where the player is, who is in the room, who came and went, the time of day). Absent otherwise. */
   whileYouSlept?: string;
+  /** ORW-745 (0129): the narration-only jury-house lines, handed ONCE: `news` = a juror who just arrived (PUBLIC eviction facts only), `catchUp` = the PUBLIC ceremony results since the player left. Never on the HUD view. */
+  juryNews?: { news?: string[]; catchUp?: string[]; /** ORW-1390: a fellow juror coming over today. */ approach?: NamedRef };
   /** 0148: a nap is open to the player right now (played game, clock running, morning or afternoon, no event or decision in the way). Only then does the narrator get the NAP line, so the fixed prompt pays nothing for it. Absent otherwise. */
   napOpen?: true;
   /** ORW-466 slice 2: the move-in bed pick, per turn (moment prompt only): which bedrooms have free beds and who sleeps in each, the player's own bed, and this turn's claim result. Public facts. Absent outside the claim window. */
   beds?: string;
+  /** ORW-1010: why the player's bed claim or swap did NOT happen this turn; the narrator says so plainly in the reply. */
+  bedRefused?: string;
+  /** ORW-1090: one turn after a night, how the player and the houseguest whose half of a double they share (or who shares the player's) took it on waking: "annoyed" or "fine". Vault-free fact for the narrator to voice; never a number. */
+  bedWake?: { sleeper: string; joiner: string; mood: "annoyed" | "fine" };
   /** ORW-652 (moment prompt only): the shape of a double-eviction night while its second cycle runs (who left, the instant crown, the hurried block), from public facts. Absent outside it. */
   longNight?: string;
   /** 0152: this turn's engine answer to "who told you that?" (one Vault-free line: who is named, that they will not say, or that they saw it). Absent otherwise. */
   sourceNote?: string;
+  /** ORW-1336 / ORW-1335 (moment prompt only, this turn): who the player's own line is aimed at and who it asks about, read from their words against the room (names only). Absent when the caller sent no line or nothing was read. */
+  playerAddress?: { kind: "one" | "group" | "room" | "unknown"; to: string[]; about: string[] };
   /** 0156 (theme 2, slice 7b): the house meeting the player was in the house and awake to hear, as the speakers' words (moment prompt only, one turn). Names only; never whether anything said is true, why it was called, ids, or how any houseguest took it. Absent otherwise. */
   houseMeeting?: HouseMeetingView;
+  /**
+   * ORW-408 (getGameState): THIS WEEK's house meeting the player was in the house and awake to hear, as a standing fact (the same names-only view as `houseMeeting`, on every read, never marked shown), so
+   * the front end's pre-display check can hold a reply that voices the accused answering otherwise. Absent when the player heard none this week or is out of the game.
+   */
+  houseMeetingHeard?: HouseMeetingView;
+  /** ORW-743 (0204 part 2, moment prompt only): people in the house are talking about the player - ONE bit, never what, who or how many. The player may get ahead of it in their own words. */
+  talkedAboutYou?: true;
   /** ORW-593 (moment prompt only, one turn): the player's call for a house meeting was refused, and why in the world's terms. Never a number or a hidden reason. */
   houseMeetingRefused?: "ceremony" | "asleep" | "nobody" | "spent";
   /** ORW-794 (moment prompt only): the alliances an NPC has let the player in on and the player has not taken (the same Vault-free view `gameStatus.alliancePitches` shows: id, name, the roster the player was told). Absent when none is open. */
   alliancePitchesOpen?: AllianceView[];
+  /** ORW-1178 (moment prompt only): the alliances the player is really in, with the engine's roster, so a group the narration names carries these members and no others. Absent when the player is in none. */
+  alliancesHeld?: AllianceView[];
+  /** ORW-1349: the upcoming-event statement, set on the NARRATION view only when this turn's brief is absent (not asked for, empty, or failed), so the narrator still hears what is coming up. Public schedule words only. */
+  upcomingFallback?: string;
   /** ORW-920 (moment prompt only, this turn and the next): the player tried to go to bed before the night and `turnIn` answered `held`. Whole minutes until the night period opens, read fresh from the clock (never shown to the player as a number: the prompt phrases it). Absent otherwise. */
   bedtimeHeld?: { minutesUntil: number };
   /** ORW-913 (moment prompt only, two turns): the alliance the player proposed did not form (the houseguests are not close enough to the player yet): its name (the player's own words) and the houseguests it was proposed to. Never a number or a hidden reason. */
@@ -670,16 +701,10 @@ export interface GameStateView {
   keepPromisers?: NamedRef[];
   /** ORW-750 (moment prompt only): in the week of a nomination, for each nominee, the houseguests whose vote promise IS on the engine's record and that the player was told or heard (an open promise about the nominee, or an assurance to the player when the player is the nominee). Names only: never a ballot, how sincere anyone is, or a number. Absent outside that week or when nobody is on the block. */
   votePromises?: Array<{ nominee: NamedRef; keepers: NamedRef[] }>;
+  /** 0212 / ORW-1340 (moment prompt only, while the vote is live): the bloc vote pacts THE PLAYER agreed this week in a room they were in - who said yes and the nominee agreed. Names only: never a keep chance, a verdict or a ballot, and never a pact the player was not in. Absent when none. */
+  blocPacts?: Array<{ target: NamedRef; with: NamedRef[] }>;
   /** ORW-930 (moment prompt only, the new week's HOH competition and nominations): the player's own deals whose week-long term ran out at the week roll, with a houseguest still in the house and nothing new between the two yet. */
   dealsClosed?: Array<{ with: NamedRef; kind: string }>;
-  /**
-   * #1792 — Producer Read: Vault-free post-scene exchange-accounting string,
-   * delivered ONCE in the moment prompt immediately following a substantive
-   * recordInteraction. Absent when no exchange is pending (flag OFF ⇒ byte-identical).
-   * Vault-free by construction — boolean accounting + open-set summary strings only,
-   * never numbers or hidden state.
-   */
-  producerRead?: string;
   /** Portrait prompts returned at season start (0051) — present only on the createCharacter response. The FE calls the image API with these and stores the results. */
   portraitPrompts?: PortraitPromptEntry[];
   /**
@@ -729,6 +754,8 @@ export interface GameStateView {
    * number, never the hidden layer). Absent pre-game / when nobody is present ⇒ byte-identical.
    */
   presentKnowledge?: PresentKnowledgeView[];
+  /** ORW-1171: who in earshot is in on each private alliance or deal, and the ENGINE's discretion call (open / defer / slip). Narration view only; absent when no tie has a houseguest in earshot and fewer than two houseguests are in earshot. */
+  discretion?: DiscretionView;
   /**
    * 0118 — the DAY'S SHAPE, telegraphed: the next scheduled ceremony milestone, the in-game phase it is
    * set for ("this afternoon"), and whether the clock has reached it (`due`). Vault-free by construction —
@@ -741,7 +768,7 @@ export interface GameStateView {
   interruption?: { npc: string; desire: string; /** ORW-261: what the houseguest chose to tell the player unprompted as they step in (already the player's own told-by knowledge). */ tells?: string };
   /** ORW-443: the approach cap withheld a houseguest this turn (played games only; absent otherwise). Narration-only; carries no count. */
   approachHeld?: true;
-  daySchedule?: { next: StructuralMilestone; phase: TimeOfDay; due: boolean; /** A7: whole in-game minutes until it is due (0 once due) - drives the optional 30-minute warning. */ minutesUntil?: number; /** ORW-258: while the next event waits behind its night, the event that belongs to TODAY (the header names it). Absent otherwise. */ todaysEvent?: StructuralMilestone; /** ORW-363: the next event is on a LATER day (behind tonight's night); absent when it is today. The HUD says "tomorrow". */ /** ORW-859: player messages since the engine opened this due event and began holding the player's card (absent at 0): the call was already voiced. */ heldTurns?: number; tomorrow?: true; /** ORW-370: which part (1-3) of the three-part Final HOH the next `hoh-competition` is. Label only - the hold, due-ness and hours are the ordinary HOH milestone's. Absent for an ordinary HOH. */ finalHohPart?: 1 | 2 | 3; /** ORW-740b: the room the engine stages the next event in (ceremonies in the living room, competitions in the backyard), the same read the gather seats the house with. Absent when the event has no staging room or the flag is off. */ stagingRoom?: Room };
+  daySchedule?: { /** ORW-775: the phase the header names (TODAY's event; ORW-258 / ORW-705 rules applied by the engine), read by the status panel and the reply stamp. */ headerPhase: string; next: StructuralMilestone; phase: TimeOfDay; due: boolean; /** A7: whole in-game minutes until it is due (0 once due) - drives the optional 30-minute warning. */ minutesUntil?: number; /** ORW-258: while the next event waits behind its night, the event that belongs to TODAY (the header names it). Absent otherwise. */ todaysEvent?: StructuralMilestone; /** ORW-363: the next event is on a LATER day (behind tonight's night); absent when it is today. The HUD says "tomorrow". */ /** ORW-859: player messages since the engine opened this due event and began holding the player's card (absent at 0): the call was already voiced. */ heldTurns?: number; tomorrow?: true; /** ORW-370: which part (1-3) of the three-part Final HOH the next `hoh-competition` is. Label only - the hold, due-ness and hours are the ordinary HOH milestone's. Absent for an ordinary HOH. */ finalHohPart?: 1 | 2 | 3; /** ORW-740b: the room the engine stages the next event in (ceremonies in the living room, competitions in the backyard), the same read the gather seats the house with. Absent when the event has no staging room or the flag is off. */ stagingRoom?: Room };
   /**
    * A `createCharacter` that was REFUSED rather than honored (audit R4-05): a game already exists
    * and no `confirmRestart` was given, so the prior season is intact and untouched (this view IS
@@ -812,13 +839,13 @@ export interface GameStateView {
    * answered yet, or null. NOT a pending decision and never a pop-up: it never blocks the week. The
    * narrator voices the houseguest raising it in-scene; when the player answers in chat it records the
    * answer via `submitDecision({ kind: "deal-offer", vote: "accept" | "decline" })`. Unanswered, it lapses
-   * when the week rolls. Vault-free: public name, deal kind, a terms paraphrase — no numbers.
+   * when the week rolls (ORW-963, played games: when its offerer gives up on it or what it concerns has passed). Vault-free: public name, deal kind, a terms paraphrase — no numbers.
    */
   openDealOffer?: OpenDealOfferView | null;
   /** 0174: the vote pitch, shown here only while an ordinary offer also stands (it has its own slot; with no other offer it is `openDealOffer`). Answer with `submitDecision deal-offer` plus `offerId` = `id`. */
   openVotePitch?: OpenDealOfferView | null;
   /** ORW-727b: a houseguest has asked the player for a private word and it still stands. The narrator voices the ask in-scene (never a card); the player accepts by saying so, and the narrator calls `askToTalkAlone` for this houseguest (it is accepted). Present only while one stands. */
-  openTalkAsk?: { from: NamedRef } | null;
+  openTalkAsk?: { from: NamedRef; room?: string } | null;
   /** 0142: favors houseguests owe the player (present only while any are banked). */
   owedFavors?: OwedFavorView[];
 }
@@ -865,6 +892,16 @@ export interface UpdateCastingReq {
    * Never gates `ready`/`finalizable` — a player may decline to answer.
    */
   genderPresentation?: string;
+  /**
+   * ORW-1176: the player's age, as they said it (digits, e.g. "34"), or `"unstated"` when they chose not to say. Asked during
+   * casting; `finalize` seats the player with it (an "unstated" or unreadable age takes a seeded producer-assigned age, never 0).
+   */
+  playerAge?: string;
+  /**
+   * ORW-1176: the player's look in their own words (build, hair, what they wear), or `"unstated"` when they chose not to say.
+   * Asked during casting; `finalize` seats the player with it (an "unstated" look takes a seeded producer-assigned look, never blank).
+   */
+  playerAppearance?: string;
 }
 
 /** Where the casting interview stands (0050) — Vault-free; it echoes only the player's own words. */
@@ -884,6 +921,11 @@ export interface CastingStatusView {
    * circuit minted a default-archetype "floater with no stats" after only name+photo. Vault-free.
    */
   finalizable: boolean;
+  /**
+   * ORW-1176: true once the player's age AND look are on file (a recorded "unstated" counts: they were asked). The front end's
+   * automatic finalize waits for it so no player reaches the game with age 0 or a blank look. Never gates `ready`/`finalizable`.
+   */
+  identityOnFile?: boolean;
   /**
    * Scalar fields this update OVERWROTE — an already-captured value replaced by a different one
    * (audit C8's third sub-item). Present only on the `updateCasting` that caused it, so the
@@ -923,7 +965,10 @@ export interface FormAllianceReq {
 
 /** 0107 Phase B — the player accepts an alliance an NPC pitched them into (by its id). */
 export interface JoinAllianceReq {
-  allianceId: string;
+  /** The pitched alliance's id (from `alliancePitches`). Omitted when `inviter` names the houseguest who asked the player in (ORW-1178). */
+  allianceId?: string;
+  /** ORW-1178: the houseguest who invited the player into their group and heard the player's yes. The engine joins the alliance that houseguest is really in (the invitation lets the player in on it), or founds a new one with them; the closeness gate still applies. */
+  inviter?: EntityId;
   /** ORW-509: the name this group would give itself, authored by the narrator from their story at the moment the player is let in. The engine accepts it only if it passes the naming rules (3-40 chars, no houseguest name, not in use or used last season); otherwise the engine's name stands. */
   name?: string;
   expectedBeatSeq?: number;
@@ -1027,6 +1072,8 @@ export interface MakeDealReq {
    * duplicate is a clean no-op even against a board that has since moved. Absent ⇒ byte-identical (opt-in).
    */
   idempotencyKey?: string;
+  /** ORW-997: the toast circle only: release up to this many batches (1 to 4, default 1) in ONE advance, so a watch-only circle can flow several steps in a turn. Ignored outside the toast. */
+  toastBatches?: number;
 }
 
 /**
@@ -1127,13 +1174,37 @@ export interface ConfrontResult {
   landed: boolean;
 }
 
+/** ORW-1523: the player's ask for some privacy. `npcIds` names who is asked; absent, everyone here who is not in the talk. */
+export interface AskForPrivacyReq { npcIds?: EntityId[]; expectedBeatSeq?: number; idempotencyKey?: string }
+/** ORW-1523: `left` is what the player saw (one who only seemed to go looks the same as one who went). */
+export interface AskForPrivacyResult { outcome: "asked" | "nobody" | "gathered"; answers: Array<{ id: EntityId; name: string; left: boolean }>; beatSeq?: number }
 /** ORW-727b: the player's ask for a private word or for a houseguest to come over (see `GameSession.askToTalkAlone`). */
-export interface AskToTalkAloneReq { npcId: EntityId; room?: string; private?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
+export interface AskToTalkAloneReq { npcId: EntityId; room?: string; private?: boolean; /** ORW-1167: the player goes off ALONE (no houseguest; `npcId` is not read): the nearest empty private room (or the one named), held closed to everyone else. Set by the front end only. */ alone?: boolean; /** ORW-1174: the houseguest, standing in the player's own room, has just invited the player along: their invitation is their consent (no roll). Set by the front end only. */ invited?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
 /**
  * ORW-727b: `accepted` (they are in `room` now: the player too when private), `declined` (they stay put; voice their refusal in character, never a reason), `occupied` (every private room has someone in it: nothing moved),
  * `gathered` (the whole house is gathered for an event; nothing moved). Vault-free: an outcome and a room, never a number or a reason.
  */
-export interface AskToTalkAloneResult { outcome: "accepted" | "declined" | "occupied" | "gathered"; room?: string; roomName?: string; beatSeq?: number }
+/** ORW-1064: "ambiguous-room" / "unknown-room": the room the player named is not one room (or none): nothing moved, `candidates` lists the rooms it could mean, and the narrator voices that the player must say which. */
+export interface AskToTalkAloneResult { outcome: "accepted" | "declined" | "occupied" | "gathered" | "ambiguous-room" | "unknown-room"; room?: string; roomName?: string; candidates?: string[]; beatSeq?: number }
+
+/**
+ * ORW-1294 (TC-3.6): the player's PROMISE as the turn reading proposes it. The ENGINE disposes: the witnesses are the earshot at the moment of the call (never named by the caller),
+ * the promise is typed and written to the open ledger at once, and a conditional ("if you win I'd keep you") is refused, never recorded as a promise.
+ */
+export interface DisposePromiseReq { what: string; to: EntityId[]; subject?: EntityId; /** the player's own words, kept as the ledger text */ text?: string; /** true when the player only said what they would do IF something happens */ conditional?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
+/** One person's outcome: `recorded` (a typed ledger entry now exists) or `refused` with the engine's reason. `heardBy` is who was in earshot (names, never a number). */
+export interface DisposePromiseResult { outcome: "recorded" | "refused"; reason?: "conditional" | "no-listener" | "malformed" | "not-in-play" | "duplicate"; what?: string; to: EntityId[]; heardBy: NamedRef[]; beatSeq?: number }
+
+/**
+ * ORW-1293 (TC-3.5): the player's QUESTION to a houseguest about something that matters, as the turn reading proposes it. The ENGINE decides the answer (honest, softened, cover or a lie) from what that houseguest
+ * saw or knows, and puts what they say into this message's world block. `npcId` is who is asked, `subject` who the question is about.
+ */
+export const ASK_TOPICS = ["whereabouts", "secret", "vote", "feeling", "said"] as const;
+export type AskTopic = (typeof ASK_TOPICS)[number];
+/** `subject`: whose whereabouts or business, who the feeling is about (may be the player), or whose words. A `vote` question needs none. */
+export interface DisposeAskReq { npcId: EntityId; topic: AskTopic; subject?: EntityId; expectedBeatSeq?: number; idempotencyKey?: string }
+/** A receipt only: what was said travels in the world block, never here, and nothing here says whether it was true. */
+export interface DisposeAskResult { outcome: "answered" | "refused"; reason?: "malformed" | "not-in-play" | "not-here" | "asleep" | "in-view" | "own-secret" | "no-vote"; beatSeq?: number }
 
 /** 0142: the houseguests who owe the player a favor for a deal they kept (Vault-free; `n` is how many are banked). */
 export interface OwedFavorView { from: NamedRef; n: number }
@@ -1171,6 +1242,9 @@ export interface AskJurorResult {
   bearing: JurorBearing;
   /** The text to voice — present only when `told`; one fact the juror legitimately holds. */
   content?: string;
+  /** ORW-745: set when the day's few jury-house talks are used up (nothing was asked; the engine drew nothing). Voice `reason` plainly. */
+  refused?: "wrapped-up-for-the-day";
+  reason?: string;
 }
 
 export interface CreateCharacterReq {
@@ -1238,6 +1312,11 @@ export interface CreateCharacterReq {
    * if the corpus has no headroom to honor every exclusion, the sampler relaxes it rather than failing.
    */
   priorCastNames?: string[];
+  /**
+   * ORW-921 - ENGINE-INTERNAL (like `priorCastNames`): a seeded test or replay. A confirmed restart carries nothing of the dead season (cast names, house themes, world picks) into the new one, so an explicit seed
+   * deals the same season first on a stack and after other seasons. Set by the front end's new-game door when it passes an explicit seed; never set for a player's own restart.
+   */
+  isolateSeason?: boolean;
   /** ORW-466 - ENGINE-INTERNAL (like `priorCastNames`): the player's recent seasons' house themes, carried across a confirmed restart so the new season draws a different one. */
   priorHouseThemes?: string[];
   /**
@@ -1274,6 +1353,24 @@ export interface MomentPromptReq {
    * ORW-377 (zero clocks in the house, the FE setting `zero_clocks`): hand the narrator the part of the day ("small hours, Day 5") in place of the clock time. Presentation only; absent/false ⇒ byte-identical.
    */
   zeroClocks?: boolean;
+  /**
+   * ORW-997: the FE reports that an earlier reply already voiced the latest staged-premiere release (the arrival or the toast batch on the board) and nothing new was committed this turn. The narration view then marks
+   * the entrance `voiced` and the prompt says so (no re-voicing, no upcoming speaker). Presentation only; absent/false => byte-identical.
+   */
+  entranceVoiced?: boolean;
+  /** ORW-1247 (world first, S2): the front end's per-turn opt-in (only sent under ORWELL_WORLD_FIRST). The narrator prompt stops inviting `feltMinutes`. Absent/false => byte-identical.
+   * (S6) With the opt-in AND the snapshot id `settleWorld` returned, the view also carries `worldBlock`, built only from that frozen snapshot; either one absent (or an unknown id) => no `worldBlock`. */
+  worldFirst?: boolean;
+  /** ORW-1328: the narrator request of this turn holds none of the reading-owned tools, so the standing instructions drop their calling guidance. */
+  proseToolless?: boolean;
+  /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block (S6); ignored while the engine builds none. */
+  snapshotId?: string;
+  /** ORW-1291 (TC-3.3, behind ORWELL_READING_CALL): the reading call's verdict on whether the player pitched a deal this turn. `false` => the narration view carries no `dealConsent` (the narrator is told what a pitch would get only on a turn that has one). Absent/true => byte-identical. */
+  dealPitch?: boolean;
+  /** ORW-1336 / ORW-1335: the player's own message this turn (never the narration), so the brief can say who it is aimed at and who it asks about. Presentation only; absent => byte-identical. */
+  playerLine?: string;
+  /** ORW-1336: the story's previous reply, to find the one houseguest who spoke last (the "you" of a two-person exchange). Read only with `playerLine`. */
+  previousReply?: string;
 }
 
 /**
@@ -1310,6 +1407,34 @@ export interface RecordRoomCanonReq {
   roomId: string;
   /** One line of narrated texture about the room, at most `ROOM_CANON_FEATURE_MAX` characters. */
   feature: string;
+  /** ORW-1311 (TC-5.1): optional. The id of an established detail in this room (from `roomCanonOf`) that the model judged this feature contradicts; the engine only verifies the id. */
+  contradicts?: string;
+}
+/** ORW-1311: the established details of one room, each with the id the extraction model can name in `contradicts`. Public canon only (the Show Brief already lists it). */
+export interface RoomCanonOfResult {
+  entries: Array<{ id: string; text: string }>;
+  /** ORW-1312: only for the player's own room: what those here have said about their own lives (the player heard it). Absent when none. */
+  said?: Array<{ id: string; npcId: string; text: string }>;
+}
+
+/** ORW-1490: the public card text a dealt season's repair may touch. Never name, age, gender, job, hometown, voice or any hidden field. */
+export type CardRepairField = "biography" | "identityConcept" | "heightBuild" | "hair" | "style" | "wardrobe" | "onCamera" | "photoHair" | "lookSignature";
+
+export interface RecordCardRepairReq {
+  houseguestId: string;
+  /** Empty asks only for the trait codes. `clear` is honoured for `lookSignature` alone. */
+  repairs: Array<{ field: CardRepairField; rule: string; value?: string | string[]; clear?: boolean }>;
+}
+
+export interface RecordCardRepairResult {
+  accepted: boolean;
+  /** Field names changed; never a value. */
+  fields: string[];
+  /** Field names refused by a guard. */
+  refused: string[];
+  /** The card's trait contradictions as reason codes (`trait-voice`, `trait-casting-type`, `trait-height-build`). */
+  traitCodes: string[];
+  reason?: "no-game" | "unknown-houseguest" | "returner";
 }
 
 /** ORW-369: a look-only write-back for ONE existing houseguest: the clothing pieces and the on-camera line, nothing else. */
@@ -1350,12 +1475,19 @@ export interface RecordOpenLedgerReq {
   parties?: string[];
   /** Slice 2: who or what a claim concerns, free text (at most 80 characters; a houseguest id when it is one). */
   about?: string;
+  /** ORW-1177: a dated plan ("ice breakers tomorrow morning"): the day it falls due (today or tomorrow) and, when named, the part of that day. The engine counts the day itself. */
+  due?: { day: "today" | "tomorrow"; part?: "morning" | "afternoon" | "evening" | "night" };
   /**
    * 0155 / ORW-330 slice 6: when the entry is a claim about houseguests that fits the engine's claim set, its structured form (the front end's
    * extraction proposes it). The engine re-validates it, gives it its truth from its own records, and every listener holds it as a belief.
    * Absent (or not understood) => the entry is kept exactly as before and no claim is made.
    */
   claim?: { kind: string; subject: string; object?: string; /** 0184 part 2a: a `has-reputation` claim's label */ label?: string };
+  /**
+   * ORW-1316 (TC-5.6): the words were whispered or said aside to the people named (`addressedTo`, `parties`) so the rest of the room could not hear. The engine then records as
+   * hearers only the speaker and those named, never the room. Absent or not `true` => the whole earshot hears, exactly as before.
+   */
+  discreet?: true;
 }
 
 /** ORW-407 slice 2: mark one open entry kept, broken or withdrawn, with a free-text note. */
@@ -1392,6 +1524,31 @@ export interface RecordNarrationUseResult {
   seasonLine?: string;
 }
 
+/**
+ * ORW-1250 / ORW-1317 (turn contract step 5, slice R1): the ONE door for the open texture of a shown reply. The front end hands each shown reply's
+ * recordable items here once; the engine validates and disposes every one through the same writers the single doors use (`recordOpenLedger`,
+ * `recordRoomCanon`), so the hearers, the Vault sweep, the dedupe and the contradiction refusal are the engine's, never the proposer's.
+ */
+export interface RecordTextureItem {
+  /** `ledger`: a promise, plan, offer, invitation or claim (`entry` is a `RecordOpenLedgerReq`). `roomCanon`: a narrated room detail (`entry` is a `RecordRoomCanonReq`). */
+  type: "ledger" | "roomCanon";
+  entry: Record<string, unknown>;
+}
+export interface RecordTextureReq {
+  /** The shown reply's message id: a second call with the same id records nothing (one recorder run per shown reply). */
+  messageId: string;
+  items: RecordTextureItem[];
+}
+export interface RecordTextureResult {
+  accepted: boolean;
+  /** Present when `accepted` is false and nothing was run: a code, never an echo of the text. */
+  reason?: string;
+  /** True when this message id was already recorded: nothing was written again. */
+  repeated?: true;
+  /** One row per item, in order. */
+  results?: Array<{ type: string; accepted: boolean; reason?: string; duplicate?: boolean }>;
+}
+
 export interface RecordRoomCanonResult {
   accepted: boolean;
   /** Present when `accepted` is false: a code, never an echo of the text. */
@@ -1403,6 +1560,8 @@ export interface ShowBriefView {
   text: string;
   /** Echo this back as `brief.seen` on the next turn. */
   seen: BriefSeenState;
+  /** ORW-1160: names of the exits and entrances the brief's "Show in this reply" line tells the narrator to voice this turn. The front end's presence check excuses a sentence that stages exactly these. Absent when none. */
+  handedOver?: { left: string[]; arrived: string[] };
   beatSeq: number;
   /** chars / 4.1 (the K6 estimator). */
   tokens: number;
@@ -1433,6 +1592,10 @@ export interface MomentPromptView {
    * so the cached prompt prefix is untouched.
    */
   showBrief?: ShowBriefView;
+  /** ORW-1247 (S6): the world block text (one heading, rendered from the frozen snapshot); present only for a world-first request with a known snapshot id. */
+  worldBlock?: string;
+  /** ORW-1247 (S6): the block's must-voice items and wakes, by name, for the pre-display check (slice S10). Present exactly when `worldBlock` is. */
+  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[]; /** ORW-1273: who fell asleep in the player's room since the last message. */ fellAsleep?: string[]; /** ORW-1286 (R2-3): the new HOH's name, whether the room is open to the house now, and which of its lines this turn must voice. */ hohRoom?: { hoh: string; open: boolean; mustVoice: Array<"open" | "letter"> } };
 }
 
 /**
@@ -1453,6 +1616,8 @@ export interface RecallSceneMemoriesView {
   /** 0–2 Vault-free witnessed moments to hand the narrator as "facts you may reference." Empty when
    *  there is no relevant history (the enrichment policy: recall absence is NOT a failure). */
   moments: string[];
+  /** ORW-1522: per moment, the scene houseguests who were in it. */
+  present?: EntityId[][];
 }
 
 export interface RunCompetitionReq {
@@ -1544,13 +1709,13 @@ export interface PublicGameStatus {
    * answered yet, or null. NOT a pending decision and never a pop-up: it never blocks the week. The
    * narrator voices the houseguest raising it in-scene; when the player answers in chat it records the
    * answer via `submitDecision({ kind: "deal-offer", vote: "accept" | "decline" })`. Unanswered, it lapses
-   * when the week rolls. Vault-free: public name, deal kind, a terms paraphrase — no numbers.
+   * when the week rolls (ORW-963, played games: when its offerer gives up on it or what it concerns has passed). Vault-free: public name, deal kind, a terms paraphrase — no numbers.
    */
   openDealOffer?: OpenDealOfferView | null;
   /** 0174: the vote pitch, shown here only while an ordinary offer also stands (it has its own slot; with no other offer it is `openDealOffer`). Answer with `submitDecision deal-offer` plus `offerId` = `id`. */
   openVotePitch?: OpenDealOfferView | null;
   /** ORW-727b: a houseguest has asked the player for a private word and it still stands. The narrator voices the ask in-scene (never a card); the player accepts by saying so, and the narrator calls `askToTalkAlone` for this houseguest (it is accepted). Present only while one stands. */
-  openTalkAsk?: { from: NamedRef } | null;
+  openTalkAsk?: { from: NamedRef; room?: string } | null;
   /** 0142: favors houseguests owe the player (present only while any are banked). */
   owedFavors?: OwedFavorView[];
   /**
@@ -1655,8 +1820,8 @@ export interface NamedRef {
 /**
  * T0-3 (issue #1778, D1 2026-07-21 owner ruling — the scoped ADR 0003 amendment): the kinds of
  * committed CLOSED-SET ceremony fact the engine broadcasts as a `BeatAnnouncementView` instead of
- * leaving the narration model to report it. Weekly-loop scope (HOH → eviction); finale/twist/
- * battle-back kinds are a follow-up (see `src/engine/beatAnnouncement.ts`'s doc comment).
+ * leaving the narration model to report it. The weekly loop (HOH → eviction) plus the finale's jury
+ * votes and crowned winner (ORW-886); twist/battle-back kinds are a follow-up (see `src/engine/beatAnnouncement.ts`'s doc comment).
  */
 export type BeatAnnouncementKind =
   | "hoh-winner"
@@ -1669,7 +1834,9 @@ export type BeatAnnouncementKind =
   | "eviction-ballot"
   | "eviction-result"
   | "comp-round-result"
-  | "final-hoh-part";
+  | "final-hoh-part"
+  | "jury-vote"
+  | "season-winner";
 
 /**
  * T0-3 — a single Vault-free, engine-authored broadcast fact for a JUST-COMMITTED ceremony beat.
@@ -1702,7 +1869,7 @@ export interface BeatAnnouncementView {
     used?: boolean;
     /** `veto-decision` only, when used: who was saved. */
     saved?: NamedRef;
-    /** `eviction-result` only: the HOH broke a tied vote (never implies an extra "HOH ballot", E12). */
+    /** `eviction-result`: the HOH broke a tied vote (never implies an extra "HOH ballot", E12). `season-winner`: the last juror evicted broke a tied jury. */
     tieBroken?: boolean;
     /** `eviction-result` only (ORW-919): the public count as the host states it - totals only, never a voter (E12). */
     votes?: { evict: number; keep: number };
@@ -1710,6 +1877,8 @@ export interface BeatAnnouncementView {
     remaining?: number;
     /** `final-hoh-part` only (0128): which part of the three-part Final HOH the subject just won (1 or 2). */
     part?: number;
+    /** `season-winner` only (ORW-886): the jury's count, every vote of which has been revealed. */
+    juryVotes?: { winner: number; runnerUp: number };
   };
 }
 
@@ -1800,7 +1969,9 @@ export interface PendingDecisionView {
     // player-witnessed approach, resolved via submitDecision({ kind:"deal-offer", vote:"accept"|"decline" }). ---
     | "deal-offer"
     // --- ORW-596: the player's answer to an NPC's public accusation is open state like a deal offer (never raised as a pending card); listed so the kind master list matches the request union. ---
-    | "meeting-answer";
+    | "meeting-answer"
+    // --- ORW-743: the player says the thing the house is talking about themselves, first (open state, never a card). ---
+    | "say-it-first";
   by: NamedRef;
   /** A human-readable instruction for the moment (what the player must choose). */
   prompt: string;
@@ -2147,12 +2318,14 @@ export interface PremiereIntrosView {
     playerInside: boolean;
     /** ORW-654 / 0206: the self-guided tour is open - the player has walked in and is free to explore until production calls the circle; `everyoneIn` once the last houseguest has arrived. Absent otherwise. */
     tour?: { open: true; everyoneIn: boolean };
+    /** ORW-1524: production releases the arrivals and calls the circle on the game clock (a played game); nothing the narrator or the player says brings them forward. */
+    productionPaced?: true;
     /** ORW-205: the engine's ready-made headcount sentence, e.g. "12 of 16 are inside (the player is one of them)". The narrator quotes it and never counts on its own. */
     headcount: string;
     arrivedNames: string[];
     justArrived?: NamedRef;
     playerJustEntered?: boolean;
-    speakers?: Array<{ id?: string; name: string; host?: true; isPlayer?: true; /** ORW-653 / 0205: how this introduced houseguest comes across to the player on meeting (a plain word; never a number). */ manner?: "drawn-to" | "even" | "guarded" }>;
+    speakers?: Array<{ id?: string; name: string; host?: true; isPlayer?: true; /** ORW-1130: this houseguest already spoke with the player before the circle, so their toast is not a first introduction. */ metPlayer?: true; /** ORW-653 / 0205: how this introduced houseguest comes across to the player on meeting (a plain word; never a number). */ manner?: "drawn-to" | "even" | "guarded" }>;
     /** ORW-653 / 0205: this circle is the meet-the-cast moment (official introductions, first impressions). */
     meetTheCast?: true;
     /**
@@ -2162,6 +2335,12 @@ export interface PremiereIntrosView {
     playerToast?: "later" | "now" | "done";
     /** ORW-368: toast speakers (the player's slot included) still to be released AFTER the latest batch, from the engine's done list. The toast is over only when this reaches 0 and the stage reads done. Toast stage only. */
     toastRemaining?: number;
+    /** ORW-1129: the latest release follows straight on from the player's own toast slot, so the player's last message was their toast (or their pass); the room answers it first. Toast stage only. */
+    playerJustToasted?: true;
+    /** ORW-997: set only on a narration view when the caller (`getMomentPrompt` with `entranceVoiced`) reports that an earlier reply already voiced what this view shows (the latest arrival, or the latest toast batch). */
+    voiced?: true;
+    /** ORW-1140: the houseguests who have walked in and that no reply has shown the player yet, while production is holding the call to the circle for them. Names only. */
+    owedNames?: string[];
   };
 }
 
@@ -2219,7 +2398,8 @@ export interface WalkedInView {
   room: string;
   with: NamedRef[];
   /** The manner to voice only. The raw reaction value is engine-side: its distribution follows the hidden stakes of the talk, so it is never part of this view. */
-  reactions: Array<{ id: EntityId; name: string; line: string }>;
+  /** `left` (ORW-1077): this houseguest walked out of the room as their reaction. */
+  reactions: Array<{ id: EntityId; name: string; line: string; left?: true; /** Ryne 2026-11-17: this houseguest tried to play it off and gave themselves away. A manner flag only; `slip` says how to voice it. */ slipped?: true; slip?: string }>;
 }
 
 export type PlayerMoveView =
@@ -2227,9 +2407,42 @@ export type PlayerMoveView =
   | { refused: true; reason: string; from?: string; to?: string; msg?: string };
 
 /** ORW-419 - `resolvePlayerMove` request: the player's own message text (never the narration). */
-export interface ResolvePlayerMoveReq { text: string; expectedBeatSeq?: number; idempotencyKey?: string }
+/** ORW-1014: `skip` names the text parses the caller has already decided another way (the act-first round owns the player's move, search and bed claim); the other resolvers in the seam still run. */
+export interface ResolvePlayerMoveReq { /** ORW-1003: the previous narrator reply (player-visible text), for "head over there" / "I follow her". */ previousReply?: string; text: string; expectedBeatSeq?: number; idempotencyKey?: string; skip?: ReadonlyArray<"move" | "bed">; /** ORW-1135: caps the legs of a search this message commits (the act-first caller passes it). */ maxLegs?: number }
 /** ORW-419 - the result: the recorded `playerMove` (null when the words held no clear move) + the resulting whereabouts. */
-export interface ResolvePlayerMoveResult { playerMove: PlayerMoveView | null; whereabouts: WhereaboutsView | null; beatSeq?: number }
+export interface ResolvePlayerMoveResult { playerMove: PlayerMoveView | null; whereabouts: WhereaboutsView | null; beatSeq?: number; /** ORW-934: set when the words were a search for a houseguest and the engine walked it. */ search?: HouseSearchWalk }
+
+/**
+ * ORW-934 (Kevin 2026-11-26): "looking for X" is an engine action that PLAYS OUT, leg by leg, on a sensible route (the last real sighting first, then nearby rooms). Each leg is one real step into a neighbouring room, bills the
+ * clock and lets the house move; nobody is teleported and X is only where the engine has X (X may move while the player walks). The narrator compresses the legs into ONE passage; it invents no sighting.
+ * `found`: the player stands in X's room. `closed-room`: X is somewhere the player cannot go (the Diary Room, a shut HOH room). `not-in-house`: X is not in the house (not arrived yet, or out). `event-due`: a house event is coming due.
+ * `walk-in`: the walk ended on a private talk. `bedtime`: the day is over. `pinned`: a whole-house event holds the player with the house. `stopped`: the player's cap on legs was reached. `gave-up`: three sweeps of the house found nobody (a safety bound, never a turn count).
+ */
+export type HouseSearchOutcome = "found" | "closed-room" | "not-in-house" | "event-due" | "walk-in" | "bedtime" | "pinned" | "stopped" | "gave-up";
+export interface HouseSearchLeg {
+  /** The room the player stepped into on this leg. */
+  room: string;
+  roomName: string;
+  /** Who was in that room when the player arrived (awake, the player excluded). */
+  present: NamedRef[];
+  /** Why this leg was walked: following a recorded sighting or tip, going to where the houseguest was seen, or checking the nearest room not yet looked in. */
+  why: "sighting" | "tip" | "in-view" | "sweep";
+}
+export interface HouseSearchWalk {
+  target: NamedRef | null;
+  outcome: HouseSearchOutcome;
+  /** One plain sentence the narrator voices as the end of the search (engine truth). */
+  reason: string;
+  from: string;
+  to: string;
+  legs: HouseSearchLeg[];
+  /** In-game minutes the walk cost the clock. */
+  minutes: number;
+  msg?: string;
+}
+/** ORW-934 - `searchForHouseguest` request: the houseguest's name as the player said it; `maxLegs` lets the player stop early or redirect (the walk ends `stopped`). */
+export interface SearchForHouseguestReq { name: string; maxLegs?: number; /** ORW-1520: the player goes AFTER them: to where the engine has them heading (a step out the player was told is coming, or one they watched), else to where they are. */ follow?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
+export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabouts: WhereaboutsView | null; beatSeq?: number }
 
 /**
  * ORW-654 / 0206: the one-time card for a room the player has stepped into for the first time. The season's own name and look for it (the house theme), who is in it and what opens onto it (names only: third person, no number, nothing hidden).
@@ -2237,11 +2450,57 @@ export interface ResolvePlayerMoveResult { playerMove: PlayerMoveView | null; wh
  */
 export interface RoomCardView { room: string; name: string; look?: string; here: string[]; opensOnto: string[] }
 
+/** ORW-1357: the answer to `joinConversation`. */
+export interface JoinAnswer { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; who?: string; refused?: "asleep" }
+/**
+ * World first (ORW-1247, slice S1): why an engine-initiated houseguest move happened. `category` is filled for real in slice S3 (until then every engine caller passes its closest category); `source` is a short code naming
+ * the engine path ("ceremony-gather", "tour", "walk-in", "approach", "premiere-circle"), never free text from hidden state.
+ */
+export type MoveCause = { category: "routine-personality" | "scheme" | "scarcity" | "show-pacing" | "summoned" | "narrator"; source: string };
+/** What `settleWorld` returns: the id of the frozen snapshot, the game minutes this message cost, and how many deferred room moves it applied first. `reason` only when nothing was frozen (no game, or the message did not opt in). */
+export type SettleWorldView = { snapshotId: string; minutes: number; deferredApplied: number; reason?: "no-game" | "not-opted-in";
+  /** ORW-1282 (TC-2.5): the last FINISHED game day's engine moves by reason category, for the accuracy report only (counts: no ids, rooms or times; the narrator is never given it). */
+  moveDay?: { day: number; byCategory: Partial<Record<MoveCause["category"], number>>; held: number } };
+/**
+ * World first (ORW-1247, slice S9 / TC-2.10): the engine's answer to the player calling a houseguest who is in another room. `cue` is a fixed public phrase (what the player could see or hear); `lead` is present only
+ * when the player watched the houseguest head somewhere this turn or last and the call was declined. The same room is the zones rule's, not this one: the method returns null there.
+ */
+export type SummonOutcome = { outcome: "comes" | "on-the-way" | "not-coming"; cue: string; lead?: { roomName: string } };
+/**
+ * The frozen snapshot of one world-first turn: ids and public words only (no agenda, secret, deal, edge number or hidden reason). `here` = awake houseguests in the player's room; `awake` / `asleep` = the whole house;
+ * `mustVoice` = what the reply must voice this turn (a deferred move applied by this settle: arrival / departure of the player's room; a whole-house event that seated the player: production).
+ */
+export type TurnFactsView = {
+  snapshotId: string;
+  room: string;
+  here: EntityId[];
+  awake: EntityId[];
+  asleep: EntityId[];
+  partOfDay: string;
+  /**
+   * S5: an exit of the houseguest the player was talking to carries `wasPartner: true` and its public `cue` (a fixed-table render, never a reason); a houseguest production called away to the Diary Room is a departure too.
+   * `preExit` (optional, memory-only): production's SCHEDULED call is due within a few game minutes, so each conversation partner in the room may be given a cue to play first; absent for a pull that was not scheduled.
+   */
+  mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string; wasPartner?: true; cue?: string }>;
+  preExit?: Array<{ id: EntityId; cue: string }>;
+  /** ORW-1286 (R2-3): the crown's HOH-room lines this settle hands over (the public event texts; `open` and `letter` must be voiced, `detail` is a snub or a slip, optional) and whether the room is open to the house now. */
+  hohRoom?: { hoh: EntityId; lines: Array<{ text: string; tag: "open" | "letter" | "detail" }>; open: boolean };
+};
+
 export interface WhereaboutsView {
   /** The room the player is in. */
   room: string;
+  /** ORW-1064: present only on the answer to a move the engine REFUSED because the room named is ambiguous (`candidates`) or unknown: the player did not move, and the narrator must voice that they have to say which room. */
+  /** `hoh-door` (ORW-1076): the HOH room did not open; `detail` says why in plain words. */
+  moveRefused?: { reason: "ambiguous-room" | "unknown-room" | "hoh-door" | "bedroom-locked"; asked: string; candidates?: string[]; detail?: string };
   /** ORW-466: this season's name for every room ("the Coral Reef Room"), when the season has a house theme. Absent: the plain labels stand. */
   roomNames?: Partial<Record<string, string>>;
+  /** ORW-1150: the real beds in the player's room (a bedroom only): how many singles and how many doubles. Bed words in the narration come from this. */
+  bedLayout?: { singles: number; doubles: number };
+  /** ORW-1190: true when the player holds a bed (the engine's bed owner row), so the claim check treats a reference to it as backed. Absent otherwise. */
+  playerBed?: boolean;
+  /** ORW-1347: the room of the player's own bed, so "the bedroom" can be read by whose bed they hold. Present with `playerBed`. */
+  playerBedRoom?: string;
   /** ORW-466: one line of what the player's room looks like this season (the house theme), for the narrator. */
   roomLook?: string;
   /** ORW-654 / 0206: present only on the turn the player first steps into this room (a one-time card). */
@@ -2252,8 +2511,12 @@ export interface WhereaboutsView {
    * room-wide; the zone only scopes earshot.
    */
   zone?: string;
+  /** ORW-1357: present only when the live web tier opted this message into the zone-aware reading. */
+  zoneAware?: true;
+  /** ORW-1357: what this turn's zone join did, for the narrator's one fixed item (names only: no reason). Present only with `zoneAware`, only on a turn the join moved something or was refused. */
+  zoneJoin?: { moved: "player" | "houseguest" | "none"; zone: string; how?: "group" | "one" | "drift"; who?: string; refused?: "asleep" };
   /** Who else is in the player's room (names only). A51: with the tells flag on, each may carry `tell` - the strongest closed-vocabulary tell kind (a word). */
-  present: Array<NamedRef & { tell?: string }>;
+  present: Array<NamedRef & { tell?: string; /** ORW-1167: in a zoned room (the yard), true for a houseguest in another zone than the player: seen, not heard. Absent for everyone who hears (every un-zoned room). */ outOfEarshot?: true; /** ORW-1357: the far houseguest's zone name (public flavor: "poolside"), present only with `outOfEarshot`. */ zone?: string }>;
   /**
    * Each room the player has SIGHTLINE into (eyeshot — 0077 Phase 2) and who is in it (names only). The
    * open public core sees across itself + into the hallway mouth; a CLOSED door is opaque and never
@@ -2277,6 +2540,8 @@ export interface WhereaboutsView {
    * see - Vault-free; a read-side projection only (no rng, no fold).
    */
   counts?: { room: number; others: number; house: number; voters?: number; asleep?: number };
+  /** ORW-1154: the houseguests asleep in the player's own room (in their own beds). `present` lists only who is AWAKE here; these are in the room too. Absent when nobody is asleep here. */
+  asleepHere?: NamedRef[];
   /**
    * ORW-386 - the HOUSE SEARCH: present ONLY when the caller asks (`whereabouts({search:true})`, the FE does on a turn where the player asks where someone is or
    * searches the house). Walking the whole house is something the player can do, so a search gives each living houseguest's ROOM (and whether the player can walk
@@ -2306,7 +2571,14 @@ export interface WhereaboutsView {
    * ORW-249 - who walked into / out of the player's room SINCE THE PLAYER LAST SENT (the engine re-seats the house after the send; the narrator was handed the send-time roster). Names only, Vault-free;
    * present only when someone changed - so the story can voice a short arrival/departure beat and story and widget move together. Absent when nothing changed or the player changed rooms.
    */
-  sinceSend?: { arrived: string[]; departed: string[] };
+  sinceSend?: { arrived: string[]; departed: string[]; /** ORW-1160: each houseguest who left the player's room since the last send, with the room they went to (only when it is next door) and the engine's reason when it has one. */ left?: Array<{ id: string; name: string; to?: string; toName?: string; why?: string; /** ORW-1252: they were in an active talk with the player when the player sent the message (a mid-talk departure). */ midTalk?: true }> };
+  /**
+   * ORW-1169: the player is in a one-to-one talk with this houseguest. Not locked (ORW-1523): `others` are the houseguests who have walked in and can hear; `asked` is what the houseguest in the talk asked of one
+   * who walked in, and whether that one left. Absent otherwise.
+   */
+  privateTalk?: { with: NamedRef; others?: NamedRef[]; asked?: Array<{ name: string; left: boolean }> };
+  /** ORW-1167: the player went off alone and the engine holds this room closed (nobody approaches, walks in or is placed here) until they leave. Absent otherwise. */
+  alone?: true;
   /**
    * 0197 / ORW-631: a lead a houseguest gave the player (ORW-475, asking around) that the player has since SEEN did not hold up: the room named, and where the player found the person if they did. Plain observed
    * facts, shown for a few turns. It never says whether the lead was stale or meant to mislead; the player decides whether to call it out. Absent when none lately.
@@ -2366,6 +2638,9 @@ export interface WhereaboutsView {
  */
 export interface HouseguestMoveResult {
   status: "moved" | "noop" | "illegal";
+  /** ORW-1064: on "illegal" for a room the name did not settle: "ambiguous-room" (see `candidates`, nothing moved) or "unknown-room". */
+  reason?: "ambiguous-room" | "unknown-room";
+  candidates?: string[];
   whereabouts: WhereaboutsView | null;
   /** A29 - on "moved" only: the closed-set beatSeq AFTER the commit this move made, so the front-end adopts it and its next compare-and-swap call is not a self-inflicted stale-beat 409. */
   beatSeq?: number;
@@ -2503,6 +2778,11 @@ export interface NpcVoiceView {
    */
   currentRead?: { toward: string; drift: "warming" | "cooling" | "steady" };
   /**
+   * ORW-1080: their first impression of the player has come back to them: what they took the player for on day one (`firstTook`), whether it `held` or they had the player
+   * wrong, and whether they are close enough now to tell the player straight (`openly`). Closed words only; never the sealed day-one clause, never a number. Absent otherwise.
+   */
+  dayOneBack?: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean };
+  /**
    * Feature 0096 — the Vault-SAFE `rivalry` tone hint: present ONLY for the houseguest currently held
    * as the player's emergent NEMESIS (a sustained, not spiked, threat-toward-player elevation of the
    * existing 0085 campaign + 0086 drive layer), and ONLY inside a live scene with them (no cold-open
@@ -2560,6 +2840,11 @@ export interface PresentKnowledgeView {
    */
   mood?: string;
   currentRead?: { toward: string; drift: "warming" | "cooling" | "steady" };
+  /**
+   * ORW-1080: their first impression of the player has come back to them: what they took the player for on day one (`firstTook`), whether it `held` or they had the player
+   * wrong, and whether they are close enough now to tell the player straight (`openly`). Closed words only; never the sealed day-one clause, never a number. Absent otherwise.
+   */
+  dayOneBack?: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean };
   rivalry?: { tone: "simmering" | "open" };
   /** ORW-314: the same stated reasons `npcVoice` carries, pushed so the narrator voices the DECIDER's reason without the under-called tool. */
   statedReasons?: StatedReasonView[];
@@ -2665,8 +2950,10 @@ export interface RecordEpisodeTitlesResult {
 export interface DailyRecapView {
   /** The 1-based in-game day this recap closes (ADR 0006's clock; not a calendar day). */
   day: number;
-  /** The player's witnessed ceremony/scene/deal highlights for the day, straight from the record. */
+  /** The player's witnessed day, one line per moment (ORW-1165): the same texts as `digest`, in the order they happened. */
   highlights: string[];
+  /** ORW-1165: the day's lines with their KIND (arrival, toast, bed, deal, alliance, talk, clash, bond, ceremony, ...), so a client can group them. Vault-free: witnessed events only, never hidden. */
+  digest?: Array<{ kind: string; text: string; /** ids (event-log positions) of the recorded events the line is built from (each witnessed by the player, none hidden); empty for the player's bed read from the bed table */ eventCursor: string[] }>;
   /** Gossip that reached the player's own knowledge today via a real in-game pathway (0002). */
   surfaced: string[];
   /** ORW-382: the scenes the player WITNESSED today (their own knowledge, never a hidden event), whether or not a ceremony or deal made the highlights (the same text is not listed twice) - so every bedtime, the premiere night included, has something to review. Absent when empty. */
@@ -2935,7 +3222,9 @@ export interface SubmitDecisionReq {
     // ("accept" | "decline") rides the shared `vote` field (a string, like a tone/appeal value). ---
     | "deal-offer"
     // --- ORW-596: the player's own answer to an NPC's public accusation at a house meeting. The stance ("deny" | "admit" | "redirect") rides `vote`; the player's own words ride `statement`. ---
-    | "meeting-answer";
+    | "meeting-answer"
+    // --- ORW-743: the player tells the room the thing it is talking about, first, in their own words (`statement`, kept verbatim; blank = not said). ---
+    | "say-it-first";
   /**
    * self-evict (0061): the EXPLICIT confirmation. ONLY `confirmed:true` executes the irreversible
    * walk-out (record the event + fold its impact + flip status through the 0046 door). Anything else
@@ -3010,6 +3299,10 @@ export interface NapView {
   whereabouts?: WhereaboutsView | null;
   timeOfDay?: string;
   beatSeq: number;
+  /** ORW-1067: present when the engine changed the asked-for length (out of range, off the half-hour step, or not a number): the value applied. Absent when the request was used as given. */
+  clamped?: true;
+  hoursApplied?: number;
+  hoursAsked?: number;
 }
 
 export interface HangOutReq {
@@ -3022,6 +3315,11 @@ export interface HangOutReq {
   untilBandEnd?: boolean;
   /** ORW-734a: the player asked to wait until a wall-clock time ("until 10pm" = 22, "until 10:30pm" = 22.5; 0..24, FE-parsed from their own words). The target is the NEXT time the clock reads that, never a day later; a time already passed today waits nothing. Combined with the other targets, the nearest wins; the 3 h cap on a stated wait still holds. */
   untilClock?: number;
+  /** ORW-1054: the player asked to wait for the next scheduled event ("hang out until production calls"): the target is that event (never past it), no per-beat dice, so ONE call reaches it instead of a run of calls cut short by chance stops. Bedtime and a houseguest whose own want is due still stop it; capped at 10 h. */
+  untilEvent?: boolean;
+  /** ORW-1089 (Ryne 2026-11-27): the player sent a bare "next" while nothing was due. Time runs toward the next event and stops at the first thing that calls for them: someone walks into their room, game talk starts in
+   *  their sight, a houseguest's own want is due, the event, or bedtime. */
+  bareNext?: boolean;
 }
 /** Why a hang-out stopped (the engine decides; the narrator voices it). */
 /** `max-beats` also means a player-stated wait reached its target (ORW-445): a met target is not a separate stop reason. */
@@ -3040,6 +3338,10 @@ export interface HangOutView {
   detail?: { by?: string; npc?: string; desire?: string; kind?: string; who?: string[] };
   timeOfDay?: string;
   beatSeq: number;
+  /** ORW-1067: present when the engine changed `maxBeats` (floored, raised to 1, capped at 8, or not a number): the value applied. */
+  clamped?: true;
+  maxBeatsAsked?: number;
+  maxBeatsApplied?: number;
 }
 
 export interface AdvanceGameReq {
@@ -3242,7 +3544,7 @@ export interface RecordCastGenesisReq {
   keepDealtSurname?: boolean;
   /**
    * ORW-509: the writer-authored HOUSE for the season (name, pitch, 13 rooms with a name and a look), authored by the setup call from the season's own facts with no menu.
-   * The engine reads it with `acceptHouseThemeDraft` (shape, length, unique, not-plain, fresh against the library and the last seasons); on refusal the plain room labels stand.
+   * The engine reads it with `acceptHouseThemeDraft` (shape, length, unique, fresh against the library and the last seasons); on refusal the plain room labels stand.
    * A request that carries only `house` (empty `npcs`) writes the house alone.
    */
   house?: unknown;
@@ -3271,37 +3573,24 @@ export interface RecordCastGenesisResult {
   house?: { accepted: boolean; rejected: Record<string, number>; id?: string };
 }
 
-/** The skeleton of one off-screen scene the player WITNESSED (0070; ORW-570: a hidden NPC-to-NPC scene is Vault-class and is never returned). */
+/** 0070 / ORW-1526: one batch of overheard sound lines still to be written. A fixed set of tones, the same whatever happened off screen: it names no scene, person, room or day. */
 export interface OffscreenSceneSkeleton {
-  /** The event id — used by the FE to address the texture write-back. */
-  eventId: string;
-  /** The interaction type (alliance/gossip/conflict/bonding/strategy/showmance/betrayal). */
-  nature: string;
-  /** Public participant entity ids (both participants — no Vault content). */
-  participants: string[];
-  /**
-   * The current prose content of the scene — either the voiced texture if the FE has written one back,
-   * or the base deterministic template (participants+nature ONLY, no hidden-element/player-subject/scheme-target
-   * enrichment). Never contains hidden attributes or relationship numbers.
-   */
-  templateContent: string;
+  tone: string;
+  /** What is being listened to, in general words ("two people arguing"). */
+  brief: string;
+  /** How many lines to write. */
+  wanted: number;
 }
 
-/** The write-back request to enrich an already-recorded hidden off-screen scene (0070). */
+/** The write-back of one tone's sound lines (0070 / ORW-1526). The engine screens every line and keeps the first accepted batch of a season. */
 export interface RecordOffscreenSceneTextureReq {
-  /** The id of an already-recorded, already-hidden off-screen event to enrich. */
-  eventId: string;
-  /**
-   * The model-voiced prose to set as the event's content. Must be non-empty.
-   * CONTENT ONLY — the tool cannot change the witness set, hidden flag, type, or any
-   * relationship number. Those stay engine-owned and closed-set.
-   */
-  content: string;
+  tone: string;
+  lines: string[];
 }
 
 /** The result of a texture write-back (0070). */
 export interface RecordOffscreenSceneTextureResult {
-  /** True iff the event exists, is hidden, and the content was updated. */
+  /** True iff this batch was kept. */
   ok: boolean;
 }
 
@@ -3455,7 +3744,30 @@ export interface GameSession {
    * Clock-per-message (2026-11-05): the front-end announces ONE player message ({messageId}, its stable id); the announcement steps the in-game clock one message-step (~5 minutes), idempotent per id
    * (`accepted: false` for a repeat). From the first announcement on, commits bill the clock nothing - the clock is paid per PLAYER MESSAGE, not per engine mutation. FE clock infra, not a model lever.
    */
-  noteMessage(req: { messageId: string }): { accepted: boolean; beatSeq: number; reason?: string };
+  noteMessage(req: { messageId: string; withIds?: readonly string[]; bedTrades?: boolean; worldFirst?: boolean; zoneAware?: boolean }): { accepted: boolean; beatSeq: number; reason?: string };
+  /**
+   * ORW-1357 (determination, version 2): the player's own zone follows what the player DID, inside a zoned room. The live web tier calls it once per player message, AFTER `noteMessage` and BEFORE the prompt is built; the call also
+   * opts that message into the zone-aware reading (the with-you statement, the earshot set, the zone on far houseguests). `text` is the player's words (read only by the engine's existing "go to / walk over to X" parser: rule A),
+   * `callOver` the houseguests the player calls over (rule B), `addressed` the one the message is addressed to at its very start (rule B); a plain mention sets none. Refused (`refused`) when the target is asleep or in a
+   * locked private talk; `who` is who the move or refusal is about. Zone only: never a room, no game time, no random draw; idempotent per `messageId`. FE infra, not a model lever.
+   */
+  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string; /** ORW-1520: who the reading call says the player walks over to; with it no text is needed. */ approach?: string }): JoinAnswer;
+  /**
+   * World first (ORW-1247, S1): settle the world for the message `noteMessage` opened with `worldFirst: true`. Applies last turn's deferred room moves, then freezes the snapshot (`turnFacts`); from here until the next
+   * settle any ENGINE-initiated move into or out of the player's room is deferred. Idempotent per messageId (a retry returns the stored view). A message that did not opt in freezes nothing (`snapshotId: ""`, `reason`).
+   */
+  settleWorld(req: { messageId: string; worldFirst?: boolean }): SettleWorldView;
+  /** World first (ORW-1247, S1): the snapshot `settleWorld` froze for `snapshotId`, exactly as frozen (the last two are kept, memory-only); null when unknown or after a restart. */
+  turnFacts(req: { snapshotId: string }): TurnFactsView | null;
+  /**
+   * World first (ORW-1247, S9 / TC-2.10): the player called houseguest `id` (who is in ANOTHER room) in the message `messageId` that opened with `worldFirst: true`. The engine decides: free and awake and not in a locked private
+   * talk and not held by a ceremony and not refusing: "comes" (next door or in view: an arrival at this turn's `settleWorld`, cue "comes over when you call"; call it BEFORE `settleWorld`) or "on-the-way" (across the house: the
+   * arrival at the first later settle by which the walk, 2 game minutes per room, is done); otherwise "not-coming" with only what the player could perceive. A summons outranks the houseguest's idle move. One answer per houseguest per message (ORW-1520: several called at once each get their own; a retry returns the same one;
+   * the same room, an unknown id, a message that did not opt in: null). The answer reaches the narrator through the world block's `summon` field.
+   */
+  summonHouseguest(req: { id: EntityId; messageId: string }): SummonOutcome | null;
+  /** ORW-1189: the front end calls this at the END of a narrated turn: every houseguest out of the staged competition right now has had their exit voiced by the reply that just ended (persisted on the competition, so a restart keeps it). No clock step, no beat. `marked` is the ids now recorded as voiced (empty when no competition is live). */
+  markCompetitionVoiced(): { marked: EntityId[] };
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
    *  optional 0065 `expectedBeatSeq` / `idempotencyKey` (absent ⇒ byte-identical to today). */
   submitDecision(req: SubmitDecisionReq): AdvanceView;
@@ -3578,9 +3890,16 @@ export interface GameSession {
    * ORW-727b - the player asks a houseguest for a private word, or to come over. ONE lever; the narrator maps the player's own words to it (no text is parsed here). `room` is the room the player named (or, for "come here",
    * their own); `private` defaults to true: the two go to a PRIVATE room (the named one when it is private and empty, else the nearest private one; never the diary room or the landing, the HOH room only for the HOH).
    * `private: false` is "come here" / "come find me": the houseguest goes to `room` (default: the player's own room) and the player does not move. The houseguest may DECLINE (their own read of the player, through the deal-consent
-   * machinery, one keyed roll per hour). An accepted houseguest waits in the room for a bounded time; in a private room nobody else can come in. Returns null pre-game / for an unknown or absent houseguest.
+   * machinery, one keyed roll per hour). An accepted houseguest waits in the room for a bounded time; the private room is not locked: others may walk in later (ORW-1523). Returns null pre-game / for an unknown or absent houseguest.
    */
   askToTalkAlone(req: AskToTalkAloneReq): AskToTalkAloneResult | null;
+  /** ORW-1523: the player asks whoever walked in on their talk (or anyone here not in it) for some privacy; each decides by who they are. Null outside a played game. */
+  askForPrivacy(req?: AskForPrivacyReq): AskForPrivacyResult | null;
+
+  /** ORW-1294 (TC-3.6): record the player's promise at once, with who heard it (see `DisposePromiseReq`). FE-driven from the turn reading, so it is an infra lever, not a model lever. */
+  disposePromise(req: DisposePromiseReq): DisposePromiseResult | null;
+  /** ORW-1293 (TC-3.5) - the engine answers the player's question to a houseguest; null when there is no world-first message open. */
+  disposeAsk(req: DisposeAskReq): DisposeAskResult | null;
 
   /**
    * 0093 — OUT a learned secret to the house. The single engine authority (like `runCompetition` /
@@ -3684,6 +4003,13 @@ export interface GameSession {
   resolvePlayerMove(req: ResolvePlayerMoveReq): ResolvePlayerMoveResult;
 
   /**
+   * ORW-934 - search the house for a named houseguest: the engine walks the player leg by leg (one real step into a neighbouring room each, billing the clock and running the house's movement tick), following the last real sighting
+   * first, then the nearest rooms not yet checked. It stops when X is found, X is somewhere the player cannot go, a house event comes due, the player walks in on a private talk, it is bedtime, or `maxLegs` is reached. Returns the
+   * ordered leg list for the narrator to compress into one passage. Also committed by `resolvePlayerMove` when the player's words are a search ("look for X", "find X", "where is X"). Nobody is teleported. At-most-once per `idempotencyKey`.
+   */
+  searchForHouseguest(req: SearchForHouseguestReq): SearchForHouseguestResult | null;
+
+  /**
    * ADR 0009 — RECORD a narrated houseguest relocation (the model narrates the open texture of who
    * wanders where; the engine records it, so the board agrees with the prose and there is never a
    * visible historic conflict). Mutates ONLY the open, player-facing occupancy — never the
@@ -3692,6 +4018,11 @@ export interface GameSession {
    * Vault-free.
    */
   recordHouseguestMove(id: EntityId, room: string): HouseguestMoveResult;
+  /**
+   * ORW-1160: the front end delivered a reply to the player (the one point a reply becomes visible, after every check and redo). A houseguest move the narration made this turn counts as SHOWN only when this reply names that houseguest;
+   * the shown record is kept in the saved state. A move made but not named here (a reply that was redone, replaced, or never delivered) stays unshown, so the next brief announces it.
+   */
+  noteReplyDelivered(req: { text: string }): { shown: number };
 
   /** The season's public arc from the event record (0048) — Vault-free, reproducible, any time. */
   seasonRecap(): SeasonRecapView;
@@ -3703,7 +4034,8 @@ export interface GameSession {
    * closed (pre-game, the clock isn't running, or the player hasn't turned in yet). Vault-free,
    * reproducible: re-reading returns the exact same materialized view every time.
    */
-  dailyRecap(): DailyRecapView | null;
+  /** ORW-1165: with `rebuildDay`, a closed day's recap rebuilt over the same slice of the record with the current digest builder (pure read; null when the day or its slice is unknown). */
+  dailyRecap(opts?: { rebuildDay?: number }): DailyRecapView | null;
 
   /**
    * ORW-271 — the append-only per-night day ledger (Vault-free; `[]` before any night closed). FE read.
@@ -3742,6 +4074,8 @@ export interface GameSession {
    * unknown or non-active houseguest (the departed are voiced from the public record only).
    */
   npcVoice(id: EntityId): NpcVoiceView | null;
+  /** ORW-1067: why an `npcVoice` lookup of an id or name found nobody: ambiguous (the public candidate names) or unknown. */
+  voiceLookup(key: string): { status: "found"; id: EntityId } | { status: "ambiguous"; candidates: NamedRef[] } | { status: "unknown" };
 
   /**
    * The knowledge-wall manifest (ship-blocker A0) — the player's private disclosures that are sealed
@@ -3820,6 +4154,8 @@ export interface GameSession {
    * Not a model lever (FE-driven, like `recordWorldSnapshot`).
    */
   recordRoomCanon(req: RecordRoomCanonReq): RecordRoomCanonResult;
+  /** ORW-1311: the active established details of one room (ids and text), for the FE extraction to judge a new feature against. `{ roomId }` only; empty when off, no game, or an unknown room. Read-only, Vault-free. */
+  roomCanonOf(req: { roomId: string }): RoomCanonOfResult;
   /**
    * ORW-510 - the live counterpart of season memory. The FE hands the narration of a finished turn back; the engine reads it
    * (no model call: string work), checks it against a short bounded rolling record of what the narrator already used (sentence
@@ -3830,6 +4166,8 @@ export interface GameSession {
   recordNarrationUse(req: RecordNarrationUseReq): RecordNarrationUseResult;
   /** ORW-407: keep a commitment or claim made to or by the player, as free text with provenance. No relationship change. Bounds the ENGINE enforces: per-field length caps, up to OPEN_LEDGER_MAX_ENTRIES (200) entries in total. The per-turn limits (3 entries, 2 resolutions) live only in the front-end extractor; the engine does not count writes per turn. */
   recordOpenLedger(req: RecordOpenLedgerReq): RecordOpenLedgerResult;
+  /** ORW-1250 / ORW-1317 (step 5, R1): record every open-texture item of one shown reply through one door; idempotent per `messageId`; each item is validated by the same writer its own door uses. */
+  recordTexture(req: RecordTextureReq): RecordTextureResult;
   /** ORW-407 slice 2: mark an open entry kept, broken or withdrawn with a note (the turn is stored; no relationship number changes). */
   resolveOpenLedger(req: ResolveOpenLedgerReq): RecordOpenLedgerResolutionResult;
   /** ORW-407 slice 2: the still-open entries that matter to those here now (bounded; player-visible fields only). [] before a played game. */
@@ -3843,6 +4181,13 @@ export interface GameSession {
    * and persists in the background without a beat. Vault-free: public fields only.
    */
   recordLookExtras(req: RecordLookExtrasReq): RecordLookExtrasResult;
+
+  /**
+   * ORW-1490 FE write-back: mend one houseguest's public card text in a season already dealt. The front end owns the
+   * rule (a value the narrator or the player has already been given is never removed); the engine owns the fence
+   * (public text fields only, no thinning) and keeps every replaced value in the save. No beat. Vault-free.
+   */
+  recordCardRepair(req: RecordCardRepairReq): RecordCardRepairResult;
 
   /**
    * The FE-driven producer-DEEPENING write-back (increment 3 of #1626) — fold an AUTHORED overlay onto

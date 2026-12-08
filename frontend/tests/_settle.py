@@ -41,12 +41,12 @@ def settle(page, quiet_frames=30, deadline_ms=15000):
     return page.evaluate(_WAIT, [quiet_frames, deadline_ms])
 
 
-_FRAMES = "(n) => new Promise((resolve) => { let i = 0; const tick = () => { if (++i >= n) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })"
+_FRAMES = "([n, maxMs]) => new Promise((resolve) => { let i = 0; if (maxMs) setTimeout(() => resolve(false), maxMs); const tick = () => { if (++i >= n) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })"
 
 
-def frames(page, n=30):
+def frames(page, n=30, max_ms=None):
     """Wait n animation frames of the PAGE (not wall-clock): the bounded window for a NEGATIVE assertion ('no dialog appeared') whose cause is synchronous or one awaited fetch away. Unlike `settle`, it does not wait for the page-wide pollers to go quiet (they never do on a live HUD page)."""
-    return page.evaluate(_FRAMES, n)
+    return page.evaluate(_FRAMES, [n, max_ms])
 
 
 _APP_READY = "(names) => names.every((n) => !!window[n]) && !!document.getElementById('chat-history') && !document.getElementById('app-loader')"
@@ -60,4 +60,5 @@ def app_ready(page, names=("chatModule",), timeout_ms=30000, settle_frames=45):
     step land. A slow runner takes as long as it needs (up to `timeout_ms`); a fast one no longer sleeps 3.5 s per page. The string is a function expression
     (the page CSP refuses a bare-expression `wait_for_function`)."""
     page.wait_for_function(_APP_READY, arg=list(names), timeout=timeout_ms)
-    frames(page, settle_frames)
+    # ORW-414: software rendering paints ~4 frames a second while the welcome animation runs, so 45 frames took 8 s; never wait longer than the 3.5 s sleep this replaced.
+    frames(page, settle_frames, max_ms=3500)

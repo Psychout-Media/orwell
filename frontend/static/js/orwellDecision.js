@@ -359,14 +359,16 @@
         .odec .odec-note { flex: none; order: -1; }
         .odec .odec-confirm { width: 100%; padding: .6rem .95rem; }
       }
-      /* M1-4 (audit A4): on a small viewport the PROSE scrolls internally so the option chips +
-         the Confirm row always stay reachable — a long ceremony prompt must never push the
-         binding control below the fold (the m-1 audit shot: Confirm off-screen on 390×844). */
-      @media (max-width: 480px), (max-height: 720px) {
-        .odec .odec-prompt, .odec .odec-stillin {
-          max-height: 20vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
-        }
-      }
+      /* M1-4 (audit A4) / ORW-1404: only CONFIRM sticks to the bottom of the sheet's one scroller, so a long ceremony prompt never pushes the binding control below the fold and the
+         note and choices keep the room; nothing inside the card scrolls on its own. Disabled is drawn solid (not see-through), since the card scrolls behind it. */
+      .ow-sheet.ow-sheet-anchored .odec .odec-row { display: contents; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-note { display: block; margin-top: .75rem; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-confirm { position: sticky; bottom: 0; z-index: 2; display: block; width: 100%; margin-top: .6rem; box-shadow: 0 -2px 10px rgba(0, 0, 0, .18); }
+      .ow-sheet.ow-sheet-anchored .odec .odec-confirm:disabled { opacity: 1; background: #b9bcc6 !important; color: #3a3d46 !important; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-head { flex-wrap: wrap; }
+      .ow-sheet.ow-sheet-anchored .odec { overflow-wrap: anywhere; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-opt { max-width: 100%; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-risk-badge { white-space: normal; max-width: 100%; }
       /* ── LIQUID GLASS (body.theme-frosted) ──────────────────────────────────────
          The decision card surface must read as the SAME ONE LIGHT GLASS as the rest of the
          family. The common path hosts .odec INSIDE the OrwellNotice kit card
@@ -523,6 +525,7 @@
     return "Make your selection above to enable Confirm.";
   }
 
+  let _contSeq = 0; // ORW-1204: a unique status-line id per ceremony card
   // ORW-771: the hidden cue that asks the narrator to voice the vote beat. The server arms it on the Continue press (routes/orwell_routes.py) and recognizes it by this prefix.
   const VOTE_BEAT_CUE = "(Production cue \u2014 the player pressed Continue through the eviction vote. Voice the beat the game's facts hand you, short, with no ballot content.)";
   // ORW-924: the same hidden cue for a Continue press through the veto draw (the server arms it when the press carried the engine's `vetoDrawBeat`).
@@ -581,8 +584,14 @@
     const btn = document.createElement("button");
     btn.className = "ow-btn ow-btn-prominent odec-confirm"; btn.type = "button";
     btn.textContent = "Continue";
+    // ORW-1204: the Continue press gives feedback on the shared status line: "Moving the ceremony along..." at once, "taking longer" (Reload, since the
+    // press is in flight) when slow, and a plain error + Retry when it fails. It lives in the card, so it goes with the card when the step is done.
+    const waitHost = document.createElement("div");
+    const _P = window.OrwellProgress;
+    const wait = _P ? _P.create({ id: "ceremony-continue-" + (++_contSeq), host: waitHost, label: "Moving the ceremony along...", slowMs: 12000 }) : null;
     btn.addEventListener("click", async () => {
       btn.disabled = true;
+      if (wait) wait.start("Moving the ceremony along...");
       try {
         const r = await fetch("/api/orwell/ceremony-continue", { method: "POST", credentials: "same-origin" });
         if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { httpStatus: r.status });
@@ -613,9 +622,10 @@
         if (window.OrwellReport) window.OrwellReport.fail("decision", "ceremony-continue", _); // G11: fail open, never silent
         btn.disabled = false;
         btn.textContent = "Continue (try again)";
+        if (wait) wait.fail("Continue didn't go through. Your place is kept.", { onRetry: () => { wait.done(); btn.click(); } });
       }
     });
-    card.appendChild(head); card.appendChild(body); card.appendChild(btn);
+    card.appendChild(head); card.appendChild(body); card.appendChild(btn); card.appendChild(waitHost);
     const hasSheet = !!(window.OrwellSheetKit && window.OrwellSheetKit.create &&
       (document.querySelector(".chat-input-bar") || document.getElementById("chat-bar") ||
        (window.OrwellNoticeKit && window.OrwellNoticeKit.ensureZone)));
@@ -638,7 +648,29 @@
     }
     card.scrollIntoView({ block: "nearest" });
     card.setAttribute("tabindex", "-1");
+    _focusCardUnlessTyping(card);
+  }
+  // ORW-1427: a card appearing (or re-rendering) moves focus to itself so keyboard/SR users know a decision arrived (J3-18), but NEVER away from the composer while it is focused, empty or not:
+  // a player who has just clicked in to type would have their first keystrokes land on the card, and an Enter a moment after typing would land on it too and leave the line unsent. When the
+  // composer holds focus the card is ANNOUNCED instead, through one polite live region, so the J3-18 intent for screen readers is kept without moving focus.
+  function _focusCardUnlessTyping(card) {
+    const m = document.getElementById("message");
+    if (m && document.activeElement === m) { _announceCard(card); return; }
     card.focus();
+  }
+  function _announceCard(card) {
+    let live = document.getElementById("orwell-decision-announce");
+    if (!live) {
+      live = document.createElement("div");
+      live.id = "orwell-decision-announce";
+      live.setAttribute("aria-live", "polite");
+      live.setAttribute("role", "status");
+      live.style.cssText = "position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;padding:0";
+      document.body.appendChild(live);
+    }
+    live.textContent = "";
+    const say = (card.getAttribute("aria-label") || "A decision is waiting") + " - in the conversation";
+    setTimeout(() => { live.textContent = say; }, 50);
   }
   // ORW-281: a decision card that is one step of a staged ceremony reads "... · 2 of 4" like the watch cards do.
   function _stepSuffix(pending) {
@@ -716,6 +748,7 @@
     // via the confirm label. `pending.binding === false` ⇒ "false"; everything else binds ⇒ "true".
     card.dataset.binding = String(pending.binding !== false);
     card.dataset.brief = _briefSig(pending);
+    _dropRecall(null);
     card.dataset.sig = _sig(pending); // ORW-359: which decision this card is for (a repeat of the same one must not rebuild it)
 
     const head = document.createElement("div");
@@ -733,7 +766,7 @@
     // J4-03: aria-label must be as descriptive as the title so AT users hear the same
     // context as sighted users who hover. "Dismiss" alone gives no intent signal.
     x.setAttribute("aria-label", "Dismiss — decide in conversation instead");
-    x.addEventListener("click", () => { _userDismissed = true; _dismissedSig = _sig(pending); removeCard(); });
+    x.addEventListener("click", () => _dismissByPlayer(pending));
     card.appendChild(head);
     // F11 (DWE audit): Escape while the card holds focus = the × path — dismiss
     // only, NEVER a submit (the prose path stays open; #233's "Escape is the
@@ -743,9 +776,7 @@
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      _userDismissed = true;
-      _dismissedSig = _sig(pending);
-      removeCard();
+      _dismissByPlayer(pending);
     });
 
     // M1-4 (audit A4): the engine's comp prompt embeds the roster ("Still in with you: …") AND the
@@ -1286,7 +1317,7 @@
     // J3-18: move focus to the card so keyboard/SR users know a binding decision appeared.
     // tabindex=-1 allows programmatic focus without adding the card to the Tab order.
     card.setAttribute("tabindex", "-1");
-    card.focus();
+    _focusCardUnlessTyping(card);
   }
 
   // chat.js dispatches this from advanceGame/submitDecision tool results.
@@ -1314,6 +1345,31 @@
   // (or the status re-poll) re-arms a genuinely NEW decision but NEVER re-shoves the SAME card
   // the player just waved away to decide in conversation.
   let _dismissedSig = null;
+  // ORW-1409 (Coordinator default): a card the player waved away leaves a button that brings it back, so a binding choice is never lost.
+  const RECALL_ID = "odec-recall";
+  function _dismissByPlayer(pending) {
+    _userDismissed = true;
+    _dismissedSig = _sig(pending);
+    removeCard();
+    _dropRecall(null);
+    const form = document.getElementById("chat-form");
+    if (!form || !form.parentNode) return;
+    const b = document.createElement("button");
+    b.id = RECALL_ID; b.type = "button"; b.className = "ow-btn"; b.textContent = "Show the card again";
+    b.style.cssText = "align-self:center;display:block;margin:0 auto 6px;min-height:44px;";
+    b.dataset.sig = _dismissedSig;
+    b.addEventListener("click", () => {
+      _dropRecall(null);
+      _userDismissed = false; _dismissedSig = null;
+      window.dispatchEvent(new CustomEvent("orwell:pending", { detail: { pending } }));
+    });
+    form.parentNode.insertBefore(b, form);
+  }
+  // Removes the button; given the engine's current pending, only when that decision is no longer the one dismissed.
+  function _dropRecall(current) {
+    const b = document.getElementById(RECALL_ID);
+    if (b && !(current && _sig(current) === b.dataset.sig)) b.remove();
+  }
   // ORW-293: a ceremony WATCH step has no options and often no prompt, so every step used to share ONE signature; it now carries its ceremony kind and step
   // number, so "this step is done" never hides the NEXT step.
   // ORW-507: the rendered juror brief of a jury-vote card, as a string. Kept OUT of _sig (that is the decision's identity: idempotency key, dismissal, step-done).
@@ -1342,6 +1398,7 @@
       // #2636 review (P1): a stale read of a step the player already continued past changes nothing (checked BEFORE the stale-card drop, which would otherwise remove the live next step).
       if (pending && pending.kind === "ceremony-step" && _stepRecentlyDone(_sig(pending))) return;
       _dropStaleWatchCard(pending);
+      _dropRecall(pending);
       if (!pending) return;
       // F2: don't re-nag the EXACT card the player dismissed — a `gamechanged` / re-poll of the
       // SAME pending must stay dismissed; only a genuinely DIFFERENT pending re-arms.
@@ -1402,6 +1459,7 @@
       const pending = st && st.pending && st.pending.kind ? st.pending : null;
       if (pending && pending.kind === "ceremony-step" && _stepRecentlyDone(_sig(pending))) return; // #2636 review: a stale read of a continued step changes nothing
       _dropStaleWatchCard(pending);                     // ORW-298: a watch card follows the engine pending
+      _dropRecall(pending);
       // F-NEW-4: respect a dismissal PER SIGNATURE, not as a blanket flag — the old
       // unconditional `if (_userDismissed) return` let a dismissed low-stakes pending
       // suppress a genuinely DIFFERENT, later card (e.g. nominations) on this backstop.
@@ -1479,6 +1537,7 @@
     "eviction-ballot": "\u{1F5F3}️", "eviction-result": "\u{1F5F3}️", "comp-round-result": "\u{1F3C1}", "final-hoh-part": "\u{1F3C6}",
     "correction": "\u{1F4FC}",  // #1785 AC3: diegetic control-room correction card
     "veto-field": "\u{1F48E}",  // ORW-281 4b: the veto field is set (the six who play)
+    "jury-vote": "\u{1F5F3}\uFE0F", "season-winner": "\u{1F451}",  // ORW-886: the finale
   };
   const _CHYRON_KICKER = {
     "hoh-winner": "Head of Household", nominations: "Nominations", "veto-winner": "Power of Veto",
@@ -1486,6 +1545,7 @@
     "eviction-ballot": "Live Vote", "eviction-result": "Eviction", "comp-round-result": "Competition", "final-hoh-part": "Final HOH",
     "correction": "Control Room",  // #1785 AC3: diegetic control-room correction card
     "veto-field": "Power of Veto",  // ORW-281 4b
+    "jury-vote": "Jury Vote", "season-winner": "The Winner",  // ORW-886
   };
   // F4: dedup by announcement id — a chyron renders exactly once per session. Backed ALSO by a DOM
   // check (`data-chyron-id`) so a transcript replay on reload — which re-delivers the SAME historical
@@ -1510,7 +1570,7 @@
       .ow-chyron .ow-chyron-icon { font-size: 1.1em; line-height: 1; flex: none; }
       .ow-chyron .ow-chyron-text { flex: 1 1 auto; }
       .ow-chyron .ow-chyron-kicker {
-        display: block; font-size: .7rem; letter-spacing: .06em; text-transform: uppercase;
+        display: block; font-size: max(11px, .7rem); letter-spacing: .06em; text-transform: uppercase;
         color: color-mix(in srgb, var(--fg, currentColor) 73%, transparent);
         margin-bottom: .15rem;
       }

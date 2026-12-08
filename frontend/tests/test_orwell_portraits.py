@@ -832,7 +832,7 @@ def test_roster_fails_open_on_engine_error(tmp_portraits, client, monkeypatch):
     monkeypatch.setattr(orwell_engine, "get_game_state", boom)
     r = client.get("/api/orwell/roster")
     assert r.status_code == 200
-    assert r.json() == {"roster": [], "imagesAvailable": False}
+    assert r.json() == {"roster": [], "imagesAvailable": False, "unavailable": True}
 
 
 # --- the portrait-serving route ---------------------------------------------------------

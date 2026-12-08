@@ -151,3 +151,20 @@ engine change. Any tab may still SEND anytime and turns still serialize (0064 un
   not a leak); revisit only if the per-turn reasoning chrome itself is unwanted.
 - **Engine double-buffer (ADR 0009 Open-Q #1).** The cleaner long-term isolation if the closed-set spine is
   ever reworked.
+
+**Verification 2026-12-03 (ORW-748), per item above:**
+
+- *Guardrail-cascade total cap:* **built (ORW-1433).** One per-turn counter, `_guardrail_reprompts`, against `_MAX_GUARDRAIL_REPROMPTS_PER_TURN = 6` (`frontend/src/agent_loop.py`), spent by the soft re-prompts: the intent-without-action, blank-turn, question-cut, scene-cut, advance stall text, NPC-approach, post-season re-approach and premiere-opener nudges. Once spent, further soft nudges are skipped and the turn finishes on what it has (the blank-turn path still ends on its double-blank fallback, so a reply is always delivered); a skipped nudge is not counted or noted as a belt fire. The engine-progress forces (forced advance, forced `createCharacter`, the anti-stale release, the loop-breaker) and the casting-finalize ladder stay exempt, each already bounded on its own. Gate: `frontend/tests/test_orw1433_guardrail_total_cap.py`. Per-family caps of 1 and `MAX_AGENT_ROUNDS = 50` are unchanged.
+  Left open (roadmap R3).
+- *Unmount suppressed round bubbles:* **true, by a different route.** #829 turn-coalescing no longer mints a per-round
+  bubble; an empty round drops its segment (`frontend/static/js/chat.js:2119`). Pinned by
+  `frontend/tests/test_829_coalesce.py` (`test_agent_step_no_longer_mints_a_per_round_bubble`).
+- *Cold-start two-session window:* **true for casting, by design; closed for a started game.** The canonical id is bound
+  first-writer-wins when a framed turn is framed (`frontend/routes/chat_helpers.py:11170`, `:11471`); a started game's
+  turn keys its run on it, while casting stays per-tab. Pinned by `frontend/tests/test_canonical_session_liveness.py`
+  (`test_first_writer_wins_never_silently_rotates_a_live_binding`, `test_started_game_turn_keys_run_on_canonical_session`,
+  `test_casting_turn_keys_run_on_per_tab_session`). Two parallel casting interviews remain possible.
+- *Default-on Thinking accordion (NARR-2):* **true.** `gameBuildShowsThinkingAccordion()` returns true in the game build
+  unless an operator hides it (`frontend/static/js/markdown.js:962`), collapsed by default. Pinned by
+  `frontend/tests/test_thinking_public_split.py`.
+- *Engine double-buffer:* **still deferred (ORW-1247, the turn contract's world-first step)**; see the 2026-12-03 line in ADR 0009 Open-Q #1.

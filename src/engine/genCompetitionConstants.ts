@@ -13,20 +13,20 @@
  * mismatch the write-back is REJECTED and the deterministic 0042 competition-library floor stands (the
  * library remains the test/CI floor). Never let generated fiction rename who goes or in what order.
  */
+import { defaultOnFrom } from "../domain/flagDefaults";
 
 /**
- * The runtime flag. DEFAULT OFF (opt-in): absent/`0`/`false` ⇒ the fiction write-back is refused, no
- * fiction is ever stored, and EVERYTHING is byte-identical to the pre-feature 0042-library model (the
+ * The runtime flag. DEFAULT ON (ORW-748, Ryne's "if it's built, turn it on"): `=0`/`false`/`off` (or `ORWELL_FLAGS_OFF=1`) ⇒ the fiction
+ * write-back is refused, no fiction is ever stored, and EVERYTHING is byte-identical to the pre-feature 0042-library model (the
  * `genCompetition` outcome-neutrality proof + `stagedTrajectoryNeutral` byte-identity both pin this).
- * Turn ON per deployment with `ORWELL_GEN_COMPETITIONS=1`; the adapter also exposes a
+ * Turn OFF per deployment with `ORWELL_GEN_COMPETITIONS=0`; the adapter also exposes a
  * `setGenCompetitionsEnabled` setter (used by tests) so the switch is flippable without a restart.
  */
 export const GEN_COMPETITIONS_ENV = "ORWELL_GEN_COMPETITIONS";
 
-/** Read the env default for the flag (unset ⇒ OFF). The adapter reads this once at construction. */
+/** Read the env default for the flag (unset ⇒ ON; `0`/`false`/`off`, or the diagnostic `ORWELL_FLAGS_OFF=1`, ⇒ OFF). The adapter reads this once at construction. */
 export function genCompetitionsEnvDefault(env: NodeJS.ProcessEnv = process.env): boolean {
-  const v = (env[GEN_COMPETITIONS_ENV] ?? "").trim().toLowerCase();
-  return v === "1" || v === "true" || v === "on" || v === "yes";
+  return defaultOnFrom(env[GEN_COMPETITIONS_ENV], env.ORWELL_FLAGS_OFF);
 }
 
 /**

@@ -83,3 +83,54 @@ def test_engine_wrapper_dispatches_the_registered_tool(monkeypatch):
     monkeypatch.setattr(oe, "_call", fake_call)
     assert run(oe.record_room_canon("kitchen", "a chipped mug", user="u")) == {"accepted": True}
     assert seen == {"tool": "recordRoomCanon", "args": {"roomId": "kitchen", "feature": "a chipped mug"}, "user": "u"}
+
+
+def test_orw1066_the_tail_of_a_long_narration_is_read_and_refusals_are_counted(monkeypatch):
+    from src import log_rings
+    seen_fail, prompts = [], []
+    monkeypatch.setattr(log_rings, "record_soft_failure", lambda cls, exc, **kw: seen_fail.append(cls))
+    long_narr = ("The house hums. " * 200) + "At the end a chipped mug sits on the ledge of the bedroom window."
+
+    async def llm(m):
+        prompts.append(m[1]["content"])
+        return '{"features":["a chipped mug on the ledge"]}'
+
+    async def write(_p):
+        return {"accepted": False, "reason": "locked"}
+
+    before = rc.discard_counts().get("refused-locked", 0)
+    assert run(rc.capture_room_canon(long_narr, "bedroom", llm, write)) == 0
+    assert "chipped mug sits on the ledge" in prompts[0]  # the tail reaches the extractor (1500 head chars missed it)
+    assert "room where the scene ENDS" in rc._SYSTEM.replace("ONLY of the", "ONLY of the")
+    assert rc.discard_counts().get("refused-locked", 0) == before + 1
+    assert seen_fail == ["room-canon:refused-locked"]
+
+
+def test_orw1229_a_lexicon_refusal_is_retried_once_with_a_synonym_then_recorded_as_a_known_gap(monkeypatch):
+    from src import log_rings
+    fails = []
+    monkeypatch.setattr(log_rings, "record_soft_failure", lambda cls, exc, **kw: fails.append((cls, kw.get("corrected"))))
+    sent = []
+
+    async def llm(_m):
+        return '{"features":["plate on the slab table"]}'
+
+    async def write(p):
+        sent.append(p["feature"])
+        return {"accepted": "plate" not in p["feature"].split(), "reason": "lexicon"}
+
+    assert run(rc.capture_room_canon(LONG, "living-room", llm, write)) == 1
+    assert sent == ["plate on the slab table", "dish on the slab table"] and fails == []
+
+    sent.clear()
+
+    async def llm2(_m):
+        return '{"features":["a hidden hatch"]}'
+
+    async def refuse(p):
+        sent.append(p["feature"])
+        return {"accepted": False, "reason": "lexicon"}
+
+    assert run(rc.capture_room_canon(LONG, "kitchen", llm2, refuse)) == 0
+    assert sent == ["a hidden hatch"]  # nothing to map: no pointless retry
+    assert len(fails) == 1 and fails[0][0] == "room-canon:refused-lexicon" and "known gap" in fails[0][1]

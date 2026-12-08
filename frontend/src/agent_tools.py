@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 # Constants (re-exported for backward compatibility — single source of truth
 # is src.constants; always prefer importing from there for new code)
 # ---------------------------------------------------------------------------
-MAX_AGENT_ROUNDS = 50
+# ORW-884: 12 rounds per turn. Prod, last 14 days, 341 turns: 52 reached round 2, 10 round 3, 3 round 4, 3 round 5, 1 round 6, none past 6 (about 85% end in one round, p99 4 to 5). 12 is twice the observed maximum.
+MAX_AGENT_ROUNDS = 12
 SHELL_TIMEOUT = 60
 PYTHON_TIMEOUT = 30
 
@@ -60,7 +61,7 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              # Big Brother game engine (Vault-free): the model drives the game by
              # calling these, then narrates the engine-decided results.
              "getGameState", "runCompetition", "recordInteraction", "surfaceInformationTo",
-             "socialInitiatives", "diaryRoom", "makeDeal", "confide", "askJuror", "whereabouts", "moveTo",
+             "socialInitiatives", "diaryRoom", "makeDeal", "confide", "askJuror", "whereabouts", "moveTo", "searchForHouseguest",
              # 0107: named alliances — the player names a pact / accepts an NPC's pitch.
              "formAlliance", "joinAlliance",
              # 0093/0099: out a learned secret to the house / trade it to a houseguest for a favor.
@@ -71,6 +72,7 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              "callInFavor",
              # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided).
              "askToTalkAlone",
+             "askForPrivacy",  # ORW-1523
              "premiereIntros", "markHouseguestMet",
              "seasonRecap", "seasonRetrospective", "npcVoice",
              # #1800 / #1793: the player's OWN Diary-Room record (receipts mirror + per-houseguest dossier).
@@ -131,10 +133,13 @@ GAME_TOOL_KEEP = frozenset({
     "callInFavor",
     # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided).
     "askToTalkAlone",
+    "askForPrivacy",  # ORW-1523
     # B64/0049: the Vault-free presence read (lingering play has engine ground truth).
     "whereabouts",
     # L21/L24: the player walks where they choose; the engine never auto-relocates a person.
     "moveTo",
+    # ORW-934: looking for a houseguest is an engine action that walks the house leg by leg (no teleport).
+    "searchForHouseguest",
     # PREMIERE meet-everyone (#380): the premiere-only meet-everyone tracker — the read + the mark
     # (the engine guarantees all 15 NPCs are met before the first HOH; the model drives it from here).
     "premiereIntros", "markHouseguestMet",
@@ -166,6 +171,20 @@ GAME_TOOL_KEEP = frozenset({
     # Core UI / account tools whose backends survive the game build.
     "ask_user", "update_plan", "ui_control", "generate_image",
     "manage_settings", "manage_endpoints", "manage_tokens", "manage_mcp", "list_models",
+})
+
+# ORW-1298 (TC-3.10): the levers that change the game. With the prose-toolless setting on, the narrator's request carries none of these and a call to one is ignored and logged. The reads (getGameState, whereabouts,
+# socialRead, the recaps, npcVoice and the rest) stay until a test shows the narrator does not need them. Casting tools (createCharacter, updateCasting) are TC-3.13 and are not in this set.
+NARRATOR_STATE_CHANGING_TOOLS = frozenset({
+    "advanceGame", "submitDecision", "runCompetition", "recordInteraction", "surfaceInformationTo", "moveTo", "searchForHouseguest", "markHouseguestMet",
+    "makeDeal", "confide", "formAlliance", "joinAlliance", "exposeSecret", "tradeSecret", "askToTalkAlone", "askForPrivacy", "callInFavor", "confront", "accuseTie",
+    "turnIn", "nap", "diaryRoom", "askJuror", "requestSelfEviction",
+})
+
+#: ORW-1300: of those, the ones the reading call decides itself, so only these leave the prose request. The rest stay with the narrator until the reading covers them (ORW-1541; confront and accuseTie have no other path).
+NARRATOR_READING_OWNED_TOOLS = frozenset({
+    "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy", "makeDeal", "callInFavor",
+    "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",  # ORW-1541. exposeSecret and tradeSecret stay: the reading never proposes a bluff
 })
 
 GAME_TOOL_OPTIONAL = frozenset({
@@ -264,6 +283,7 @@ from src.tool_schemas import (  # noqa: E402, F401
     function_call_to_tool_block,
     with_deal_depth_kinds,
     without_flagged_off_diary_tools,
+    without_felt_minutes,
     current_deal_kinds,
 )
 

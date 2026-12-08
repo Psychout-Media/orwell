@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -17,7 +18,7 @@ function start(seed: number, on = true, tour = true): GameSessionAdapter {
   s.noteMessage({ messageId: "m1" });
   return s;
 }
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
 const pe = (s: GameSessionAdapter) => liveOf(s).premiereEntrance!;
 function toCircleCalled(s: GameSessionAdapter): void { for (let i = 0; i < 30 && pe(s).stage === "entrances"; i++) step(s); }
 const npcIds = (s: GameSessionAdapter) => pe(s).order.filter((x) => x !== PLAYER);

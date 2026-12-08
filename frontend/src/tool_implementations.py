@@ -559,9 +559,10 @@ async def do_search_chats(query: str, limit: int = 20, owner: str | None = None)
     will only see legacy/null-owner rows.
     """
     try:
-        from src.session_search import search_session_messages
+        from src.session_search import current_season_only, search_session_messages
 
-        results = search_session_messages(query, limit=limit, owner=owner)
+        # ORW-1051: the narrator's chat search never returns a line from an earlier season of the same chat.
+        results = current_season_only(search_session_messages(query, limit=limit, owner=owner))
         if not results:
             return {"results": f"No chats found matching \"{query}\"."}
 
@@ -4591,8 +4592,13 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     # Forward only a positive number; the engine clamps it and advances the day clock (pacing-only).
     _felt = args.get("feltMinutes")
     _felt = _felt if isinstance(_felt, (int, float)) and _felt > 0 else None
+    from src.settings import world_first_enabled as _wf_enabled
+    if _wf_enabled():
+        _felt = None  # ORW-1247 (world first): the clock is the engine's alone; a length the model sends anyway is dropped
     # ORW-104: the model-driven path carries the same closed-set casual assurance / heard-about-me descriptors as the belt (validated against the scene's own withIds; no number crosses).
-    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me
+    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me, _validate_pact
+    if isinstance(args.get("withIds"), (str, int)) and not isinstance(args.get("withIds"), bool):
+        args = {**args, "withIds": [args["withIds"]]}  # ORW-1022: a lone id is a one-entry list (a string iterated per character)
     _raw_with = args.get("withIds") if isinstance(args.get("withIds"), list) else []
     _rejected_with: list = []
     if any(not (isinstance(w, str) and _CANON_ENTITY_ID_RE.fullmatch(w)) for w in _raw_with):
@@ -4615,7 +4621,12 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
         _hear_raw = {**_hear_raw, "by": _hear_raw["from"]}
     _assurance = _validate_assurance(_assure_raw, _with)
     _heard = _validate_heard_about_me(_hear_raw, _with)
+    _pact = _validate_pact(args.get("pact"), _with)  # 0212 / ORW-1340: a vote pact put to the room (the engine decides who agrees)
     _actor = _validate_actor(args.get("actor"), _with)  # ORW-609: who acted (a houseguest in the scene), else the player
+    # ORW-1294 (TC-3.6): the engine already disposed this message's promise from the turn reading, so the call's own PLAYER assurance is not written (one promise, decided once). With no `from` an assurance is the actor's, so a houseguest-led scene keeps it.
+    from src.agent_loop import _reading_promised
+    if _assurance and "from" not in _assurance and not _actor and _reading_promised(owner):
+        _assurance = None
     try:
         res = await orwell_engine.record_interaction(
             text, with_ids=args.get("withIds"), kind=args.get("kind"),
@@ -4623,6 +4634,8 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
             consequence=_consequence, felt_minutes=_felt, user=owner,
             **({"assurance": _assurance} if _assurance else {}),
             **({"heard_about_me": _heard} if _heard else {}),
+            **({"pact": _pact} if _pact else {}),
+            **({"own_secret": True} if args.get("ownSecret") is True and not _actor else {}),
         )
         # ORW-188: a recorded scene commits (bumps beatSeq) and the engine echoes the post-commit token. Adopt it (the belt path already does) so a later mutating
         # call this turn (advanceGame) does not carry a stale token and 409.
@@ -4798,6 +4811,17 @@ async def _refusal_with_warm(owner, base_message: str) -> str:
     return base_message
 
 
+
+def _list_owed_cast_work(owner, step: str, e, *, warm: bool = False) -> None:
+    """ORW-1486 (RT3): a finalize-time cast start that raised. The owed faces (or, for an authoring kick, the cast warm) go on the
+    persisted retry list with a record; game start is never affected. Never raises."""
+    try:
+        from src import orwell_prewarm
+        orwell_prewarm.defer(step, e, kind=orwell_prewarm.WARM_KIND if warm else orwell_prewarm.PORTRAIT_KIND, user=owner,
+                             substitute="floor-cards-stand" if warm else "no-photo-yet")
+    except Exception:  # pragma: no cover - failsoft-ok: the recorder must never affect game start
+        pass
+
 async def do_create_character(
     content: str, owner: Optional[str] = None,
     progress_cb: Optional[Callable[[Dict], Awaitable[None]]] = None,
@@ -4828,8 +4852,10 @@ async def do_create_character(
     # NEXT season exactly like the menu's button — so when it fires we advance the per-user season
     # counter too (0057 parity), keeping the two paths consistent.
     restarting_post_season = False
+    prior_season_started = False
     try:
         state = await orwell_engine.get_game_state(user=owner)
+        prior_season_started = bool(isinstance(state, dict) and state.get("started"))
         if isinstance(state, dict) and state.get("started") and state.get("moment") == "post-season":
             restarting_post_season = True  # a chat "run it back" = a next season → advance the counter
             confirm_restart = True          # post-season createCharacter IS the restart
@@ -4909,10 +4935,13 @@ async def do_create_character(
             _cast_seed = _warm.get("seed")
             # #1713: bounded by _GENESIS_WALL_CLOCK_BACKSTOP_S (see comment above) — never let this
             # inline grind hold the player's turn anywhere near the old multi-minute worst case.
-            await asyncio.wait_for(
-                _genesis_kick.run_genesis(_warm.get("house") or [], _cast_seed, owner),
-                timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S,
-            )
+            try:
+                await asyncio.wait_for(
+                    _genesis_kick.run_genesis(_warm.get("house") or [], _cast_seed, owner),
+                    timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S,
+                )
+            except asyncio.TimeoutError:  # ORW-1478 (GN11): released onto the floor, and RECORDED + listed until the run commits (it keeps going, shielded)
+                _genesis_kick.note_wall_clock(owner, _cast_seed)
         # ORW-480: the same belt for the identity step. When the interview-time warm failed (an outage), genesis is re-run just above but nothing re-ran identity, so the
         # engine's dealt genders, heritages and ages stood beside names the writer chose later (a man named Beth, a "Greek American" Marisol Vega).
         if isinstance(_warm, dict) and _warm.get("warmed") and _warm.get("house"):
@@ -4920,8 +4949,15 @@ async def do_create_character(
             if not _identity_belt.applied_for(owner, _cast_seed):
                 _roster = await orwell_engine.pre_seed_cast(seed=args.get("seed"), user=owner)
                 if isinstance(_roster, dict) and _roster.get("house"):
-                    await asyncio.wait_for(_identity_belt.ensure_identity(_roster["house"], owner, _cast_seed),
-                                           timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
+                    try:
+                        await asyncio.wait_for(_identity_belt.ensure_identity(_roster["house"], owner, _cast_seed),
+                                               timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
+                    except asyncio.TimeoutError:
+                        # ORW-1477 (I6): the 90 s wall used to cancel the create-time identity belt with no record at all. It now goes on the persisted retry list (the worker redoes it
+                        # after game start) and is recorded as an open fault; game start still never waits longer than the wall.
+                        from src import orwell_retry_policy as _rp_ident
+                        _rp_ident.defer_now("cast-identity:create-belt-timeout", f"the create-time identity belt passed its {_GENESIS_WALL_CLOCK_BACKSTOP_S:g} s wall",
+                                            kind=_identity_belt.IDENTITY_KIND, owner=owner, item=str(_cast_seed), payload={"seed": _cast_seed}, substitute="engine-identity-floor")
     except Exception as e:
         logger.warning("[cast-genesis] pre-finalize genesis kick failed open for %s: %s", owner, e)
     # 0116 — the model-authored cast-genesis LOUD PRE-FINALIZE GATE (§4 / #1313 precedent). Genesis
@@ -4948,6 +4984,14 @@ async def do_create_character(
             return {"error": await _refusal_with_warm(owner, _authoring_latch.refusal_message()), "exit_code": 1}
     except Exception as e:
         logger.warning("[enrichment] strict genesis pre-finalize gate failed open for %s: %s", owner, e)
+    # ORW-1205: the interview's final step checks move-in readiness: anything unfinished is (re)started now and its
+    # named stage is on /cast-progress for the casting status. The house-entry gate below still holds the first
+    # scene until the profiles are written; photos and the move-in snapshot keep finishing in the background.
+    try:
+        from src import orwell_prewarm as _pw_ready
+        await _pw_ready.ensure_ready(owner)
+    except Exception as e:  # failsoft-ok: the check must never block the finalize
+        logger.info("[cast] readiness check skipped for %s: %s", owner, e)
     try:
         res = await orwell_engine.create_character(
             player_name,
@@ -5037,6 +5081,15 @@ async def do_create_character(
                 orwell_seasons.increment_season(owner)
             except Exception:
                 pass  # the counter is best-effort meta-progression; never fail the restart over it
+        # ORW-1051: a confirmed in-chat restart over a season that had started opens a NEW season in THIS chat; mark where it
+        # begins so the narrator's window and the day summaries never carry the old season (the old rows stay stored).
+        if (confirm_restart and prior_season_started and isinstance(res, dict)
+                and res.get("started") and not res.get("createRefused")):
+            try:
+                from routes import chat_helpers as _ch_boundary
+                _ch_boundary.mark_season_boundary_for_owner(owner)
+            except Exception:
+                logger.warning("[orw-1051] season boundary not stamped for %s", owner, exc_info=True)
         # 2026-07-16 audit item 1 — the FIRST-SEASON session-rename edge (see
         # chat_helpers.rename_canonical_session_for_season_start's docstring). Placed AFTER the
         # restart-path season increment just above so a season-2+ restart reads the FRESH number,
@@ -5071,9 +5124,18 @@ async def do_create_character(
         # cast identity in prod). When OFF (no model, or the escape hatch) authoring can never run,
         # so the deterministic floor IS the cast — floor-shoot immediately and start instantly,
         # byte-identical to before.
+        prewarmed = False  # ORW-1224: read by the house-entry gate below (the warm step may never run)
         try:
             prompts = res.get("portraitPrompts") if isinstance(res, dict) else None
             cast = res.get("house") if isinstance(res, dict) else None
+            # ORW-1224: `res["house"]` is the engine's arrival-filtered public view (11 of 15 while the entrances run). Identity seeding and deep authoring need the WHOLE cast: a pass over the 11 re-deals
+            # the unarrived houseguests' heritage and age from a short table and leaves them for a second run. Read the full cast; the met-only view stands when the engine cannot give it.
+            if cast and isinstance(res, dict) and res.get("started"):
+                try:
+                    from src import orwell_cast_authoring as _full_cast_src
+                    cast = await _full_cast_src.whole_cast_or(owner, cast)
+                except Exception:  # failsoft-ok: the met-only view is the old behaviour
+                    pass
             # #1842: engine-computed cast-identity auto-correction diagnostic → wire to health rollup
             cast_coherence = res.get("castCoherence") if isinstance(res, dict) else None
             if cast_coherence and isinstance(cast_coherence, dict):
@@ -5094,7 +5156,9 @@ async def do_create_character(
                         owner, "cast-coherence",
                         f"engine enforceCastCoherence repaired {repaired} and floored {floored} "
                         f"houseguest(s) at game start — auto-corrected but RED-eligible per #1599",
-                        detail=_cast_coherence_detail(repaired, floored, corrected)
+                        detail=_cast_coherence_detail(repaired, floored, corrected),
+                        # ORW-1215: a repair that floored nothing worked as designed: it stays in the ledger and RED-eligible (#1842), but its log line is INFO so ERROR is left for a floored (prose-stripped) cast
+                        log_level="error" if floored > 0 else "info",
                     )
             # (the player's name is intentionally NOT read here — cast authoring is player-independent)
 
@@ -5136,15 +5200,16 @@ async def do_create_character(
                     await orwell_prewarm.warm_portraits(owner)  # gated: never shoots before authoring done
                     portraits_started = bool(
                         orwell_prewarm.warm_state(owner).get("portraitsStarted", False))
-                except Exception:
+                except Exception as _e1486:  # failsoft-ok: the direct kicks below stand in; ORW-1486 (RT3): the faces are listed
                     portraits_started = False
+                    _list_owed_cast_work(owner, "finalize-portraits", _e1486)
                 if not portraits_started and prompts:
                     if _floor_shoot_ok:
                         try:
                             from src import orwell_portraits
                             orwell_portraits.kickoff_generation(prompts, owner)
-                        except Exception:
-                            pass  # immediate kick is best-effort — never let it affect game start
+                        except Exception as _e1486:  # never let it affect game start; ORW-1486 (RT3): the faces are listed
+                            _list_owed_cast_work(owner, "finalize-portraits", _e1486)
                     elif cast:
                         try:
                             from src import orwell_cast_authoring
@@ -5155,13 +5220,13 @@ async def do_create_character(
                                 # refetch its (now authored) prompt via the backfill (idempotent).
                                 try:
                                     orwell_portraits.kickoff_backfill([str(hid)], owner, force=True)
-                                except Exception:
-                                    pass
+                                except Exception as _e1486:  # failsoft-ok: ORW-1486 (RT3): the face is listed
+                                    _list_owed_cast_work(owner, "finalize-portraits", _e1486)
                             orwell_cast_authoring.kickoff_authoring(
                                 cast, owner, then=None, on_authored=_shoot_authored_prewarm,
                                 seed=_cast_seed)
-                        except Exception:
-                            pass  # best-effort — never let it affect game start
+                        except Exception as _e1486:  # never let it affect game start; ORW-1486 (RT3): the warm is listed
+                            _list_owed_cast_work(owner, "finalize-authoring", _e1486, warm=True)
             else:
                 # FALLBACK (no pre-warm — no model at casting open, or the trigger didn't fire): the
                 # in-line pipeline. ADR 0013 (#1313): a face is shot ONLY from a MODEL-AUTHORED
@@ -5183,8 +5248,8 @@ async def do_create_character(
                         # (now authored) prompt via the backfill (idempotent — skips a face on disk).
                         try:
                             orwell_portraits.kickoff_backfill([str(hid)], owner, force=True)
-                        except Exception:
-                            pass
+                        except Exception as _e1486:  # failsoft-ok: ORW-1486 (RT3): the face is listed
+                            _list_owed_cast_work(owner, "finalize-portraits", _e1486)
 
                     def _refresh_authored_portraits():
                         # GATE-OFF top-up only: the seeded floor IS the final cast here, so fill any
@@ -5200,8 +5265,8 @@ async def do_create_character(
                                     ids.append(str(hid))
                             if ids:
                                 orwell_portraits.kickoff_backfill(ids, owner, force=True)
-                        except Exception:
-                            pass
+                        except Exception as _e1486:  # failsoft-ok: ORW-1486 (RT3): the faces are listed
+                            _list_owed_cast_work(owner, "finalize-portraits", _e1486)
 
                     def _author_then_refresh():
                         # Deep authoring runs AFTER the AI identity seed has folded (so the authored look +
@@ -5218,7 +5283,12 @@ async def do_create_character(
                     # #544 — AI-seed the cast's descriptive identity FIRST (engine validates/repairs/folds),
                     # THEN deep-author. Best-effort/fail-soft: no model ⇒ the engine's deterministic floor
                     # stands and `then` still chains authoring (which also degrades gracefully).
-                    orwell_cast_identity.kickoff_identity(cast, owner, then=_author_then_refresh, seed=_cast_seed)
+                    # ORW-1224: the ORW-480 belt above may already have seeded the identity for the whole cast; this fallback's `cast` is the engine's arrival-filtered public view
+                    # (11 of 15), so a second seed would re-deal the unarrived houseguests' ethnicity and age. Seeded already: go straight to authoring.
+                    if orwell_cast_identity.applied_for(owner, _cast_seed):
+                        _author_then_refresh()
+                    else:
+                        orwell_cast_identity.kickoff_identity(cast, owner, then=_author_then_refresh, seed=_cast_seed)
         except Exception:
             pass  # authoring + portraits are augmentation — never let them affect game start
         # #1313 — THE HOUSE-ENTRY GATE (P0): the game must NEVER start on the deterministic FLOOR cast.
@@ -5232,6 +5302,12 @@ async def do_create_character(
         # cast is ready. Only the watch's own expiry is the LOUD "house entry refused" failure.
         try:
             _started = isinstance(res, dict) and res.get("started") and not res.get("createRefused")
+            if _started:  # 0070 / ORW-1526: write the overheard sound lines before the first overhear can happen
+                try:
+                    from src import orwell_offscreen_texture
+                    orwell_offscreen_texture.kickoff_enrich(owner)
+                except Exception:  # pragma: no cover - failsoft-ok: augmentation must never affect game start
+                    pass
             if _started:  # ORW-970: the durable season-start checklist (a fresh record per genuine start; the steps below report into it)
                 from src import orwell_season_checklist
                 orwell_season_checklist.begin_season(owner, hold=bool(_gate_on))
@@ -5249,8 +5325,9 @@ async def do_create_character(
                 # the rest (it re-checks authoring, clears the marker, runs the deferred post-start
                 # kicks exactly once, and pushes a game-updated so open pages reconcile the moment the
                 # cast lands).
+                # ORW-1224: with no author warm from the interview, deep authoring only starts in this very turn and takes about a minute: the inline grace (10 s) cannot be met, so the holding card goes back at once.
                 ready = await _authoring_gate.await_house_ready(
-                    owner, timeout=_authoring_gate.house_ready_inline_budget())
+                    owner, timeout=_authoring_gate.house_ready_inline_budget() if prewarmed else 0.0)
                 if ready.get("ready"):
                     _authoring_gate.clear_house_entry_gate_block(owner)
                 else:
@@ -5448,6 +5525,9 @@ async def do_advance_game(content: str, owner: Optional[str] = None) -> Dict:
     try:  # ORW-232 slice 2: a paused competition is the player's turn - the model's advanceGame must not run the rest through the pause
         from routes import chat_helpers as _ch_pause3
         if _ch_pause3.event_pause_holds(owner):
+            if _ch_pause3.event_pause_kind(owner) == "ceremony-step":  # ORW-1297: an open ceremony watch step is the player's to continue; talk moves nothing
+                return {"output": json.dumps({"held": True, "note": "The ceremony is waiting on the player: they continue it themselves. Do not advance it, read a vote or announce a result this turn. "
+                                              "Play the moment they are in; their Continue or a typed 'next' moves it on."}), "exit_code": 0}
             return {"output": json.dumps({"held": True, "note": "The competition is PAUSED for the player to speak. Do not advance or resolve it this turn, and do not narrate further rounds or the winner. "
                                           "End on a moment the player can answer; their next message continues it."}), "exit_code": 0}
     except Exception:
@@ -5521,9 +5601,8 @@ async def do_advance_game(content: str, owner: Optional[str] = None) -> Dict:
         except Exception:
             pass
         orwell_engine.remember_pending(res, user=owner)  # D3/E66: the card survives a reload
-        # 0070: an advance runs the bounded off-screen tick, which may record new HIDDEN NPC-to-NPC
-        # scenes. Fire-and-forget their FE-driven prose enrichment — best-effort, never blocks the
-        # advance, and a silent no-op when no utility model resolves (the deterministic template stands).
+        # 0070 / ORW-1526: fire-and-forget any sound lines the engine still wants (a season that missed
+        # them at its start). Best-effort, never blocks the advance; a no-op once they are written.
         try:
             from src import orwell_offscreen_texture
             orwell_offscreen_texture.kickoff_enrich(owner)
@@ -5893,6 +5972,28 @@ async def do_move_to(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
+async def do_search_for_houseguest(content: str, owner: Optional[str] = None) -> Dict:
+    """ORW-934: the player looks for a named houseguest; the engine walks the house leg by leg. `content` is the tool args JSON ({name, maxLegs?})."""
+    from src import orwell_engine
+    try:
+        args = {}
+        try:
+            args = json.loads(content) if content else {}
+        except Exception:
+            args = {"name": (content or "").strip()}
+        if not isinstance(args, dict):
+            args = {}
+        max_legs = args.get("maxLegs")
+        res = await orwell_engine.search_for_houseguest(str(args.get("name", "")), max_legs if isinstance(max_legs, int) and not isinstance(max_legs, bool) and max_legs >= 1 else None, user=owner)
+        if res is None:
+            return {"output": "No game is running, or that name is not a houseguest in the house.", "exit_code": 0}
+        await _refresh_after_model_progression(owner, res)
+        _note_narrator_view(owner, res)
+        return {"output": json.dumps(res, indent=2), "exit_code": 0}
+    except Exception as e:
+        return {"error": f"engine error: {e}", "exit_code": 1}
+
+
 PREMIERE_INTROS_ENTRANCES_NOTE = (
     "\n\nNOTE: the houseguest entrances are STILL IN PROGRESS — arrivals are released one at a time, so this list does not mean everyone has arrived. "
     "The champagne toast has NOT happened yet; do not narrate or stage it until the engine reaches it."
@@ -6245,6 +6346,10 @@ async def do_confide(content: str, owner: Optional[str] = None) -> Dict:
     npc_id = (args.get("npcId") or args.get("npc_id") or args.get("with") or "").strip()
     if not npc_id:
         return {"error": "npcId (the houseguest the player is pressing to open up) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "confide", [npc_id])  # ORW-1541: this message's press is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.confide(npc_id, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6296,6 +6401,10 @@ async def do_form_alliance(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": "members (a non-empty list of houseguest ids) is required", "exit_code": 1}
     if not name:
         return {"error": "name (the alliance's name as spoken in the scene) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "formAlliance", [])  # ORW-1541: this message's alliance is already answered
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.form_alliance(name, members, user=owner)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
@@ -6306,19 +6415,29 @@ async def do_form_alliance(content: str, owner: Optional[str] = None) -> Dict:
 async def do_join_alliance(content: str, owner: Optional[str] = None) -> Dict:
     """Feature 0107 Phase B — the player ACCEPTS an NPC's pitch and joins their named alliance. The
     ENGINE is the single authority: only a live pitch the player is close enough to the founder for
-    takes. We only forward {allianceId}."""
+    takes. We only forward {allianceId} and/or {inviter}, plus the optional name."""
     from src import orwell_engine
     try:
         args = _parse_tool_args(content)
     except ValueError:
         return {"error": "Invalid JSON arguments", "exit_code": 1}
     alliance_id = (args.get("allianceId") or args.get("alliance_id") or "").strip()
-    if not alliance_id:
-        return {"error": "allianceId (from gameStatus.alliancePitches) is required", "exit_code": 1}
+    inviter = str(args.get("inviter") or "").strip()  # ORW-1188: the houseguest who invited the player and heard the yes
+    if not alliance_id and not inviter:
+        return {"error": "allianceId (from gameStatus.alliancePitches) or inviter (the houseguest who invited the player) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "joinAlliance", [])  # ORW-1541: this message's alliance is already answered
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         name = str(args.get("name") or "").strip()
         # ORW-509: the narrator may author the group's own name at the moment the player is let in; forwarded only when given (the engine reads it with its naming rules).
-        res = await (orwell_engine.join_alliance(alliance_id, user=owner, name=name) if name else orwell_engine.join_alliance(alliance_id, user=owner))
+        kw: dict = {"user": owner}
+        if name:
+            kw["name"] = name
+        if inviter:
+            kw["inviter"] = inviter
+        res = await orwell_engine.join_alliance(alliance_id, **kw)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
@@ -6342,6 +6461,10 @@ async def do_expose_secret(content: str, owner: Optional[str] = None) -> Dict:
             return {"error": "subject (the houseguest the invented secret is about) is required for a bluff", "exit_code": 1}
     elif not fact_id:
         return {"error": "factId (a secret the player has actually learned) is required, or set bluff:true with a subject", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "exposeSecret", [subject if bluff else fact_id])  # ORW-1541: this message's outing is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.expose_secret(fact_id=fact_id, bluff=bluff, subject=subject, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6372,6 +6495,10 @@ async def do_trade_secret(content: str, owner: Optional[str] = None) -> Dict:
             return {"error": "subject (the houseguest the invented secret is about) is required for a bluff", "exit_code": 1}
     elif not fact_id:
         return {"error": "factId (a secret the player has actually learned about a third party) is required, or set bluff:true with a subject", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "tradeSecret", [to_npc_id])  # ORW-1541: this message's offer is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.trade_secret(to_npc_id, fact_id=fact_id, bluff=bluff, subject=subject,
                                                ask_kind=ask_kind, user=owner)
@@ -6397,6 +6524,10 @@ async def do_confront(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": "npcId (the confronted houseguest) is required", "exit_code": 1}
     if not fact_id:
         return {"error": "factId (a fact the player has actually learned) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "confront", [npc_id])  # ORW-1541: this message's confrontation is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.confront(npc_id, fact_id, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6453,6 +6584,26 @@ async def do_ask_to_talk_alone(content: str, owner: Optional[str] = None) -> Dic
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
+async def do_ask_for_privacy(content: str, owner: Optional[str] = None) -> Dict:
+    """ORW-1523 - the player asks whoever walked in for some privacy. The ENGINE decides each answer; we forward {npcIds} and return its Vault-free {outcome, answers}."""
+    from src import orwell_engine
+    try:
+        args = _parse_tool_args(content)
+    except ValueError:
+        return {"error": "Invalid JSON arguments", "exit_code": 1}
+    ids = args.get("npcIds") or args.get("npc_ids")
+    if ids is not None and not (isinstance(ids, list) and all(isinstance(i, str) for i in ids)):
+        return {"error": "npcIds must be a list of houseguest ids when given", "exit_code": 1}
+    try:
+        res = await orwell_engine.ask_for_privacy(ids, user=owner)
+        if res is None:
+            return {"output": json.dumps({"outcome": None, "note": "no game is being played"}), "exit_code": 0}
+        await _refresh_after_model_progression(owner, res)
+        return {"output": json.dumps(res, indent=2), "exit_code": 0}
+    except Exception as e:
+        return {"error": f"engine error: {e}", "exit_code": 1}
+
+
 async def do_accuse_tie(content: str, owner: Optional[str] = None) -> Dict:
     """Feature 0095 — the player accuses two houseguests of a PRE-SHOW tie. The ENGINE checks whether
     a real connection exists — never invented or confirmed here — and a miss must stay
@@ -6467,6 +6618,10 @@ async def do_accuse_tie(content: str, owner: Optional[str] = None) -> Dict:
     b_id = (args.get("bId") or args.get("b_id") or "").strip()
     if not a_id or not b_id:
         return {"error": "aId and bId (the two accused houseguests) are both required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "accuseTie", [a_id, b_id])  # ORW-1541: this message's accusation is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.accuse_tie(a_id, b_id, user=owner)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}

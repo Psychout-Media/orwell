@@ -297,11 +297,11 @@ html {
 
 /* ── Density Overrides ── */
 
-:root.density-compact { font-size: 13px; }
+:root.density-compact { font-size: 81.25%; }
 :root.density-compact .msg { padding: 6px 10px; margin-bottom: 4px; }
 :root.density-compact .list-item { padding: 4px 8px; }
 :root.density-compact .sidebar .section { padding: 0; }
-:root.density-spacious { font-size: 16px; }
+:root.density-spacious { font-size: 100%; }
 :root.density-spacious .msg { padding: 14px 18px; margin-bottom: 12px; }
 :root.density-spacious .list-item { padding: 8px 12px; }
 :root.density-spacious .sidebar .section { padding: 0; }
@@ -647,7 +647,7 @@ body.bg-pattern-perlin-flow {
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 600;
       color: var(--fg);
       opacity: 0.7;
@@ -656,7 +656,7 @@ body.bg-pattern-perlin-flow {
     }
 
     .user-bar-name {
-      font-size: 9.75px;
+      font-size: 11px;
       font-weight: 500;
       color: var(--fg);
       opacity: 0.8;
@@ -889,7 +889,7 @@ body.bg-pattern-perlin-flow {
       border-radius: 7px;
       background: color-mix(in srgb, var(--accent) 85%, var(--bg));
       color: var(--bg);
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 700;
       line-height: 14px;
       text-align: center;
@@ -1103,7 +1103,7 @@ body.bg-pattern-perlin-flow {
       padding: 0 4px;
       background: var(--accent, var(--red));
       color: var(--on-accent, #fff);
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 700;
       line-height: 16px;
       text-align: center;
@@ -1120,7 +1120,7 @@ body.bg-pattern-perlin-flow {
       padding: 0 6px;
       background: var(--accent, var(--red));
       color: var(--on-accent, #fff);
-      font-size: 9px;
+      font-size: 11px;
       font-weight: 700;
       line-height: 16px;
       white-space: nowrap;
@@ -1209,7 +1209,7 @@ body.bg-pattern-perlin-flow {
       flex: 1; cursor: pointer; user-select: none;
       display: flex; align-items: center; gap: 6px;
       margin: 0; padding: 0; border: none;
-      font-size: 10px; font-weight: 400; font-family: inherit;
+      font-size: 11px; font-weight: 400; font-family: inherit;
       /* 1.3 (not 1) so Fira Code's tall glyph box isn't vertically clipped in
          Chromium/Edge — mirrors the .list-item fix. The title is flex-centred
          in a fixed-height (29px) header, so this adds headroom without reflow. */
@@ -1527,7 +1527,7 @@ body.bg-pattern-perlin-flow {
     .item-drag-handle {
       cursor: grab;
       opacity: 0.4;
-      font-size: 10px;
+      font-size: 11px;
       padding: 0 4px;
       user-select: none;
       letter-spacing: -2px;
@@ -1679,7 +1679,7 @@ body.bg-pattern-perlin-flow {
       margin: 0;
       height: 24px;
       padding: 0 8px;
-      font-size: 9px;
+      font-size: 11px;
     }
     /* Inline "+" action on a tool/section row (Library → new document,
        Email → compose). Sizing forced + min-* zeroed so the mobile
@@ -1729,7 +1729,7 @@ body.bg-pattern-perlin-flow {
       opacity: 0;
       pointer-events: none;
       white-space: nowrap;
-      font-size: 9.5px;
+      font-size: 11px;
       line-height: 1;
       letter-spacing: 0.02em;
       transition: opacity 0.18s ease, transform 0.22s ease;
@@ -1753,7 +1753,7 @@ body.bg-pattern-perlin-flow {
     }
     .list-item span {
       color: var(--fg);
-      font-size: 9.75px;
+      font-size: 11px;
     }
     .grow {
       flex: 1;
@@ -1973,6 +1973,8 @@ body.bg-pattern-perlin-flow {
       pointer-events: none;
     }
     #orwell-notice-zone:empty { display: none; margin: 0; }
+    /* ORW-1404: a live decision sheet sizes itself (detents); the zone must not cap and scroll around it (two nested scrolls, a clipped title). */
+    #orwell-notice-zone:has(> .ow-sheet-anchored) { max-height: none; overflow: visible; }
     .on-card {
       position: relative; pointer-events: auto;
       border-radius: 12px; padding: .7rem .85rem;
@@ -2129,6 +2131,33 @@ body.bg-pattern-perlin-flow {
         transform: translateX(-102%); border: none; border-right: 1px solid var(--border); }
       body[data-gadget-side="left"] #gadget-rail.grail-open { transform: translateX(0); }
     }
+    /* ORW-1406: the tablet tier (769px to below 1100px). The rail is the same slide-over as on a phone, so the conversation keeps 560px or more.
+       orwellGadgetRail.js sets body[data-rail-overlay] (1100px is not a breakpoint token). The opener sits on the rail's own edge, so it never
+       lands on the hamburger when the sides are swapped. */
+    body[data-rail-overlay] #gadget-rail { position: fixed; top: var(--on-banner-inset, 0px); right: 0; margin: 0; z-index: 60;
+      height: calc(100% - var(--on-banner-inset, 0px)); height: calc(100dvh - var(--on-banner-inset, 0px));
+      width: min(300px, 86vw); transform: translateX(102%); visibility: hidden;
+      /* opaque under every theme (M1-5): the frosted rail is transparent with !important */
+      background: var(--bg, #15171c) !important; backdrop-filter: none !important; box-shadow: -6px 0 20px rgba(0,0,0,.35) !important;
+      transition: transform .25s cubic-bezier(0.22, 0.61, 0.36, 1), visibility 0s linear .25s; }
+    body[data-rail-overlay] #gadget-rail.grail-open { transform: translateX(0); visibility: visible;
+      transition: transform .25s cubic-bezier(0.22, 0.61, 0.36, 1), visibility 0s; }
+    body[data-rail-overlay][data-gadget-side="left"] #gadget-rail { left: 0; right: auto; transform: translateX(-102%); }
+    body[data-rail-overlay][data-gadget-side="left"] #gadget-rail.grail-open { transform: translateX(0); }
+    body[data-rail-overlay] #gadget-rail :is(.gadget-rail-resize-handle, .gadget-rail-toggle, .gadget-rail-swap, .gadget-rail-strip) { display: none !important; }
+    body[data-rail-overlay] #gadget-rail .gadget-rail-body { display: flex; }
+    body[data-rail-overlay] #gadget-rail .gadget-rail-title { display: block; }
+    body[data-rail-overlay] #gadget-rail .gadget-rail-close { display: inline-flex !important; }
+    body[data-rail-overlay] #gadget-rail .gadget-rail-head { justify-content: flex-start; padding: .55rem .6rem; }
+    body[data-rail-overlay] .grail-scrim { position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.42);
+      opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+    body[data-rail-overlay] .grail-scrim.grail-scrim-on { opacity: 1; pointer-events: auto; }
+    body[data-rail-overlay] #gadget-rail-open:not([hidden]) { display: flex; align-items: center; justify-content: center; padding: 0;
+      top: calc(env(safe-area-inset-top, 0px) + 12px + var(--on-banner-inset, 0px)); right: 9px; bottom: auto; z-index: 209;
+      width: var(--tap-min); height: var(--tap-min); border-radius: 8px; border: none; background: none; box-shadow: none;
+      color: var(--hamburger-color, var(--fg)); opacity: .8; }
+    body[data-rail-overlay][data-gadget-side="left"] #gadget-rail-open { left: 9px; right: auto; }
+    @media (prefers-reduced-motion: reduce) { body[data-rail-overlay] #gadget-rail, body[data-rail-overlay] #gadget-rail.grail-open { transition: none; } }
     .chat-meta { font-size:12px; color:color-mix(in srgb, var(--fg) 60%, transparent); margin-bottom:6px; }
     .chat-history {
       flex:1;
@@ -2690,7 +2719,7 @@ body.bg-pattern-perlin-flow {
     }
     .rag-similarity {
       color: color-mix(in srgb, var(--fg) 50%, transparent);
-      font-size: 10px;
+      font-size: 11px;
       margin-left: 6px;
     }
     .rag-snippet {
@@ -2707,7 +2736,7 @@ body.bg-pattern-perlin-flow {
     
     
     .msg .timestamp {
-      font-size: 10px;
+      font-size: 11px;
       color: color-mix(in srgb, var(--fg) 45%, transparent);
       margin-top: 4px;
       text-align: right;
@@ -2815,21 +2844,27 @@ body.bg-pattern-perlin-flow {
       max-height: 200px;
       padding: 0;
       font-family: inherit;
-      transition: height 0.12s ease-out;
+      /* ORW-1142: no height transition: under heavy backdrop-filter (4K TV) the tween stalled and the box sat at one line while text wrapped. */
     }
     /* ORW-268 (WCAG 2.4.7, found by ORW-27's keyboard pass): the composer's own `outline: none` hid ALL keyboard focus. A subtle glass-style ring, keyboard-only
        (:focus-visible), drawn as an OUTLINE so it never shifts layout (offset clear of the text). Light on dark themes; the frosted override below is dark ink on light glass. */
-    .chat-input-bar textarea#message:focus-visible {
+    /* ORW-1142: the ring is drawn on the BAR (one composer), never on the textarea, where a
+       6px-offset ring inside the bar read as a second stacked box (Firefox matches
+       :focus-visible on every click into a text field). */
+    .chat-input-bar:has(textarea#message:focus-visible) {
       outline: 2px solid color-mix(in srgb, var(--fg) 72%, transparent);
-      outline-offset: 6px;
-      border-radius: 4px;
+      outline-offset: 2px;
     }
-    body.theme-frosted .chat-input-bar textarea#message:focus-visible {
+    body.theme-frosted .chat-input-bar:has(textarea#message:focus-visible) {
       outline-color: rgba(22, 25, 31, 0.68);
     }
     @media (forced-colors: active) {
-      .chat-input-bar textarea#message:focus-visible { outline: 2px solid Highlight; }
+      .chat-input-bar:has(textarea#message:focus-visible) { outline: 2px solid Highlight; }
     }
+    /* ORW-1142: the placeholder never shows beside typed or composing text (Firefox keeps it
+       up during IME / dictation composition until commit). */
+    .chat-input-bar textarea#message.is-composing::placeholder,
+    .chat-input-bar textarea#message:not(:placeholder-shown)::placeholder { opacity: 0; }
     .chat-input-bar textarea#message::placeholder {
       /* UX audit J1-21: was 35% alpha (~2.79:1, WCAG 1.4.3 fail) — the one hint telling the
          player where to type. Lift to ~4.7:1 while staying visibly secondary. */
@@ -3658,7 +3693,7 @@ body.bg-pattern-perlin-flow {
       .copy-btn:active { opacity: 1; }
     }
     .role-timestamp {
-      font-size:0.7rem; color:var(--color-muted-alt); font-weight:normal; margin-left:6px;
+      font-size:max(11px, 0.7rem); color:var(--color-muted-alt); font-weight:normal; margin-left:6px;
     }
     .msg-footer {
       display:flex; align-items:center; gap:6px;
@@ -3703,7 +3738,7 @@ body.bg-pattern-perlin-flow {
       color: var(--ctx-color);
     }
     .ctx-ring-pct {
-      font-size: 0.7rem;
+      font-size: max(11px, 0.7rem);
       font-weight: 600;
       line-height: 1;
     }
@@ -3755,7 +3790,7 @@ body.bg-pattern-perlin-flow {
       background: var(--panel);
       border: 1px solid var(--border);
       color: var(--fg);
-      font-size: 0.7rem;
+      font-size: max(11px, 0.7rem);
       padding: 2px 8px;
       border-radius: 10px;
       cursor: pointer;
@@ -3794,7 +3829,7 @@ body.bg-pattern-perlin-flow {
     }
     .memory-used-badge {
       flex-shrink: 0;
-      font-size: 0.7rem;
+      font-size: max(11px, 0.7rem);
       width: 16px;
       text-align: center;
     }
@@ -3850,7 +3885,7 @@ body.bg-pattern-perlin-flow {
     .msg-delete-btn { position:relative; top:1px; }
     .msg-delete-btn:hover { color:var(--red); }
     .msg-more-btn {
-      font-size:0.7rem; letter-spacing:0.5px;
+      font-size:max(11px, 0.7rem); letter-spacing:0.5px;
     }
     .msg-overflow-menu {
       position:fixed;
@@ -4159,7 +4194,7 @@ body.bg-pattern-perlin-flow {
       content: 'EDITING';
       position: absolute; top: 0; left: 0;
       padding: 2px 8px;
-      font-size: 9px; font-weight: 700; letter-spacing: 0.5px;
+      font-size: 11px; font-weight: 700; letter-spacing: 0.5px;
       background: var(--accent-primary, var(--red));
       color: var(--on-accent, #fff);
       border-radius: 0 0 4px 0;
@@ -4190,7 +4225,7 @@ body.bg-pattern-perlin-flow {
     pre.pre-compact .run-code {
       height: 20px;
       padding: 0;
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 500;
       line-height: 20px;
       top: 3px;
@@ -4373,7 +4408,7 @@ body.bg-pattern-perlin-flow {
       flex:1; 
       display:flex; 
       align-items:center; 
-      font-size: 9.75px;
+      font-size: 11px;
     }
     .model-fav-btn {
       width: 8px; height: 8px;
@@ -4423,7 +4458,7 @@ body.bg-pattern-perlin-flow {
       color: color-mix(in srgb, var(--fg) 30%, transparent);
     }
     .models-row button {
-      font-size: 9px;
+      font-size: 11px;
       height: 24px;
       padding: 0 8px;
     }
@@ -4601,7 +4636,7 @@ body.bg-pattern-perlin-flow {
       /* Incognito — smaller on mobile */
       .incognito-btn {
         padding: 4px 10px;
-        font-size: 10px;
+        font-size: 11px;
       }
       /* Incognito indicator — right side next to hamburger on mobile */
       .incognito-indicator {
@@ -5347,23 +5382,13 @@ body.bg-pattern-perlin-flow {
     .modal-dock-close:hover { color:var(--red); opacity:1; }
     .modal-body { flex:1; overflow-y:auto; }
     .modal-body button { margin-top:6px; }
-    /* Styled confirm dialog — keeps backdrop */
-    #styled-confirm-overlay {
-      background:rgba(0,0,0,0.5);
-      backdrop-filter:blur(4px);
-      pointer-events:auto !important;
-      z-index: 99999 !important;
-      position: fixed !important;
-      top: 0 !important;
-      left: 0 !important;
-      width: 100% !important;
-      height: 100% !important;
-      top: 0; left: 0; width: 100%; height: 100%;
-    }
-    #styled-confirm-overlay .modal-content {
-      position: relative;
-      z-index: 10001;
-    }
+    /* ORW HIG audit 2026-12-02: the legacy full-screen `#styled-confirm-overlay` /
+       `#styled-prompt-overlay` rules (position/top/left/width/height/z-index, all !important)
+       were deleted. Since #660 those ids name the OrwellWindow kit window itself (ui.js
+       styledConfirm/styledPrompt compose the kit's modal:true tier, which owns the scrim, the z
+       tier and the geometry), so the old overlay rules turned every confirm and prompt into a
+       64vw x 100vh panel pinned to the top-left corner. Style the kit (.ow-window/.ow-body), never
+       these ids. */
     
     
     
@@ -5389,21 +5414,6 @@ body.bg-pattern-perlin-flow {
     /* (#1638 KM-W4) `.confirm-btn-danger` retired — the styledConfirm danger button now
        composes the kit `.ow-btn-destructive` primitive (its own AA-tuned red plate). */
     /* Styled prompt — text-input dialog (used in place of window.prompt) */
-    #styled-prompt-overlay {
-      background:rgba(0,0,0,0.5);
-      backdrop-filter:blur(4px);
-      pointer-events:auto !important;
-      z-index: 99999 !important;
-      position: fixed !important;
-      top: 0 !important;
-      left: 0 !important;
-      width: 100% !important;
-      height: 100% !important;
-    }
-    #styled-prompt-overlay .modal-content {
-      position: relative;
-      z-index: 10001;
-    }
     
     
     .styled-prompt-input {
@@ -5538,7 +5548,7 @@ body.bg-pattern-perlin-flow {
       background: var(--bg);
       color: var(--fg);
       font-family: var(--ow-mono-font);
-      font-size: 10.2px; /* 15% smaller than 12px */
+      font-size: 11px; /* 15% smaller than 12px */
       cursor: pointer;
       transition: all 0.2s ease;
     }
@@ -5822,7 +5832,7 @@ body.bg-pattern-perlin-flow {
       min-height: 36px;
       cursor: pointer;
       font-family: inherit;
-      font-size: 0.72rem;
+      font-size: max(11px, 0.72rem);
       opacity: 0.85;
       transition: opacity 0.15s, background 0.15s;
     }
@@ -5863,7 +5873,7 @@ body.bg-pattern-perlin-flow {
       left: 8px;
       background: var(--red);
       color: var(--bg);
-      font-size: 0.7rem;
+      font-size: max(11px, 0.7rem);
       padding: 2px 8px;
       border-radius: 4px;
       white-space: nowrap;
@@ -6140,7 +6150,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       display: none;
     }
     .search-group-header {
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 600;
       color: var(--color-subheader);
       text-transform: uppercase;
@@ -6161,7 +6171,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       background: color-mix(in srgb, var(--red) 10%, transparent);
     }
     .search-result-role {
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 600;
       color: var(--color-subheader);
       flex-shrink: 0;
@@ -6176,7 +6186,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
       white-space: nowrap;
     }
     .search-result-time {
-      font-size: 10px;
+      font-size: 11px;
       color: color-mix(in srgb, var(--fg) 35%, transparent);
       flex-shrink: 0;
       white-space: nowrap;
@@ -6212,7 +6222,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
     .theme-show-all {
       display: block; width: 100%; margin: 0 0 12px;
       background: transparent; border: 1px dashed var(--border); color: var(--fg);
-      border-radius: 8px; padding: 7px; font: inherit; font-size: 0.7rem; cursor: pointer;
+      border-radius: 8px; padding: 7px; font: inherit; font-size: max(11px, 0.7rem); cursor: pointer;
       opacity: 0.75; transition: opacity 0.12s, border-color 0.12s;
     }
     .theme-show-all:hover, .theme-show-all:focus-visible { opacity: 1; border-style: solid; border-color: var(--accent, var(--red)); }
@@ -6293,7 +6303,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
     .theme-import-area {
       width: 100%; margin-top: 6px; padding: 6px 8px;
       border: 1px solid var(--border); border-radius: 6px;
-      background: var(--bg); color: var(--fg); font-size: 0.7rem;
+      background: var(--bg); color: var(--fg); font-size: max(11px, 0.7rem);
       font-family: inherit; resize: vertical; min-height: 48px;
     }
     .theme-import-area:focus { outline: none; border-color: var(--red); }
@@ -6340,7 +6350,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
     }
     .theme-adv-toggle:hover { opacity: 1; background: color-mix(in srgb, var(--fg) 4%, transparent); }
     .theme-adv-toggle .theme-adv-arrow {
-      display: inline-block; transition: transform 0.2s; font-size: 10px;
+      display: inline-block; transition: transform 0.2s; font-size: 11px;
       margin-right: 4px;
     }
     .theme-adv-toggle.open .theme-adv-arrow { transform: rotate(90deg); }
@@ -6348,7 +6358,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
     .theme-adv-section.hidden { display: none; }
     .theme-adv-group { margin-bottom: 8px; }
     .theme-adv-group-label {
-      font-size: 10px; color: var(--fg); opacity: 0.5;
+      font-size: 11px; color: var(--fg); opacity: 0.5;
       text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;
     }
     .theme-adv-clear-btn {
@@ -6371,10 +6381,6 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
            so the footer lands above it. Extra safe-area pad for iOS home bar. */
         height: 100dvh;
         padding-bottom: env(safe-area-inset-bottom, 0px);
-      }
-      /* Confirm dialog stays centered, not a bottom sheet */
-      #styled-confirm-overlay {
-        align-items: center;
       }
       
       
@@ -6671,7 +6677,7 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
     /* Compare toggle buttons — icon + label stacked */
     .compare-toggle-label {
       display: block;
-      font-size: 9px;
+      font-size: 11px;
       line-height: 1;
       margin-top: 2px;
       font-weight: 500;
@@ -6869,7 +6875,7 @@ a.chat-link:hover {
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 0.7rem;
+  font-size: max(11px, 0.7rem);
   color: var(--color-error, #f44);
   opacity: 0.8;
   transition: opacity 0.5s ease;
@@ -6904,11 +6910,15 @@ a.chat-link:hover {
 .provider-logo svg { width: 14px; height: 14px; display: block; }
 .provider-logo:hover { opacity: 1 !important; transform: scale(1.2); }
 
-/* Hide session menu button until hover — use width:0 so it doesn't steal space from text */
+/* Hide session menu button until hover or keyboard focus — use width:0 so it doesn't steal space from
+   text. ORW-1412: a finger has no hover, so on a touch screen of any width it is always drawn. */
 .list-item .hamburger { opacity: 0; width: 0; min-width: 0; overflow: hidden; padding: 0 !important; transition: opacity 0.15s, width 0.15s, padding 0.15s; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-.list-item:hover .hamburger { opacity: 1; width: 24px; min-width: 24px; padding: 0 4px !important; }
-@media (max-width: 768px) {
+.list-item:hover .hamburger,
+.list-item:focus-within .hamburger { opacity: 1; width: 24px; min-width: 24px; padding: 0 4px !important; }
+@media (max-width: 768px), (hover: none), (pointer: coarse) {
   .list-item .hamburger { opacity: 0.5; width: 28px; min-width: 28px; padding: 0 4px !important; }
+  .list-item:hover .hamburger,
+  .list-item:focus-within .hamburger { width: 28px; min-width: 28px; }
   .list-item .hamburger:active { opacity: 1; }
 }
 
@@ -7157,7 +7167,7 @@ button.hamburger {
   background: var(--bg);
   color: var(--fg);
   font-family: inherit;
-  font-size: 10.2px;
+  font-size: 11px;
   cursor: pointer;
   transition: all 0.2s ease;
 }
@@ -8626,7 +8636,7 @@ details a:hover {
 
 .preset-temp-hints {
   display: flex;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--color-muted);
   margin-top: -4px;
   margin-bottom: 10px;
@@ -8668,7 +8678,7 @@ details a:hover {
   height: 15px;
   border-radius: 50%;
   border: 1px solid var(--border);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--color-muted);
   cursor: help;
@@ -9250,7 +9260,7 @@ textarea.memory-add-input {
   gap: 5px;
   cursor: pointer;
   color: color-mix(in srgb, var(--fg) 60%, transparent);
-  font-size: 10px;
+  font-size: 11px;
   padding: 4px 8px;
   border-radius: 4px;
   user-select: none;
@@ -9263,7 +9273,7 @@ textarea.memory-add-input {
 
 #memory-selected-count {
   color: color-mix(in srgb, var(--fg) 50%, transparent);
-  font-size: 10px;
+  font-size: 11px;
   flex: 1;
 }
 
@@ -9438,7 +9448,7 @@ textarea.memory-add-input {
   border: 1px solid var(--red);
   border-radius: 4px;
   font-family: inherit;
-  font-size: 9px;
+  font-size: 11px;
   padding: 2px 3px;
   cursor: pointer;
   flex-shrink: 0;
@@ -9564,7 +9574,7 @@ textarea.memory-add-input {
   background: none;
   border: 1px solid var(--border);
   color: color-mix(in srgb, var(--fg) 60%, transparent);
-  font-size: 10px;
+  font-size: 11px;
   height: 22px;
   padding: 0 8px;
   display: inline-flex;
@@ -9788,7 +9798,7 @@ textarea.memory-add-input {
   position: relative;
   top: 0;
   font-family: inherit;
-  font-size: 10px;
+  font-size: 11px;
   padding: 2px 20px 2px 8px;
   height: 22px;
   /* Fixed width so the right-anchored chevron doesn't shift when the selected
@@ -10507,7 +10517,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
 }
 /* Section headers */
 .admin-priv-section {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   opacity: 0.35;
@@ -10555,7 +10565,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
 /* All/None links */
 .priv-models-all,
 .priv-models-none {
-  font-size: 10px;
+  font-size: 11px;
   opacity: 0.5;
   color: var(--fg);
   text-decoration: none;
@@ -10591,14 +10601,14 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
   margin-bottom: 6px;
 }
 .mcp-tools-panel .mcp-tools-header span:first-child {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   opacity: 0.35;
   font-weight: 600;
 }
 .mcp-tools-panel .mcp-tools-header a {
-  font-size: 10px;
+  font-size: 11px;
   opacity: 0.5;
   color: var(--fg);
   text-decoration: none;
@@ -10721,7 +10731,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
 .adm-ep-section-head {
   display: flex;
   align-items: center;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -10868,7 +10878,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
   font-size: 11px; cursor: grab; user-select: none;
 }
 .search-fb-chip.dragging { opacity: 0.4; }
-.search-fb-grip { opacity: 0.35; font-size: 10px; line-height: 1; cursor: grab; }
+.search-fb-grip { opacity: 0.35; font-size: 11px; line-height: 1; cursor: grab; }
 .search-fb-logo {
   width: 12px; height: 12px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -10907,7 +10917,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
 
 /* Badges */
 .admin-badge {
-  font-size: 10px;
+  font-size: 11px;
   padding: 2px 6px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--red) 20%, transparent);
@@ -11091,7 +11101,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
 .admin-ep-name { color: var(--fg); font-weight: 500; }
 .admin-ep-detail {
   color: color-mix(in srgb, var(--fg) 40%, transparent);
-  font-size: 10px;
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -11174,7 +11184,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
   margin-bottom: 6px;
 }
 .admin-rag-section-label {
-  font-size: 10px;
+  font-size: 11px;
   color: color-mix(in srgb, var(--fg) 50%, transparent);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -11199,7 +11209,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
 }
 .admin-rag-item-meta {
   color: color-mix(in srgb, var(--fg) 40%, transparent);
-  font-size: 10px;
+  font-size: 11px;
   margin: 0 6px;
   flex-shrink: 0;
 }
@@ -11271,7 +11281,7 @@ body:has(.doc-version-panel:not(.hidden)) .hamburger-btn {
 .doclib-chip {
   padding: 2px 10px;
   border-radius: 12px;
-  font-size: 10px;
+  font-size: 11px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--fg-muted);
@@ -11654,7 +11664,7 @@ body.right-dock-active:not(.email-doc-split-active) .doc-editor-pane {
   height: 22px;
   display: inline-flex;
   align-items: center;
-  font-size: 10px;
+  font-size: 11px;
   padding: 0 8px;
 }
 /* Library tab panels — Chats / Archive / Research / Documents share the
@@ -12000,7 +12010,7 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
   }
   #email-lib-modal .email-attachment-chip {
     padding: 1px 6px !important;
-    font-size: 10px !important;
+    font-size: 11px !important;
     max-width: 130px !important;
     line-height: 18px !important;
   }
@@ -12494,13 +12504,13 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
   white-space: nowrap;
 }
 .attach-vision-model {
-  font-size: 10px;
+  font-size: 11px;
   color: var(--accent, var(--red));
   opacity: 0.85;
   margin-top: 3px;
 }
 .attach-image-name {
-  font-size: 10px;
+  font-size: 11px;
   opacity: 0.5;
   margin-top: 1px;
 }
@@ -14080,11 +14090,11 @@ input.settings-select::placeholder { color: color-mix(in srgb, var(--fg) 35%, tr
   font-weight: 500;
 }
 .admin-tool-desc {
-  font-size: 10px;
+  font-size: 11px;
   opacity: 0.4;
 }
 .admin-tool-ctx {
-  font-size: 9px;
+  font-size: 11px;
   opacity: 0.3;
   flex-shrink: 0;
   min-width: 35px;
@@ -14916,7 +14926,7 @@ button .spinner-whirlpool {
 .recipient-chip {
   display: inline-flex; align-items: center;
   gap: 5px;
-  padding: 1px 8px; font-size: 10px;
+  padding: 1px 8px; font-size: 11px;
   background: color-mix(in srgb, var(--fg) 6%, transparent);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -15020,7 +15030,7 @@ button .spinner-whirlpool {
 .emoji-picker-groups { overflow-y: auto; padding: 4px 0; flex: 1; }
 .emoji-picker-group { padding: 0 6px 4px 6px; }
 .emoji-picker-group-name {
-  font-size: 10px; font-weight: 600; opacity: 0.5;
+  font-size: 11px; font-weight: 600; opacity: 0.5;
   text-transform: uppercase; letter-spacing: 0.5px;
   padding: 4px 4px 2px 4px;
 }
@@ -15063,7 +15073,7 @@ button .spinner-whirlpool {
 #email-compose-btn .list-item-plus-label {
   top: calc(50% - 0.5px);
   color: var(--fg);
-  font-size: 10px;
+  font-size: 11px;
 }
 #email-compose-btn:hover svg {
   transform: rotate(180deg) scale(1.15);
@@ -15470,7 +15480,7 @@ body.notes-drag-mode .note-card-pin svg {
   content: 'Archive';
   margin-left: 8px;
   padding: 2px 8px 2px 22px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -16099,7 +16109,7 @@ button.cal-add-btn { background:var(--accent); color:var(--on-accent, #fff); bor
   min-height: 48px;
 }
 .assistant-checkin-prompt:focus { outline: none; border-color: var(--accent, var(--red)); }
-.assistant-checkin-meta { font-size: 10px; opacity: 0.45; }
+.assistant-checkin-meta { font-size: 11px; opacity: 0.45; }
 .assistant-settings-actions {
   display: flex;
   justify-content: flex-end;
@@ -16126,7 +16136,7 @@ button.cal-add-btn { background:var(--accent); color:var(--on-accent, #fff); bor
   align-items: center;
 }
 .assistant-tool-group-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   opacity: 0.5;
   text-transform: uppercase;
@@ -16393,7 +16403,7 @@ input.cp-swatch-input::selection { background: transparent; }
 }
 .cp-eyedropper:hover:not(:disabled) { background: rgba(255,255,255,0.08); }
 .cp-section-label {
-  font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px;
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px;
   opacity: 0.5; margin-top: 10px; margin-bottom: 4px;
 }
 .cp-swatches {
@@ -16777,7 +16787,7 @@ body.theme-frosted .modal {
   display: none;
 }
 .slash-ac-cat {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--fg-muted, #888);
@@ -16903,9 +16913,11 @@ body.theme-frosted .modal {
     width: auto;
     height: auto;
   }
+  /* ORW-1405: !important because orwellCast.js injects its own 30px rule later at the same
+     specificity, so without it the pin measured 32px on a phone. */
   #orwell-cast .oc-pin {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 44px !important;
+    min-height: 44px !important;
   }
 }
 
@@ -16956,7 +16968,7 @@ body.theme-frosted .modal {
   gap: 8px;
 }
 .adm-copilot-code-label {
-  font-size: 10px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: color-mix(in srgb, var(--fg) 45%, transparent);
@@ -17035,7 +17047,7 @@ body.theme-frosted .modal {
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
   padding: 0;
   cursor: pointer;
@@ -18146,14 +18158,16 @@ body.theme-frosted .ow-controls .ow-close::before,
 body.theme-frosted .ow-controls .ow-min::before,
 body.theme-frosted .ow-controls .ow-dock::before {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-size: 9px; line-height: 1; color: transparent; pointer-events: none;
+  font-size: 11px; line-height: 1; color: transparent; pointer-events: none;
 }
 /* the dock arrow reads a touch larger so the tray bar is legible at 12px */
-body.theme-frosted .ow-controls .ow-dock::before { font-size: 10px; }
+body.theme-frosted .ow-controls .ow-dock::before { font-size: 11px; }
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-close::before,
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-min::before,
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-dock::before,
-body.theme-frosted .ow-controls button:focus-visible::before {
+body.theme-frosted .ow-controls .ow-close:focus-visible::before,
+body.theme-frosted .ow-controls .ow-min:focus-visible::before,
+body.theme-frosted .ow-controls .ow-dock:focus-visible::before {
   color: rgba(0,0,0,0.6);
 }
 /* FOCUSED window → colored lights (green dock dot only ever exists on dockable windows) */
@@ -18202,10 +18216,12 @@ body.theme-frosted .ow-controls button {
   opacity: .85;
   position: relative;
 }
-/* the >=44px hit region (invisible) — WCAG 2.5.5 without bloating the visible disc */
+/* The invisible hit region with a mouse: 20px, the discs' own pitch (12px disc + 8px gap), so neighbours abut.
+   ORW-1415: at 44px they overlapped, and a click on Close hit Minimize. Touch gets 44px at a 32px gap from
+   orwellWindow.js (ORW-1405). */
 body.theme-frosted .ow-controls button::after {
   content: ""; position: absolute; top: 50%; left: 50%;
-  width: 44px; height: 44px; transform: translate(-50%, -50%);
+  width: 20px; height: 20px; transform: translate(-50%, -50%);
 }
 body.theme-frosted .ow-controls button:hover,
 body.theme-frosted .ow-controls button:focus-visible {
@@ -19590,7 +19606,7 @@ body.glass-full .ow-color-well input.cp-swatch-input {
 .ow-menu-submenu-caret { flex: 0 0 auto; margin-left: auto; opacity: 0.6; }
 .ow-menu-sep { height: 1px; margin: 5px 6px; background: color-mix(in srgb, var(--fg, #fff) 14%, transparent); }
 .ow-menu-section {
-  padding: 6px 10px 3px; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.55;
+  padding: 6px 10px 3px; font-size: max(11px, 0.72rem); text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.55;
 }
 /* coarse-pointer floor: 44px rows (WCAG 2.5.5 / HIG); shortcut hints hide on coarse. Desktop
    density (~30px rows) is unchanged on fine pointers. */
@@ -19845,6 +19861,14 @@ body:not(.theme-frosted) select.ow-select option {
   color: var(--select-option-fg, var(--fg, #fff));
 }
 body:not(.theme-frosted) select.ow-select:disabled { opacity: 0.5; cursor: not-allowed; }
+/* ORW-891: the endpoint row's Tools picker sits beside compact buttons, so it keeps
+   its small size on a mouse (both tiers) and takes the 44px floor on touch. */
+body select.ow-select.admin-tools-select {
+  min-height: 32px; padding-block: 3px; padding-inline-start: 8px; font-size: 0.8125rem;
+}
+@media (any-pointer: coarse) {
+  body select.ow-select.admin-tools-select { min-height: 44px; }
+}
 
 /* ── CHECKBOX / RADIO: .ow-check / .ow-radio (KIT-N-06) ──────────────────────── */
 body:not(.theme-frosted) .ow-check,
@@ -19971,13 +19995,15 @@ body:not(.theme-frosted) .ow-controls .ow-close::before,
 body:not(.theme-frosted) .ow-controls .ow-min::before,
 body:not(.theme-frosted) .ow-controls .ow-dock::before {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  font-size: 9px; line-height: 1; color: transparent; pointer-events: none;
+  font-size: 11px; line-height: 1; color: transparent; pointer-events: none;
 }
-body:not(.theme-frosted) .ow-controls .ow-dock::before { font-size: 10px; }
+body:not(.theme-frosted) .ow-controls .ow-dock::before { font-size: 11px; }
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-close::before,
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-min::before,
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-dock::before,
-body:not(.theme-frosted) .ow-controls button:focus-visible::before {
+body:not(.theme-frosted) .ow-controls .ow-close:focus-visible::before,
+body:not(.theme-frosted) .ow-controls .ow-min:focus-visible::before,
+body:not(.theme-frosted) .ow-controls .ow-dock:focus-visible::before {
   color: color-mix(in srgb, var(--fg, #fff) 75%, transparent);
 }
 /* Mirror the frosted rule: a disabled (non-dockable / non-minimizable) disc stays glyphless
@@ -20895,6 +20921,14 @@ body.theme-frosted #welcome-screen .welcome-sub .setup-trigger-link {
   cursor: pointer; white-space: nowrap;
   transition: background-color .18s ease, color .18s ease, box-shadow .18s ease;
 }
+/* ORW-1405: 44px touch floor for the Theme window's segmented controls and tabs (the segments
+   measured 54x32 and the icon-only tabs 34px wide on a phone). */
+@media (pointer: coarse) {
+  .theme-seg > button,
+  .theme-seg > .seg,
+  .theme-seg > label { min-width: 44px; min-height: 44px; }
+  #theme-tabs > .admin-tab { min-width: 44px; min-height: 44px; }
+}
 .theme-seg > button:hover,
 .theme-seg > .seg:hover {
   background-color: color-mix(in srgb, var(--fg) 8%, transparent);
@@ -21082,6 +21116,15 @@ body.theme-frosted #minimized-dock.ow-has-rows {
 body.theme-frosted .dropdown,
 body.theme-frosted .ow-popover {
   overflow: hidden;
+}
+/* ORW-1418 — a kit WINDOW floats over other text (the sidebar, the phone drawer, the chat), and the 0.60 fill over a 3px blur
+   let that text be read through it. Its backing is near-solid, so its own ink keeps one contrast whatever is under it (HIG Materials:
+   legibility never rests on translucency). Docked windows sit in the rail over the wallpaper and keep the glass above. Inside the
+   no-preference query, so Reduce Transparency stays fully solid. Derived from --ow-glass-opacity so Tinted stays the more opaque of
+   the two (alpha clamps at 1). */
+body.theme-frosted .ow-window:not(.ow-docked) {
+  background-color: rgba(255,255,255,calc(var(--ow-glass-opacity) + 0.33)) !important;
+  background-image: none !important;
 }
 }
 /* Text on the LIGHT glass must be DARK to stay legible (Apple light sidebar reads dark
@@ -21651,6 +21694,13 @@ body.theme-frosted .chat-input-bar .input-icon-btn.tool-indicator {
      (Modern Chromium aliases overlay→auto; the thin pill below makes the gutter a sliver.) */
   .ow-window .ow-body { overflow: overlay; }
 }
+/* ORW-993: the two rules above reset BOTH axes to auto and, at (0,2,0), beat the kit's own
+   `.ow-body { overflow-x: hidden }`, so every kit window grew a sideways scrollbar. Text wraps
+   (overflow-wrap:anywhere in the kit), so the x axis never scrolls. Later and same specificity: wins. */
+.ow-window .ow-body { overflow-x: hidden; overflow-y: auto; }
+@supports (overflow: overlay) {
+  .ow-window .ow-body { overflow-y: overlay; }
+}
 
 /* Firefox (and any engine WITHOUT ::-webkit-scrollbar) */
 @supports not selector(::-webkit-scrollbar) {
@@ -21868,7 +21918,7 @@ body.glass-full .chat-input-bar::before {
 /* the sheet panel — bottom-anchored, rising to its detent height. */
 .ow-sheet {
   position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
-  z-index: 1201; width: 100%; max-width: 720px;
+  z-index: 1201; width: 100%; max-width: min(720px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px)));
   display: flex; flex-direction: column;
   border-top-left-radius: var(--ow-glass-radius, 20px);
   border-top-right-radius: var(--ow-glass-radius, 20px);
@@ -21958,7 +22008,7 @@ body.glass-full .chat-input-bar::before {
 /* ANCHORED (non-modal action-sheet) — the decision card lives here. */
 .ow-sheet.ow-sheet-anchored {
   position: relative; left: auto; bottom: auto; transform: none;
-  width: 100%; max-width: 760px; margin: 0 auto var(--space-2, .45rem);
+  width: 100%; max-width: min(760px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px))); margin: 0 auto var(--space-2, .45rem);
   height: auto !important; z-index: auto; pointer-events: auto;
   /* #1245 (VIS-1): this sheet mounts as a flex ITEM of #on-notice-zone (orwellNotice.js), a
      max-height-capped flex column with its OWN overflow-y:auto scroll. A flex item's automatic
@@ -21981,7 +22031,7 @@ body.glass-full .chat-input-bar::before {
 }
 .ow-sheet.ow-sheet-anchored .ow-sheet-grabber { min-height: 18px; padding-top: 6px; cursor: default; }
 .ow-sheet.ow-sheet-anchored .ow-sheet-grabber::after { display: none; }  /* not draggable */
-.ow-sheet.ow-sheet-anchored .ow-sheet-body { max-height: 60vh; }
+.ow-sheet.ow-sheet-anchored .ow-sheet-body { max-height: 60vh; }  /* ORW-1404: the detents and the one scroller are the kit's (orwellSheet.js), which loads after this */
 @keyframes ow-sheet-anchored-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .ow-sheet.ow-sheet-anchored.ow-sheet-anim-in { animation: ow-sheet-anchored-in .22s cubic-bezier(.22, .61, .36, 1) both; }
 
@@ -22182,6 +22232,20 @@ button.ow-history-more {
 .ow-week-card-title { font-weight: 700; font-size: 1.05rem; margin-bottom: .25rem; }
 .ow-week-card-line { margin: .1rem 0; }
 
+/* ORW-1165: the day-in-review card - the day's summary as its own message, set apart from the turn replies (a dusk-toned frame, a title, grouped lines). Scales up for a TV (4K) and stays one column on a phone. */
+.msg[data-kind="day-recap"] .msg-footer { display: none; }
+.msg[data-kind="day-recap"] { max-width: 100%; }
+.ow-day-recap { padding: 1rem 1.2rem; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent, #8aa) 55%, transparent); border-left-width: 6px;
+  background: color-mix(in srgb, var(--accent, #8aa) 10%, var(--panel, rgba(0,0,0,.25))); font-size: clamp(1rem, calc(.45vw + .5rem), 1.9rem); line-height: 1.45; } /* fluid: a 4K TV reads about 25px, a desktop 16px */
+.ow-day-recap-eyebrow { font-size: .75em; letter-spacing: .12em; text-transform: uppercase; opacity: .7; }
+.ow-day-recap-title { font-weight: 800; font-size: 1.4em; margin: .1rem 0 .6rem 0; }
+.ow-day-recap-group { margin: .5rem 0; }
+.ow-day-recap-label { font-weight: 700; font-size: .85em; opacity: .85; margin-bottom: .1rem; }
+.ow-day-recap-group ul { margin: 0; padding-left: 1.2rem; }
+.ow-day-recap-group li { margin: .12rem 0; overflow-wrap: anywhere; }
+.ow-day-recap-hook { margin-top: .7rem; padding-top: .5rem; border-top: 1px dashed color-mix(in srgb, currentColor 30%, transparent); font-style: italic; }
+@media (max-width: 480px) { .ow-day-recap { padding: .8rem .9rem; } }
+
 /* ORW-44 S3: persistent notice when the network cannot carry the live (WebSocket) connection. */
 .ow-ws-blocked {
   padding: .5rem .75rem; margin: 0 0 .25rem 0; font-size: .9rem; line-height: 1.35;
@@ -22189,3 +22253,27 @@ button.ow-history-more {
 }
 
 body[data-zero-clocks] .role-timestamp:not(.role-timestamp-moment){display:none}
+
+/* ORW-1412: what :hover reveals, the keyboard and a finger reach too (lint: test_orw1412_hover_reveal.py). */
+.folder-delete-btn:focus-visible,
+.folder-rename-btn:focus-visible,
+.msg .copy-btn:focus-visible,
+pre .copy-code:focus-visible,
+pre .edit-code:focus-visible,
+pre .use-code:focus-visible,
+pre .run-code:focus-visible,
+.user-template-delete:focus-visible,
+.memory-item:focus-within .memory-item-actions,
+.memory-pinned:focus-within .memory-item-actions .memory-item-btn:not(.pin),
+#email-compose-btn:focus-visible,
+#library-new-doc-btn:focus-visible { opacity: 1; }
+.rail-new-chat:focus-visible::after { opacity: 1; transform: translateY(-50%) translateX(0); }
+.list-item-plus-btn:focus-visible .list-item-plus-label { opacity: 1; transform: translateY(-50%) translateX(0); }
+@media (hover: none) {
+  pre .use-code,
+  .user-template-card .user-template-delete,
+  .memory-item .memory-item-actions,
+  .memory-pinned .memory-item-actions .memory-item-btn:not(.pin),
+  #email-compose-btn,
+  #library-new-doc-btn { opacity: 0.7; }
+}

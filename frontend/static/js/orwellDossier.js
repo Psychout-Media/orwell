@@ -39,7 +39,7 @@
   // Persona facet -> a short label. Mirrors the route's `_PERSONA_FIELDS` allowlist order.
   const PERSONA_LABELS = {
     vocation: "Vocation",
-    hometown: "Hometown", age: "Age", demeanor: "Demeanor", background: "Background",
+    hometown: "Hometown", bornAbroad: "Born", age: "Age", demeanor: "Demeanor", background: "Background",
   };
 
   const TYPE_LABEL = {
@@ -60,6 +60,7 @@
 
   let _win = null;
   let _targetId = null;   // the houseguest this instance is currently showing
+  let _shownId = null;    // whose card is rendered right now (null: none)
   let _reqSeq = 0;        // guards a slow fetch from clobbering a LATER re-target
 
   function ensurePanel() {
@@ -68,14 +69,19 @@
     const content = document.createElement("div");
     content.innerHTML = `
       <style>
-        #orwell-dossier { width: min(360px, 92vw); }
+        @media (min-width: 769px) { #orwell-dossier { width: min(360px, 92vw); } }
         /* ORW-437: the kit's viewport re-clamp measures the window's max-content width. The 100%-wide photo contributes nothing to it, so a short
            dossier measured ~240 px and was shrunk to that, leaving a 216 px photo. The head holds the window's own width, so the photo keeps it. */
-        #orwell-dossier .od-head { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; margin-bottom: .5rem; min-width: calc(min(360px, 92vw) - 25px); }
+        /* ORW-1466: the card may use the viewport's height (the kit still caps the window to the room it has). */
+        @media (min-width: 769px) { #orwell-dossier .ow-body { max-height: min(88vh, 860px); max-height: min(88dvh, 860px); } }
+        #orwell-dossier .od-head { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; margin-bottom: .5rem; min-width: calc(min(360px, 92vw) - 40px); max-width: 100%; box-sizing: border-box; }
         /* ORW-359: the photo is shown large, full width, square, above the name. When a photo
            exists it is a button that opens the full-size viewer (no right-click needed). */
         #orwell-dossier .od-portrait {
-          display: block; width: 100%; max-width: 320px; aspect-ratio: 1 / 1; box-sizing: border-box;
+          display: block; width: 100%; max-width: 320px; aspect-ratio: 1 / 1;
+          /* ORW-1466: on a short viewport (a TV at page zoom) the square photo took the whole card and pushed the biography under the fold;
+             it never takes more than ~38% of the viewport height, so the name, the status and the first lines of biography always show. */
+          max-width: min(320px, 38vh); max-width: min(320px, 38dvh); box-sizing: border-box;
           border-radius: 10px; overflow: hidden; padding: 0; margin: 0 auto 0 0; position: relative;
           border: 1px solid var(--border, #355a66); background: rgba(255,255,255,.05);
         }
@@ -89,20 +95,20 @@
         #orwell-dossier .od-portrait .ow-mono-face { display: block; width: 100%; height: 100%; }
         #orwell-dossier .od-portrait.od-evicted img, #orwell-dossier .od-portrait.od-evicted .ow-mono-svg { filter: grayscale(1); }
         #orwell-dossier .od-name { font-weight: 700; font-size: 1rem; color: var(--fg, #9cdef2); }
-        #orwell-dossier .od-status { font-size: .72rem; opacity: .68; text-transform: uppercase; letter-spacing: .04em; margin-top: .1rem; }
+        #orwell-dossier .od-status { font-size: max(11px, .72rem); opacity: .75; text-transform: uppercase; letter-spacing: .04em; margin-top: .1rem; }
         #orwell-dossier .od-section { margin-top: .7rem; }
         #orwell-dossier .od-h {
           margin: 0 0 .3rem; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .06em;
-          opacity: .6; font-weight: 600;
+          opacity: .75; font-weight: 600;
         }
         #orwell-dossier .od-bio { font-size: .82rem; line-height: 1.45; opacity: .9; margin-bottom: .4rem; }
         #orwell-dossier .od-facts { display: flex; flex-wrap: wrap; gap: .3rem .5rem; }
         #orwell-dossier .od-fact {
-          font-size: .72rem; background: rgba(255,255,255,.05); border: 1px solid var(--border, #355a66);
+          font-size: max(11px, .72rem); background: rgba(255,255,255,.05); border: 1px solid var(--border, #355a66);
           border-radius: 6px; padding: .18rem .45rem;
         }
-        #orwell-dossier .od-fact b { opacity: .65; font-weight: 600; margin-right: .25rem; }
-        #orwell-dossier .od-empty { font-size: .78rem; opacity: .6; line-height: 1.5; padding: .2rem 0; }
+        #orwell-dossier .od-fact b { opacity: .75; font-weight: 600; margin-right: .25rem; }
+        #orwell-dossier .od-empty { font-size: .78rem; opacity: .75; line-height: 1.5; padding: .2rem 0; }
         #orwell-dossier .od-row {
           display: flex; align-items: flex-start; gap: .4rem; margin: .3rem 0;
           background: rgba(255,255,255,.05); border: 1px solid var(--border, #355a66);
@@ -112,17 +118,17 @@
         #orwell-dossier .od-row-kept   { border-left-color: color-mix(in srgb, #2196f3 70%, var(--border, #355a66)); opacity: .85; }
         #orwell-dossier .od-row-broken { border-left-color: color-mix(in srgb, #e0564a 75%, var(--border, #355a66)); opacity: .7; }
         #orwell-dossier .od-row-body { flex: 1; min-width: 0; }
-        #orwell-dossier .od-row-kind { font-size: var(--fs-2xs); opacity: .7; text-transform: uppercase; letter-spacing: .04em; }
+        #orwell-dossier .od-row-kind { font-size: var(--fs-2xs); opacity: .75; text-transform: uppercase; letter-spacing: .04em; }
         #orwell-dossier .od-row-terms { opacity: .85; margin-top: .1rem; font-size: .8rem; }
-        #orwell-dossier .od-row-tag { flex: 0 0 auto; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .05em; opacity: .65; }
-        #orwell-dossier .od-offline { font-size: .82rem; opacity: .65; padding: .3rem 0; }
+        #orwell-dossier .od-row-tag { flex: 0 0 auto; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .05em; opacity: .75; }
+        #orwell-dossier .od-missing { font-size: .82rem; opacity: .75; padding: .3rem 0; }
         body.theme-frosted #orwell-dossier .od-portrait,
         body.theme-frosted #orwell-dossier .od-fact,
         body.theme-frosted #orwell-dossier .od-row {
           border-color: rgba(255,255,255,0.14);
         }
       </style>
-      <div class="od-offline" id="od-offline" style="display:none">The dossier is offline right now.</div>
+      <div class="od-missing" id="od-missing" style="display:none">There's no dossier for this houseguest.</div>
       <div id="od-content" style="display:none">
         <div class="od-head">
           <div class="od-portrait" id="od-portrait"></div>
@@ -157,7 +163,7 @@
       slot: "top-right", slotKey: "dossier", role: "complementary",
       minimizable: true, closable: true, draggable: true, resizable: true,
       content,
-      onClose: () => { _win = null; _targetId = null; },
+      onClose: () => { _win = null; _targetId = null; _shownId = null; },
     });
     return document.getElementById(PANEL_ID);
   }
@@ -315,18 +321,26 @@
     old.replaceWith(fresh);
   }
 
+  // Hide whatever card is up (no card for this id, or its read failed and the card is someone else's).
+  function blank() {
+    const el = ensurePanel();
+    el.querySelector("#od-missing").style.display = "none";
+    el.querySelector("#od-content").style.display = "none";
+    setTitle(null);
+    _shownId = null;
+  }
+
   function render(data) {
     const el = ensurePanel();
-    const offline = el.querySelector("#od-offline");
+    const missing = el.querySelector("#od-missing");
     const content = el.querySelector("#od-content");
     if (!data || !data.found) {
-      offline.style.display = "";
-      offline.textContent = "The dossier is offline right now.";
-      content.style.display = "none";
-      setTitle(null);
+      blank();
+      missing.style.display = "";
       return;
     }
-    offline.style.display = "none";
+    _shownId = _targetId;
+    missing.style.display = "none";
     content.style.display = "";
     setTitle(data.name);
     el.querySelector("#od-name").textContent = data.name || "";
@@ -349,11 +363,15 @@
     try {
       const data = await getJSON("/api/orwell/dossier/" + encodeURIComponent(_targetId));
       if (seq !== _reqSeq || _targetId == null) return; // superseded by a later open() / closed meanwhile
+      if (data && data.unavailable) throw new Error("dossier unavailable");
+      if (_win && _win.clearLoadError) _win.clearLoadError();
       render(data);
     } catch (e) {
       if (window.OrwellReport) window.OrwellReport.fail("dossier", "fetch", e); // fail open, never silent
       if (seq !== _reqSeq || _targetId == null) return;
-      render(null);
+      // ORW-1417: say the read failed, with Retry. This houseguest's last good card stays up; anyone else's never does.
+      if (_shownId !== _targetId) blank();
+      if (_win && _win.setFailed) _win.setFailed("The dossier didn't load.", refresh);
     } finally {
       if (_win && _win.setLoading) _win.setLoading(false);
     }
@@ -369,8 +387,11 @@
     // Mount/show the window FIRST — render() reads its DOM, which exists only once the kit
     // has actually opened it (create() alone just constructs the instance; open() builds +
     // appends the element, or restores it if already mounted).
-    if (_win) { _win.open(opener); _win.raise(); }
+    // ORW-1407: on a phone this reading window is a sheet at its taller height, so the biography shows without scrolling.
+    if (_win) { _win.open(opener); _win.setDetent('full'); _win.raise(); }
     _targetId = String(houseguestId);
+    if (_win && _win.clearLoadError) _win.clearLoadError(); // the last target's error is not this one's
+    if (_shownId !== _targetId && _shownId !== null) blank();
     refresh(); // the kit's own non-blocking loading sliver covers the fetch — no manual flash
   }
 

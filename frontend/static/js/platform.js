@@ -68,6 +68,24 @@ export function isNarrow() { return NARROW_QUERY.matches; }
 /** ≤1024px — below the medium boundary (--bp-medium). */
 export function isBelowMedium() { return BELOW_MEDIUM_QUERY.matches; }
 
+// ORW-1413: the safe area in px (the --safe-* tokens, env() by default: the sensor housing and the home indicator of a phone turned sideways).
+// Read through a hidden probe's padding, so the browser resolves the token. Classic scripts use window.orwellSafeInsets.
+let _safeProbe = null;
+export function safeInsets() {
+  try {
+    if (!_safeProbe || !_safeProbe.isConnected) {
+      _safeProbe = document.createElement('div');
+      _safeProbe.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;'
+        + 'padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px)';
+      document.documentElement.appendChild(_safeProbe);
+    }
+    const s = getComputedStyle(_safeProbe);
+    const px = (v) => parseFloat(v) || 0;
+    return { top: px(s.paddingTop), right: px(s.paddingRight), bottom: px(s.paddingBottom), left: px(s.paddingLeft) };
+  } catch (_) { return { top: 0, right: 0, bottom: 0, left: 0 }; }
+}
+if (typeof window !== 'undefined') window.orwellSafeInsets = safeInsets;
+
 /** Subscribe to narrow-mode flips (preferred over per-resize innerWidth reads). */
 export function onNarrowChange(fn) {
   NARROW_QUERY.addEventListener('change', fn);
@@ -171,15 +189,21 @@ export const ORWELL_MUTATING_TOOLS = Object.freeze([
   // Consequence loop + the single competition authority (all move the board the HUD reads).
   'recordInteraction', 'runCompetition', 'surfaceInformationTo', 'diaryRoom', 'recordImageBeat',
   // Presence & movement (0049 / ADR 0009), premiere meet-everyone (#380), the bedtime lever (ADR 0006).
-  'moveTo', 'moveHouseguest', 'markHouseguestMet', 'turnIn', 'hangOut', 'nap', 'resolvePlayerMove', // ORW-419: the intent-first player move
+  'moveTo', 'moveHouseguest', 'markHouseguestMet', 'turnIn', 'hangOut', 'nap', 'resolvePlayerMove', 'searchForHouseguest', // ORW-419: the intent-first player move; ORW-934: the engine-walked search
   // Per-message clock (P0a): announcing a player message steps the in-game clock the HUD reads.
   'noteMessage',
+  // ORW-1357: the player's own zone inside a zoned room is printed in the presence panel's head line; the zone join changes what the panel shows.
+  'joinConversation',
+  // World first (ORW-1247 S1): settling the world can move houseguests into or out of the room the HUD reads.
+  'settleWorld',
+  // World first (ORW-1247 S9): a called houseguest walks into the room the HUD reads.
+  'summonHouseguest',
   // Deals & alliances (0039 / 0107).
   'makeDeal', 'formAlliance', 'joinAlliance',
   // The jury house Q&A (0129): a juror's telling lands in the player's knowledge (Journal).
   'askJuror',
   // Secrets-as-power + gossip / pre-show-tie levers (0093 / 0094 / 0095 / 0099).
-  'exposeSecret', 'tradeSecret', 'confront', 'accuseTie', 'callInFavor', 'askToTalkAlone',
+  'exposeSecret', 'tradeSecret', 'confront', 'accuseTie', 'callInFavor', 'askToTalkAlone', 'askForPrivacy',
   // The one mutating ADMIN tool in the HUD set — sandbox lifecycle (create | reset | save | load).
   'manageSandbox',
 ]);

@@ -187,7 +187,7 @@ def _make_entry(*, content: str, with_ids: list, kind: str, consequence: Optiona
                  felt_minutes: Optional[int], idempotency_key: str,
                  row_anchor: Optional[str] = None, assurance: Optional[dict] = None,
                  heard_about_me: Optional[dict] = None, promise: Optional[dict] = None, statement: Optional[dict] = None,
-                 actor: Optional[str] = None) -> dict:
+                 actor: Optional[str] = None, fold_onto: Optional[str] = None, own_secret: bool = False) -> dict:
     entry = {
         "content": content,
         "with_ids": with_ids,
@@ -199,6 +199,7 @@ def _make_entry(*, content: str, with_ids: list, kind: str, consequence: Optiona
         "promise": promise,
         "statement": statement,
         "idempotency_key": idempotency_key,
+        "fold_onto": fold_onto,  # ORW-1314: the scene event already recorded at display; the fold lands on it
         # The IMMUTABLE DB row id (a UUID string, per `core/database.py`/`core/session_manager.py`
         # — never an orderable integer) of the assistant row this fold belongs to. Unknown (None)
         # until `attach_row_anchor` fills it in once the row is actually persisted — see the
@@ -209,6 +210,8 @@ def _make_entry(*, content: str, with_ids: list, kind: str, consequence: Optiona
     }
     if actor:  # ORW-609: only a houseguest-acted scene carries the key, so every other entry is byte-identical
         entry["actor"] = actor
+    if own_secret:  # ORW-988: only a confidence carries the key
+        entry["own_secret"] = True
     return entry
 
 
@@ -216,7 +219,7 @@ def stage_pending_fold(owner: Optional[str], session_id: Optional[str], *, conte
                         with_ids: list, kind: str, consequence: Optional[dict],
                         felt_minutes: Optional[int], idempotency_key: str,
                         assurance: Optional[dict] = None, heard_about_me: Optional[dict] = None, promise: Optional[dict] = None, statement: Optional[dict] = None,
-                        actor: Optional[str] = None) -> None:
+                        actor: Optional[str] = None, fold_onto: Optional[str] = None, own_secret: bool = False) -> None:
     """Append a validated scene-fold payload to this (owner, session)'s queue, UNANCHORED
     (`row_anchor=None` — the turn's own row does not exist yet at stage time). Never overwrites an
     existing unsettled entry (PR #1825 fix #1) — a re-queued (settle-failure) entry from an
@@ -227,7 +230,7 @@ def stage_pending_fold(owner: Optional[str], session_id: Optional[str], *, conte
     q = _PENDING.setdefault(key, [])
     q.append(_make_entry(content=content, with_ids=with_ids, kind=kind, consequence=consequence,
                          felt_minutes=felt_minutes, idempotency_key=idempotency_key,
-                         assurance=assurance, heard_about_me=heard_about_me, promise=promise, statement=statement, actor=actor))
+                         assurance=assurance, heard_about_me=heard_about_me, promise=promise, statement=statement, actor=actor, fold_onto=fold_onto, own_secret=own_secret))
     if len(q) > _MAX_QUEUE_LEN:
         dropped = q.pop(0)
         logger.warning(
@@ -404,6 +407,17 @@ def pending_fold_count(owner: Optional[str], session_id: Optional[str]) -> int:
     return len(_PENDING.get(_key(owner, session_id), ()))
 
 
+def pending_fold_with_ids(owner: Optional[str], session_id: Optional[str]) -> list:
+    """ORW-1159: the houseguest ids named by the scene folds still staged for this (owner, session), in order, deduplicated. A read only (nothing is popped): the next player message announces
+    them to the engine so the houseguests in the conversation stay in the player's room through the tick that message steps."""
+    out: list = []
+    for entry in _PENDING.get(_key(owner, session_id), ()):
+        for i in (entry.get("with_ids") or []):
+            if isinstance(i, str) and i and i != "player" and i not in out:
+                out.append(i)
+    return out
+
+
 # ORW-26: the turn's scene belt (`_auto_record_scene`) concluded there is NO recordable scene among the houseguests actually present (every
 # proposed participant was off-scene per the engine's whereabouts). The E22 fallback must not run the SAME extraction a second time (run 0348:
 # 14 turns paid two identical utility calls that dropped the same ids twice). One flag per (owner, session), set by the belt, consumed (popped)
@@ -440,6 +454,37 @@ def consume_scene_nobody(owner: Optional[str]) -> bool:
     return hit
 
 
+# ORW-1357: participants the recorder dropped from a scene because the engine seated them out of earshot. A plain process counter (read by tests and the accuracy report), not a belt: nothing here acts.
+# `turns` = replies with at least one far drop; `people` = ids dropped; `solo` = replies where that left nobody and the turn was recorded as a solo turn.
+FAR_DROP_LOG_PREFIX = "participants out of earshot:"
+_FAR_DROPS: dict = {"turns": 0, "people": 0, "solo": 0}
+
+
+def note_far_drop(n: int, solo: bool) -> None:
+    _FAR_DROPS["turns"] += 1
+    _FAR_DROPS["people"] += int(n)
+    if solo:
+        _FAR_DROPS["solo"] += 1
+
+
+_FAR_NOBODY: set = set()
+
+
+def note_far_nobody(owner: Optional[str]) -> None:
+    """The scene extraction found nobody left ONLY because the far houseguests were dropped: the E22 guard names that, not "a solo turn"."""
+    _FAR_NOBODY.add(owner)
+
+
+def consume_far_nobody(owner: Optional[str]) -> bool:
+    hit = owner in _FAR_NOBODY
+    _FAR_NOBODY.discard(owner)
+    return hit
+
+
+def far_drop_counts() -> dict:
+    return dict(_FAR_DROPS)
+
+
 # ORW-328: houseguests who WERE in the player's room for this turn's scene and then walked out of it in the same narration (the NPC move belt
 # relocated them before the scene belt's presence check ran). Without this the check read the POST-move board, called them off-scene, dropped
 # the only participant, and the E22 guard recorded a fallback for a perfectly real talk turn. Keyed by owner, short-lived (a turn), consumed once.
@@ -471,3 +516,76 @@ def clear_all() -> None:
     _SCENE_NOBODY.clear()
     _STAGED_THIS_TURN.clear()
     _WALKED_OUT.clear()
+
+
+# ── ORW-1206: nothing staged in one season may settle in the next ────────────────────────────────
+# Prod 2026-12-01: a scene fold staged on season 1's last turn ("the player pulled Kai Torres aside",
+# with=['npc:11']) sat in `_PENDING` (persisted across restarts by `belt_state_persist`) through a season
+# reset, and the NEW season's first game turn settled it: the engine took `npc:11` (now someone else) as a
+# valid id and wrote the old houseguest's name into 11 new houseguests' memories. Two belts close it:
+#   * `forget_owner` runs on every season create/reset (`orwell_engine.on_season_reset`) and drops every
+#     per-owner store in this module, for every chat of that owner;
+#   * `entry_in_current_season` is the durable one (it needs no reset to have fired): an entry whose anchored
+#     row sits ABOVE the chat's newest `season_start` row belongs to an earlier season and never settles.
+SEASON_STORES = ("_PENDING", "_STAGED_THIS_TURN", "_BELT_DECLINED", "_SCENE_NOBODY", "_WALKED_OUT")
+
+
+def forget_owner(owner: Optional[str]) -> int:
+    """Drop this owner's staged folds (every chat) and turn flags. Another owner's state is never touched.
+    Returns the number of staged folds dropped. Never raises."""
+    dropped = 0
+    try:
+        for k in [k for k in _PENDING if k[0] == owner]:
+            dropped += len(_PENDING.pop(k, ()) or ())
+        for store in (_STAGED_THIS_TURN, _BELT_DECLINED):
+            for k in [k for k in store if isinstance(k, tuple) and k and k[0] == owner]:
+                store.discard(k)
+        _SCENE_NOBODY.discard(owner)
+        _WALKED_OUT.pop(owner or "", None)
+    except Exception:  # failsoft-ok: a season start must never break on it; the settle-time season check still stands
+        logger.warning("[orwell] fold_ledger: season reset failed for owner=%s", owner, exc_info=True)
+    if dropped:
+        logger.info("[orwell] ORW-1206: season reset dropped %d staged fold(s) from the last season user=%s", dropped, owner)
+    return dropped
+
+
+def entry_in_current_season(session_id: Optional[str], row_anchor: Optional[str]) -> bool:
+    """ORW-1206: is the anchored row inside the chat's CURRENT season (at or below its newest `season_start` row)?
+    True when nothing can be told (no session, no anchor, no season mark, the row is gone: `entry_exists_at_settle`
+    owns that case). One fresh query, the same ordering as `_resolve_positions_for_ids`."""
+    if not session_id or not row_anchor:
+        return True
+    from core.database import ChatMessage as DbChatMessage
+    from core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        rows = (db.query(DbChatMessage.id, DbChatMessage.meta_data)
+                  .filter(DbChatMessage.session_id == session_id)
+                  .order_by(DbChatMessage.seq)
+                  .all())
+    finally:
+        db.close()
+    start, anchor_at = -1, -1
+    for i, (rid, md) in enumerate(rows):
+        if _is_season_start(md):
+            start = i
+        if rid == row_anchor:
+            anchor_at = i
+    return anchor_at < 0 or start < 0 or anchor_at >= start
+
+
+def _is_season_start(md) -> bool:
+    if isinstance(md, str):
+        import json as _json
+        try:
+            md = _json.loads(md)
+        except ValueError:
+            return False
+    return isinstance(md, dict) and bool(md.get("season_start"))
+
+
+try:  # register at import; fail-soft so a missing engine module never breaks the ledger
+    from src import orwell_engine as _oe_fold_reset
+    _oe_fold_reset.on_season_reset(forget_owner)
+except Exception:  # failsoft-ok: the settle-time season check still stands without the listener
+    logger.debug("ORW-1206: fold_ledger season-reset listener not registered", exc_info=True)

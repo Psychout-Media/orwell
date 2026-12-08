@@ -39,7 +39,10 @@ describe("hang-out observed stop leaves a recorded, witnessed trace", () => {
           expect(ev.hidden, "player-witnessed is never hidden").toBe(false);
           for (const name of r.detail!.who!) expect(ev.content, "names the houseguests seen").toContain(name);
           expect(ev.content).not.toMatch(/npc:\d|\d\.\d/);
-          expect(ev.witnessSet.length, "witnesses = the player + who was seen").toBe(1 + r.detail!.who!.length);
+          // ORW-1451: the sighting is witnessed by everyone present, so the set is the player + who was seen + any bystanders (never fewer than the player + who was seen)
+          expect(ev.witnessSet).toContain(PLAYER);
+          expect(ev.witnessSet.length, "witnesses = the player + who was seen, plus bystanders").toBeGreaterThanOrEqual(1 + r.detail!.who!.length);
+          expect(new Set(ev.witnessSet).size, "no duplicate witnesses").toBe(ev.witnessSet.length);
           seen++; break;
         }
         if (r.stopReason === "event-due" || r.stopReason === "bedtime") break;

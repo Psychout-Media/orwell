@@ -25,10 +25,28 @@ export function isCommonArea(room: Room): boolean {
 }
 
 const COMMON_ROOMS: readonly Room[] = HOUSE_ROOMS.filter(isCommonArea);
-/** Where a wanderer can be: any room a houseguest may stand in now (nobody holds the crown yet, so not the HOH room). */
-const WANDER_ROOMS: readonly Room[] = WALKABLE_ROOMS.filter((r) => r !== "hoh-room");
+/** ORW-1524: the rooms that are locked until the host opens them after the champagne circle (the bedrooms, the HOH's included). */
+export function isSleepingRoom(room: Room): boolean {
+  return room === "hoh-room" || room.startsWith("bedroom-");
+}
+/** Where a wanderer can be: any room a houseguest may stand in now (ORW-1524: the bedrooms are locked until the circle closes). */
+const WANDER_ROOMS: readonly Room[] = WALKABLE_ROOMS.filter((r) => !isSleepingRoom(r));
+
+/** ORW-1524: the open rooms the crowd fills, in the order it spills into them. */
+const POCKET_ROOMS: readonly Room[] = [...COMMON_ROOMS].sort((a, b) => Number(b === "living-room") - Number(a === "living-room"));
+/** ORW-1524: how many arrivals fit before the next open room starts to hold a pocket of its own. */
+export const POCKET_SIZE = 4;
 
 const unit = (key: string): number => new SeededRandom(hashSeed(key)).next();
+
+/**
+ * ORW-1524 (Ryne 2026-12-06: nobody is held in the living room; small pockets form as the crowd gets big): where the `index`-th arrival (0-based, in entrance order) settles. Early arrivals
+ * stand by the door in the living room; as the crowd grows the other open rooms fill one at a time. One stable spot per houseguest (a keyed side stream), never re-rolled between messages.
+ */
+export function arrivalSpotFor(seed: number | string, id: string, index: number): Room {
+  const open = Math.min(POCKET_ROOMS.length, 1 + Math.floor(Math.max(0, index) / POCKET_SIZE));
+  return POCKET_ROOMS[Math.floor(unit(`${seed}:tour:pocket:${id}`) * open)]!;
+}
 
 /** The room one arrived houseguest stands in at this step of the tour. */
 export function tourRoomFor(seed: number | string, id: string, step: number | string): Room {

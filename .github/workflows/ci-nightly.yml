@@ -100,6 +100,12 @@ jobs:
           rc=0; python3 -m pytest tests/ -m quarantine -q -rfEs || rc=$?
           # exit 5 = no test carried the marker after all (e.g. it is only mentioned in a comment): nothing to run is not a failure.
           [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
+      - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
+        name: "front-end season walks (the nightly marker, minutes each, never on a PR)"
+        run: |
+          cd frontend
+          rc=0; ORWELL_RUN_NIGHTLY=1 python3 -m pytest tests/ -m nightly -n 0 -q -rfEs --timeout=1500 || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
 
   # ORW-433 (Ryne: "deep testing on how the turn over going to bed/waking up goes. As well as crossovers from week to week"): the engine-level bed / wake / week-crossover
   # probe (the BDD Auditor's N/W checklist lines), 12 seeds over 3 legs, no model. Nightly only - never on a PR (Ryne: PRs stay fast). A leg fails with the checklist line(s)
@@ -134,12 +140,41 @@ jobs:
             exit 1
           fi
 
+  # ORW-1401: the extra seeds of the two whole-season sweeps (activeInHouse1084 seed 1; noHiddenLineHasAVisibleTwin792 seeds 2 to 4) run HERE, not in the PR gate: each plays a full season
+  # (300 to 500 s). The PR gate keeps one seed of each (seed 10 and seed 1), so the invariant is still checked on every PR; these widen it every night. No model calls, no secrets.
+  season-sweeps:
+    if: github.event_name != 'pull_request'   # nightly / manual only: never on a PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        file:
+          - tests/realpath/activeInHouse1084.seed1.test.ts
+          - tests/realpath/noHiddenLineHasAVisibleTwin792.seed2.test.ts
+          - tests/realpath/noHiddenLineHasAVisibleTwin792.seed3.test.ts
+          - tests/realpath/noHiddenLineHasAVisibleTwin792.seed4.test.ts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: season sweep (${{ matrix.file }})
+        env:
+          ORWELL_SWEEP_EXTRA_SEEDS: "1"
+          ORWELL_TEST_TIMEOUT_MS: "60000"
+        run: npx vitest run ${{ matrix.file }}
+
   # Open or update the ONE tracking issue on a failing night. Plane is not reachable from GitHub-hosted runners, so the issue names each quarantine's
   # Plane card and the rule's card (ORW-229); whoever triages updates those cards.
   report:
-    needs: [quarantined, bed-wake-probe]
+    needs: [quarantined, bed-wake-probe, season-sweeps]
     # A cancelled run (a manual dispatch stopped by hand) is not a failing night: file only on a real failure.
-    if: always() && (needs.quarantined.result == 'failure' || needs.bed-wake-probe.result == 'failure') && github.event_name != 'pull_request'
+    if: always() && (needs.quarantined.result == 'failure' || needs.bed-wake-probe.result == 'failure' || needs.season-sweeps.result == 'failure') && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -153,6 +188,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RESULT: ${{ needs.quarantined.result }}
           PROBE: ${{ needs.bed-wake-probe.result }}
+          SWEEPS: ${{ needs.season-sweeps.result }}
           CARDS: ${{ needs.quarantined.outputs.cards }}
         run: |
           set -euo pipefail
@@ -162,6 +198,7 @@ jobs:
 
           - quarantined tests: \`$RESULT\` (Plane cards: ${CARDS:-none})
           - bed / wake / week-crossover probe: \`$PROBE\` (Plane ORW-433; the failing checklist lines are in the run's summary)
+          - whole-season sweeps, extra seeds: \`$SWEEPS\` (Plane ORW-1401; the failing file is the matrix leg's name)
 
           Rule and triage: docs/CI.md (Plane ORW-229). Fix the test and close its card, or delete it; a quarantine expires after 7 days."
           n="$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')"

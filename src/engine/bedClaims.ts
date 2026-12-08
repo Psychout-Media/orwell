@@ -15,6 +15,7 @@
  */
 import type { EntityId } from "../domain/ids";
 import type { Room } from "../domain/house";
+import { stripNonActs } from "./playerText";
 import { BEDROOM_LAYOUT, type BedroomSpec } from "./data/bedrooms";
 import { BED_CROWD_PULL, EMPTY_DOUBLE_PENALTY, NOISE_WEIGHT, SHARE_DOUBLE_AT, pickSpot, bedOfSpot, claimBed, freeBeds, isDoubleSpot, roomOfBed, roommatesIn, type BedId, type BedsState } from "./beds";
 
@@ -183,10 +184,10 @@ export interface BedMove {
 }
 
 /** `who`'s goal-weighted value of `spot`: the spot itself (`spotScore`) plus the goal people in that room. */
-function goalValue(state: BedsState, who: EntityId, spot: BedId, inHouse: ReadonlySet<EntityId>, r: BedReader, share: (who: EntityId, other: EntityId) => number, g: BedGoals): number {
-  const mates = roommatesIn(state, roomOfBed(spot), inHouse).filter((m) => m !== who);
+function goalValue(state: BedsState, who: EntityId, spot: BedId, inHouse: ReadonlySet<EntityId>, r: BedReader, share: (who: EntityId, other: EntityId) => number, g: BedGoals, away: ReadonlySet<EntityId> = new Set()): number {
+  const mates = roommatesIn(state, roomOfBed(spot), inHouse).filter((m) => m !== who && !away.has(m));
   const count = (xs: readonly EntityId[]) => xs.filter((x) => mates.includes(x)).length;
-  return spotScore(state, who, spot, inHouse, r, share) + BED_MOVES.towardPull * count(g.toward) - BED_MOVES.awayPush * count(g.away);
+  return spotScore(state, who, spot, inHouse, r, share, away) + BED_MOVES.towardPull * count(g.toward) - BED_MOVES.awayPush * count(g.away);
 }
 
 /**
@@ -228,6 +229,59 @@ export function applyMove(state: BedsState, m: BedMove, day: number, inHouse: Re
   return claimBed(state, m.who, m.to, day, "move", inHouse, layout);
 }
 
+// ---- trades between houseguests (ORW-1157) --------------------------------------------------------------------------------------------------------------
+
+/** Two houseguests who trade their occupied spots. */
+export interface BedTrade { a: EntityId; b: EntityId }
+
+/**
+ * ORW-1157 (Ryne 2026-11-15 "Swapping should be a shared trade. You can't steal."; 2026-11-28 "you can trade all that stuff about beds"): two houseguests in the house, in different rooms, each owning a
+ * spot, trade when EACH gains more than `careAbove` by the other's spot AND each has a goal behind it (an ally or showmance joined, a betrayer left behind). The sleeper in the other half of either
+ * double has a say, as in a swap with the player: their warmth to the incoming houseguest must reach `swapAcceptAbove`. Pure; changes nothing; the best pair (largest smaller gain), ties by id order.
+ */
+export function planGoalSwap(
+  state: BedsState, movers: readonly EntityId[], inHouse: ReadonlySet<EntityId>, r: BedReader, share: (who: EntityId, other: EntityId) => number,
+  goalsOf: (who: EntityId) => BedGoals,
+): BedTrade | undefined {
+  const ids = [...new Set(movers)].filter((w) => inHouse.has(w) && state.owner[w] !== undefined).sort();
+  const side = (who: EntityId, other: EntityId): number | undefined => {
+    const from = state.owner[who]!; const to = state.owner[other]!;
+    const g = goalsOf(who);
+    const gone = new Set([other]);
+    const gain = goalValue(state, who, to, inHouse, r, share, g, gone) - goalValue(state, who, from, inHouse, r, share, g);
+    if (gain <= BED_MOVES.careAbove) return undefined;
+    const oldMates = roommatesIn(state, roomOfBed(from), inHouse).filter((m) => m !== who);
+    const newMates = roommatesIn(state, roomOfBed(to), inHouse).filter((m) => m !== who && m !== other);
+    const reason = g.toward.some((x) => newMates.includes(x)) || g.away.some((x) => oldMates.includes(x));
+    if (!reason) return undefined;
+    const half = otherHalf(state, to, inHouse, who);
+    if (half !== undefined && half !== other && r.warmth(half, who) < BED_RULES.swapAcceptAbove) return undefined; // the other half of that double says no
+    return gain;
+  };
+  let best: { t: BedTrade; v: number } | undefined;
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      const a = ids[i]!; const b = ids[j]!;
+      const sa = state.owner[a]!; const sb = state.owner[b]!;
+      if (roomOfBed(sa) === roomOfBed(sb)) continue; // same room: only the spot would change; no one trades for that
+      const ga = side(a, b); if (ga === undefined) continue;
+      const gb = side(b, a); if (gb === undefined) continue;
+      const v = Math.min(ga, gb);
+      if (!best || v > best.v) best = { t: { a, b }, v };
+    }
+  }
+  return best?.t;
+}
+
+/** Make the trade: the two owners change places; both claims are appended ("trade"). False and nothing changed when either has no spot or is not in the house. */
+export function tradeBeds(state: BedsState, t: BedTrade, day: number, inHouse: ReadonlySet<EntityId>): boolean {
+  const sa = state.owner[t.a]; const sb = state.owner[t.b];
+  if (!sa || !sb || sa === sb || !inHouse.has(t.a) || !inHouse.has(t.b)) return false;
+  state.owner[t.a] = sb; state.owner[t.b] = sa;
+  state.claims.push({ who: t.a, bed: sb, day, why: "trade" }, { who: t.b, bed: sa, day, why: "trade" });
+  return true;
+}
+
 // ---- the player's own words -------------------------------------------------------------------------------------------------------------------------------
 
 export type PlayerBedIntent =
@@ -237,10 +291,12 @@ export type PlayerBedIntent =
   /** ask this houseguest to swap beds (or take their bed) */
   | { kind: "swap"; who: EntityId };
 
-const BED_WORD = /\b(?:bed|beds|bunk|bunks|mattress|cot)\b/;
-const CLAIM_VERB = /\b(?:take|taking|took|claim|claiming|grab|grabbing|pick|picking|choose|choosing|chose|want|snag|snagging|dibs|call|calling|go with|going with|settle on|put my (?:bag|bags|stuff|things|suitcase)|drop my (?:bag|bags|stuff|things|suitcase)|throw my (?:bag|bags|stuff|things|suitcase)|this one|that one|mine)\b/;
+const BED_WORD = /\b(?:bed|beds|bunk|bunks|mattress|cot|double|doubles|half of|other half|spot|(?:a|the|an) (?:queen|king))\b/; // ORW-1010: "half of the double in <room>" names no "bed" yet is a claim
+const CLAIM_VERB = /\b(?:take|taking|took|claim|claiming|grab|grabbing|pick|picking|choose|choosing|chose|want|snag|snagging|dibs|call|calling|go with|going with|settle on|sleep(?:ing)? (?:in|on)|put my (?:bag|bags|stuff|things|suitcase)|drop my (?:bag|bags|stuff|things|suitcase)|throw my (?:bag|bags|stuff|things|suitcase)|this one|that one|mine)\b/;
 const SWAP_VERB = /\b(?:swap|swapping|switch|switching|trade|trading|exchange)\b/;
-const HEDGE = /\b(?:maybe|perhaps|might|thinking about|wonder|if|unless|don'?t|do not|not|never|won'?t|wouldn'?t|shouldn'?t|should i|later)\b/;
+const HEDGE = /\b(?:maybe|perhaps|might|thinking about|wonder|if|unless|don'?t|do not|not|never|won'?t|wouldn'?t|shouldn'?t|should i|later|can'?t|cannot|couldn'?t|refuse|refused|refusing|decided against|decide against|already|(?:i )?(?:type|typed)|ooc)\b/;
+const FIRST_PERSON = /\b(?:i|im|i'm|i'll|ill|i'd|id|me|my|we|let's|lets)\b/;
+const POSSESSED_ASK = /\b(?:want|wanna|take|taking|grab|claim|have|get|need|ask for|request|borrow|steal|swap|switch|trade)\b/;
 const NEAR = /\b(?:next to|near|beside|by|across from|close to|with|alongside|above|below|under|over)\s+$/;
 
 /** The names a room answers to: its display name, minus a leading "the", and the plain id forms ("bedroom a", "bedroom 1"). */
@@ -272,20 +328,43 @@ export function parsePlayerBedIntent(
   people: ReadonlyArray<{ id: EntityId; names: readonly string[] }>,
 ): PlayerBedIntent | null {
   if (typeof text !== "string" || text.trim() === "") return null;
-  const unquoted = text.replace(/"[^"]*"/g, " ").replace(/“[^”]*”/g, " ");
+  const unquoted = stripNonActs(text);
   const clauses = unquoted.match(/[^.!;\n]+[.!;\n?]*/g) ?? [];
   let out: PlayerBedIntent | null = null;
   for (const raw of clauses) {
-    const c = ` ${fold(raw).replace(/[’]/g, "'").replace(/[^a-z0-9' -]+/g, " ").replace(/\s+/g, " ").trim()} `;
-    if (!BED_WORD.test(c) || HEDGE.test(c)) continue;
+    const c = ` ${fold(raw).replace(/[’]/g, "'").replace(/[^a-z0-9' -]+/g, " ").replace(/\bbed ?room\b/g, "bedroom").replace(/\s+/g, " ").trim()} `;
+    if (out?.kind === "claim" && /^ (?:actually|no|i mean|wait)\b/.test(c) && !BED_WORD.test(c)) { // "I take a bed in bedroom A. Actually bedroom B.": the correction replaces the room
+      const fixed = rooms.find((r) => r.names.some((n) => findName(c, fold(n)) >= 0));
+      if (fixed) { out = { kind: "claim", room: fixed.room, ...(out.prefer ? { prefer: out.prefer } : {}) }; continue; }
+    }
+    const subjectOther = people.some((p) => p.names.some((n) => new RegExp(`^${esc(fold(n))} (?:took|takes|taking|claimed|claims|grabbed|grabs|picked|picks|has|got|gets|snagged)\\b`).test(c.trim())));
+    if (!BED_WORD.test(c) || HEDGE.test(c) || subjectOther) continue;
+    if (/\b(?:tell|told|telling)\s+\S+(?:\s+\S+)?\s+(?:to|she|he|they|that)\b/.test(c) && !SWAP_VERB.test(c)) continue;
     const named = people.map((p) => ({ id: p.id, at: Math.max(...p.names.map((n) => findName(c, fold(n)))), names: p.names })).filter((p) => p.at >= 0);
+    // ORW-1179: a swap is the PLAYER's own ask. It needs a first-person want/take of that houseguest's bed, a first-person (or imperative, or directly addressed) swap verb, and a question only counts when it
+    // is the ask itself ("can I swap beds with X?"). A remark, a look, a seat, someone else's swap, or "is that X's bed?" never moves the player: the houseguest says yes from how they feel, so a stray
+    // read here moved the player without them asking.
+    const isQuestion = /\?\s*$/.test(raw.trim());
+    const askShape = /^ (?:can|could|may|might|would|will) (?:i|we|you)\b/.test(c);
     const possessed = named.find((p) => p.names.some((n) => new RegExp(`\\b${esc(fold(n))}'s\\s+(?:bed|bunk|spot)\\b`).test(c)));
-    if (possessed) { out = { kind: "swap", who: possessed.id }; continue; }
-    if (SWAP_VERB.test(c) && named.length > 0) { out = { kind: "swap", who: named[0]!.id }; continue; }
+    if (possessed) {
+      if (FIRST_PERSON.test(c) && POSSESSED_ASK.test(c) && (!isQuestion || askShape)) out = { kind: "swap", who: possessed.id };
+      continue;
+    }
+    if (SWAP_VERB.test(c) && named.length > 0) {
+      const addressed = named.find((p) => p.at <= 1); // "Dana, want to trade beds?": the player speaks to the houseguest
+      const imperative = /^ (?:swap|switch|trade|exchange)\b/.test(c);
+      if (!/\b(?:tell|told|telling)\b/.test(c) && (FIRST_PERSON.test(c) || imperative || addressed) && (!isQuestion || askShape || addressed)) out = { kind: "swap", who: (addressed ?? named[0]!).id };
+      continue;
+    }
     if (/\?\s*$/.test(raw.trim()) && !/^\s*(?:can|could|may) i (?:take|have|grab|claim)\b/.test(c.trim())) continue; // "is that bed free?" asks, "can I take it?" claims
     if (!CLAIM_VERB.test(c)) continue;
     const room = rooms.find((r) => r.names.some((n) => findName(c, fold(n)) >= 0));
     const prefer = /\b(?:double|queen|king)\b/.test(c) ? "double" as const : /\bsingle\b/.test(c) ? "single" as const : undefined;
+    // ORW-1082: "bedroom A, no wait, C": the correction inside the same breath wins
+    const fix = /\b(?:no wait|no actually|i mean)\s+(?:bedroom\s+)?(.+)$/.exec(c.trim())?.[1];
+    const fixed = fix === undefined ? undefined : rooms.find((r) => r.names.some((n) => findName(` ${fix} `, fold(n)) >= 0)) ?? rooms.find((r) => /^[abc]\b/.test(fix) && r.room === `bedroom-${fix[0]}`);
+    if (fixed) { out = { kind: "claim", room: fixed.room, ...(prefer ? { prefer } : {}) }; continue; }
     if (room) { out = { kind: "claim", room: room.room, ...(prefer ? { prefer } : {}) }; continue; }
     const near = named.find((p) => NEAR.test(c.slice(0, p.at)));
     if (near) out = { kind: "near", who: near.id };
