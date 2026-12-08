@@ -192,7 +192,7 @@ def test_play_continues_across_an_update(tmp_path):
         other = os.path.join(str(tmp_path), "other-run")
         os.makedirs(other)
         failed = subprocess.run(box.drive("switch", "--takeover-timeout", "4", run_dir=other), capture_output=True, text=True, timeout=400)
-        assert failed.returncode == 1 and "did not take the public port" in failed.stdout, failed.stdout + failed.stderr + box.tail()
+        assert failed.returncode == 1 and "did not start its work in time" in failed.stdout, failed.stdout + failed.stderr + box.tail()
         after = box.units()
         assert (after["engine"]["active"]["pid"], after["frontend"]["active"]["pid"]) == (before["engine"]["active"]["pid"], before["frontend"]["active"]["pid"])
         turn("Still here after a failed update.", "t-after-failure")
@@ -203,7 +203,7 @@ def test_play_continues_across_an_update(tmp_path):
         t0 = time.monotonic()
         failed = subprocess.run(box.drive("switch"), capture_output=True, text=True, timeout=400)
         os.unlink(box.broken)
-        assert failed.returncode == 1 and "failed its health turn" in failed.stdout, failed.stdout + failed.stderr + box.tail()
+        assert failed.returncode == 1 and "failed its health turn" in failed.stdout and "this build cannot play a turn" in failed.stdout, failed.stdout + failed.stderr + box.tail()
         assert time.monotonic() - t0 < 90
         after = box.units()
         assert (after["engine"]["active"]["pid"], after["frontend"]["active"]["pid"]) == (before["engine"]["active"]["pid"], before["frontend"]["active"]["pid"])
@@ -325,10 +325,16 @@ def test_the_health_turn_plays_on_a_login_protected_front_end_without_a_model_ca
     box = next(stack)
     try:
         seen = len(STUB.requests)
-        req = urllib.request.Request(box["fe"] + "/api/admin/fe-state/health-turn", data=b"", method="POST")
+
+        def endpoints():
+            with urllib.request.urlopen(urllib.request.Request(box["fe"] + "/api/model-endpoints", headers=box["auth"]), timeout=30) as r:
+                return json.loads(r.read())
+        before = endpoints()
+        req = urllib.request.Request(box["fe"] + "/api/admin/update-health-turn", data=b"", method="POST")
         with urllib.request.urlopen(req, timeout=60) as r:
             assert json.loads(r.read()) == {"ok": True}
         assert len(STUB.requests) == seen, "the health turn reached a model"
+        assert endpoints() == before, "the health turn changed the model endpoints"
         log = open(box["fe_log"], errors="replace").read()
         assert "[health-turn] could not delete" not in log
         with urllib.request.urlopen(urllib.request.Request(box["fe"] + "/api/sessions", headers=box["auth"]), timeout=30) as r:

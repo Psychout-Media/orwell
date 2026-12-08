@@ -226,7 +226,7 @@ if AUTH_ENABLED:
         "/api/admin/season-holds",
         "/api/admin/provider-credit",
         "/api/admin/fe-state",   # ORW-1475: standby/promoted + turns in flight, for the update's slot manager (direct loopback only, else admin)
-        "/api/admin/fe-state/health-turn",   # ORW-1475: one model-free turn on a new front end before it gets players (same gate)
+        "/api/admin/update-health-turn",   # ORW-1475: one model-free turn on a new front end before it gets players (same gate)
         # ORW-1470: casting steps still open (substitute in place, retry pending or gave up), for the doctor. Direct loopback only, else require_admin; kinds, ids and counts.
         "/api/admin/cast-open-faults",
         # ORW-396: the client failure beacon (POST) promises "always 204": it must work logged-out (login page / expired session).
@@ -722,6 +722,8 @@ app.include_router(setup_admin_calibration_routes())
 # ring + the secrets-redacted debug bundle. Behind require_admin; read-only by construction.
 from routes.admin_health_routes import setup_admin_health_routes, setup_admin_status_page
 app.include_router(setup_admin_health_routes())
+from routes.update_health_routes import setup_update_health_routes  # ORW-1475
+app.include_router(setup_update_health_routes())
 app.include_router(setup_admin_status_page())  # G1b: the self-contained ops page at /admin/status
 from routes.admin_live_check_routes import setup_admin_live_check_routes  # ORW-1145: deploy hold + pre-cast test account for a dev live check
 app.include_router(setup_admin_live_check_routes())

@@ -64,7 +64,7 @@ async def run(session_manager, timeout_s: float = 40.0) -> dict:
         why = await asyncio.wait_for(_drain(session_id), timeout_s)
     except asyncio.TimeoutError:
         why = f"no reply within {timeout_s:.0f} s"
-    except Exception as exc:  # noqa: BLE001 - any failure here is the answer
+    except Exception as exc:  # noqa: BLE001  # failsoft-ok: update-health-turn (the failure IS the answer: ok=false stops the update)
         logger.exception("[health-turn] failed")
         why = f"{type(exc).__name__}: {exc}"[:200]
     finally:

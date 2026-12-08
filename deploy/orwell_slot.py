@@ -514,7 +514,7 @@ class FrontendSlot(Slot):
         """One model-free turn on the promoted standby, before it is given the public port."""
         if not self.standby or not self.standby.alive:
             raise RuntimeError("no standby")
-        out = await ahttp("POST", f"{self.standby.url}/api/admin/fe-state/health-turn", host=self.host_header, timeout=50)
+        out = await ahttp("POST", f"{self.standby.url}/api/admin/update-health-turn", host=self.host_header, timeout=50)
         if not out.get("ok"):
             raise RuntimeError(f"the new front end failed its health turn: {out.get('reason') or 'not ok'}")
         return {}
