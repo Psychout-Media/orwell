@@ -8823,6 +8823,15 @@ def _sentence_has_house_awake_claim(text: str) -> bool:
                           or _sentence_has_morning_light_claim(text)))
 
 
+def _cast_names_masked(sentence: str, status: dict) -> str:
+    """ORW-1564: a houseguest's NAME is not a time of day. A cast member called Dawn had every sentence naming them held as a daybreak claim at night (and the turn seam then dropped their whole turn). Capitalised
+    names only, so "at dawn" is still a claim."""
+    names = _status_names(status.get("awake")) + _status_names(status.get("asleep"))
+    for name in sorted({w for n in names for w in (n, *n.split())}, key=len, reverse=True):
+        sentence = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", "Alex", sentence)
+    return sentence
+
+
 async def screen_streamed_house_awake(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
     """ORW-422: HOLD (False) a sentence asserting the house is up / greeting the player while the engine clock is before the 8am wake (houseguests asleep); else EMIT. Same hold + next-turn re-ground as the
     unbacked-morning screen. Fail-open: any hiccup, absent clock, 8am or later, or an explicitly empty asleep list returns True."""
@@ -8837,7 +8846,10 @@ async def screen_streamed_house_awake(user, sentence: str, status_in: Optional[d
         lab = status.get("clockLabel")
         if not (_clock_is_before_house_wake(lab) or status.get("earlyMorning") is True):
             return True
-        light = _sentence_has_morning_light_claim(sentence)  # ORW-474: a light claim is a clock claim: held whoever is awake
+        claim = _cast_names_masked(sentence, status)
+        if not _sentence_has_house_awake_claim(claim):
+            return True  # ORW-1564: the only "claim" was a houseguest's own name
+        light = _sentence_has_morning_light_claim(claim)  # ORW-474: a light claim is a clock claim: held whoever is awake
         if not light:
             if status.get("asleep") == []:
                 return True
