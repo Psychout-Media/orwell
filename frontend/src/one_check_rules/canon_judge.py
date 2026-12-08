@@ -123,7 +123,7 @@ async def judge_hits(text: str, snap: dict, ctx):
     facts = established_lines(snap, ctx.side.get(SIDE), text)
     if not facts:
         return []
-    from src.one_check_rules.fact_judge import _sentences, timeout_s
+    from src.one_check_rules.fact_judge import _count_turn, _sentences, timeout_s
     sents = {i: (off, s) for i, off, s in _sentences(text) if s.strip()}
     if not sents:
         return []
@@ -137,6 +137,8 @@ async def judge_hits(text: str, snap: dict, ctx):
             url, model, headers = resolve_endpoint("utility", owner=ctx.owner)
         if not url or not model:
             return []
+        if not ov:
+            _count_turn(ctx.owner, "canon-judge-turns")
         body = ("FACTS:\n" + "\n".join(f"({k}) {f}" for k, f in enumerate(facts, 1))
                 + "\n\nREPLY:\n" + "\n".join(f"({i}) {' '.join(s.split())}" for i, (_o, s) in sents.items()))
         calls = await asyncio.wait_for(call(url, model, [{"role": "system", "content": PROMPT}, {"role": "user", "content": body}], [TOOL],
@@ -146,6 +148,8 @@ async def judge_hits(text: str, snap: dict, ctx):
         raise
     except Exception as e:  # failsoft-ok: no verdict is no finding; the reply is the story as written
         logger.info("[one-check] canon judge unavailable: %s", type(e).__name__)
+        if not ov:
+            _count_turn(ctx.owner, "canon-judge-timeout" if isinstance(e, asyncio.TimeoutError) else "canon-judge-error")
         if ov:
             ov[2].append("timeout" if isinstance(e, asyncio.TimeoutError) else type(e).__name__)
         return []
