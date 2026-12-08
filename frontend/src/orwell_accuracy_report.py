@@ -113,11 +113,11 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
         if not isinstance(cl, dict):
             continue
         for rule, v in cl.items():
-            n, ch = (strict_count(v.get("cuts")), strict_count(v.get("chars"))) if isinstance(v, dict) else (None, None)
-            if n is None or ch is None:
+            nc, ch = (strict_count(v.get("cuts")), strict_count(v.get("chars"))) if isinstance(v, dict) else (None, None)  # never `n`: that is the turn count
+            if nc is None or ch is None:
                 continue
             o = ledger.setdefault(str(rule), {"cuts": 0, "chars": 0})
-            o["cuts"] += n
+            o["cuts"] += nc
             o["chars"] += ch
     mismatches = ledger.get("round-text-mismatch", {}).get("cuts", 0)
     ledger_cuts = {r: v for r, v in sorted(ledger.items()) if r != "round-text-mismatch"}
