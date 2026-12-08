@@ -221,6 +221,16 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
     return acts
 
 
+def _daytime_nap_allowed(status: Any) -> bool:
+    """ORW-1552: a started game in the morning or afternoon with no card open; the engine still has the last word on the nap."""
+    if not isinstance(status, dict) or status.get("started") is False or status.get("finished") or status.get("seasonOver"):
+        return False
+    pend = status.get("pending")
+    if isinstance(pend, dict) and (pend.get("kind") or "").strip():
+        return False
+    return str(status.get("timeOfDay") or "").strip().lower() in ("morning", "afternoon")
+
+
 def open_place(proposals: Any) -> Optional[list]:
     """ORW-1347: the rooms the player's going (or asking someone along) could mean when the reading could not settle it; None when there is no such act."""
     for p in proposals if isinstance(proposals, list) else []:
@@ -593,9 +603,13 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             asked_by = state.get("openTalkAsk")
             if isinstance(asked_by, dict) and isinstance(asked_by.get("from"), dict):  # ORW-1520: following the one who asked for a word is saying yes: their ask says where
                 acts = [("followInvite", {"id": a[1]["id"], "room": asked_by.get("room"), "source": "ask"}) if a[0] == "follow" and a[1]["id"] == str(asked_by["from"].get("id")) else a for a in acts]
-        from src.agent_loop import _bedtime_board_allows, _season_room_names
+        from src.agent_loop import _bedtime_board_allows, _nap_hours_from_text, _season_room_names
         if any(a[0] == "turnIn" for a in acts) and not _bedtime_board_allows(status):
-            acts = [a for a in acts if a[0] != "turnIn"]  # the board does not allow a night's sleep just now: the engine's own rule, not a pattern
+            if _daytime_nap_allowed(status):  # ORW-1552: lying down in the day is a nap (the engine decides how long they really sleep)
+                hours = _nap_hours_from_text(text)
+                acts = [("nap", {} if hours is None else {"hours": hours}) if a[0] == "turnIn" else a for a in acts]
+            else:
+                acts = [a for a in acts if a[0] != "turnIn"]  # the board does not allow a night's sleep just now: the engine's own rule, not a pattern
             if not acts:
                 return False
         from routes import chat_helpers as _ch

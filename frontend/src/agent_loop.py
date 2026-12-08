@@ -2560,6 +2560,18 @@ def _nap_applied(result) -> bool:
         return False
 
 
+async def _while_you_slept(user) -> str:
+    """ORW-417 / ORW-1552: the one-shot WHILE YOU SLEPT line rides the post-nap moment prompt; the turn's context was built before the nap, so fetch it. "" when there is none."""
+    try:
+        from src import orwell_engine
+        mp = await orwell_engine.get_moment_prompt(user=user)
+        m = re.search(r"- WHILE YOU SLEPT[^\n]*", (mp or {}).get("systemPrompt") or "") if isinstance(mp, dict) else None
+        return "\n" + m.group(0) if m else ""
+    except Exception as exc:
+        _failsoft_note("agent_loop:_while_you_slept", exc)
+        return ""
+
+
 _NAP_DIRECT_NOTE = (
     "(Production note, not for the player.) The player took a nap and the game has just run it: the nap result above is what the game shows. Voice them waking ONLY from that result and the WHILE YOU SLEPT line "
     "below; never invent what happened elsewhere in the house, and do not call nap again. If the result shows the nap ended early (wokenBy) or that line says it was cut short, voice that: how long they actually slept and what woke them.")
@@ -12376,15 +12388,7 @@ async def _stream_agent_loop_impl(
                     messages.append({"role": "tool", "tool_call_id": _np_call_id, "content": f"### nap\n```\n{_np_out[:4000]}\n```"})
                     _np_note = _NAP_DIRECT_NOTE if _np_applied else "(Production note, not for the player.) The game refused the nap: voice the `why` above in the fiction; the player did NOT sleep and no time passed."
                     if _np_applied:
-                        try:  # the one-shot WHILE YOU SLEPT read rides the post-nap moment prompt: hand it to the narrator now (the per-turn context was built before the nap)
-                            from src import orwell_engine as _oe_np
-                            _np_mp = await _oe_np.get_moment_prompt(user=_force_owner)
-                            _np_m = re.search(r"- WHILE YOU SLEPT[^\n]*", (_np_mp or {}).get("systemPrompt") or "") if isinstance(_np_mp, dict) else None
-                            if _np_m:
-                                _np_note += "\n" + _np_m.group(0)
-                        except Exception as _fs_exc:
-                            _failsoft_note("agent_loop:_stream_agent_loop_impl:7", _fs_exc)
-                            pass
+                        _np_note += await _while_you_slept(_force_owner)
                         _note_belt(owner, "nap-direct")
                     messages.append({"role": "system", "content": _np_note})
             except Exception as _np_err:
@@ -12442,6 +12446,8 @@ async def _stream_agent_loop_impl(
                         tool_events.append(_af_ev)
                         if _af_tool == "turnIn":
                             _af_ok = _turn_in_applied(_af_result)
+                        elif _af_tool == "nap":
+                            _af_ok = _nap_applied(_af_result)  # ORW-1552: a refusal (`ok:false`) is not a nap
                         else:
                             _af_ok = (isinstance(_af_result, dict) and not _af_result.get("error") and _af_result.get("exit_code") in (0, None)
                                       and not re.search(r'"(?:refused|illegal|held|error)"\s*:\s*(?!false|null)', _af_out))
@@ -12452,6 +12458,8 @@ async def _stream_agent_loop_impl(
                         messages.append({"role": "tool", "tool_call_id": _af_id, "content": f"### {_af_tool}\n```\n{_af_out[:4000]}\n```"})
                         if _af_ok:
                             _note_belt(owner, "act-first:" + _af_tool)
+                            if _af_tool == "nap":
+                                _af_notes.append(_NAP_DIRECT_NOTE + await _while_you_slept(_force_owner))
                             if _af_tool == "turnIn":
                                 _turn_slept = True
                                 _mark_recap_voiced(owner, session_id, _af_out)  # ORW-1155
