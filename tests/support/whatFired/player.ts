@@ -41,6 +41,11 @@ export interface PlayOpts {
    * lasts longer plays a different season. The nightly what-fired report, the whole-season mix guard and the survival tests turn it on.
    */
   survive?: boolean;
+  /**
+   * ORW-1563: try each late-game lever a few times from week `PROBE_FROM_WEEK`, while the player is still in. The surviving player keeps these for week `HOSTILE_FROM_WEEK` on, so a season that voted it out earlier
+   * measured every flag behind them as ZERO. The nightly what-fired report turns it on; the real-path tests and the mix guard do not (their seeded seasons stay as they are).
+   */
+  probeLevers?: boolean;
   /** ORW-810: called once with the live session BEFORE the character is created: the place for a switch read at createCharacter (the premiere entrances). */
   beforeCreate?: (sess: any) => void;
   /** ORW-741: called once when the season ends (finished, capped or watched), with the live session: the place to read a post-season view, or flip a read-only feature and read it again. */
@@ -165,6 +170,9 @@ export const ALL_DEAL_KINDS = ["safety", "vote", "final-two", "target-other", "c
 const DEAL_TRIES = 3;
 /** ORW-778: the game week from which the scripted player plays its hostile and risky moves (fights, accusations, exposing, confronting, and making deals: a houseguest may take a deal with a plan to break it, and the first scripted seasons showed a player with many deals flipped on by most of the house). Before it the player is a pleasant floater building a base. */
 export const HOSTILE_FROM_WEEK = 9;
+/** ORW-1563: the week the probe moves start, and the moves, one per eligible talk turn in this order: deals pitched with a third houseguest in the room, two accusations, two public claims (the second one carries the repetition cost). */
+export const PROBE_FROM_WEEK = 2;
+export const LEVER_PROBES = ["makeDeal", "makeDeal", "makeDeal", "accuseTie", "accuseTie", "exposeSecret", "exposeSecret"] as const;
 
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const { seed } = opts;
@@ -230,6 +238,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const spentFacts = new Set<string>(); const tradedTo = new Set<string>();
   const dealTries = new Map<string, number>(); const dealMade = new Set<string>();
   let allianceId: string | undefined;
+  const probes: Array<(typeof LEVER_PROBES)[number]> = opts.probeLevers === true ? [...LEVER_PROBES] : [];
 
   const pass = async (tag: string): Promise<void> => { // the held night, played the way a person plays it: hang out through the day, turn in at night
     for (let k = 0; k < 60; k++) {
@@ -347,6 +356,13 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     // ORW-1117: the surviving player takes a one-hour daytime nap now and then, so the nap lever (flag ORWELL_NAP) is reached and the nightly ablation can measure it (the lever refuses by itself outside its window)
     if (opts.survive === true && t % 24 === 11 && ["morning", "afternoon"].includes(sess().live?.timeOfDay)) { const n = await social("nap", { hours: 1 }); if (n?.ok === true) return; }
     if (present.length === 0) { await social("hangOut", { maxBeats: 2 }); return; }
+    if (probes.length && week >= PROBE_FROM_WEEK && t % 4 === 2 && present.length >= 2 && !sess().live?.evictionOrder?.includes(sess().house?.player?.id)) {
+      const move = probes.shift()!, a = present[probes.length % present.length]!, b = present[(probes.length + 1) % present.length]!;
+      if (move === "makeDeal") { const d = await pitchDeal({ with: a, kind: "safety", terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(a); }
+      else if (move === "accuseTie") await social("accuseTie", { aId: a, bId: b });
+      else await social("exposeSecret", { bluff: true, subject: a });
+      return;
+    }
     if (opts.survive === true && await survive(t, present)) return;
     const npc = present[t % present.length]!, other = present[(t + 1) % present.length]!;
     // ORW-778: the hostile moves (a fight, an accusation, a secret used against someone, a confrontation) make enemies and raise the player's threat, so a player who means to last keeps them for the late game
