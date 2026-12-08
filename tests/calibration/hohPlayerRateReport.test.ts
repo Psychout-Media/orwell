@@ -18,14 +18,15 @@ const calls: Rec[] = [];
 vi.mock("../../src/domain/competitionOutcome", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../src/domain/competitionOutcome")>();
   const { TEMPERATURE_CONSTANTS } = await import("../../src/domain/temperatureConstants");
-  const RELEVANT: Record<string, "physical" | "mental" | "social"> = { physical: "physical", mental: "mental", social: "social", endurance: "physical" };
+  // ORW-868: the resolver's own stat map (every competition type), so each rebuilt stat term is the stat the resolver actually scored.
+  const RELEVANT = orig.RELEVANT;
   return {
     ...orig,
     resolveCompetition: (...args: Parameters<typeof orig.resolveCompetition>) => {
       const [competitors, type, intents, , constants, secondary] = args;
       const res = orig.resolveCompetition(...args);
       const w = (constants ?? TEMPERATURE_CONSTANTS).outcome;
-      const stat = RELEVANT[type] ?? "physical";
+      const stat = RELEVANT[type];
       const terms: Rec["terms"] = {};
       for (const c of competitors) {
         const eff = secondary && secondary !== stat ? c.stats[stat] * (1 - w.mixedSecondaryWeight) + c.stats[secondary] * w.mixedSecondaryWeight : c.stats[stat];
@@ -112,7 +113,7 @@ function headlessArm(): Arm {
   for (const seed of SEEDS) {
     const from = calls.length; const t = tracker(arm);
     const s = new GameSessionRegistry().sandboxFor(`wf-${seed}`).session as any; // eslint-disable-line @typescript-eslint/no-explicit-any
-    s.createCharacter({ playerName: "The Player", seed, archetype: "floater" });
+    s.createCharacter({ playerName: "The Player", seed }); // ORW-868: unauthored, like the played arms, so all three arms measure the same player (the cast's mean aptitude)
     for (let i = 0; i < 9000; i++) {
       const v = s.advanceGame(); if (v.held) endHeldNightSync(s);
       if (v.pending) resolvePending(v.pending, (r) => void s.submitDecision(r));
