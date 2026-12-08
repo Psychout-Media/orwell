@@ -38,9 +38,9 @@ run python3 ci/check_no_internal_details.py
 step "short-list guard (ORW-511: no new short dealt list, no new example line or closed menu in prompt text, unless allowlisted with a reason)"
 run python3 ci/check_short_lists.py
 
-step "narrator rule lines need a test (ORW-1329, TC-7.5: a new or edited rule in BASE_GAME_MASTER_PROMPT needs a manifest entry; its test must fail without the rule)"
+step "narrator rule lines need a test (ORW-1329, TC-7.5: a new or edited line in a narrator rule section, engine or front end, needs a manifest entry; its test must fail without the rule)"
 run node ci/check_narrator_rules.mjs
-run node ci/verify_narrator_rule_tests.mjs
+run env PYTHON="$PY" node ci/verify_narrator_rule_tests.mjs
 
 step "every pinned front-end dependency installs on the Python production runs (ORW-955, ci/prod_python_version)"
 run python3 ci/check_lock_prod_python.py
