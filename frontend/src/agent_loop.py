@@ -2412,6 +2412,16 @@ def _asked_to_go_somewhere(text: str, room_names) -> bool:
     return bool(themed) and bool(re.search(r"\b" + _GO_VERB + r"\b", msg, re.IGNORECASE))
 
 
+def _reading_failed(owner) -> bool:
+    from src.reading_turn import turn_reading_failed
+    return turn_reading_failed(owner)
+
+
+def _player_said_they_are_going(text: str, room_names) -> bool:
+    """ORW-1578: either of the two existing checks on the player's own words (an intent to go, or a go-verb with a house room)."""
+    return _player_asked_to_move(text, room_names) or _asked_to_go_somewhere(text, room_names)
+
+
 # Live hotfix (Ryne: "I shouldn't be able to just poof there by speaking the name of it"): the auto-move belt moved an engaged player alone into a bedroom because a room was NAMED in the talk. Only an INTENT TO GO in the
 # player's own words moves them: "I go / head / walk to <room>", "let's go to <room>", an imperative at the start of a sentence, or following someone out. Mentioning, asking about or discussing a room moves nobody.
 _PI_SUBJECT = (r"(?:(?:^|(?<=[.!?;\n\"\u201c\u2014]))\s*|\b(?:and\s+then|then|so|and)\s+|\blet(?:'s|\u2019s|\s+us|\s+me)\s+|"
@@ -15577,6 +15587,11 @@ async def _stream_agent_loop_impl(
                 desc = "moveTo: BLOCKED"
                 result = {"error": "The player went to bed this turn and did not ask to go anywhere: they stay in bed. Do not move them; narrate the sleep only.", "exit_code": 1, "blocked": True}
                 logger.info("[orwell] ORW-940 moveTo refused after turnIn in the same turn user=%s", owner)
+            elif block.tool_type == "moveTo" and str(_act_first_outcome or "").lower().startswith(("noaction", "skipped")) and not _reading_failed(owner) and not _player_said_they_are_going(_extract_last_user_message(messages) or "", _season_room_names(owner)):
+                # ORW-1578: nothing read an act in the player's message (it was read as none, or had no cue to read) and it says nothing about going anywhere, so the narrator does not walk them off. A reading that failed or timed out refuses nothing (ORW-1128).
+                desc = "moveTo: BLOCKED"
+                result = {"error": "The player did not say they are going anywhere: they stay where they are. Do not move them; narrate this room.", "exit_code": 1, "blocked": True}
+                logger.info("[orwell] ORW-1578 moveTo refused: the player did not ask to go user=%s", owner)
             else:
                 yield (
                     f'data: {json.dumps({"type": "tool_start", "tool": block.tool_type, "command": cmd_display, "round": round_num})}\n\n'

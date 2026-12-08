@@ -43,14 +43,15 @@ describe("the recap lists only what happened in front of the player", () => {
     record("alliance-pitch", "OFFER-LINE");
     record("alliance-pitch-withdrawn", "REFUSAL-LINE");
     record("house-event", "The player went through the hallway into the bedroom, in plain sight of someone");
+    record("house-event", "The player and someone left the backyard together for the kitchen, in plain sight of others");
     record("house-event", "CONTROL-HOUSE-LINE");
-    for (const content of ["Someone confided in you — you came away believing something", "CONTROL-HEARD checked in (warm)"]) {
+    for (const content of ["Someone confided in you — you came away believing something", "CONTROL-HEARD checked in (warm)", "CONTROL-ASIDE confronted them (angry); they turn the question aside"]) {
       sb.engine.knowledge.seedBelief(npc, { content, factId: `gossip:${content}` }, "witnessed");
       sb.engine.knowledge.surfaceInformationTo(PLAYER, { content }, `told-by:${npc}`);
     }
     const recap = session.turnIn().dailyRecap!;
     const text = JSON.stringify([recap.highlights, recap.surfaced, recap.yourDay ?? []]);
-    for (const gone of ["OFFER-LINE", "REFUSAL-LINE", "went through", "confided in you", "(warm)"]) expect(text).not.toContain(gone);
+    for (const gone of ["OFFER-LINE", "REFUSAL-LINE", "went through", "together for the", "confided in you", "(warm)", "(angry)"]) expect(text).not.toContain(gone);
     expect(text).toContain("CONTROL-HOUSE-LINE");
     expect(text).toContain("CONTROL-HEARD checked in");
   });
