@@ -59,8 +59,8 @@ that waits for the player is the player's own toast.
   the second mingle is the bed rush and the first morning. The circle is one beat, after the tour.
 - Entrances document: toast batch of two is replaced by one speaker per turn; "toast ends, then the
   schedule" is replaced by beats 7 and 8; the bed claims on walk-in are gone.
-- 0206: the whole-house hold lifting when the player walks in is replaced by beat 3 (gathered until
-  the last arrival).
+- 0206: the whole-house hold lifting when the player walks in is replaced by beat 3 (nobody is held; the common
+  area fills).
 
 ## Answered by the product owner (2026-12-06)
 
