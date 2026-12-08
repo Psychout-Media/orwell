@@ -12,6 +12,8 @@ import { describe, it, expect, vi } from "vitest";
  * Measured 2026-11-24 (seeds 1-12, weeks 1-5, shipped flags): the player won A 0/45, B 0/36, C 1/53 of the HOH comps they were in. At the comps they lost, the mean gap to the winner
  * was stat -0.12, temperature -0.29 to -0.33, emotion -0.02 to -0.05, intent 0 (always "compete"), rest -0.48 (A) / -0.28 (B) / +0.02 (C). Removing every rest term from the same
  * rolls would have given the player 1/45 (A) and 0/36 (B). The player's stats are 0.5 on average against an NPC mean of 0.556 (about 9th of 16 on the comp's stat).
+ * Measured 2026-12-08 (seeds 1-24, weeks 1-5, after ORW-868): the unauthored headless player (the cast's mean aptitude) won 7/121 (5.8%), near a fair share of about 7.7%
+ * for fields of 16 down to 11. The played arms author a floater (0.45/0.5/0.55) through the what-fired driver, so they measure that archetype, not parity: A 0/54, B 1/72.
  */
 type Rec = { field: string[]; type: string; winner: string; terms: Record<string, { stat: number; temp: number; emo: number; intent: number; rest: number; total: number; intentName: string; deficit: number }> };
 const calls: Rec[] = [];
