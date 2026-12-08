@@ -453,7 +453,7 @@ import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, pickAskedC
 import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
-import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal } from "../../engine/houseMeeting";
+import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal, meetingPrice } from "../../engine/houseMeeting";
 import { decideTellToPlayer, newsWorthBringing, presentedBand, sayable, tellChance, toPlayerKey, type SayableBelief } from "../../engine/claimsToPlayer";
 import { COUPLE_TOLD, coupleContent, coupleFactId, couplePair, passableCouples, retold, writeCouple } from "../../engine/coupleTold"; // ORW-767
 import { HIDE, HIDDEN_TYPES, hideChance } from "../../engine/fakedDistance";
@@ -3466,6 +3466,8 @@ export class GameSessionAdapter implements GameSession {
     for (const l of listeners) {
       const acc = accusation.get(l); if (!acc) continue;
       const out = listenerOutcome(this.rel.edge(l, caller).trust, this.rel.edge(l, accused).trust, answer);
+      // ORW-57: calling the house together costs the caller, player or houseguest alike (hidden).
+      this.rel.applyImpactDirected(l, caller, meetingPrice(out, this.agendaCharacterOf(l)?.archetype), { next: () => 0.5 } as RandomnessSource); // no jitter, no draw
       const held = find(l, acc.id), red = redirectClaims.get(l) ? find(l, redirectClaims.get(l)!.id) : undefined;
       if (!held) continue;
       if (out === "holds-harder") {

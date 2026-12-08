@@ -55,7 +55,17 @@ export const MEETING = {
   redirectSway: 0.05,
   /** Confidence an admission lifts a listener's belief to; a held-harder denial adds `holdBump`. */
   admitConfidence: 0.95, holdBump: 0.15,
+  /** ORW-57: what calling the house together costs the caller, per listener (hidden; bounded). Calling reads as playing hard. */
+  price: { threatDoubts: 0.06, threatUnmoved: 0.03, affinityDoubts: -0.04, peacemakerAffinity: -0.04, hotheadAffinity: 0.03 },
 } as const;
+
+/** ORW-57: one listener's move toward the caller. A persuaded listener adds no threat; a peacemaker resents the scene either way and a hothead respects it. Empty when nothing moves. */
+export function meetingPrice(outcome: ListenerOutcome, archetype: string | undefined): { threat?: number; affinity?: number } {
+  const p = MEETING.price;
+  const threat = outcome === "doubts" ? p.threatDoubts : outcome === "unmoved" ? p.threatUnmoved : 0;
+  const affinity = (outcome === "doubts" ? p.affinityDoubts : 0) + (archetype === "peacemaker" ? p.peacemakerAffinity : archetype === "hothead" ? p.hotheadAffinity : 0);
+  return { ...(threat ? { threat } : {}), ...(affinity ? { affinity } : {}) };
+}
 
 /** Archetype cunning (0..1): how readily the accused turns it around on the accuser. */
 const CUNNING_BY_ARCHETYPE: Readonly<Record<string, number>> = {
