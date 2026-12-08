@@ -107,7 +107,7 @@ describe("a played season", () => {
     } finally { if (prev === undefined) delete process.env.ORWELL_NPC_DEALS; else process.env.ORWELL_NPC_DEALS = prev; }
   }, 120000);
   it("flag on: save and load keep every deal; a later save never holds fewer", async () => {
-    const a = await playDealsGame(3, 900, { until: (x) => x.week() >= 3, user: `npcdeals-on-${Math.random()}` });
+    const a = await playDealsGame(3, 900, { until: (x) => x.week() >= 3, user: "npcdeals-on" }); // a fixed id: the season's streams are keyed by it, and a random one could play three weeks with no pact (ORW-76)
     const first = a.session.deals.serialize();
     expect(first.length).toBeGreaterThan(0);
     const snap1 = JSON.parse(JSON.stringify(a.session.snapshot())) as { deals: Array<{ id: string }> };
