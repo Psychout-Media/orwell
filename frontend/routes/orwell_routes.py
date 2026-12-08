@@ -2615,7 +2615,7 @@ def setup_orwell_routes() -> APIRouter:
     _FE_COUNT_SURFACES = frozenset({"ws:resync-heal-benign"})  # allowlist: a beacon cannot grow the tally with arbitrary surface names
     _FE_REPORT_CAPS = {"surface": 80, "errorClass": 120, "detail": 300}
     #: A42: the client fail-soft sites allowed to raise a RED health event (each is a real anomaly the client auto-corrects, or a refusal it degrades around).
-    _FE_RED_SURFACES = frozenset({"ws:resync-heal", "ws:resync-reconcile-failed", "ws:beat-backwards", "ws:reconnect-run-gone", "ws:chat-subscribe-refused"})
+    _FE_RED_SURFACES = frozenset({"ws:resync-heal", "ws:resync-reconcile-failed", "ws:beat-backwards", "ws:reconnect-run-gone", "ws:chat-subscribe-refused", "ws:ack-timeout"})
 
     def _fe_report_session_user(request: Request) -> Optional[str]:
         """The logged-in user behind a beacon on the auth-exempt /fe-report, or None (logged out / invalid cookie)."""

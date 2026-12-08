@@ -71,6 +71,7 @@ CLIENT_SITES = [
     ("ws:beat-backwards", "10 -> 4", "heal downward + resync"),
     ("ws:reconnect-run-gone", "RunGoneOnReconnect", "ws-resync history reconcile"),
     ("ws:chat-subscribe-refused", "SubscribeRefused", "SSE fallback"),
+    ("ws:ack-timeout", "WsAckTimeout", "history reconcile"),
 ]
 
 
@@ -125,7 +126,7 @@ def test_the_client_call_sites_report_red_and_no_todo_1599_remains():
     splice = _read("static", "js", "chatWsSplice.js")
     ws = _read("static", "js", "orwellWs.js")
     for surface, src in (("ws:resync-heal", splice), ("ws:resync-reconcile-failed", splice), ("ws:beat-backwards", ws),
-                         ("ws:reconnect-run-gone", ws), ("ws:chat-subscribe-refused", ws)):
+                         ("ws:reconnect-run-gone", ws), ("ws:chat-subscribe-refused", ws), ("ws:ack-timeout", ws)):
         assert f"OrwellReport.fail('{surface}'" in src, f"{surface}: the fail-soft site must report through OrwellReport.fail"
     for f in (splice, ws, _read("src", "tool_implementations.py")):
         assert "TODO(#1599)" not in f
