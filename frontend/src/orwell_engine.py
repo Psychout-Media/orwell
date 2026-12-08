@@ -1257,7 +1257,8 @@ def set_player_line(user, text: str | None, previous_reply: str | None = None) -
 
 
 async def get_moment_prompt(moment: str | None = None, user: str | None = None, timeout: float | None = None,
-                            brief: dict | None = None, world_first: bool = False, snapshot_id: str | None = None) -> dict:
+                            brief: dict | None = None, world_first: bool = False, snapshot_id: str | None = None,
+                            prose_toolless: bool = False) -> dict:
     """The managed system prompt to inject for this user's current (or given) moment.
 
     ``brief`` (Showrunner memory, ORWELL_SHOW_BRIEF): when given, the engine also returns ``showBrief`` — the
@@ -1271,6 +1272,8 @@ async def get_moment_prompt(moment: str | None = None, user: str | None = None, 
         args["worldFirst"] = True
         if isinstance(snapshot_id, str) and snapshot_id:
             args["snapshotId"] = snapshot_id
+    if prose_toolless is True:
+        args["proseToolless"] = True  # ORW-1328: the standing instructions drop the calling guidance for tools the request does not hold
     if brief is not None:
         args["brief"] = brief
     if _ENTRANCE_VOICED.get(str(user or "")):

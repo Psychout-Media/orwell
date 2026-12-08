@@ -1361,6 +1361,8 @@ export interface MomentPromptReq {
   /** ORW-1247 (world first, S2): the front end's per-turn opt-in (only sent under ORWELL_WORLD_FIRST). The narrator prompt stops inviting `feltMinutes`. Absent/false => byte-identical.
    * (S6) With the opt-in AND the snapshot id `settleWorld` returned, the view also carries `worldBlock`, built only from that frozen snapshot; either one absent (or an unknown id) => no `worldBlock`. */
   worldFirst?: boolean;
+  /** ORW-1328: the narrator request of this turn holds none of the reading-owned tools, so the standing instructions drop their calling guidance. */
+  proseToolless?: boolean;
   /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block (S6); ignored while the engine builds none. */
   snapshotId?: string;
   /** ORW-1291 (TC-3.3, behind ORWELL_READING_CALL): the reading call's verdict on whether the player pitched a deal this turn. `false` => the narration view carries no `dealConsent` (the narrator is told what a pitch would get only on a turn that has one). Absent/true => byte-identical. */
