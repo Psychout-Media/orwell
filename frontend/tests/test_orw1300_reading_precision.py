@@ -208,3 +208,39 @@ def test_asking_for_privacy_is_in_the_set_and_a_wrong_one_counts_as_a_wrong_comm
     mine = [r for r in rcr.paraphrase_rows() if r["intent"] == "ask-privacy"]
     assert len({r["text"] for r in mine}) == 10 and {r["acts"][0]["kind"] for r in mine} == {"ask-privacy"}
     assert "ask-privacy" in rcr.DISPOSED_SOCIAL
+
+
+def _all(*proposals):
+    raw = [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"words": "w", "targets": {"ids": ["npc:1"], "room": None}, **p} for p in proposals]}}]
+    return rc.validate(raw, roster=ROSTER, rooms=["kitchen"])
+
+
+def test_only_the_players_own_pledge_is_a_promise():
+    """ORW-1300: how it is voiced decides: a view or someone else's words record nothing, and one offered for something back is an offer."""
+    term = {"what": "no-nominate", "conditional": False}
+    for voiced in ("view", "not-own"):
+        got = _read(kind="promise", promise={**term, "voiced": voiced})
+        assert got["kind"] == "talk" and got["unsure"] == "promise" and "promise" not in got
+    offer = _read(kind="promise", promise={**term, "voiced": "in-return"})
+    assert offer["kind"] == "pitch" and "promise" not in offer and "dealKind" not in offer
+    assert _read(kind="promise", sure=False, promise={**term, "voiced": "in-return"})["kind"] == "talk"
+    assert _read(kind="promise", promise={**term, "voiced": "pledge"})["promise"] == term
+    item = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]
+    assert item["promise"]["required"] == ["what", "voiced"]
+
+
+def test_a_bare_yes_to_an_offer_proposes_nothing():
+    yes = {"kind": "pitch", "awaitsYes": False, "dealKind": "safety"}
+    assert [p["kind"] for p in _all(yes)] == ["talk"] and "dealKind" not in _all(yes)[0]
+    assert [p["kind"] for p in _all(yes, {"kind": "search"})] == ["search"]
+    assert [p["kind"] for p in _all(yes, {"kind": "talk"})] == ["talk"]
+    assert _all({"kind": "pitch", "awaitsYes": True, "dealKind": "safety"})[0]["dealKind"] == "safety"
+    assert _all({"kind": "pitch", "awaitsYes": False, "socialKind": "join-alliance"})[0]["socialKind"] == "join-alliance"
+
+
+def test_how_a_wait_ends_decides_what_is_kept():
+    wait = {"passesTime": True, "minutes": 30, "clock": 9, "restOfPartOfDay": True}
+    assert _read(kind="other", wait={**wait, "ends": "event", "event": "eviction"})["wait"] == {"untilEvent": True, "event": "eviction"}
+    assert _read(kind="other", wait={**wait, "ends": "event"})["wait"] == {"untilEvent": True}
+    assert "wait" not in _read(kind="other", wait={**wait, "ends": "not-waiting", "event": "nominations"})
+    assert _read(kind="other", wait={"passesTime": True, "ends": "length", "minutes": 30})["wait"] == {"minutes": 30}
