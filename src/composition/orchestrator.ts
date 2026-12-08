@@ -792,7 +792,16 @@ export class Orchestrator {
       const playerFacts = (candidate.knowledge?.knowledge?.[PLAYER] ?? [])
         .filter((f) => /^(told-by:|overheard:|gossip|surfaced)/.test(f.pathway))
         .map((f) => f.content);
-      const sanctioned = (c: string): boolean => playerFacts.some((f) => f.includes(c));
+      // ORW-792: words the player had BEFORE the hidden record was written tell them nothing new (an engine line that happens to repeat one they saw). Order decides, so the other direction (hidden first,
+      // then shown) is still a leak.
+      const saidFirst = (c: string): boolean => {
+        for (const e of candidate.events) {
+          if (e.hidden && e.content === c) return false;
+          if (!e.hidden && e.witnessSet.includes(PLAYER) && e.content.includes(c)) return true;
+        }
+        return false;
+      };
+      const sanctioned = (c: string): boolean => playerFacts.some((f) => f.includes(c)) || saidFirst(c);
       // ORW-832: one pass over the view for every hidden line at once (was one `view.includes` scan per line: hidden x view, both growing with the season); the same verdict.
       if ((hidden.length <= 12 ? hidden.filter((c) => c && view.includes(c)) : [...patternsFoundIn(view, hidden)]).some((c) => !sanctioned(c))) faults.push({ when, kind: "vault-leak" });
     }

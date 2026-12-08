@@ -342,6 +342,17 @@ describe("R3 — the Vault-leak sweep scans the DELTA hidden contents, and stays
     expect(faults.some((f) => f.kind === "vault-leak")).toBe(true);
   });
 
+  it("ORW-792: a hidden record that repeats a line the player had already seen is not a leak (it would refuse every later turn)", () => {
+    const { reg, orch, U } = liveRig(13);
+    const sb = reg.sandboxFor(U);
+    const baseline = reg.snapshot(U);
+    sb.engine.events.record({ id: "twin:v", ts: 1, type: "house-event", initiator: npc(1), witnessSet: [PLAYER, npc(1)], hidden: false, content: "a line TWIN-SENTINEL" });
+    sb.engine.events.record({ id: "twin:h", ts: 2, type: "house-event", initiator: npc(1), witnessSet: [npc(1), npc(2)], hidden: true, content: "a line TWIN-SENTINEL" });
+    for (const trustEventPrefix of [true, false]) {
+      expect(orch.checkpoint(baseline, reg.snapshot(U), sb, "player-turn", { trustEventPrefix }).some((f) => f.kind === "vault-leak")).toBe(false);
+    }
+  });
+
   it("the delta sweep scans only the NEW hidden contents, not the whole hidden history", () => {
     const { reg, orch, U } = liveRig(21);
     const sb = reg.sandboxFor(U);
