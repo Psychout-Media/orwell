@@ -103,6 +103,9 @@ def test_a_promoted_standby_takes_the_public_port_with_no_failed_request(tmp_pat
         st = _wait_state(priv, lambda s: s["activated"] and s["tookPublic"], 60, [a, b])
         t_switch = time.monotonic()
         time.sleep(1.0)
+        end = time.monotonic() + 30
+        while len(results) <= 100 and time.monotonic() < end:  # a loaded box sends them slower: keep asking until there is enough traffic to judge
+            time.sleep(0.05)
         stop.set()
         th.join(5)
         assert st["failed"] is None
