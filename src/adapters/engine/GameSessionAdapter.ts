@@ -10864,7 +10864,9 @@ export class GameSessionAdapter implements GameSession {
       if (bed) {
         br.log.push({ tick, who: id, room: roomOfBed(bed) });
         // ORW-1565: they reached the bed to claim it, so they are in that room (a game a person is playing; never the player, never into a locked door).
-        if (s.playedGame === true) this.engineMoveNpc(id, roomOfBed(bed), { category: "show-pacing", source: "bed-rush" }, { atOnce: true });
+        // ORW-1194: whoever is in a talk with the player stays in it (the bed is theirs; they walk later), and nobody is walked into a room the player kept to themselves.
+        const room = roomOfBed(bed);
+        if (s.playedGame === true && this.talkHoldNow()?.npc !== id && !this.roomKeptFrom(id, room)) this.engineMoveNpc(id, room, { category: "show-pacing", source: "bed-rush" }, { atOnce: true });
       }
     }
     // Anyone living with no plan (a late arrival to the house) just takes what is left once the player has a bed.

@@ -71,6 +71,18 @@ describe("the bed rush: nothing before the toast, and a claim needs the room", (
 });
 
 describe("the bed rush: the player always keeps a real choice", () => {
+  it("ORW-1194: the one the player is talking with claims a bed without being walked out of the talk", () => {
+    const s = start(7);
+    toCircleClosed(s);
+    const priv = s as unknown as { presence: Map<string, string>; live: { talkHold?: unknown }; absHour(): number; startBedRush(): { plan: Record<string, { at: number }> } };
+    const first = Object.entries(priv.startBedRush().plan).sort((a, b) => a[1].at - b[1].at)[0]![0];
+    const hold = (): void => { priv.presence.set("player", "living-room"); priv.presence.set(first, "living-room"); priv.live.talkHold = { npc: first, room: "living-room", until: priv.absHour() + 100, private: true, since: priv.absHour() - 1 }; };
+    hold();
+    for (let i = 0; i < 4 && liveOf(s).beds?.owner[first] === undefined; i++) step(s);
+    expect(liveOf(s).beds!.owner[first], "the claim still happens").toBeDefined();
+    expect(priv.live.talkHold, "the talk still stands").toBeDefined();
+    expect(priv.presence.get(first)).toBe("living-room");
+  });
   it("ORW-1565: a houseguest who claims a bed is standing in that room when they claim it", () => {
     const s = start(7);
     toCircleClosed(s);
