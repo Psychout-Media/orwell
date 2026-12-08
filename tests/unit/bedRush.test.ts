@@ -71,6 +71,18 @@ describe("the bed rush: nothing before the toast, and a claim needs the room", (
 });
 
 describe("the bed rush: the player always keeps a real choice", () => {
+  it("ORW-1565: a houseguest who claims a bed is standing in that room when they claim it", () => {
+    const s = start(7);
+    toCircleClosed(s);
+    const presence = () => (s as unknown as { presence: Map<string, string> }).presence;
+    let seen = 0;
+    for (let i = 0; i < BED_RUSH.ticks + BED_RUSH.graceTicks && !liveOf(s).bedRush?.done; i++) {
+      const before = liveOf(s).bedRush?.log.length ?? 0;
+      step(s);
+      for (const c of liveOf(s).bedRush!.log.slice(before)) { expect(presence().get(c.who), `claim ${c.who}`).toBe(c.room); seen++; }
+    }
+    expect(seen).toBeGreaterThan(5);
+  });
   it("on every seed, while the player hangs back, at least the floor of beds stays open across at least two rooms", () => {
     for (const seed of [1, 2, 3, 5, 8, 13, 21, 34, 55, 89]) {
       const s = start(seed);
