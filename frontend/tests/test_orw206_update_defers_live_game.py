@@ -456,3 +456,10 @@ def test_every_run_logs_the_idle_threshold_and_its_source(tmp_path, env, dotenv,
     out = bash(f"update_wait_for_idle_game '{tmp_path}/no.db' '{tmp_path}' 0 '{envf}'",
                env={**env, "ORWELL_UPDATE_ROOT_CONF": str(tmp_path / "absent.conf"), "ORWELL_RUN_DIR": str(tmp_path / "run")})
     assert line in out, "a run that never had to wait still records it"
+
+
+@needs_bash
+def test_a_caller_cannot_set_the_idle_threshold_below_ten_minutes(tmp_path):
+    out = bash(f"update_wait_for_idle_game '{tmp_path}/no.db' '{tmp_path}' 0 ''",
+               env={"ORWELL_UPDATE_IDLE_MINUTES": "3", "ORWELL_UPDATE_ROOT_CONF": str(tmp_path / "absent.conf"), "ORWELL_RUN_DIR": str(tmp_path / "run")})
+    assert "idle threshold: 10 min, set by the caller's environment" in out
