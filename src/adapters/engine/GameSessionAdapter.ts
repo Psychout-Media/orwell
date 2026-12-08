@@ -21994,8 +21994,8 @@ export class GameSessionAdapter implements GameSession {
       const hour = live.nightDepth ?? WAKE_HOUR;
       this.hangOutSkipStepAt = hour;
       this.hangOutPendingHours = result.minutes / 60;
-      const walkedIn = this.releaseProductionDue().map((e) => e.detail as { arriver?: { name: string }; playerEntrance?: boolean } | undefined) // ORW-1524: a wait spends game minutes, so whoever fell due in them walks in
-        .flatMap((d) => (d?.arriver && !d.playerEntrance ? [d.arriver.name] : []));
+      const walkedIn = this.releaseProductionDue().map((e) => e.detail as { arriver?: { id: EntityId; name: string }; playerEntrance?: boolean } | undefined) // ORW-1524: a wait spends game minutes, so whoever fell due in them walks in
+        .flatMap((d) => (d?.arriver && !d.playerEntrance && this.presence?.get(d.arriver.id) === this.presence?.get(PLAYER) ? [d.arriver.name] : [])); // only someone placed in the player's room "comes into the room"
       if (walkedIn.length) { result.stopReason = "observed"; result.detail = { kind: "someone-entered", who: walkedIn }; } // ORW-1557: that arrival IS the stop; never "nobody came over"
       const stopLine = hangOutStopLine(result);
       // ORW-22: the stops that had no witnessed record (approach / pulled / bedtime) get one - public and content-free, so the player-visible record shows EVERY stop (observed records itself in its probe; event-due is the ceremony's own record).

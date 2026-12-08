@@ -33,8 +33,9 @@ describe("ORW-1557: waiting during the premiere", () => {
         expect(pe(s).arrived - arrived).toBeLessThanOrEqual(1);
         if (i > 0) {
           expect(pe(s).arrived - arrived, "the wait ends with somebody walking in").toBe(1);
-          expect(r.stopReason).toBe("observed");
-          expect(r.detail.kind).toBe("someone-entered");
+          const who = pe(s).order[pe(s).arrived - 1];
+          const here = (s.presence as Map<string, string>).get(who) === (s.presence as Map<string, string>).get("player");
+          expect(r.detail?.kind === "someone-entered", "said to walk in only when they are in the player's room").toBe(here);
         }
         expect(pe(s).stage).toBe("entrances");
       }
