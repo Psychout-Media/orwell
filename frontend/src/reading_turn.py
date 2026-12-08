@@ -16,11 +16,18 @@ _LOCK = threading.Lock()
 _STASH: dict = {}   # user -> {"msg": client message id, "result": reading_call.read result, "at": monotonic}
 _MAX_USERS = 256
 _READ_THIS_TURN: set = set()  # ORW-1553: owners whose CURRENT turn's message was really read (outcome "read")
+_FELL_BACK_THIS_TURN: set = set()  # ORW-1578: owners whose CURRENT turn's reading was made and failed
 
 
 def start_turn(user) -> None:
     """A new turn: nothing has been read for it yet (a card open or a vote beat makes no reading at all)."""
     _READ_THIS_TURN.discard(user or "default")
+    _FELL_BACK_THIS_TURN.discard(user or "default")
+
+
+def turn_reading_failed(user) -> bool:
+    """ORW-1578: a reading was made for this turn and did not come back; then nothing may be refused to the storyteller on the strength of "nobody read an act"."""
+    return (user or "default") in _FELL_BACK_THIS_TURN
 
 
 def turn_was_read(user) -> bool:
@@ -31,8 +38,11 @@ def turn_was_read(user) -> bool:
 def _mark(user, result) -> None:
     if isinstance(result, dict) and result.get("outcome") == "read":
         _READ_THIS_TURN.add(user or "default")
+        _FELL_BACK_THIS_TURN.discard(user or "default")
     else:
         _READ_THIS_TURN.discard(user or "default")
+        if isinstance(result, dict) and str(result.get("outcome") or "").startswith("fallback"):
+            _FELL_BACK_THIS_TURN.add(user or "default")
 
 
 def put(user, msg_id, result: dict) -> None:

@@ -25,6 +25,8 @@ def _turn(house, text, reply, *, act=None, tool=None):
     """One player message. `reply` is what the narrator says on every round; `act` scripts the act-first round; `tool` is a lever the narrator calls first."""
     STUB.script.clear()
     STUB.forced_script.clear()
+    STUB.reading_script.clear()
+    STUB.reading_script.append({"proposals": [{"kind": "talk", "targets": {"ids": []}, "words": text, "pressed": []}]})  # the reading succeeds: plain talk (a FAILED one is ORW-1553: the storyteller's move then stands)
     if act is not None:
         STUB.forced_script.append({"tool_calls": act})
     if tool is not None:
@@ -46,6 +48,7 @@ def _leave_the_shared_stub_empty():
     yield
     STUB.script.clear()
     STUB.forced_script.clear()
+    STUB.reading_script.clear()
     STUB.requests.clear()
 
 
@@ -113,9 +116,11 @@ def test_talking_only_premiere_to_day_two_under_a_misbehaving_narrator(house):
     assert _read(house, "getGameState").get("dayNumber") == 2, "the game never reached day 2"
 
 
-@pytest.mark.xfail(strict=True, reason="ORW-1081 finding: a moveTo the narrator calls on its own still moves the player (only the auto-move belt asks for the player's words)")
 def test_a_narrator_that_walks_the_player_off_unasked_does_not_move_them(house):
     room = _read(house, "whereabouts")["room"]
     other = "kitchen" if room != "kitchen" else "backyard"
     _turn(house, "So how is everyone feeling?", "You wander off.", act=NOACTION, tool={"name": "moveTo", "args": {"room": other}})
     assert _read(house, "whereabouts")["room"] == room
+    # and a move the player did say still lands when the reading answers nothing
+    _turn(house, f"I head to the {other}.", "Off you go.", act=NOACTION, tool={"name": "moveTo", "args": {"room": other}})
+    assert _read(house, "whereabouts")["room"] == other
