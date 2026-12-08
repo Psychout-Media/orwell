@@ -21416,10 +21416,10 @@ export class GameSessionAdapter implements GameSession {
 
   /**
    * ORW-1165 - the day's digest: one line per moment the player witnessed, by event KIND (structure only, never prose meaning), in order. Lines are built from public names and the record's own event text;
-   * a talk is described by who it was with and how it went (its `interactionKind`), never by what was said. Hidden events never ride. Repeats fold into one line with a count; each kind is capped.
+   * a talk is described only by who took part and who started it, never by what was said and never by how it went (ORW-1559: the record's `interactionKind` is the hidden-layer reading, and the player is never told how anyone feels). A record that names nobody but the player (`sceneParties`: the others only heard it) is not a talk the player had and is left out. Hidden events never ride. Repeats fold into one line; arrivals and talks are never cut.
    */
   private buildDayDigest(
-    events: ReadonlyArray<{ id: string; type?: string; hidden: boolean; initiator: EntityId; witnessSet: readonly EntityId[]; content: string; interactionKind?: string }>,
+    events: ReadonlyArray<{ id: string; type?: string; hidden: boolean; initiator: EntityId; witnessSet: readonly EntityId[]; content: string; sceneParties?: readonly EntityId[] }>,
     isHighlight: (e: any) => boolean,
     namesStranger: (c: string) => boolean,
     withBed = true,
@@ -21427,9 +21427,9 @@ export class GameSessionAdapter implements GameSession {
     const me = this.nameOf(PLAYER);
     const you = (t: string): string => (t.startsWith(`${me} `) ? `You ${t.slice(me.length + 1)}` : t);
     const out: Array<{ kind: string; text: string; eventCursor: string[] }> = [];
-    const talks = new Map<string, { idx: number; n: number; kind: string; base: string }>();
+    const talks = new Map<string, number>();
     const toast = { idx: -1, host: false, names: [] as string[] };
-    const CAP: Record<string, number> = { arrival: 8, talk: 6, clash: 4, bond: 4, strategy: 4, gossip: 3, bed: 2, alliance: 4, overheard: 3, house: 3 };
+    const CAP: Record<string, number> = { bed: 2, alliance: 4, overheard: 3, house: 3 };
     const seen: Record<string, number> = {};
     const push = (kind: string, text: string, ids: string[]): number => {
       if (seen[kind] !== undefined && CAP[kind] !== undefined && seen[kind]! >= CAP[kind]!) return -1;
@@ -21455,23 +21455,20 @@ export class GameSessionAdapter implements GameSession {
       if (t === "overheard") { push("overheard", e.content, [e.id]); continue; }
       if (t === "house-event") { push("house", you(e.content), [e.id]); continue; }
       if (t === "conversation") {
-        const others = e.witnessSet.filter((w) => w !== PLAYER).map((w) => this.nameOf(w));
+        const people = scenePeople(e);
+        const others = people.filter((w) => w !== PLAYER).map((w) => this.nameOf(w));
         if (others.length === 0) continue;
-        const who = others.length <= 3 ? (others.length === 3 ? `${others[0]}, ${others[1]} and ${others[2]}` : others.join(" and ")) : `the room (${others.length} houseguests in earshot)`;
-        const ik = e.interactionKind ?? "";
-        const kind = /conflict|betray/.test(ik) ? "clash" : /alliance|strateg/.test(ik) ? "strategy" : /bond|showmance|flirt/.test(ik) ? "bond" : /gossip/.test(ik) ? "gossip" : "talk";
-        const base = e.initiator === PLAYER
-          ? (kind === "clash" ? `You clashed with ${who}` : kind === "strategy" ? `You talked game with ${who}` : kind === "bond" ? `You grew closer to ${who}` : kind === "gossip" ? `You traded whispers with ${who}` : `You talked with ${who}`)
+        const who = others.length <= 3 ? (others.length === 3 ? `${others[0]}, ${others[1]} and ${others[2]}` : others.join(" and ")) : `a group of ${others.length} houseguests`;
+        const base = !people.includes(PLAYER) ? `You were there when ${who} talked`
+          : e.initiator === PLAYER ? `You talked with ${who}`
           : others.length === 1 ? `${who} came to talk with you` : `You were there when ${who} talked`;
-        const key = `${kind}|${base}`;
-        const have = talks.get(key);
-        if (have) { have.n++; out[have.idx]!.text = `${have.base} (${have.n} times)`; out[have.idx]!.eventCursor.push(e.id); continue; }
-        const idx = push(kind, base, [e.id]);
-        if (idx >= 0) talks.set(key, { idx, n: 1, kind, base });
+        const have = talks.get(base);
+        if (have !== undefined) { out[have]!.eventCursor.push(e.id); continue; }
+        talks.set(base, push("talk", base, [e.id]));
       }
     }
     if (toast.idx >= 0) {
-      const names = [...new Set(toast.names)].slice(0, 10);
+      const names = [...new Set(toast.names)];
       out[toast.idx]!.text = `The champagne toast: ${toast.host ? "the host opened it, " : ""}${names.length ? `toasts from ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}` : "the house raised a glass"}`;
     }
     // The player's own bed at close (structural: the engine's bed table), when no claim line already says it.
@@ -21537,7 +21534,7 @@ export class GameSessionAdapter implements GameSession {
       if (!ledger.some((d) => d.tier === "day" && d.day === day)) {
         ledger.push({
           day, tier: "day",
-          events: [...highlights, ...surfaced].slice(0, DAY_LEDGER_MAX_EVENTS).map((t) => t.slice(0, DAY_LEDGER_EVENT_CHARS)),
+          events: [...digest.filter((d) => d.kind !== "arrival").map((d) => d.text), ...surfaced, ...digest.filter((d) => d.kind === "arrival").map((d) => d.text)].slice(0, DAY_LEDGER_MAX_EVENTS).map((t) => t.slice(0, DAY_LEDGER_EVENT_CHARS)),
           themes: [...kinds].sort(),
         });
       }
