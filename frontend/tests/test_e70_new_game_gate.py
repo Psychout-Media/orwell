@@ -68,7 +68,7 @@ def test_new_game_allowed_with_internal_tool_token(monkeypatch):
     monkeypatch.setenv("AUTH_ENABLED", "true")
     calls = []
     _stub_engine(monkeypatch, calls)
-    client = TestClient(_app(), raise_server_exceptions=False)
+    client = TestClient(_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.post(
         "/api/orwell/new-game",
         json={"playerName": "P"},

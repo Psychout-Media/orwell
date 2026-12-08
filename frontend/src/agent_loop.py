@@ -9117,7 +9117,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         await _cr.ensure(owner)  # ORW-1189: a restart mid-competition re-seeds the told exits from the engine
         _oc_judging = bool(oc_report or _OC_REWRITE_PASS.get())  # ORW-1249 S8: each promoted half of the comp-repeat screen is left to the check
         _cr_skip = tuple(k for k, r in (("fact", "comp-repeat-fact"), ("verbatim", "comp-repeat-verbatim")) if _oc_judging and _oc_defers(r))
-        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}))  # passed only when set: the setting-off call is unchanged
+        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}), **({"rewrite": True} if _OC_REWRITE_PASS.get() else {}))  # passed only when set: the setting-off call is unchanged
         if _cr_drops:
             for _cr_r, _cr_s in _cr_drops:  # ORW-1259: each repeated competition sentence cut leaves a ledger line
                 _guard_cuts.record_cut("comp-repeat", _cr_s, owner)

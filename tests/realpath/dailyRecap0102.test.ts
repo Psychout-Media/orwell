@@ -86,7 +86,7 @@ describe("0102 - the recap is stitched from witnessed + already-surfaced materia
 
   it("gossip the player was told today appears; what only the houseguests hold, hidden scenes and the Vault never do", async () => {
     const at = await firstStop((s) => bedtimeNow(s) && sinceLastRecap(s).length > 0 && unsurfaced(s).length > 0, wfScan(SEED));
-    const today = sinceLastRecap(at).map((f) => tidy(at, f.content));
+    const today = sinceLastRecap(at).map((f) => tidy(at, f.content).replace(/ \((?:warm|cold|nervous|angry|playful)\)$/, "")); // ORW-1559: the recap drops the mood word
     const hidden = unsurfaced(at);
     const v = await turnIn(at);
     const r = v.dailyRecap!;

@@ -164,6 +164,17 @@ function activateTab(tab) {
     try { window.adminModule._initData(); } catch (_) {}
   }
   _swapToPanel(tab);
+  _showChosenPanel(tab);
+}
+
+// ORW-1404: in the narrow layout the wrapped tabs and the panel share one scroller, so at 200% text the chosen panel can start below the
+// fold and a tap looks like it did nothing. Bring its top up.
+function _showChosenPanel(tab) {
+  const layout = modalEl.querySelector('.settings-layout');
+  const panel = modalEl.querySelector(`[data-settings-panel="${tab}"]`);
+  if (!layout || !panel || getComputedStyle(layout).overflowY !== 'auto') return;
+  const below = panel.getBoundingClientRect().top - layout.getBoundingClientRect().top;
+  if (below > layout.clientHeight / 2) layout.scrollTop += below;
 }
 
 // #659: the ONE tab component's keyboard half — WAI-ARIA APG roving tabindex for a
@@ -336,6 +347,7 @@ function initKitWindow() {
     slotKey: 'settings',    // F5: one persisted-geometry scheme (position restored across sessions)
     resizable: true,
     minWidth: 320, minHeight: 320,
+    detent: 'full',         // ORW-1404: a long list of settings opens as the large sheet (a half sheet showed ~100px of it at 200% zoom)
     content,                // appended into .ow-body on first open() (moved out of #settings-host)
   });
 }

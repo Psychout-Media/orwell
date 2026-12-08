@@ -199,7 +199,7 @@ def quiet_bundle(monkeypatch):
 def test_debug_bundle_default_is_vault_free(monkeypatch, quiet_bundle):
     # (1) DEFAULT bundle (no param) — Vault-free: no section, sentinel absent.
     monkeypatch.setenv("AUTH_ENABLED", "false")  # admin posture (gate bypassed)
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle")
     assert r.status_code == 200
     assert _VAULT_SENTINEL not in r.text, "the Vault leaked into the DEFAULT bundle"
@@ -213,7 +213,7 @@ def test_debug_bundle_vault_optin_includes_the_vault(monkeypatch, quiet_bundle):
     # SEC-4: the reveal now requires a genuine admin channel even under auth-off; the loopback
     # internal-tool token is the authenticated-admin stand-in in this middleware-less unit app.
     monkeypatch.setenv("AUTH_ENABLED", "false")
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle?vault=1", headers=_ADMIN_HDRS)
     assert r.status_code == 200
     assert _VAULT_SENTINEL in r.text, "the opt-in bundle must carry the unsealed Vault"
@@ -228,7 +228,7 @@ def test_debug_bundle_vault_optin_includes_the_vault(monkeypatch, quiet_bundle):
 def test_debug_bundle_vault_optin_alias(monkeypatch, quiet_bundle):
     # The documented alias ?include_vault=1 behaves identically to ?vault=1.
     monkeypatch.setenv("AUTH_ENABLED", "false")
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle?include_vault=1", headers=_ADMIN_HDRS)
     assert r.status_code == 200
     bundle = json.loads(r.content)
@@ -238,7 +238,7 @@ def test_debug_bundle_vault_optin_alias(monkeypatch, quiet_bundle):
 def test_debug_bundle_vault_optin_is_admin_gated(monkeypatch, quiet_bundle):
     # (3) A non-admin cannot obtain the vault bundle — the admin gate holds, nothing leaks.
     monkeypatch.setenv("AUTH_ENABLED", "true")  # default posture, no admin session
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle?vault=1")
     assert r.status_code == 403
     assert _VAULT_SENTINEL not in r.text  # refused BEFORE any Vault content is assembled
@@ -250,7 +250,7 @@ def test_debug_bundle_vault_optin_zero_auth_refused_under_auth_off(monkeypatch, 
     # on any network-exposed auth-off box). The Vault reveal must be an authenticated admin channel
     # regardless of AUTH_ENABLED, so with no admin credential it is refused — nothing leaks.
     monkeypatch.setenv("AUTH_ENABLED", "false")
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle?vault=1")  # NO admin/loopback credential
     assert r.status_code == 403
     assert _VAULT_SENTINEL not in r.text  # refused BEFORE any Vault content is assembled
@@ -263,7 +263,7 @@ def test_debug_bundle_vault_optin_zero_auth_refused_under_auth_off(monkeypatch, 
 def test_ops_producer_vault_zero_auth_refused_under_auth_off(monkeypatch, quiet_bundle):
     # SEC-4: the sibling status-page "Unseal" endpoint gets the SAME strict gate.
     monkeypatch.setenv("AUTH_ENABLED", "false")
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.post("/api/admin/ops/producer-vault")  # unauthenticated
     assert r.status_code == 403
     assert _VAULT_SENTINEL not in r.text
@@ -291,7 +291,7 @@ def test_debug_bundle_vault_optin_fail_soft(monkeypatch):
     monkeypatch.setattr(ahr, "_bundle_extras", fake_extras)
     monkeypatch.setattr(orwell_engine, "producer_vault", boom)
 
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle?vault=1", headers=_ADMIN_HDRS)
     assert r.status_code == 200  # never a 500 — the bundle is the operator's last resort
     bundle = json.loads(r.content)
@@ -307,7 +307,7 @@ def test_unsealed_export_is_self_identifying(monkeypatch, quiet_bundle):
     _SPOILERS banner, a meta.sections producerVault row marked present/unsealed, and an
     `unsealed` filename — so a casually-shared file can never masquerade as Vault-free."""
     monkeypatch.setenv("AUTH_ENABLED", "false")
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle?vault=1", headers=_ADMIN_HDRS)
     assert r.status_code == 200
     bundle = json.loads(r.content)
@@ -328,7 +328,7 @@ def test_standard_and_unsealed_exports_differ_only_in_the_vault(monkeypatch, qui
     section set; the unsealed export adds EXACTLY {_SPOILERS, producerVault} (and flips
     the self-identifying `bundle` name + the meta producerVault row)."""
     monkeypatch.setenv("AUTH_ENABLED", "false")
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     standard = json.loads(client.get("/api/admin/debug-bundle").content)
     unsealed = json.loads(
         client.get("/api/admin/debug-bundle?vault=1", headers=_ADMIN_HDRS).content)
@@ -355,7 +355,7 @@ def test_standard_export_never_touches_the_vault(monkeypatch, quiet_bundle):
     import importlib as _il
     _oe = _il.import_module("src.orwell_engine")
     monkeypatch.setattr(_oe, "producer_vault", counting_producer_vault)
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle")
     assert r.status_code == 200
     assert calls["n"] == 0, "the standard export must never invoke the producerVault unseal"
@@ -373,7 +373,7 @@ def test_unsealed_export_still_redacts_credentials(monkeypatch, quiet_bundle):
     secret = "sk-UNSEALED-EXPORT-SEEDED-0123456789"
     import logging
     logging.getLogger("unsealed-redaction-test").warning("leaked credential %s", secret)
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle?vault=1", headers=_ADMIN_HDRS)
     assert r.status_code == 200
     assert _VAULT_SENTINEL in r.text            # the Vault content IS revealed…
@@ -395,7 +395,7 @@ def test_unsealed_export_keeps_the_vaults_own_secret_keys(monkeypatch, quiet_bun
     import importlib as _il
     _oe = _il.import_module("src.orwell_engine")
     monkeypatch.setattr(_oe, "producer_vault", vault_with_secret_keys)
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     r = client.get("/api/admin/debug-bundle?vault=1", headers=_ADMIN_HDRS)
     bundle = json.loads(r.content)
     assert bundle["producerVault"]["cast"][0]["secrets"] == ["a hidden past"]
@@ -409,7 +409,7 @@ def test_status_page_has_separate_spoiler_bundle_affordance(monkeypatch):
     # The fallback status page exposes a SEPARATE, explicitly-labelled spoiler download
     # (hitting ?vault=1) alongside the plain Vault-free bundle link.
     monkeypatch.setenv("AUTH_ENABLED", "false")
-    client = TestClient(_vault_app(), raise_server_exceptions=False)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
     body = client.get("/admin/status").text
     assert 'href="/api/admin/debug-bundle" download' in body  # the plain link stays Vault-free
     assert 'id="bundle-vault"' in body                        # the separate spoiler control

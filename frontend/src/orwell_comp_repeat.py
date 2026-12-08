@@ -147,16 +147,17 @@ except Exception:  # failsoft-ok: the ledger is memory-only and keyed to a live 
     logger.debug("ORW-1206: comp_repeat season-reset listener not registered", exc_info=True)
 
 
-def screen(user, text: str, skip: Iterable[str] = ()) -> "tuple[str, list]":
+def screen(user, text: str, skip: Iterable[str] = (), rewrite: bool = False) -> "tuple[str, list]":
     """Cut one streamed chunk against the ledger. No ledger content (no earlier reply of a live competition) => the text is returned untouched.
-    ORW-1249 S8: `skip` leaves a half to the one check: "fact" (a told exit, the player's own fall) and/or "verbatim" (a sentence of the last five replies)."""
+    ORW-1249 S8: `skip` leaves a half to the one check: "fact" (a told exit, the player's own fall) and/or "verbatim" (a sentence of the last five replies).
+    ORW-1580: `rewrite` is the one check's rewrite of a draft the player never saw, so the draft's own sentences are not "already said"."""
     try:
         led = _LEDGERS.get(user if user else "_")
         if led is None or not (led.told or led.recent or led.live):
             return text, []
         skip = set(skip or ())
         fact, verb = "fact" not in skip, "verbatim" not in skip
-        return cut_repeats(text, led.told if fact else (), led.recent if verb else (), led.this_turn if verb else set(), led.live and fact)
+        return cut_repeats(text, led.told if fact else (), led.recent if verb else (), led.this_turn if (verb and not rewrite) else set(), led.live and fact)
     except Exception as e:  # failsoft-ok: a guard never gags a healthy turn
         logger.debug(f"[comp-repeat] screen skipped: {e}")
         return text, []

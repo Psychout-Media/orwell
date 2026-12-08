@@ -1144,6 +1144,11 @@ export const UNARRIVED_PLACEHOLDER_NAME = "(not yet arrived)";
 /** A ceremony, deal or betrayal the player can see: the records that always made a recap highlight. */
 function isRecapHighlight(e: { id: string; type?: string; hidden: boolean }): boolean { return !e.hidden && (e.id.startsWith("season:") || e.type === "deal" || e.type === "betrayal"); }
 
+/** ORW-1559: three engine-written wordings the day recap treats differently. */
+const WALK_THROUGH = "The player went through the ";
+const CONFIDED = "confided in you";
+const MANNER_TAG = / \((?:warm|cold|nervous|angry|playful)\)$/;
+
 /** ORW-1165: the event types the day digest consumes (they no longer also ride "your day"). */
 const DIGEST_EVENT_TYPES: ReadonlySet<string> = new Set(["premiere-entrance", "toast-speech", "bed-claim", "alliance", "alliance-pitch", "alliance-pitch-withdrawn", "alliance-break-away", "overheard", "house-event", "conversation"]);
 
@@ -9692,7 +9697,7 @@ export class GameSessionAdapter implements GameSession {
     const seers = this.presenceActive().filter((id) => id !== me && via.includes(this.presence!.get(id) as Room) && (!awake || awake.has(id)) && !away?.has(id)).sort();
     if (seers.length === 0) return;
     const last = via[via.length - 1]!;
-    this.onPlayerEvent(`The player went through the ${roomDisplayName(last)} into the ${roomDisplayName(dest)}, in plain sight of ${seers.map((id) => this.nameOf(id)).join(", ")}`, [me, ...seers], "house-event");
+    this.onPlayerEvent(`${WALK_THROUGH}${roomDisplayName(last)} into the ${roomDisplayName(dest)}, in plain sight of ${seers.map((id) => this.nameOf(id)).join(", ")}`, [me, ...seers], "house-event");
   }
 
   /** ORW-1064: how many moves/asks named an ambiguous or unknown room and were refused, by lever and kind (memory only). */
@@ -10086,7 +10091,7 @@ export class GameSessionAdapter implements GameSession {
     const live = this.live;
     const h = live?.talkHold;
     if (!live || !h) return null;
-    if (live.playedGame !== true || this.absHour() >= h.until || !this.presence?.has(h.npc as EntityId) || (h.private && this.presence.get(PLAYER) !== h.room)) { delete live.talkHold; return null; }
+    if (live.playedGame !== true || this.absHour() >= h.until || !this.presence?.has(h.npc as EntityId) || (h.private && (this.presence.get(PLAYER) !== h.room || this.presence.get(h.npc as EntityId) !== h.room))) { delete live.talkHold; return null; } // ORW-1194: a partner who has left the room ends it too
     return { npc: h.npc as EntityId, room: h.room as Room, until: h.until, private: h.private };
   }
   /** ORW-727b: keep a held houseguest where they agreed to be on the player-facing map `next` the movement tick just drew; keep out only whom `roomKeptFrom` says, and keep a listener near. A no-op with no hold. */
@@ -15388,7 +15393,7 @@ export class GameSessionAdapter implements GameSession {
       : thread.premise.startsWith("true goal")
         ? `their plan in here runs deeper and quieter than they let the house believe`
         : `they're sitting on something heavy they've hidden from almost the whole house`;
-    return `${name} confided in you — you came away believing ${fuller}`;
+    return `${name} ${CONFIDED} — you came away believing ${fuller}`;
   }
 
   /** 0060 §3 (`nominated-twice`) — accrue the DISTINCT weeks each current nominee has been on the block. */
@@ -17651,9 +17656,9 @@ export class GameSessionAdapter implements GameSession {
       const name = this.houseAllianceName(pickAllianceName(rng, new Set(this.alliances.all().map((a) => a.name)), new Set(this.worldAvoid.allianceNames ?? [])), founder);
       const a = this.alliances.add(name, founder, willing, beat);
       this.noteAllianceIdentity(a.id, a.name, founder);
+      this.flushAllianceEvents(); // ORW-1559: the forming is recorded BEFORE any pitch, so it stays hidden: the player was not there, and a pitch is an offer made to them, never a witness of the forming
       // Pitch the player: a founder bonded enough reveals the alliance so the player can accept it.
       if (mutual(founder, PLAYER) >= ALLIANCE.pitchPlayerFloor && !this.badNameBetween(founder, PLAYER)) this.alliances.reveal(a.id, PLAYER, this.groupRolesOn() ? a.members : undefined);
-      this.flushAllianceEvents(); // after the player pitch above, so a pitched player is told
       this.agendaRecheck("alliance-changed"); // ORW-312
       this.persist();
       return; // one new alliance per tick (bounded)
@@ -17669,6 +17674,7 @@ export class GameSessionAdapter implements GameSession {
         const open = this.alliances.forMember(holder).find((a) => !a.members.includes(PLAYER) && !a.knownTo.includes(PLAYER));
         if (!open || mutual(holder, PLAYER) < ALLIANCE.joinBondFloor) continue;
         this.alliances.stamp(beat, this.live!.dayNumber ?? week);
+        this.flushAllianceEvents(); // ORW-1559: nothing earlier about this alliance becomes known by being pitched now
         this.alliances.reveal(open.id, PLAYER, open.members);
         this.alliances.annotate(open.id, "pitched", { who: PLAYER });
         this.onPlayerEvent?.(allianceOfferLine(this.nameOf(holder), this.nameOf(PLAYER), open.name), [holder, PLAYER], "alliance-pitch"); // ORW-1474: an offer, never worded as taken
@@ -21489,8 +21495,10 @@ export class GameSessionAdapter implements GameSession {
         continue;
       }
       if (t === "bed-claim") { if (e.content.startsWith(`${me} `)) push("bed", you(e.content), [e.id]); continue; }
+      if (t === "alliance-pitch" || t === "alliance-pitch-withdrawn") continue; // ORW-1559: an offer the engine noted is not a talk the player had; the narrator may never have voiced it
       if (t === "alliance" || t.startsWith("alliance-")) { push("alliance", you(e.content), [e.id]); continue; }
       if (t === "overheard") { push("overheard", e.content, [e.id]); continue; }
+      if (t === "house-event" && e.content.startsWith(WALK_THROUGH)) continue; // ORW-1559: who saw the player cross a room is not part of the day in review
       if (t === "house-event") { push("house", you(e.content), [e.id]); continue; }
       if (t === "conversation") {
         const people = scenePeople(e);
@@ -21546,7 +21554,8 @@ export class GameSessionAdapter implements GameSession {
     const surfacedRaw = knownAll.slice(knFrom)
       .filter((f) => f.pathway !== NO_NPC_PATHWAY)
       .filter((f) => !(f.subject !== undefined && strangers.ids.has(f.subject as EntityId)) && !strangers.names.some((n) => f.content.includes(n)))
-      .map((f) => this.humanizeTidy(f.content));
+      .filter((f) => !f.content.includes(CONFIDED)) // ORW-1559: a belief the story engine placed had no scene, so it is not listed as something that happened today
+      .map((f) => this.humanizeTidy(f.content).replace(MANNER_TAG, "")); // ORW-1559: the player is never told how anyone felt
     // ORW-400: the same overheard/retold line is listed once (first kept, order stable).
     // The recap never tells yesterday's news again: a line the previous day's stored recap already carried is left out (the next eligible rumor rides; none left means no line). Derived from the stored
     // recap, which is saved and restored with the game; no new state, no rng.
