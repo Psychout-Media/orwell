@@ -346,7 +346,8 @@
    "private": "either",
    "acts": [
     {
-     "kind": "ask"
+     "kind": "call-over",
+     "room": "backyard"
     }
    ]
   },
@@ -1283,7 +1284,7 @@
    ],
    "acts": [
     {
-     "kind": "promise"
+     "kind": "confront"
     }
    ]
   },
@@ -2002,6 +2003,10 @@
    ],
    "wait": {"minutes": 180},
    "acts": [
+    {
+     "kind": "move",
+     "room": "landing"
+    },
     {
      "kind": "other"
     }
