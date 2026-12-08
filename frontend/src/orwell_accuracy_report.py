@@ -140,6 +140,8 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     # ORW-1289 (TC-3.1 criterion 4): the reading call's turns, its fallbacks, and the p95 of its latency over the turns that made one (`reading-ms` is that turn's call time)
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
+    # ORW-1270 (TC-0.11): replies the one check read, and of those the ones shown with a closed-fact contradiction
+    checked, shown_wrong = _sum("one-check-ran"), _sum("contradiction-shown")
     med = median_ttfw_ms(ttfw_path) if ttfw_path else None
     move_days = move_shares_by_day(rows)
     # ORW-1249 dev season: the one check's results by rule (from the turn rows' counters), the turns that had any, and samples by row id (the row's ts, never text)
@@ -173,7 +175,9 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "cutLedgerByRule": ledger_cuts, "roundTextMismatches": mismatches,
             "removalSitesCounted": counted, "removalSitesKnown": known,
             "sentencesCutNote": f"counted at {counted} of {known} known removal sites",
-            "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
+            # ORW-1272 (TC-0.13): a turn given up for the one check's plain line is out of sync too
+            "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True or "fallback-line:one-check" in _counters(e)),
+            "repliesChecked": checked, "contradictionsShown": shown_wrong if checked else "not measured",
             "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None, "playerRewriteTurns": asked,
             "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": round((evh - evu) / evh, 3) if evh else "not measured", "voicedGoal": VOICED_TARGET, "voicedUnderGoal": bool(evh and (evh - evu) / evh < VOICED_TARGET),
             "voicedEventsHanded": evh, "voicedNote": "arrivals, exits, waking and falling asleep (same turn) and open pitches and offers (within a few replies)",
@@ -268,10 +272,13 @@ def reports_all(data: Any, ttfw_path: str | None = None) -> list[tuple[str, str,
 
 def missed_targets(r: dict) -> list[str]:
     """ORW-1269 (TC-0.10): the names of the contract measures this report misses, one short phrase each; empty when every measured one is met. A measure with nothing to measure yet
-    (no events handed, no departures, no turns) is not a miss. Closed-fact contradictions shown and new facts recorded are not here: nothing counts them yet (TC-0.11, TC-0.15)."""
+    (no events handed, no departures, no turns) is not a miss. New facts recorded is not here: nothing counts it yet (TC-0.15)."""
     out: list[str] = []
     if r.get("sentencesCut", 0) > 0:
         out.append("sentences deleted from a shown reply: %d (target 0)" % r["sentencesCut"])
+    cs = r.get("contradictionsShown")
+    if strict_count(cs):
+        out.append("replies shown contradicting a game fact: %d (target 0)" % cs)
     if r.get("desyncTurns", 0) > 0:
         out.append("turns flagged out of sync: %d (target 0)" % r["desyncTurns"])
     if r.get("voicedUnderGoal"):
@@ -306,12 +313,12 @@ def _pct(v: Any) -> str:
 def _format_base(user: str, season: str, r: dict) -> str:
     med = "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
     return ("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, "
-            "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, pitches and offers voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d, player-asked rewrites %d (no target)"
+            "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, pitches and offers voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d, player-asked rewrites %d (no target), contradicting replies shown %s (of %d checked)"
             % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"],
                r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r["voicedRate"]) if r["voicedRate"] != "not measured" else "not measured",
                ", BELOW TARGET" if r.get("voicedUnderGoal") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), _pct(r.get("offersVoicedRate")), r.get("midTalkDepartures", 0),
                _pct(r.get("midTalkVoicedRate")), med, r.get("readingCalls", 0), _pct(r.get("readingFallbackRate")),
-               ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"], r.get("playerRewriteTurns", 0)))
+               ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"], r.get("playerRewriteTurns", 0), r.get("contradictionsShown", "not measured"), r.get("repliesChecked", 0)))
 
 
 def format_line(user: str, season: str, r: dict) -> str:
