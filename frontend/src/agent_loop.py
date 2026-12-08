@@ -14096,6 +14096,11 @@ async def _stream_agent_loop_impl(
                             await _cr.after_turn(_turn_narration_visible, owner)
                         except Exception as _cr_e:  # failsoft-ok: comp-repeat-hook (after_turn guards itself; this guards the import)
                             logger.debug(f"[comp-repeat] skipped: {_cr_e}")
+                        try:  # ORW-1573: banked BEFORE any end-of-turn silent advance, so a toast this reply showed early is never released after it
+                            from src import orwell_toasts_shown as _ts_shown
+                            await _ts_shown.after_turn(_turn_narration_visible, owner)
+                        except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
+                            logger.debug(f"[toasts-shown] skipped: {_ts_e}")
                         try:
                             from src import orwell_narration_use as _nu
                             await _nu.after_turn(_turn_narration_visible, owner)
@@ -16070,6 +16075,11 @@ async def _stream_agent_loop_impl(
     # Gating the WHOLE desync spine on `owner` made it inert single-tenant (a premature vote tally
     # streamed un-held). The non-desync belts below stay `owner`-gated (unchanged scope).
     if _is_live_game:
+        try:  # ORW-1573: every live turn's SHOWN reply (the banking above does not run on every path; the same reply is read once)
+            from src import orwell_toasts_shown as _ts_shown_end
+            await _ts_shown_end.after_turn(_visible_move_narration(full_response), owner)
+        except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
+            logger.debug(f"[toasts-shown] skipped: {_ts_e}")
         _turn_narration_full = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)  # ORW-1249 S3: the post-turn checks read the checked final text too
         try:
             from routes.chat_helpers import record_post_turn_desync_check
