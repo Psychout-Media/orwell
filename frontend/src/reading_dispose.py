@@ -365,6 +365,10 @@ async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_
     The narrator is told the answer as fact to voice. True when the engine answered (the narrator's own makeDeal and the post-reply extraction then stand down for this message); False when it did not."""
     if pitch.get("social") == "form-alliance":
         return await _dispose_alliance(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
+    wa = await engine.whereabouts(user=user)
+    present = (wa or {}).get("present") if isinstance(wa, dict) else None
+    if isinstance(present, list) and pitch["id"] not in {p.get("id") for p in present if isinstance(p, dict) and not p.get("outOfEarshot")}:
+        return _nobody_to_hear(pitch, text=text, user=user, client_msg_id=client_msg_id)
     if pitch.get("social"):
         return await _dispose_social(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
     r = await engine.make_deal(pitch["id"], pitch["kind"], pitch["terms"], user=user)
@@ -384,6 +388,17 @@ async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_
         _led.note_counter(user, "reading-disposed", 1)
     except Exception:  # failsoft-ok: telemetry only
         pass
+    return True
+
+
+def _nobody_to_hear(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str]) -> bool:
+    """ORW-1583: the one the player is asking has gone. Nothing is struck with someone who did not hear it, and no later path strikes it from the same words either."""
+    from src import act_first as af
+    _PITCH_DISPOSED.add(user or "default")
+    note = (f"{pitch['name']} is not here and did not hear what the player just said: nothing was agreed and no deal exists. Say plainly that {pitch['name']} is no longer there to answer; "
+            "never have anyone answer for them.")
+    af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [], "pending": [], "blocked": [("makeDeal", {"with": pitch["id"]})], "notes": [note]})
+    af.put_commit_memo(user or "default", client_msg_id, [note])
     return True
 
 
