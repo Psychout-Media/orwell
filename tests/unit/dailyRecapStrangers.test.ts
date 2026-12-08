@@ -14,7 +14,35 @@ describe("ORW-707 - the bedtime recap never names a houseguest the player has no
   // ORW-810: the real path is blocked. Houseguests the player has not met exist only during the premiere entrances, and in a played premiere no houseguest holds any fact yet,
   // so no in-game pathway (gossip, overhearing, a confidence, the narrator's surfaceInformationTo, which must be anchored in what the teller holds) can bring the player a rumor
   // about anyone before everyone has walked in. Probed with seeds 3, 5, 7, 11: a talking player, a quiet one, and a player who stays in the premiere for four nights.
-  it.todo("real path: a rumor about a houseguest the player has not met reaches them by bedtime in a played game - blocked: in play nobody holds any fact while anyone is still unmet (ORW-707)");
+  // ORW-1570: the real path, played. The leak needs somebody to hold a fact about a houseguest the player has not met; in play nobody does, so this pins that (if it ever changes, this fails and the
+  // recap filter needs a played case) and reads the recap at every step while strangers are still outside the player's acquaintance.
+  for (const seed of [3, 7, 21]) {
+    it(`played seed ${seed}: while anyone is unmet, nobody holds a fact about them and the recap never names them`, () => {
+      GameSessionAdapter.setTimeOfDayEnabled(true);
+      const sb = new GameSessionRegistry().sandboxFor(`recap-strangers-played-${seed}`);
+      const s = sb.session as any;
+      s.setPremiereEntrancesEnabled(true);
+      s.createCharacter({ playerName: "P", seed });
+      s.setPerConversationClockEnabled(true);
+      const npcs = s.house.npcs as { id: string; name: string }[];
+      let stepsWithStrangers = 0;
+      for (let i = 0; i < 80 && s.live.premiereEntrance && s.live.premiereEntrance.stage !== "done"; i++) {
+        s.noteMessage({ messageId: `p${i}` });
+        const strangers = npcs.filter((n) => !s.introducedNames.has(n.id));
+        if (strangers.length > 0) {
+          stepsWithStrangers++;
+          for (const holder of [...npcs, { id: PLAYER }]) {
+            const about = sb.engine.knowledge.knownTo(holder.id).filter((f) => strangers.some((x) => x.id !== holder.id && (f.subject === x.id || f.content.includes(x.name))));
+            expect(about, "nobody holds a fact about an unmet houseguest").toEqual([]);
+          }
+          const recap = JSON.stringify(s.dailyRecap() ?? {});
+          expect(strangers.filter((x) => recap.includes(x.name)), "the recap names no stranger").toEqual([]);
+        }
+        if (s.live.premiereEntrance?.stage === "toast") s.advanceGame();
+      }
+      expect(stepsWithStrangers, "precondition: the player spent steps with houseguests still unmet").toBeGreaterThan(0);
+    });
+  }
   for (const seed of [3, 11]) {
     it(`seed ${seed}: a rumor about a stranger stays out of the recap; one about a met houseguest rides`, () => {
       GameSessionAdapter.setTimeOfDayEnabled(true);
