@@ -2055,6 +2055,12 @@ def check_exits_voiced(user, narration: str) -> None:
     """ORW-1160: post-turn. Each handed-over departure the reply did not voice is re-grounded into the next turn (one line, the exact houseguest, where to and why when the engine said). Never rewrites the reply; never raises."""
     try:
         k = _desync_key(user)
+        from src import world_first_turn as _wft
+        from src.one_check_rules.must_voice import sleep_change_unvoiced as _sleep_unvoiced
+        woke, fell = _wft.sleep_items(user)  # ORW-1273 (TC-0.14): waking and falling asleep in the player's room are engine events too
+        if (woke or fell) and narration:
+            _note_counter(user, "sleep-events-handed", len(woke) + len(fell))
+            _note_counter(user, "sleep-events-unvoiced", sum(1 for n in woke if _sleep_unvoiced(narration, n, True)) + sum(1 for n in fell if _sleep_unvoiced(narration, n, False)))
         arrivals = _ARRIVALS_HANDED.pop(k, None)
         if arrivals and narration:  # ORW-1273 (TC-0.14): the season report's arrivals handed over and how many the reply did not voice
             _note_counter(user, "arrivals-handed", len(arrivals))
