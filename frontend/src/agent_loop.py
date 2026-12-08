@@ -4376,6 +4376,8 @@ def _restore_move_tools_for_act_first(schemas, owner, disabled_tools=None):
             return schemas
         if _af_r.peek_outcome(owner) == "acted":
             return schemas
+        if _prose_toolless_this_turn(owner):  # ORW-1588: the reading owns the move this turn and a narrator moveTo is ignored; offering it made the model call it round after round and write nothing
+            return schemas
         if disabled_tools and "moveTo" in disabled_tools:
             return schemas
         extra = [t for t in FUNCTION_TOOL_SCHEMAS if (t.get("function") or {}).get("name") == "moveTo"]
