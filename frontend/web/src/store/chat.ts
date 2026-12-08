@@ -378,8 +378,12 @@ export function stopActive(): void {
 }
 
 /** The decision up-frame (section 3.5): the classic body plus the CAS token and the idempotency key. */
-export function sendDecision(body: Record<string, unknown>, idempotencyKey: string): Promise<Record<string, unknown>> {
-  if (!sock) return Promise.reject(new WsRequestError('ws-not-open'));
+/** ORW-1585: the card comes over plain web, so it can be up before the socket is. A Confirm pressed then waits this long for it instead of failing. */
+export const DECISION_CONNECT_WAIT_MS = 5_000;
+
+export async function sendDecision(body: Record<string, unknown>, idempotencyKey: string): Promise<Record<string, unknown>> {
+  for (let waited = 0; (!sock || !sock.isLive) && waited < DECISION_CONNECT_WAIT_MS; waited += 100) await new Promise((r) => setTimeout(r, 100));
+  if (!sock) throw new WsRequestError('ws-not-open');
   const beat = useStore.getState().status?.beatSeq;
   return sock.request('decision', 'chat', { ...body, expectedBeatSeq: typeof beat === 'number' ? beat : null, idempotencyKey });
 }

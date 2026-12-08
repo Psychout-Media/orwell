@@ -246,7 +246,7 @@ def test_auth_on_without_an_admin_session_is_refused(box, monkeypatch, lane):
 
 def test_internal_tool_token_still_passes_the_gate(box, monkeypatch):
     monkeypatch.setenv("AUTH_ENABLED", "true")
-    r = _post(_client(), "update", headers={"X-Orwell-Internal-Token": admin_guard.INTERNAL_TOOL_TOKEN})
+    r = _post(_client(client=("127.0.0.1", 50000)), "update", headers={"X-Orwell-Internal-Token": admin_guard.INTERNAL_TOOL_TOKEN})  # ORW-179: only from the machine itself
     assert r.status_code == 200
 
 

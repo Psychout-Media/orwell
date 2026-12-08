@@ -110,6 +110,21 @@ describe('the socket', () => {
   });
 });
 
+describe('ORW-1585: Confirm pressed before the socket is up', () => {
+  it('waits for the socket and then sends the decision, instead of failing', async () => {
+    await bootstrap({ WebSocketImpl: FakeWS as unknown as typeof WebSocket, url: 'ws://test/api/ws/session' });
+    const ws = FakeWS.last();
+    const p = sendDecision({ kind: 'deal-offer', vote: 'accept' }, 'dec:early');
+    await flush();
+    expect(ws.sentOf('decision', 'chat')).toHaveLength(0);
+    ws.open();
+    ws.helloAck();
+    await vi.waitFor(() => expect(ws.sentOf('decision', 'chat')).toHaveLength(1));
+    ws.ack(ws.lastOf('decision', 'chat'), { accepted: true });
+    await expect(p).resolves.toMatchObject({ accepted: true });
+  });
+});
+
 describe('a held game turn (hold ON, the default)', () => {
   it('shows "checking the scene" during keepalives, then the whole reply at once, and settles from history', async () => {
     const ws = await bootLive();

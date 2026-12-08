@@ -76,13 +76,14 @@ async function ablate(out: string): Promise<void> {
   const { discoverFlags } = await import("../tests/support/whatFired/discover");
   const flags = shardOf(discoverFlags(), arg("shard"));
   const max = arg("ablate-max") ? Number(arg("ablate-max")) : flags.length;
-  const seeds = nums(arg("ablate-seeds"), [1]);
   const traceDir = arg("trace-dir")!;
+  const { ablationSeeds } = await import("../tests/support/whatFired/ablationSeeds");
+  const seeds = ablationSeeds(arg("ablate-seeds"), traceDir);
   const results: unknown[] = [];
   for (const f of flags.slice(0, max)) for (const seed of seeds) {
     const res = join(scratch, `abl-${f.envKey}-${seed}.json`);
     const p = spawnSync(process.execPath, ["--import", "tsx", join(HERE, "what-fired.ts"), "ablate-one", "--flag", f.envKey, "--to", f.ablateTo, "--seed", String(seed), "--trace-dir", traceDir, "--result", res, "--max-messages", arg("max-messages", "40000")!], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"], env: { ...process.env } });
-    if (p.status === 0 && existsSync(res)) { const r = readJson<{ fired: boolean; divergedAt: number | null }>(res); results.push(r); console.log(`[what-fired] ${f.envKey} seed ${seed}: ${r.fired ? `fires (first at message ${r.divergedAt})` : "ZERO"}`); }
+    if (p.status === 0 && existsSync(res)) { const r = readJson<{ fired: boolean; divergedAt: number | null }>(res); results.push(r); console.log(`[what-fired] ${f.envKey} seed ${seed}: ${r.fired ? `fires (first at message ${r.divergedAt})` : "ZERO"}`); if (r.fired) break; } // ORW-1581: one season it fires in is enough
     else console.log(`[what-fired] ${f.envKey} seed ${seed}: ablation child failed (status ${p.status}); not measured`);
   }
   writeJson(join(out, `ablate-${(arg("shard") ?? "0/1").replace("/", "of")}.json`), results);

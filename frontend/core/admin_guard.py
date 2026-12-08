@@ -25,6 +25,7 @@ from fastapi import HTTPException, Request
 from core.middleware import (
     INTERNAL_TOOL_HEADER,
     INTERNAL_TOOL_TOKEN,
+    is_internal_tool_request,
     is_trusted_loopback,
 )
 
@@ -43,13 +44,7 @@ def _truthy(value) -> bool:
 
 
 def _has_internal_token(request: Request) -> bool:
-    try:
-        hdr = request.headers.get(INTERNAL_TOOL_HEADER)
-        if hdr and secrets.compare_digest(hdr.encode("utf-8"), INTERNAL_TOOL_TOKEN.encode("utf-8")):
-            return True
-        return getattr(request.state, "current_user", None) == "internal-tool"
-    except Exception:
-        return False
+    return is_internal_tool_request(request)  # ORW-179: token AND direct loopback
 
 
 def _host_is_loopback(request: Request) -> bool:

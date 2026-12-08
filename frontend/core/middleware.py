@@ -55,6 +55,18 @@ def is_trusted_loopback(request: Request) -> bool:
     return True
 
 
+def is_internal_tool_request(request: Request) -> bool:
+    """ORW-179: the in-process tool bypass holds ONLY for the app calling itself: the process token AND a direct loopback connection (no proxy headers), or the identity the auth middleware stamped
+    after checking both. The token alone, sent from anywhere else (a leak), opens nothing."""
+    try:
+        hdr = request.headers.get(INTERNAL_TOOL_HEADER)
+        if hdr and secrets.compare_digest(hdr.encode("utf-8"), INTERNAL_TOOL_TOKEN.encode("utf-8")) and is_trusted_loopback(request):
+            return True
+        return getattr(request.state, "current_user", None) == "internal-tool"
+    except Exception:  # an unreadable request is not the app calling itself
+        return False
+
+
 def require_admin(request: Request):
     """Raise 403 if the current user isn't an admin.
     Allows access when auth is explicitly disabled, or when the request carries
@@ -64,14 +76,8 @@ def require_admin(request: Request):
     # (a) header-direct (caller set X-Orwell-Internal-Token), or
     # (b) the auth middleware already validated the token and stamped
     #     request.state.current_user = "internal-tool".
-    try:
-        hdr = request.headers.get(INTERNAL_TOOL_HEADER)
-        if hdr and secrets.compare_digest(hdr, INTERNAL_TOOL_TOKEN):
-            return
-        if getattr(request.state, "current_user", None) == "internal-tool":
-            return
-    except Exception:
-        pass
+    if is_internal_tool_request(request):
+        return
 
     auth_mgr = getattr(request.app.state, "auth_manager", None)
     if os.getenv("AUTH_ENABLED", "true").lower() == "false":
@@ -100,14 +106,8 @@ def require_vault_reveal(request: Request):
     still has the loopback internal-tool token and the engine's own separate admin token."""
     # In-process loopback bypass only (same two paths as require_admin) — a process secret, not
     # attacker-reachable. Everything else must be a real authenticated admin.
-    try:
-        hdr = request.headers.get(INTERNAL_TOOL_HEADER)
-        if hdr and secrets.compare_digest(hdr, INTERNAL_TOOL_TOKEN):
-            return
-        if getattr(request.state, "current_user", None) == "internal-tool":
-            return
-    except Exception:
-        pass
+    if is_internal_tool_request(request):
+        return
 
     # NOTE: deliberately NO ``AUTH_ENABLED=false`` short-circuit here.
     auth_mgr = getattr(request.app.state, "auth_manager", None)
@@ -126,14 +126,8 @@ def require_entitlement(request: Request, entitlement: str):
     `require_admin`. Today every entitlement is admin-carried, so this is a stricter,
     intent-named superset of `require_admin` that finer grants can later relax.
     """
-    try:
-        hdr = request.headers.get(INTERNAL_TOOL_HEADER)
-        if hdr and secrets.compare_digest(hdr, INTERNAL_TOOL_TOKEN):
-            return
-        if getattr(request.state, "current_user", None) == "internal-tool":
-            return
-    except Exception:
-        pass
+    if is_internal_tool_request(request):
+        return
 
     if os.getenv("AUTH_ENABLED", "true").lower() == "false":
         return
