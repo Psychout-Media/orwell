@@ -10,9 +10,7 @@
 #
 # requirements.txt stays the human-edited intent; this file is generated.
 annotated-doc==0.0.7
-    # via
-    #   fastapi
-    #   typer
+    # via fastapi
 annotated-types==0.8.0
     # via pydantic
 anyio==4.16.0
@@ -48,7 +46,6 @@ chromadb-client==1.5.9
 click==8.5.1
     # via
     #   huggingface-hub
-    #   typer
     #   uvicorn
     #   x-wr-timezone
 coverage==7.18.0
@@ -71,7 +68,7 @@ fake-useragent==2.2.0
     # via ddgs
 fastapi==0.136.3
     # via -r requirements.txt
-fastembed==0.9.1
+fastembed @ git+https://github.com/qdrant/fastembed@261fe0cda8563bda328b1056a363e015268503e4
     # via -r requirements.txt
 filelock==4.3.2
     # via huggingface-hub
@@ -102,10 +99,11 @@ httpx==0.29.0
     # via
     #   -r requirements.txt
     #   chromadb-client
-    #   huggingface-hub
 httpx2==2.18.0
-    # via mcp
-huggingface-hub==1.33.0
+    # via
+    #   huggingface-hub
+    #   mcp
+huggingface-hub==2.6.0
     # via
     #   fastembed
     #   tokenizers
@@ -133,20 +131,16 @@ jsonschema==4.26.0
     #   mcp
 jsonschema-specifications==2025.9.1
     # via jsonschema
-loguru==0.7.3
+loguru==0.8.0
     # via fastembed
 lxml==6.2.1
     # via caldav
 markdown==3.11.4
     # via -r requirements.txt
-markdown-it-py==4.3.0
-    # via rich
 mcp==2.3.0
     # via -r requirements.txt
 mcp-types==2.3.0
     # via mcp
-mdurl==0.1.2
-    # via markdown-it-py
 mmh3==5.3.1
     # via fastembed
 nh3==0.3.8
@@ -230,9 +224,7 @@ pydantic-settings==2.16.3
 pyee==13.0.1
     # via playwright
 pygments==2.21.0
-    # via
-    #   pytest
-    #   rich
+    # via pytest
 pyjwt[crypto]==2.15.1
     # via mcp
 pyotp==2.12.2
@@ -289,14 +281,10 @@ requests==2.34.2
     # via
     #   fastembed
     #   youtube-transcript-api
-rich==15.0.0
-    # via typer
 rpds-py==2026.9.1
     # via
     #   jsonschema
     #   referencing
-shellingham==1.5.4
-    # via typer
 six==1.17.0
     # via python-dateutil
 soupsieve==4.1.4 ; python_full_version >= "3.11.5"
@@ -323,8 +311,6 @@ tqdm==4.70.1
     #   huggingface-hub
 truststore==0.10.5
     # via httpx2
-typer==0.29.3
-    # via huggingface-hub
 typing-extensions==4.16.0
     # via
     #   anyio

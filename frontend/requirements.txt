@@ -32,7 +32,9 @@ pillow==13.0.0
 # chromadb-client is the lightweight HTTP client (talks to a standalone
 # ChromaDB service); fastembed runs local ONNX embeddings.
 chromadb-client
-fastembed
+# ORW-1333: a commit pin, not a release. 0.9.1 (the newest on PyPI) caps huggingface-hub below 2 and loguru below 0.8; upstream lifted
+# both at this commit and has cut no release since. Go back to plain `fastembed` once a release after 0.9.1 ships.
+fastembed @ git+https://github.com/qdrant/fastembed@261fe0cda8563bda328b1056a363e015268503e4
 youtube-transcript-api
 # Markdown rendering for research reports (src/visual_report.py).
 # Imported at module-top so it's a hard core dep, not optional.

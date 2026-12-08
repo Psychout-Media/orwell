@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { execSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { execFileSync, execSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
@@ -103,14 +104,17 @@ describe("A4 — the single-PAT credential design is wired", () => {
 describe("E83 — the frontend dependency lockfile", () => {
   const lock = readFileSync("frontend/requirements.lock.txt", "utf8");
 
-  it("every requirement line is exactly pinned (==)", () => {
+  // ORW-1333: a git requirement pinned to a full 40-hex commit is as exact as `==` (a branch or tag is not).
+  const COMMIT_PIN = /^([A-Za-z0-9._-]+) @ git\+https:\/\/\S+@[0-9a-f]{40}$/;
+
+  it("every requirement line is exactly pinned (== or a full commit)", () => {
     const lines = lock.split("\n");
     let pinned = 0;
     lines.forEach((line, i) => {
       if (/^\s*(#|$)/.test(line)) return; // comments/blank
       if (/^\s+/.test(line)) return; // pip-compile "via" continuations are indented comments
       expect(
-        /^[A-Za-z0-9._-]+(\[[^\]]+\])?==\S+/.test(line),
+        /^[A-Za-z0-9._-]+(\[[^\]]+\])?==\S+/.test(line) || COMMIT_PIN.test(line),
         `requirements.lock.txt:${i + 1} is not exactly pinned: "${line}"`,
       ).toBe(true);
       pinned++;
@@ -123,16 +127,37 @@ describe("E83 — the frontend dependency lockfile", () => {
       .split("\n")
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith("#"))
-      .map((l) => l.replace(/\[.*$/, "").replace(/[<>=!~;].*$/, "").trim().toLowerCase().replace(/_/g, "-"));
+      .map((l) => l.replace(/ @ .*$/, "").replace(/\[.*$/, "").replace(/[<>=!~;].*$/, "").trim().toLowerCase().replace(/_/g, "-"));
     const locked = new Set(
       lock
         .split("\n")
-        .filter((l) => /^[A-Za-z0-9._-]+(\[[^\]]+\])?==/.test(l))
-        .map((l) => l.replace(/\[.*$/, "").split("==")[0]!.trim().toLowerCase().replace(/_/g, "-")),
+        .filter((l) => /^[A-Za-z0-9._-]+(\[[^\]]+\])?==/.test(l) || COMMIT_PIN.test(l))
+        .map((l) => l.replace(/ @ .*$/, "").replace(/\[.*$/, "").split("==")[0]!.trim().toLowerCase().replace(/_/g, "-")),
     );
     for (const dep of wanted) {
       expect(locked.has(dep), `lockfile is missing top-level dep "${dep}"`).toBe(true);
     }
+  });
+
+  it("install and update force a commit pin into a venv that holds the same version number (ORW-1333)", () => {
+    const fn = (script: string) => /^ensure_pinned_commits\(\) \{[\s\S]*?^\}/m.exec(readFileSync(join(DEPLOY, script), "utf8"))?.[0];
+    expect(fn("orwell-update.sh")).toBeDefined();
+    expect(fn("orwell-install.sh")).toBe(fn("orwell-update.sh"));
+    const sha = "a".repeat(40);
+    const dir = mkdtempSync(join(tmpdir(), "orw1333-"));
+    const info = join(dir, ".venv/lib/python3.13/site-packages/some_pkg-1.0.dist-info");
+    mkdirSync(info, { recursive: true });
+    mkdirSync(join(dir, ".venv/bin"), { recursive: true });
+    writeFileSync(join(dir, ".venv/bin/pip"), '#!/bin/sh\necho "$@" >> pip.log\n', { mode: 0o755 });
+    writeFileSync(join(dir, "requirements.lock.txt"), `other==1\nsome-pkg @ git+https://example.invalid/p@${sha}\n`);
+    const run = () => execFileSync("bash", ["-euo", "pipefail", "-c", `${fn("orwell-update.sh")}\nensure_pinned_commits`], { cwd: dir });
+    run(); // an installed release build carries no direct_url.json
+    expect(readFileSync(join(dir, "pip.log"), "utf8")).toContain("--force-reinstall --no-deps some-pkg @ git+");
+    rmSync(join(dir, "pip.log"));
+    writeFileSync(join(info, "direct_url.json"), `{"vcs_info":{"commit_id":"${sha}"}}`);
+    run(); // the pinned commit is in: pip is not called
+    expect(existsSync(join(dir, "pip.log"))).toBe(false);
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("install and update scripts install from the lockfile", () => {

@@ -498,11 +498,23 @@ FE_DIRTY=0       # pip install into frontend/.venv
 DIST_DIRTY=0     # `npm run build` rewrites dist/
 HOST_TOUCHED=0   # the host reconcile (units, log policy, login panel) started — it is NOT undone by a revert
 
+# ORW-1333: fastembed is pinned to a git commit that still calls itself 0.9.1, and pip keeps an installed 0.9.1 instead of replacing it.
+# So a venv built before the pin keeps the old build: check the installed commit and force the pinned one in. cwd = frontend/.
+ensure_pinned_commits() {
+  local line sha name
+  while IFS= read -r line; do
+    name="${line%% *}"; sha="${line##*@}"
+    grep -qs "$sha" ./.venv/lib/python*/site-packages/"${name//-/_}"-*.dist-info/direct_url.json && continue
+    ./.venv/bin/pip install -q --force-reinstall --no-deps "$line" || return 1
+  done < <(grep -E '^[A-Za-z0-9_.-]+ @ git\+[^ ]+@[0-9a-f]{40}$' requirements.lock.txt 2>/dev/null || true)
+}
+
 install_frontend_deps() {   # cwd = frontend/
   # Pinned lockfile first (audit E83): updates re-install exactly what CI tested, never a blind
   # re-resolution of unpinned ranges.
   if [[ -f requirements.lock.txt ]]; then
-    ./.venv/bin/pip install -q -r requirements.lock.txt
+    ./.venv/bin/pip install -q -r requirements.lock.txt || return 1
+    ensure_pinned_commits
   else
     ./.venv/bin/pip install -q -r requirements.txt
   fi

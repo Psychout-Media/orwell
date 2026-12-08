@@ -10,13 +10,7 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-    # ORW-1333: fastembed 0.9.1 (the newest release) caps huggingface-hub below 2 and loguru below 0.8, so a bump of either cannot resolve and
-    # every group PR that carried one failed at install. Skip those two until a fastembed release lifts the caps (then delete these lines).
     ignore:
-      - dependency-name: "huggingface-hub"
-        versions: [">=2.0.0"]
-      - dependency-name: "loguru"
-        versions: [">=0.8.0"]
       # websockets is the game's only live transport and a test pins the exact version in both requirement files; a 17.x move needs a deliberate
       # two-window live check first, not a bot bump.
       - dependency-name: "websockets"
