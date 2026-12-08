@@ -13,6 +13,7 @@ because the stack shares frontend/data state with the other real-stack pins.
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from _ws_turn_driver import ws_turn
@@ -64,10 +65,12 @@ def _clock_hour(stack):
     return (h + 24 if h < 8 else h), int(m.group(4))
 
 
-def _start_day(stack, session):
+def _start_day(stack, session, quick=False):
     """ORW-116 real order (Ryne: no phase advance moves the clock): the FIRST chat turn starts the clock at the afternoon premiere entry; the player then socializes through the premiere
     evening and night (plain messages, 5 in-game minutes each); the night is the player's, so at midnight they turn in (a bed at midnight or later wakes at exactly 8:00) and it is Day 2 morning.
-    Returns (the day-2 schedule, the schedule the very first message produced)."""
+    Returns (the day-2 schedule, the schedule the very first message produced).
+    `quick` (ORW-414), for a test where Day 1 is only staging: the premiere evening up to 11pm passes as the FE's own per-message clock ticks (engine noteMessage, the `_a64_walk` way) instead of
+    ~110 chat turns (~35 s a season); the first message, the premiere releases, the last hour, the bedtime and the wake still go the real way. This file keeps the default: every message real."""
     assert _schedule(stack)[0] is None, "the clock must be dormant before the first message"
     _send(stack, session, "Hello house, settling in.", "p0h-first")
     first_message_effect, _ = _schedule(stack)  # the clock is live from the first message (afternoon premiere entry), nothing is due on Day 1
@@ -77,6 +80,12 @@ def _start_day(stack, session):
             break
         adv = _engine(stack, "advanceGame")
         assert not adv.get("pending"), f"unexpected player decision during the premiere: {json.dumps(adv.get('pending'))[:300]}"
+    if quick:
+        hd = _clock_hour(stack)
+        assert hd is not None, "the clock must be running after the first message"
+        ids = [f"p0h-ff-{k}" for k in range(max(0, int((23.0 - hd[0]) * 12)))]  # one 5-minute tick each; unique ids, so the engine bills every one
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            list(ex.map(lambda mid: _engine(stack, "noteMessage", {"messageId": mid}), ids))
     for i in range(1, 400):
         hd = _clock_hour(stack)
         assert hd is not None, "the clock must be running after the first message"
