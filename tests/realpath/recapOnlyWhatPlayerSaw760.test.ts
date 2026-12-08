@@ -19,7 +19,7 @@ describe("every recap line is a scene the player was in (played)", () => {
         const r = s.sess.dailyRecap() as DailyRecapView | null;
         if (r && r.day !== recaps[recaps.length - 1]?.recap.day) {
           const events = s.engine.events.queryAll();
-          const seen = (text: string): boolean => events.some((e) => !e.hidden && e.witnessSet.includes(PLAYER) && (String(e.content) === text || String(e.content).trim().slice(0, 200) === text));
+          const seen = (text: string): boolean => events.some((e) => !e.hidden && e.witnessSet.includes(PLAYER) && (String(e.content) === text || String(e.content).trim().slice(0, 200) === text || (/\b(?:is|are) out; \d+ remains?\.$/.test(text) && String(e.content).startsWith(text))));
           // ORW-1165 / ORW-1559: a digest line is built from recorded events (aggregated talks, the toast), so its WORDS are checked against what those events show the player (`untrueRecapLines`: sources witnessed and not
           // hidden, and the sentence one they support). A highlight with no digest entry is still checked by its text, as before.
           const digestTexts = new Set((r.digest ?? []).map((d) => d.text));

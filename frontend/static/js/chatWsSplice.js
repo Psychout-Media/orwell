@@ -179,6 +179,9 @@ export function _wsEnsureRound() {
     const _sid = sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId();
     if (_sid && chatState._resumingStreams.has(_sid) && !_wsRound) return null;
   } catch (_) { /* Set may be absent in a bare test import */ }
+  // ORW-1427: a repaint can take the SENDER's holder off the page while its turn is still running. That round carries the turn's `onRelease` (the only thing that
+  // ends the sender's streaming state), so it gets a new holder and stays the same object; replacing it left the page "streaming" for good and every later send queued.
+  const sender = (_wsRound && _wsRound.clientMsgId) ? _wsRound : null;   // inline, not _wsSenderRound(): harnesses run this function body alone
   const holder = document.createElement('div');
   holder.className = 'msg msg-ai';
   holder.dataset.liveHolder = '1'; // S17: an observer's streamed holder is never finalized in place - chatReconcile rebuilds it from history at settle
@@ -197,6 +200,11 @@ export function _wsEnsureRound() {
     ' ' + _tsHtml + '</div>' +
     '<div class="body"><div class="stream-content"></div></div>';
   box.appendChild(holder);
+  if (sender) {
+    Object.assign(sender, { holder: holder, contentDiv: holder.querySelector('.stream-content'), state: {} });
+    uiModule.scrollHistory();
+    return sender;
+  }
   _wsRound = { holder: holder, contentDiv: holder.querySelector('.stream-content'),
                state: {}, reply: '', reasoning: '',
                sessionId: (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId()) || null };
@@ -465,6 +473,9 @@ export function _onWsChatFrame(frame) {
   if (d.type === 'message_saved') {
     // Stamp the server db id so the settle reconcile adopts THIS bubble with zero
     // churn (mirrors resumeStream's savedDbId — no db-id-less duplicate).
+    // ORW-1427: our own reply's text always precedes its save, so a save reaching a sender round that has shown nothing is the PREVIOUS run replayed (a reload). Stamping
+    // its row id on the new holder let the history repaint remove that holder as an old message while the turn was still running.
+    if (_wsRound && _wsRound.clientMsgId && !_wsRound.reply && !_wsRound.reasoning) return;
     if (_wsRound && _wsRound.holder && d.id != null) _wsRound.holder.dataset.dbId = String(d.id);
     // M2-6: the beat's IN-WORLD moment rides the same event (chat_routes) — show it on the
     // LIVE mirror bubble too, so window B reads "Week 1 · Eviction night" during the stream

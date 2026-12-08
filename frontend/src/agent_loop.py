@@ -5806,6 +5806,18 @@ def _reading_promised(owner, text=None) -> bool:
         return False
 
 
+def _reading_heard_a_deal(owner) -> bool:
+    """ORW-1583: this turn's reading understood the player as offering a deal or a promise. The back-up extraction then runs whatever words the answer used; it still records only what both sides agreed."""
+    try:
+        from src import reading_turn as _rt
+        if not _rt.turn_was_read(owner):
+            return False
+        return any(isinstance(p, dict) and (p.get("kind") == "promise" or (p.get("kind") == "pitch" and (p.get("dealKind") or not p.get("socialKind"))))
+                   for p in ((_rt.take(owner) or {}).get("proposals") or []))
+    except Exception:  # failsoft-ok: the word-list gate still stands
+        return False
+
+
 async def _auto_record_promise(last_user, house, endpoint_url, model, headers, owner, session_id=None) -> bool:
     """ORW-860: the promise back-fill for a model-recorded turn (see the block comment above). Success-gated: True only when a promise was actually staged or written. Fail-closed on any hiccup."""
     try:
@@ -13763,7 +13775,7 @@ async def _stream_agent_loop_impl(
                 # handshakes and the model records one; the belt back-fills the OTHERS (it skips the partners the
                 # model already dealt with, whether the engine took or refused them). Still one belt run per turn.
                 _want_deal = (_turn_deal_nudges < (2 if _turn_model_deal_partners else 1)
-                              and bool(_DEAL_SIGNAL_RE.search(_turn_narration))
+                              and (bool(_DEAL_SIGNAL_RE.search(_turn_narration)) or _reading_heard_a_deal(owner))  # ORW-1583: the answer can be a yes no word list knows
                               and not _pitch_disposed(owner))  # ORW-1291: the engine already answered this message's pitch before the narrator; no second, extracted deal
                 # 0075 confide belt: the player PRESSED an ally to open up but the model never called
                 # confide, so the trust-gated disclosure never fired. Gated on a cheap press-language

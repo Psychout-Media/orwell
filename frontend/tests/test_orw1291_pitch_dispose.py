@@ -141,3 +141,28 @@ def test_favour_honored_declined_and_none_owed():
 def test_two_counterparties_or_none_leave_the_old_paths():
     assert rd.pitch_from([social("favour", ids=("hg1", "hg2"))], roster=ROSTER) is None
     assert rd.pitch_from([social("favour", ids=())], roster=ROSTER) is None
+
+
+class RoomEng(DealEng):
+    def __init__(self, present):
+        super().__init__({"id": "d1", "kind": "final-two"})
+        self.present = present
+
+    async def whereabouts(self, user=None, **k):
+        return {"room": "backyard", "present": self.present}
+
+
+def test_nothing_is_struck_with_someone_who_has_gone():
+    """ORW-1583 (dev week): the Head of Household had walked indoors; the player asked for their word anyway and a deal was filed."""
+    for present in ([{"id": "hg2"}], [{"id": "hg1", "outOfEarshot": True}], []):
+        eng = RoomEng(present)
+        assert go(read(pitch()), eng) is True, "the later makeDeal paths stand down too"
+        st = af.take_stash("u")
+        assert not any(c[0] == "makeDeal" for c in eng.calls), present
+        assert st["done"] == [] and st["blocked"] and "not here" in st["notes"][0] and "no deal exists" in st["notes"][0]
+
+
+def test_with_them_there_the_pitch_is_put_to_the_engine():
+    eng = RoomEng([{"id": "hg1"}])
+    assert go(read(pitch()), eng) is True and ("makeDeal", "hg1", "final-two") in eng.calls
+    af.take_stash("u")

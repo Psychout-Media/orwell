@@ -1150,6 +1150,11 @@ const IN_PLAIN_SIGHT = ", in plain sight of "; // both walk lines (crossing a ro
 const CONFIDED = "confided in you";
 const MANNER_TAG = / \((?:warm|cold|nervous|angry|playful)\)(?=;|$)/;
 
+/** ORW-1559: a staged competition round's record carries the engine's colour after who went out; the day in review keeps the fact only. */
+const DROP_ROUND = /^[^.]*?\b(?:is|are) out; \d+ remains?\./;
+/** ORW-1559: a caught scrap breaks off mid-sentence ("(overheard, faintly) Someone…"). */
+const isOverheardScrap = (content: string): boolean => content.trim().startsWith("(overheard") && content.trim().endsWith("…");
+
 /** ORW-1165: the event types the day digest consumes (they no longer also ride "your day"). */
 const DIGEST_EVENT_TYPES: ReadonlySet<string> = new Set(["premiere-entrance", "toast-speech", "bed-claim", "alliance", "alliance-pitch", "alliance-pitch-withdrawn", "alliance-break-away", "overheard", "house-event", "conversation"]);
 
@@ -21485,7 +21490,7 @@ export class GameSessionAdapter implements GameSession {
     for (const e of events) {
       if (e.hidden) continue;
       const t = e.type as string;
-      if (isHighlight(e)) { out.push({ kind: e.type === "deal" ? "deal" : e.type === "betrayal" ? "betrayal" : "ceremony", text: e.content, eventCursor: [e.id] }); continue; } // the record's own text, uncut (as before)
+      if (isHighlight(e)) { out.push({ kind: e.type === "deal" ? "deal" : e.type === "betrayal" ? "betrayal" : "ceremony", text: DROP_ROUND.exec(e.content)?.[0] ?? e.content, eventCursor: [e.id] }); continue; } // the record's own text, uncut, except a competition round: who went out and how many remain (ORW-1559)
       if (!e.witnessSet.includes(PLAYER) || e.content.trim().length === 0) continue;
       if (t === "premiere-entrance") { push("arrival", e.content === `${me} arrives` ? "You walked into the house" : e.content, [e.id]); continue; }
       if (t === "toast-speech") {
@@ -21498,7 +21503,7 @@ export class GameSessionAdapter implements GameSession {
       if (t === "bed-claim") { if (e.content.startsWith(`${me} `)) push("bed", you(e.content), [e.id]); continue; }
       if (t === "alliance-pitch" || t === "alliance-pitch-withdrawn") continue; // ORW-1559: an offer the engine noted is not a talk the player had; the narrator may never have voiced it
       if (t === "alliance" || t.startsWith("alliance-")) { push("alliance", you(e.content), [e.id]); continue; }
-      if (t === "overheard") { push("overheard", e.content, [e.id]); continue; }
+      if (t === "overheard") { if (!isOverheardScrap(e.content)) push("overheard", e.content, [e.id]); continue; }
       if (t === "house-event" && e.content.startsWith("The player ") && e.content.includes(IN_PLAIN_SIGHT)) continue; // ORW-1559: who saw the player cross a room is not part of the day in review
       if (t === "house-event") { push("house", you(e.content), [e.id]); continue; }
       if (t === "conversation") {
@@ -21555,6 +21560,7 @@ export class GameSessionAdapter implements GameSession {
     const surfacedRaw = knownAll.slice(knFrom)
       .filter((f) => f.pathway !== NO_NPC_PATHWAY)
       .filter((f) => !(f.subject !== undefined && strangers.ids.has(f.subject as EntityId)) && !strangers.names.some((n) => f.content.includes(n)))
+      .filter((f) => !isOverheardScrap(f.content)) // ORW-1559: a broken-off scrap is not "word that reached you" (the journal keeps it)
       .filter((f) => !f.content.includes(CONFIDED)) // ORW-1559: a belief the story engine placed had no scene, so it is not listed as something that happened today
       .map((f) => this.humanizeTidy(f.content).replace(MANNER_TAG, "")); // ORW-1559: the player is never told how anyone felt
     // ORW-400: the same overheard/retold line is listed once (first kept, order stable).
