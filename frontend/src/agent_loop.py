@@ -5500,6 +5500,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
         # reads the `reasoning`/`thinking` field, so the answer is recoverable even when the model
         # routes everything there.)
         _note_belt_attempt("auto-record-scene")  # ORW-1042: the gate passed; its extraction is next (live, or the turn's prefetched one)
+        _note_counter(owner, "scene-record:asked")  # ORW-1314: the readout's social-scene numbers
         if raw is None:  # ORW-294: a prefetched scene section (the merged extraction) skips the call
             raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
                                        temperature=0, max_tokens=1500, timeout=45,
@@ -14312,6 +14313,7 @@ async def _stream_agent_loop_impl(
                                 # gap #3 telemetry — only a recordInteraction the belt actually FIRED
                                 # counts (a withIds:[] extraction / failed call is a no-op)
                                 _note_belt(owner, "auto-record-scene")
+                                _note_counter(owner, "scene-record:recorded")
 
                     async def _bank_scene_consequences() -> None:
                         """Everything recorded after a narrated turn: the two side records (room canon, open ledger) and the
@@ -15915,6 +15917,7 @@ async def _stream_agent_loop_impl(
                     elif block.tool_type == "tradeSecret":
                         _turn_trade_nudges = 1
             if _is_live_game and block.tool_type == "recordInteraction":
+                _note_counter(owner, "scene-record:model")
                 # ORW-750: a model-driven record that carried a promise or assurance stands the voiced-promise belt down for that houseguest.
                 try:
                     _ri_args = json.loads(block.content) or {}
