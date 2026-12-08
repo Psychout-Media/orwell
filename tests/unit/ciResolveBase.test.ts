@@ -47,12 +47,15 @@ let repo = "";
 const shas: string[] = [];
 let rootOnly = "";
 
+/** Building a repository is a dozen git processes; on a loaded runner that has passed the 10 s hook default. */
+const GIT_SETUP_MS = 60_000;
+
 beforeAll(() => {
   repo = newRepo("resolve-base-");
   for (let i = 0; i < 3; i++) shas.push(commit(repo, { "f.txt": String(i) }, `c${i}`));
   rootOnly = newRepo("resolve-base-root-");
   commit(rootOnly, { "f.txt": "only" }, "root");
-});
+}, GIT_SETUP_MS);
 
 describe("changes-job diff base, per event", () => {
   it("pull_request uses the PR base sha", () => expect(base(repo, { EVENT_NAME: "pull_request", PR_BASE: shas[0]! })).toBe(shas[0]));
@@ -107,7 +110,7 @@ beforeAll(() => {
   docsOnly = commit(fRepo, { "docs/notes.md": "b" }, "docs only");
   writeFileSync(join(fRepo, "ci", "resolve-base.sh"), readFileSync(SCRIPT, "utf8") + "# edited\n");
   ciOnly = commit(fRepo, {}, "ci/ only");
-});
+}, GIT_SETUP_MS);
 
 describe("changes-job path filters (the real script from ci.yml)", () => {
   it("a PR touching only ci/ runs every lane (ci/ counts like the workflow file)", () =>

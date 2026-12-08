@@ -36,7 +36,7 @@
   // not re-homed on a live viewport resize for ANY window — the primary steady-state occlusion at
   // each tier is what's fixed; a rare resize-across-the-breakpoint case can be re-docked by hand).
   const railTier = () => {
-    try { return !(window.matchMedia && window.matchMedia("(max-width: 768px)").matches); }
+    try { return !(window.matchMedia && window.matchMedia("(max-width: 1099.98px)").matches); } // ORW-1415: below 1100px the rail is a closed overlay (ORW-1406), so a docked recap never showed
     catch (_) { return true; }
   };
   const ready = (fn) =>
@@ -99,6 +99,9 @@
         #orwell-retro .oretro-body { display: block; }
         @media (max-width: 768px) {
           #orwell-retro { width: auto !important; max-width: none !important; }
+        }
+        /* ORW-1415: the float's cap covers every no-rail tier: phones, and the tablet tier whose rail is a closed overlay. */
+        @media (max-width: 1099.98px) {
           /* #1371: on the narrow / no-rail tier the retrospective floats as a top sheet — cap the
              WINDOW so it can NEVER reach the bottom chrome. The room-strip (#orwell-notice-zone)
              sits DIRECTLY above the composer, so the retro must clear the WHOLE above-composer zone,

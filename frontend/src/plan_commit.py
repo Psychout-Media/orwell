@@ -454,7 +454,8 @@ def validate(obj: dict, text: str, view: dict) -> dict:
         if room not in valid_rooms or not af.grounded(room, text, rn):
             codes.append("move-room-not-grounded")
             continue
-        if room == view.get("here") and not _summoned(text, (by_id.get(hid) or {}).get("name")):
+        asked = view.get("asked")  # ORW-1300: the reading call's own answer when it read this message; else the word test
+        if room == view.get("here") and not (hid in asked if asked is not None else _summoned(text, (by_id.get(hid) or {}).get("name"))):
             codes.append("move-unrequested-arrival")
             continue
         seen.add(hid)
@@ -665,6 +666,8 @@ async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = 
                 "last_partner": last_partner(user, wa.get("room")), "last_speaker": last_speaker(previous_reply, people),
                 "pending": ((pend.get("kind") or pend.get("type") or "pending") if isinstance(pend, dict) and pend else None),
                 "earshot_out": sorted({p.get("id") for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("outOfEarshot") and isinstance(p.get("id"), str)})}
+        from src import reading_intents as _ri
+        view["asked"] = _ri.asked(user, text)
         if call is None:
             from src.llm_core import llm_call_async
             from src.endpoint_resolver import resolve_session_headers
@@ -739,6 +742,9 @@ def _player_confide_result(npc: str, res: Any) -> Optional[dict]:
 async def commit_confide(engine: Any, user: Optional[str], npc: str, text: Any) -> Optional[dict]:
     """Run the engine's `confide` for the player's press (the engine decides everything). The same message re-sent within the memo window reuses the first result and never
     confides twice. Returns the player-channel result, or None (nothing landed: the auto-confide belt stays armed). Never raises."""
+    from src import reading_accusations
+    if reading_accusations.decided(user, "confide", [npc]) is not None:  # ORW-1541: the reading already put this press to the engine
+        return None
     sig = _confide_sig(text, npc)
     now = time.monotonic()
     with _LOCK:

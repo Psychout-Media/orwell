@@ -159,7 +159,7 @@ _TURN_SEQ = itertools.count(1)
 BUMPING_WRITES = frozenset({
     "noteMessage", "recordInteraction", "moveTo", "moveHouseguest", "markHouseguestMet", "recordImageBeat", "makeDeal", "diaryRoom",
     "confide", "exposeSecret", "tradeSecret", "surfaceInformationTo", "turnIn", "advanceGame", "updateCasting", "resolvePlayerMove", "searchForHouseguest",
-    "accuseTie", "callInFavor", "askToTalkAlone", "confront", "askJuror", "submitDecision", "hangOut", "nap", "requestSelfEviction", "cancelSelfEviction",
+    "accuseTie", "callInFavor", "askToTalkAlone", "askForPrivacy", "disposeAsk", "confront", "askJuror", "submitDecision", "hangOut", "nap", "requestSelfEviction", "cancelSelfEviction",
     "raiseSpectatorChoice", "formAlliance", "joinAlliance", "createCharacter", "preSeedCast", "recordCastGenesis", "advanceToFinale",
     "runCompetition",
     "settleWorld",  # ORW-1247 (world first): applies the turn's moves and the freeze, persists
@@ -171,7 +171,7 @@ BUMPING_WRITES = frozenset({
 NON_BUMPING_WRITES = frozenset({
     # ORW-1294: `disposePromise` writes the player's typed promise into the open ledger (the same writer as recordOpenLedger / recordPromiseTerm); it commits nothing and bumps no beat
     "disposePromise",
-    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordOpenLedger", "recordHeldAssurance", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordNpcTraits",
+    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordOpenLedger", "recordHeldAssurance", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordCardRepair", "recordNpcTraits",
     "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "recordAllianceName", "recordWorldSnapshot", "recordCastProfile", "recordCastIdentity",
     "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture", "noteReplyDelivered",
     # ORW-1189: FE bookkeeping at the end of a turn; marks the told competition exits on the live competition, no commit and no beatSeq bump
@@ -695,10 +695,12 @@ def record_unledgered_turn(user: str | None, *, session: Any = None, reason: str
         _drain_pending_fe_writes(k)
         with _LOCK:
             _WINDOW_DISPATCHED.pop(k, None)
+            counters = _PENDING_COUNTERS.pop(k, None) or {}  # ORW-1249: a pause line on a turn that never reached record_turn is still counted, on this row
         tools = [n[len(_ACT_FIRST_PREFIX):] for n in belts if str(n).startswith(_ACT_FIRST_PREFIX)]
         entry = _entry(session=session, turn_id=session, beat_seq_before=0, beat_seq_after=0, tools_called=tools, nudges_fired=0, auto_backfills=0,
                        desync_detected=False, stale_rejections=0, idempotency_hits=0, belts_fired=belts, forced_choice=forced)
         entry["unledgered"] = _clean_id(reason) or "no-record"
+        entry["counters"] = dict(counters)
         if entry["unledgered"] == "failed":
             entry["drivenBy"] = "error"  # ORW-1143: a turn that died is its own driver, never read as narrator / belt / none
         with _LOCK:
@@ -858,6 +860,22 @@ def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
                 b[s] = b.get(s, 0) + c
     except Exception:  # pragma: no cover
         pass
+
+
+#: ORW-1299: the after-the-reply extractors of closed facts that the card retires, by the name each counts under when it commits (`claim-commit:<tool>` besides).
+POST_REPLY_EXTRACTORS = frozenset({"auto-move-player", "auto-record-deal", "auto-record-deal-renewal", "auto-answer-deal-offer", "auto-alliance", "auto-talk-alone",
+                                   "auto-confide", "auto-expose-secret", "auto-trade-secret", "auto-record-promise"})
+
+
+def _note_reading_misses(counters: dict, belts: dict) -> None:
+    """ORW-1299's removal gate, measured while the extractors still act: on a turn the reading call read (a call, and no fallback), count the turn, and each commit an extractor still
+    had to make as ``reading-missed:<name>`` (to be reviewed by hand). Names and counts only."""
+    if not counters.get("reading-calls") or counters.get("reading-fallback"):
+        return
+    counters["reading-turns-read"] = 1
+    for name, n in belts.items():
+        if name in POST_REPLY_EXTRACTORS or name.startswith("claim-commit:"):
+            counters[f"reading-missed:{name}"] = n
 
 
 def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any = 1, chars: Any = 0) -> None:
@@ -1227,6 +1245,7 @@ def record_turn(
         merged_counters = _clean_belt_map(counters)
         for _cn, _cc in drained_counters.items():
             merged_counters[_cn] = merged_counters.get(_cn, 0) + _cc
+        _note_reading_misses(merged_counters, merged_belts)
         entry["counters"] = merged_counters  # ORW-1252: measurements, apart from beltsFired
         try:  # ORW-1259: the cut ledger's counts for this owner since the last row ({rule: {cuts, chars}}; rule names and numbers only)
             from src import guard_cuts as _gc
@@ -1442,6 +1461,27 @@ def held_per_turn(rows: Any, *, window: int = HELD_PER_TURN_WINDOW, alert_share:
 
 def get_held_per_turn(user: str | None) -> dict:
     return held_per_turn(get_recent(user, limit=HELD_PER_TURN_WINDOW))
+
+
+# ORW-1249: the one check's pause line (the game state was unreadable, the check raised, or no plain line could be built: the player got no reply). The agent loop counts it on the turn's
+# row (`counters`); the share over the same window as held-per-turn, with the same minimum sample, alarms strictly above 2 percent.
+PAUSE_LINE_COUNTER = "one-check-pause"
+PAUSE_LINE_ALERT_SHARE = 0.02
+
+
+def pause_lines(rows: Any, *, window: int = HELD_PER_TURN_WINDOW, alert_share: float = PAUSE_LINE_ALERT_SHARE, min_turns: int = HELD_PER_TURN_MIN_TURNS) -> dict:
+    """Pure over turn rows: ``{share, turns, paused, alert}`` for the last ``window`` rows. Counts only."""
+    clean = [r for r in (rows if isinstance(rows, (list, tuple)) else []) if isinstance(r, dict)]
+    sample = clean[-int(window):] if int(window) > 0 else []
+    paused = sum(1 for r in sample if isinstance(r.get("counters"), dict) and _clean_int(r["counters"].get(PAUSE_LINE_COUNTER)) > 0)
+    turns = len(sample)
+    share = (paused / turns) if turns else 0.0
+    return {"share": round(share, 4), "turns": turns, "paused": paused, "alertShare": alert_share, "minTurns": min_turns,
+            "alert": bool(turns >= min_turns and share > alert_share)}
+
+
+def get_pause_lines(user: str | None) -> dict:
+    return pause_lines(get_recent(user, limit=HELD_PER_TURN_WINDOW))
 
 
 def clear(user: str | None) -> None:

@@ -29,7 +29,7 @@
 import * as Modals from './modalManager.js';
 import { makeWindowDraggable } from './windowDrag.js';
 import { makeWindowResizable, windowMaxWidth } from './windowResize.js';
-import { isNarrow, onNarrowChange } from './platform.js';
+import { isNarrow, onNarrowChange, safeInsets } from './platform.js';
 
 // A2 (#573, DWE audit F9): the kit no longer owns a PRIVATE z counter. The kit's
 // non-modal band (the old `_zTop` 500–980) is now allocated by THE single window
@@ -192,8 +192,8 @@ function ensureCss() {
          max-height in px (minus the banner and the account bar); these dvh caps are the floor for the
          first paint and for windows outside the slot engine. A flex column so a capped window scrolls
          its .ow-body instead of overflowing; vw/vh first as the fallback for engines without dvh. */
-      max-height: calc(100vh - 8px); max-height: var(--ow-cap-h, calc(100dvh - 8px));
-      max-width: min(64vw, calc(100vw - 8px)); max-width: min(64vw, calc(100dvw - 8px));
+      max-height: calc(100vh - 8px); max-height: var(--ow-cap-h, calc(100dvh - 8px - var(--safe-bottom, 0px)));
+      max-width: min(64vw, calc(100vw - 8px)); max-width: min(64vw, calc(100dvw - 8px - var(--safe-left, 0px) - var(--safe-right, 0px)));
       display: flex; flex-direction: column;
       background: var(--win-bg, var(--panel, #111)); color: var(--fg, #9cdef2);
       border: 1px solid var(--win-border, var(--border, #355a66));
@@ -327,6 +327,31 @@ function ensureCss() {
          minimize → accidental close). Widen the coarse-pointer gap to >=12px (>= 2*6) so the 44px
          regions abut without intersecting. Visible 32px buttons + the 44px ::after are unchanged. */
       .ow-controls { gap: 12px; }
+      /* ORW-1405: both themes draw the controls as 12px discs, so the hit regions only abut when the
+         discs sit 44 - 12 = 32px apart (at style.css's 8px gap they overlapped by 24px and a tap on
+         Close fired Minimize). The selectors outrank the theme rules (flat's 32px ::after included).
+         The titlebar is 44px tall with a 16px side inset, so no region spills past it into the body
+         or off the window; the frosted title leaves its absolute centring and ellipsizes in the room
+         the cluster leaves. An unavailable light is not shown: it is a dead target on a finger. */
+      html body .ow-window > .ow-titlebar { min-height: 44px; padding: 0 16px; }
+      html body .ow-window > .ow-titlebar > .ow-controls { gap: 32px; }
+      html body .ow-window > .ow-titlebar > .ow-controls > button { flex: 0 0 auto; }
+      html body .ow-window > .ow-titlebar > .ow-controls > button::after { width: 44px; height: 44px; }
+      html body .ow-window > .ow-titlebar > .ow-controls > button[disabled] { display: none; }
+      html body .ow-window > .ow-titlebar > .ow-controls { margin-right: 0; }
+      html body .ow-window > .ow-titlebar > .ow-title {
+        position: static; transform: none; flex: 1 1 0; min-width: 0; max-width: none;
+      }
+    }
+    /* ORW-1405: no hover on a touch screen, so the glyphs are always drawn (dark on the coloured
+       lights of the focused window, the ink colour on the grey ones of an unfocused window). */
+    @media (hover: none), (pointer: coarse) {
+      html body .ow-window.ow-window > .ow-titlebar > .ow-controls > button:not([disabled])::before {
+        color: var(--fg, #fff); font-size: 11px;
+      }
+      html body .ow-window.ow-window.ow-focused > .ow-titlebar > .ow-controls > button:not([disabled])::before {
+        color: rgba(0,0,0,.7);
+      }
     }
     /* R4 (audit resp-F2): dvh tracks the dynamic (keyboard/URL-bar-shrunk) mobile viewport so a
        window's lowest controls don't fall below the fold when the soft keyboard opens; vh first
@@ -445,7 +470,7 @@ function ensureCss() {
        geometry system entirely (F5: sheet = detent classes, never a second
        persisted-position scheme — no geometry key is ever written). */
     .ow-window.ow-sheet-mode {
-      left: 0; right: 0; top: auto; bottom: 0;
+      left: var(--safe-left, 0px); right: var(--safe-right, 0px); top: auto; bottom: 0;   /* ORW-1413 */
       width: auto; max-width: none; min-width: 0;
       border-radius: var(--win-radius, 10px) var(--win-radius, 10px) 0 0;
       border-left: none; border-right: none; border-bottom: none;
@@ -466,10 +491,14 @@ function ensureCss() {
       height: calc(100vh - 16px);
       height: calc(100dvh - max(env(safe-area-inset-top, 0px), 16px));
     }
+    /* ORW-1411: with the keyboard up, a sheet rides on top of it and never grows past the room left; the composer's column ends above it. */
+    :root[data-ow-keyboard] .ow-window.ow-sheet-mode { bottom: var(--ow-kb-inset); max-height: calc(100dvh - var(--ow-kb-inset) - 16px); padding-bottom: 0; }
+    :root[data-ow-keyboard] .ow-sheet:not(.ow-sheet-anchored) { bottom: var(--ow-kb-inset); max-height: calc(100dvh - var(--ow-kb-inset) - 16px); }
+    :root[data-ow-keyboard] .chat-container { padding-bottom: var(--ow-kb-inset) !important; box-sizing: border-box; }
     /* Scroll containment: the body scrolls INSIDE the sheet; overscroll never
        chains into (or rubber-bands) the page behind it. */
     .ow-window.ow-sheet-mode > .ow-body {
-      flex: 1 1 auto; max-height: none; overflow: auto;
+      flex: 1 1 auto; max-height: none; overflow-x: hidden; overflow-y: auto;
       overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
     }
     /* The grabber — the iOS pill. A small visible pill inside a 44px invisible
@@ -574,13 +603,27 @@ function bannerInset() {
 // ORW-993: a custom property, never inline max-height (the `[style*="height"]` rule would match it).
 function capH(el, px) { const st = el.style; if (st.setProperty) st.setProperty('--ow-cap-h', px + 'px'); }
 
+// ORW-1411: on iOS the on-screen keyboard shrinks only the VISUAL viewport (innerHeight, dvh and window `resize` do not move). One shared measure of what the keyboard covers, published as
+// --ow-kb-inset for the sheets and the composer. Zero unless a text field is focused and the gap is keyboard-sized, so a pinch zoom or a collapsing URL bar moves nothing.
+function keyboardInset() {
+  try {
+    const vv = window.visualViewport;
+    if (!vv || vv.scale > 1.01) return 0;
+    const a = document.activeElement;
+    if (!a || !(a.isContentEditable || a.matches('textarea, input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=range]):not([type=color]):not([type=file])'))) return 0;
+    const gap = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+    return gap > 100 ? gap : 0;
+  } catch (_) { return 0; }
+}
+
 // Explicit viewport clamp (audit note on norm c: never rely on cursor physics).
 function clampPos(left, top, w, h) {
   const margin = 4;
-  const topFloor = margin + bannerInset();  // #758: never clamp a window UP under a top banner
+  const safe = safeInsets();  // ORW-1413
+  const topFloor = margin + safe.top + bannerInset();  // #758: never clamp a window UP under a top banner
   return {
-    left: Math.max(margin, Math.min(window.innerWidth - Math.max(w, 60) - margin, left)),
-    top: Math.max(topFloor, Math.min(window.innerHeight - Math.min(h, 200) - margin, top)),
+    left: Math.max(margin + safe.left, Math.min(window.innerWidth - safe.right - Math.max(w, 60) - margin, left)),
+    top: Math.max(topFloor, Math.min(window.innerHeight - Math.max(safe.bottom, keyboardInset()) - Math.min(h, 200) - margin, top)),
   };
 }
 
@@ -706,6 +749,18 @@ function saveDocked(id, on) {
 // (in the sync module) and by the `_applyingRemote` guard here (so applying a
 // remote change never re-emits it). Fail-open everywhere: with the sync module
 // absent, the kit behaves exactly as before (localStorage-only).
+function _closePhoneDrawer() {
+  const bar = document.getElementById('sidebar');
+  if (!bar || bar.classList.contains('hidden')) return;
+  bar.classList.add('hidden');
+  const back = document.getElementById('sidebar-backdrop');
+  if (back) back.classList.remove('visible');
+  try { if (window.syncRailSide) window.syncRailSide(); } catch (_) {}
+}
+
+let _lastClick = null;
+if (typeof document !== 'undefined') document.addEventListener('click', (e) => { _lastClick = { el: e.target, at: Date.now() }; }, true);
+const _justClicked = (opener) => !!(opener && opener !== document.body && _lastClick && Date.now() - _lastClick.at < 1500 && opener.contains && opener.contains(_lastClick.el));
 const _byId = new Map();
 
 function emitWindowLayout(id, state) {
@@ -774,9 +829,8 @@ export class OrwellWindow {
    * windows only), safe-area insets, slide-up/-down motion, and scroll
    * containment on the body — while the window SEMANTICS are unchanged (the
    * same modal scrim/stack/focus-trap/aria-modal, Escape via the ui.js arbiter,
-   * focus-return, minimize-to-dock, onClose). 'auto' sheets exactly the
-   * modal:true dialogs; `sheet:true` opts a non-modal window in (the Cast
-   * roster); `sheet:false` forbids it. Sheet mode opts OUT of slot/drag/resize
+   * focus-return, minimize-to-dock, onClose). 'auto' and `sheet:true` sheet every
+   * window, modal or not (ORW-1407); `sheet:false` forbids it. Sheet mode opts OUT of slot/drag/resize
    * geometry entirely (F5: the detent classes own the height — no geometry key
    * is ever minted), and crossing the breakpoint re-homes the window through
    * the same teardown+rebuild hinge the dock toggle uses.
@@ -837,9 +891,8 @@ export class OrwellWindow {
   _resolveSheet() {
     if (this._docked) return false;
     if (!isNarrow()) return false;
-    if (this.o.sheet === true) return true;
-    if (this.o.sheet === false) return false;
-    return !!this.o.modal;
+    // ORW-1407 (Coordinator default): on a phone every window is a sheet. `sheet: false` names the exceptions (a text prompt, the photo viewer).
+    return this.o.sheet !== false;
   }
 
   _build() {
@@ -1133,11 +1186,12 @@ export class OrwellWindow {
     const r0 = this.el.getBoundingClientRect();
     const inset = bannerInset();  // #758
     // #896: width ceiling = the shared max cap.
-    const maxW = window.innerWidth - 8;
+    const safe = safeInsets();  // ORW-1413
+    const maxW = window.innerWidth - safe.left - safe.right - 8;
     // ORW-993: floor = viewport bottom or the account bar's top.
     const vb = window.OrwellSlots && window.OrwellSlots.visibleBottom;
-    const bottomLimit = vb ? vb(r0.left, r0.width) : window.innerHeight;
-    const maxH = Math.min(window.innerHeight - inset - 8, bottomLimit - inset - 8);
+    const bottomLimit = vb ? vb(r0.left, r0.width) : window.innerHeight - safe.bottom;
+    const maxH = Math.min(window.innerHeight - inset - safe.top - safe.bottom - 8, bottomLimit - safe.top - inset - 8);
     // ORW-993: the ceiling is the VIEWPORT only. It used to be windowMaxWidth() (the content's
     // max-content width), which is tiny while a window's content is still loading (the dossier's
     // fetch lands after open): the window was shrunk to its 240px minimum and the photo then sat wider
@@ -1159,11 +1213,10 @@ export class OrwellWindow {
     // 2. Clamp this window's own position into the viewport. clampPos only guarantees a
     //    SLIVER stays on-screen; pull right/bottom inside the margin.
     const m = 4;
-    const topFloor = m + inset;  // #758: the top floor clears the banner
+    const topFloor = m + safe.top + inset;  // #758: the top floor clears the banner
     const r = this.el.getBoundingClientRect();
-    let left = Math.max(m, Math.min(window.innerWidth - r.width - m, r.left));
-    let top = Math.max(topFloor, Math.min(window.innerHeight - r.height - m, bottomLimit - r.height - m, r.top));
-    if (left < m) left = m;
+    let left = Math.max(m + safe.left, Math.min(window.innerWidth - r.width - safe.right - m, r.left));
+    let top = Math.max(topFloor, Math.min(window.innerHeight - r.height - safe.bottom - m, bottomLimit - r.height - m, r.top));
     if (top < topFloor) top = topFloor;
     if (Math.abs(left - r.left) > 0.5 || Math.abs(top - r.top) > 0.5) {
       this.el.style.left = left + 'px'; this.el.style.top = top + 'px';
@@ -1201,8 +1254,9 @@ export class OrwellWindow {
       // already-oversized restored size still works). Floor stays the keyboard's own 200px.
       const want = r.width + d[0];
       const wCap = (d[0] > 0) ? Math.max(r.width, windowMaxWidth(this.el, this.o.minWidth)) : Infinity;
-      const w = Math.max(200, Math.min(wCap, window.innerWidth - 8, want));
-      const h = Math.max(120, Math.min(window.innerHeight - 8, r.height + d[1]));
+      const safe = safeInsets();  // ORW-1413
+      const w = Math.max(200, Math.min(wCap, window.innerWidth - safe.left - safe.right - 8, want));
+      const h = Math.max(120, Math.min(window.innerHeight - safe.top - safe.bottom - 8, r.height + d[1]));
       this.el.style.width = w + 'px'; this.el.style.height = h + 'px';
       return;
     }
@@ -1431,6 +1485,8 @@ export class OrwellWindow {
     // #893: sheet-vs-floating is a per-OPEN resolution (like docked) — the viewport
     // tier may have changed since construction / the last open.
     this._sheet = this._resolveSheet();
+    // ORW-1407: a window opened from the phone's sidebar drawer closes the drawer, which otherwise shows through underneath.
+    if (!this._docked && isNarrow()) _closePhoneDrawer();
     const el = this._build();
     _byId.set(this.o.id, this);                                            // 0064: live registry for remote apply
     this._emit({ open: true }); // 0064/D1: capture open state (gated)
@@ -1516,7 +1572,8 @@ export class OrwellWindow {
     if (this.o.modal || (this._sheet && this.o.scrim)) this._mountModalChrome();
     this.raise();
     if (this.o.modal) this._focusIntoModal();
-    else if (this.o.focus) this.el.focus({ preventScroll: true }); // #837: ring-free root, not the titlebar
+    // ORW-1409: a window the player just opened takes focus too (else a keyboard user tabs the whole page to reach it); one that opens by itself does not.
+    else if (this.o.focus || _justClicked(this.opener)) this.el.focus({ preventScroll: true }); // #837: ring-free root, not the titlebar
     // 0064 Part F: apply a synced layout seed from another device once layout settles. min/dock/size
     // also restore via localStorage (the kit's existing load); this additionally covers POSITION and
     // keeps a just-opened window consistent with a change made elsewhere while it was closed.
@@ -1583,6 +1640,8 @@ export class OrwellWindow {
     // (dismissTop) and a remote-layout minimize both funnel here too, so a dockable window tucks
     // into the rail consistently however it was triggered; restore is the dock's own undock (⇱)
     // toggle — one gesture back out, the same single destination.
+    // ORW-1409: a window put away with the focus inside it hands the focus back to what opened it, as closing does.
+    if (this.el.contains(document.activeElement) && window._owReturnFocus) window._owReturnFocus(this.opener, this.el);
     if (this.o.dockable) { this.toggleDock(); return; }
     saveParked(this.o.id, true); // F2 (G16): parked means parked — survive a refresh (non-dockable)
     this._emit({ minimized: true });  // 0064/D1
@@ -1884,6 +1943,23 @@ function onViewportResize() {
   _reclampRaf = (window.requestAnimationFrame || ((fn) => setTimeout(fn, 120)))(reclampOpenWindows);
 }
 window.addEventListener('resize', onViewportResize);
+// ORW-1411: the visual viewport has its own events (the keyboard fires only these on iOS); focus changes move the inset too.
+function onKeyboard() {
+  const px = keyboardInset();
+  const root = document.documentElement;
+  const was = root.style.getPropertyValue('--ow-kb-inset');
+  const now = px ? px + 'px' : '';
+  if (was === now) return;
+  if (now) root.style.setProperty('--ow-kb-inset', now); else root.style.removeProperty('--ow-kb-inset');
+  root.toggleAttribute('data-ow-keyboard', !!px);
+  onViewportResize();
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', onKeyboard);
+  window.visualViewport.addEventListener('scroll', onKeyboard);
+}
+document.addEventListener('focusin', onKeyboard);
+document.addEventListener('focusout', () => setTimeout(onKeyboard, 0));
 // #893: crossing the narrow breakpoint re-homes every open kit window into the
 // presentation the new tier resolves (floating ↔ bottom sheet) — a teardown +
 // rebuild through the same _rehoming hinge the dock toggle uses, so there is

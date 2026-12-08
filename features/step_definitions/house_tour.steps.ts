@@ -1,4 +1,5 @@
 import { Given, Then } from "@cucumber/cucumber";
+import { advancePremiere } from "../../tests/support/premiereAdvance";
 import assert from "node:assert/strict";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -11,32 +12,32 @@ const liveOf = (s: GameSessionAdapter): Live => (s as unknown as { live: Live })
 let n = 0;
 let s: GameSessionAdapter;
 let many: GameSessionAdapter[] = [];
-const open = (seed: number, tour: boolean): GameSessionAdapter => {
+const open = (seed: number, tour: boolean, spoken = true): GameSessionAdapter => {
   const x = new GameSessionRegistry().sandboxFor(`tour-bdd-${n++}`).session as GameSessionAdapter;
   x.setPremiereEntrancesEnabled(true); x.setBedRushEnabled(true); x.setHouseTourEnabled(tour);
   x.createCharacter({ playerName: "P", seed });
-  x.noteMessage({ messageId: "m1" });
+  if (spoken) x.noteMessage({ messageId: "m1" }); // ORW-1524: the first message walks the player in
   return x;
 };
-const step = (x: GameSessionAdapter): void => { const v = x.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void x.submitDecision(req)); };
+const step = (x: GameSessionAdapter): void => { const v = advancePremiere(x); if (v.pending) resolvePending(v.pending, (req) => void x.submitDecision(req)); };
 const pe = (x: GameSessionAdapter) => liveOf(x).premiereEntrance!;
 const walkedIn = (x: GameSessionAdapter): void => { for (let i = 0; i < 20 && pe(x).arrived <= pe(x).playerPos; i++) step(x); };
 const everyoneIn = (x: GameSessionAdapter): void => { for (let i = 0; i < 20 && pe(x).arrived < pe(x).order.length; i++) step(x); };
 
 Given("tour: a played premiere where the player has not yet walked in", function () {
-  s = open(3, true);
-  for (const seed of [3, 5, 7, 9, 11, 13, 17, 19]) { s = open(seed, true); if (pe(s).playerPos >= 2) break; }
+  for (const seed of [3, 5, 7, 9, 11, 13, 17, 19]) { s = open(seed, true, false); if (pe(s).playerPos >= 2) break; }
 });
 Then("tour: a move is refused until the player's own entrance and allowed after it", function () {
   const before = s.whereabouts()!.room;
   s.movePlayer("kitchen");
   assert.equal(s.whereabouts()!.room, before);
+  s.noteMessage({ messageId: "m1" });
   walkedIn(s);
   s.movePlayer("kitchen");
   assert.equal(s.whereabouts()!.room, "kitchen");
 });
 Given("tour: a played premiere with everyone inside", function () { s = open(7, true); everyoneIn(s); });
-Then("tour: the next advance calls the circle and the player is in the living room", function () {
+Then("tour: production's minute calls the circle and the player is in the living room", function () {
   assert.equal(pe(s).stage, "entrances");
   s.movePlayer("backyard");
   step(s);

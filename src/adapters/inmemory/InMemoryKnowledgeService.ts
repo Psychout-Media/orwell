@@ -1,4 +1,5 @@
 import type { KnowledgeService, BeliefInput } from "../../ports/KnowledgeService";
+import { retellGist } from "../../engine/overheardSound";
 import type { EventStore } from "../../ports/EventStore";
 import { PLAYER } from "../../domain/ids";
 import type { EntityId } from "../../domain/ids";
@@ -103,7 +104,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
 
   surfaceInformationTo(
     entity: EntityId,
-    fact: { content: string; subject?: EntityId; confidence?: number; factId?: string },
+    fact: { content: string; subject?: EntityId; confidence?: number; factId?: string; sounded?: string; gist?: string },
     pathway: string,
   ): KnowledgeFact | null {
     // Anti-sycophancy anchor (A4): a surfacing must trace to a REAL source. An unanchored "fact" —
@@ -126,8 +127,12 @@ export class InMemoryKnowledgeService implements KnowledgeService {
     });
     // A surfaced fact may carry reduced confidence (0049: an overhear is partial — heard through a
     // wall, not witnessed). Witnessed/told facts omit it (full confidence by default).
+    const teller = /^told-by:(.+)$/.exec(pathway)?.[1];
+    const sounded = fact.sounded ?? (teller === undefined ? undefined : this.knownTo(teller).find((k) => k.sounded !== undefined && contentDerivedFrom(fact.content, k.content))?.sounded);
+    const gist = fact.gist ?? (teller === undefined ? undefined : this.gistBehind(teller, fact.content));
     return this.pushKnown(entity, {
-      content: fact.content, pathway, sourceEventId, ts, subject: fact.subject, ...(fact.factId !== undefined ? { factId: fact.factId } : {}),
+      ...(gist !== undefined ? { gist } : {}),
+      content: fact.content, pathway, sourceEventId, ts, subject: fact.subject, ...(fact.factId !== undefined ? { factId: fact.factId } : {}), ...(sounded !== undefined ? { sounded } : {}),
       ...(fact.confidence !== undefined ? { confidence: fact.confidence } : {}),
     });
   }
@@ -196,7 +201,17 @@ export class InMemoryKnowledgeService implements KnowledgeService {
       initiator: from, witnessSet, hidden: !witnessSet.includes(PLAYER),
       content: `gossip ${pathway} reaches ${to}`,
     });
-    return this.pushKnown(to, { ...fact, pathway, sourceEventId, ts });
+    // ORW-1526: the teller passes on how it sounded along with what they heard.
+    const sounded = this.knownTo(from).find((k) => k.sounded !== undefined && (k.factId ?? k.id) === fact.factId)?.sounded;
+    const carried = this.knownTo(from).find((k) => k.gist !== undefined && (k.factId ?? k.id) === fact.factId)?.gist;
+    const gist = carried === undefined ? undefined : retellGist(carried, fact.hops ?? 0, `${fact.factId}:${from}:${to}`); // ORW-1526: it drifts as it is retold
+    return this.pushKnown(to, { ...fact, pathway, sourceEventId, ts, ...(sounded !== undefined ? { sounded } : {}), ...(gist !== undefined ? { gist } : {}) });
+  }
+
+  /** ORW-1526: the gist of the teller's own copy of what is being told: the newest exact copy, else the newest it derives from. */
+  private gistBehind(teller: EntityId, content: string): string | undefined {
+    const held = this.knownTo(teller).filter((k) => k.gist !== undefined).reverse();
+    return (held.find((k) => k.content === content) ?? held.find((k) => contentDerivedFrom(content, k.content)))?.gist;
   }
 
   private pushKnown(
@@ -204,7 +219,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
     f: {
       content: string; pathway: string; ts: number; sourceEventId?: string; subject?: EntityId;
       factId?: string; source?: EntityId; confidence?: number; hops?: number;
-      distortion?: number; originalContent?: string;
+      distortion?: number; originalContent?: string; sounded?: string; gist?: string;
     },
   ): KnowledgeFact {
     const k: KnowledgeFact = {
@@ -221,6 +236,8 @@ export class InMemoryKnowledgeService implements KnowledgeService {
       ...(f.hops !== undefined ? { hops: f.hops } : {}),
       ...(f.distortion !== undefined ? { distortion: f.distortion } : {}),
       ...(f.originalContent !== undefined ? { originalContent: f.originalContent } : {}),
+      ...(f.sounded !== undefined ? { sounded: f.sounded } : {}),
+      ...(f.gist !== undefined ? { gist: f.gist } : {}),
     };
     const list = this.knowledge.get(entity) ?? [];
     list.push(k);

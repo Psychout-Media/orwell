@@ -28,6 +28,7 @@ import type { PersistedCanon } from "../domain/canon";
 import { canonSupersetProblems, restoreCanon } from "./canonLedger";
 import type { NarrationUse } from "./narrationUsage";
 import { openLedgerSuperset, restoreOpenLedger, type OpenLedger } from "./openLedger";
+import type { MoveDayTally } from "./roomEvents";
 
 /**
  * The current durable-snapshot schema version (B40/audit C4). Bump when the shape changes; a save
@@ -188,6 +189,8 @@ export interface SessionCore {
   secretBarterCount?: number;
   /** ORW-688: each houseguest's recent trading, `{ n: decayed count at tick t }`, so the appetite for trading survives a restart. Absent => none. ENGINE-ONLY, never outward. */
   secretBarterRecent?: Record<EntityId, { n: number; t: number }>;
+  /** ORW-889: the in-game day's derived house graph (cliques, hubs, loners, brokers), derived once a day, so a restart mid-day decides from the same one. Absent => derived on the next read. ENGINE-ONLY, never outward. */
+  houseGraph?: import("./houseGraph").DailyHouseGraph;
   /** ORW-581 (Fable T1-14): the per-night conflict tally (0066 Phase-2 Extension 2) - a fight tonight sends the people in it to bed earlier. Persisted so a restart mid-night turns the same people in at the same hour. Cleared at each new morning. Absent => none (a pre-ORW-581 save, or no fight tonight). ENGINE-ONLY. */
   nightConflicts?: Record<EntityId, number>;
   /** ORW-1426: tonight's conflicts recorded while the turn's picture was frozen; they take effect at the next settle's minute step (absent => none). */
@@ -521,6 +524,8 @@ export interface SessionCore {
    * forward exactly as a fresh season does).
    */
   introducedNames?: EntityId[];
+  /** ORW-1490: every public card value a dealt season's repair replaced (append-only, so nothing persisted is lost). */
+  cardRepairs?: Array<{ houseguestId: EntityId; field: string; rule: string; before: string | string[] }>;
   /**
    * #1318 — PREMIERE, the player-formed HOT-READ set: the subset of `premiereIntros` reached through
    * GENUINE engagement (a model-driven introduction the player was part of, or a recorded player↔NPC
@@ -538,6 +543,8 @@ export interface SessionCore {
    * pre-0070 saves (no texture; the deterministic template content simply stands).
    */
   textureOverrides?: Record<string, string>;
+  /** 0070 / ORW-1526: the season's written overheard sound lines, per tone. Kept byte for byte (a line an overhear already used must stay the season's). */
+  soundBank?: import("./overheardSound").SoundBank;
   /**
    * Showrunner memory (K4 §2.5) — the canon ledger: the small details the narration established on screen (a
    * nickname, a habit, a prop), each with where it came from. NEVER thinned: `sessionCoreIsSuperset` refuses a
@@ -570,6 +577,8 @@ export interface SessionCore {
    * once is still empty).
    */
   approachStretchKey?: string;
+  /** ORW-1524: hours a "hang out" has spent that the house has not yet lived through (the next beat commit ticks them). Absent when none, so a reload in between keeps them. */
+  hangOutPendingHours?: number;
   /**
    * Issue #1322 P1 follow-up (Greptile, PR #1335): the top-3 initiators the CURRENT stretch has
    * actually SHOWN the player (`socialInitiatives()`'s own record), plus the stretch key they were
@@ -600,8 +609,12 @@ export interface SessionCore {
     lastStepAbsMinute?: number | null;
     msgNo?: number;
     touches?: number[];
+    moveDay?: MoveDayTally; // ORW-1282
+    closedMoveDay?: MoveDayTally;
     deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
     pendingProduction?: Array<{ id: EntityId; groupId: string }>;
+    /** ORW-1518: the deferred-move health ledger (counts, minutes, fixed reason codes; never a name or room). Written once a move was ever held; absent otherwise and on older saves (zero ledger). */
+    deferredLedger?: { queued: number; fired: number; retried: number; expired: number; dropped: number; droppedByReason: Record<string, number>; waitMinutesTotal: number; waitMinutesMax: number; presenceMismatches: number };
     /** ORW-1286 (R2-3): the last crown's HOH-room lines not yet handed to a settle, and the open-to-the-house window (absolute game hour it ends). Written only when set. */
     hohRoom?: { hoh: EntityId; pending: Array<{ text: string; tag: "open" | "letter" | "detail" }>; until: number };
     roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
@@ -847,8 +860,8 @@ export function toGameState(snap: SessionSnapshot): GameState {
  *     ("dropped … and forgotten", `decayUntouchedTrajectories`); the fold ring buffer is capped to
  *     `recencyWindow` (oldest entries shifted out).
  *   - `alliances` — dissolves (removed from the list) the moment membership drops below two.
- *   - `storyThreads` — an authored profile update REPLACES a source's whole thread set (filter-then-
- *     concat), so thread ids do not persist stably.
+ *   - `storyThreads` — an authored profile update that changes secrets/goals/weakness REPLACES a source's dormant
+ *     threads (progressed ones are kept, ORW-1544), so dormant thread ids do not persist stably.
  *   - `secretPlayerBluffBelief` — a resolved bluff removes the caught subject from the belief list.
  *   - `presence` / `presenceBase` / `presenceTenure` / `presenceZone` / `trackedSightings` / `walkIn` / `walkInDone` / `lastSeenAt` / `npcSightings` /
  *     `readAnchors` — current-position / per-week snapshot state, overwritten by design every tick/week
@@ -978,6 +991,9 @@ export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: Se
   // textureOverrides (0070): once an off-screen event gets model-voiced prose, it is never un-textured.
   const laterTexture = later.textureOverrides ?? {};
   for (const id of Object.keys(earlier.textureOverrides ?? {})) if (!(id in laterTexture)) return "textureOverrides";
+  for (const [tone, lines] of Object.entries(earlier.soundBank ?? {})) {
+    if (JSON.stringify(later.soundBank?.[tone as keyof NonNullable<typeof later.soundBank>]) !== JSON.stringify(lines)) return "soundBank";
+  }
 
   // nominationWeeks (0060 §3): the distinct weeks a houseguest has been nominated only ever grow
   // (`GameSessionAdapter.recordNominationWeeks`: `??= []` then push-if-absent, never a removal).

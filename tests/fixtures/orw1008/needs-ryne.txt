@@ -1,8 +1,0 @@
-# Rows whose right answer is a product rule (Needs Ryne): same format as corpus.txt. Not part of the ratchet. ORW-1082: the rest were settled by the movement rulings and moved into the corpora.
-themed|L|I go to the pool house|backyard
-themed|L|I go to the bedroom|bedroom-a
-themed|L|I go to a bedroom|bedroom-a
-names|L|I go see Bath|bathroom|bath
-names|L|I go see Dining|dining-room
-# bed corpus rows (class|text|exp as A3 labelled it)
-swap|I tell Dana Jake wants her bed|swap:Dana

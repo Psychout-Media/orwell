@@ -596,7 +596,7 @@ function _bindFallbackWidget(opts) {
       num.textContent = (idx + 1) + '.';
 
       var epS = document.createElement('select');
-      epS.className = 'settings-select';
+      epS.className = 'ow-select settings-select';
       enabledEps().forEach(function(ep) {
         var o = document.createElement('option');
         o.value = ep.id;
@@ -607,7 +607,7 @@ function _bindFallbackWidget(opts) {
       epS.value = fb.endpoint_id || (first ? first.id : '');
 
       var mS = document.createElement('select');
-      mS.className = 'settings-select';
+      mS.className = 'ow-select settings-select';
       fillModels(mS, epS.value, fb.model);
 
       fb.endpoint_id = epS.value;
@@ -699,7 +699,7 @@ async function initDefaultChat() {
       num.textContent = (idx + 1) + '.';
 
       var epS = document.createElement('select');
-      epS.className = 'settings-select';
+      epS.className = 'ow-select settings-select';
       enabledEndpoints().forEach(function(ep) {
         var o = document.createElement('option');
         o.value = ep.id;
@@ -710,7 +710,7 @@ async function initDefaultChat() {
       epS.value = fb.endpoint_id || (first ? first.id : '');
 
       var mS = document.createElement('select');
-      mS.className = 'settings-select';
+      mS.className = 'ow-select settings-select';
       fillModels(mS, epS.value, fb.model);
 
       // Keep the model in sync with the values actually shown.
@@ -6077,7 +6077,8 @@ export function open(tab) {
     // #553: the kit modal traps focus + returns it to the opener on close. We just place the
     // initial focus on the active tab (more useful than the kit's first-focusable default).
     const firstStop = modalEl.querySelector('[data-settings-tab].active') || _settingsFocusables()[0];
-    if (firstStop) { try { firstStop.focus(); } catch (_) {} }
+    // ORW-1416: preventScroll — on a phone the sheet is still sliding up from below the screen, and a plain focus() scrolls its body to the end to reach the tab.
+    if (firstStop) { try { firstStop.focus({ preventScroll: true }); } catch (_) {} }
   }
 }
 

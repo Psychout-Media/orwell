@@ -35,8 +35,8 @@ INTENTS = ("compete", "throw", "play-safe")
 ADVANCE_LEVERS = ("advanceGame", "hangOut", "nap")
 BEDROOMS = ("bedroom-a", "bedroom-b", "bedroom-c")
 SLOT_TOOLS = ("moveTo", "claimBed", "search")  # committed by the engine at the resolvePlayerMove slot, before the moment prompt is built
-LOOP_TOOLS = ("turnIn", "advance", "submitDecision")  # committed by the agent loop (they go through the tool dispatcher)
-KINDS = ("moveTo", "claimBed", "turnIn", "advance", "submitDecision", "search", "followInvite")
+LOOP_TOOLS = ("turnIn", "nap", "advance", "submitDecision")  # committed by the agent loop (they go through the tool dispatcher)
+KINDS = ("moveTo", "claimBed", "turnIn", "nap", "advance", "submitDecision", "search", "followInvite")
 # ORW-1135: the most legs one act-first search walks in a single message. docs/design/2026-11-13-orw223c-plan-then-check-scoping.md sets no fixed turn limit ("the player can stop or redirect at any point")
 # and quotes Kevin's own picture of a search as "this room this room this room", so the cap is that picture: three rooms, then the walk ends 'stopped' where the player stands and the next message goes on.
 SEARCH_MAX_LEGS = 3
@@ -666,7 +666,7 @@ def blocked_precondition(act: tuple, blocked: list) -> Optional[str]:
         if bt == "moveTo":
             if tool == "claimBed" and args.get("room") == ba.get("room"):
                 return f"the bed is in {ba.get('room')}, which the player could not reach"
-            if tool == "turnIn" and str(ba.get("room", "")).startswith("bedroom-"):
+            if tool in ("turnIn", "nap") and str(ba.get("room", "")).startswith("bedroom-"):
                 return f"the player could not reach {ba.get('room')}, where they were going to sleep"
     return None
 

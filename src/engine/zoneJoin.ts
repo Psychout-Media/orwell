@@ -2,8 +2,8 @@
  * ORW-1357 (determination, version 2): the player's own zone follows what the player DID, inside their room. PURE decision (no rng, no clock, no room change): given what the player did
  * (`approach`, `callOver`, `addressed`) and who stands in which zone, answer which zone moves. The adapter applies the answer to the persisted seats. The first rule that applies decides;
  * the player is never moved away from an awake houseguest in their own zone except by rule A.
- *  A. The player says they go over to X (same room): the player moves to X's zone; refused (nothing moves) if X is asleep or in a locked private talk.
- *  B. The player addresses X at the start of the message or calls X over by a closed first-person form (the address is evaluated first) (X awake, another zone, not locked): with an awake houseguest already with the player, X comes; with nobody with the player and X in a
+ *  A. The player says they go over to X (same room): the player moves to X's zone; refused (nothing moves) if X is asleep. A private talk refuses nobody (ORW-1523).
+ *  B. The player addresses X at the start of the message or calls X over by a closed first-person form (the address is evaluated first) (X awake, another zone): with an awake houseguest already with the player, X comes; with nobody with the player and X in a
  *     group, the player joins X's zone; both alone: X comes. With several named, the first decides.
  *  C. A name merely mentioned moves nobody (the caller passes none of the three).
  *  D. Nothing addressed and no awake houseguest in the player's zone: the player joins the zone of their last conversation partners (awake, in the room), else the fullest zone of awake houseguests.
@@ -21,19 +21,17 @@ export interface ZoneJoinInput {
   readonly addressed?: string;
   /** The player's last conversation partners, most recent scene first. */
   readonly lastPartners?: readonly string[];
-  /** The houseguest the player is in a locked private talk with (null when none). */
-  readonly privateWith?: string | null;
   /** The room's zones in canonical order (tie-break for "fullest"). */
   readonly zones: readonly string[];
 }
-export type ZoneJoinRefusal = "asleep" | "private-talk";
+export type ZoneJoinRefusal = "asleep";
 export interface ZoneJoinDecision {
   readonly moved: "player" | "houseguest" | "none";
   readonly zone: string;
   /** Houseguests who share the player's zone AFTER the decision. */
   readonly with: string[];
   readonly refused?: ZoneJoinRefusal;
-  /** The houseguest the move (or refusal) is about: who came, whose group the player joined, who is asleep or in a private talk. */
+  /** The houseguest the move (or refusal) is about: who came, whose group the player joined, who is asleep. */
   readonly who?: string;
   /** For a move of the player: toward a group, toward one person, or by rule D (the player said nothing about walking: they drift to where the others are). */
   readonly how?: "group" | "one" | "drift";
@@ -49,14 +47,12 @@ export function decideZoneJoin(input: ZoneJoinInput, playerId: string): ZoneJoin
   const none = (refused?: ZoneJoinRefusal, who?: string): ZoneJoinDecision => ({ moved: "none", zone: playerZone, with: withAt(playerZone), ...(refused ? { refused } : {}), ...(who ? { who } : {}), seats: [] });
   const playerGoes = (x: ZoneOccupant): ZoneJoinDecision => ({ moved: "player", zone: x.zone, with: withAt(x.zone), who: x.id, how: occupants.filter((o) => o.zone === x.zone).length >= 2 ? "group" : "one", seats: [{ id: playerId, zone: x.zone }] });
   const comes = (x: ZoneOccupant): ZoneJoinDecision => ({ moved: "houseguest", zone: playerZone, with: withAt(playerZone, x.id), who: x.id, seats: [{ id: x.id, zone: playerZone }] });
-  const locked = (id: string): boolean => !!input.privateWith && id !== input.privateWith;
 
   // A. the player goes over.
   if (input.approach !== undefined) {
     const x = byId.get(input.approach);
     if (!x || x.zone === playerZone) return none();
     if (x.asleep) return none("asleep", x.id);
-    if (locked(x.id)) return none("private-talk", x.id);
     return playerGoes(x);
   }
 
@@ -66,7 +62,6 @@ export function decideZoneJoin(input: ZoneJoinInput, playerId: string): ZoneJoin
   if (named.length > 0) {
     const x = named[0]!;
     if (x.asleep) return none("asleep", x.id);
-    if (locked(x.id)) return none("private-talk", x.id);
     if (awakeWith.length > 0) return comes(x);
     const others = occupants.filter((o) => o.zone === x.zone && o.id !== x.id && !o.asleep).length;
     return others > 0 ? playerGoes(x) : comes(x);

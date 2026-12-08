@@ -15,6 +15,12 @@ PLEADING = "I would like to go to sleep now... please... so tired..."
 FOLLOWUP = "why am I still awake...? let me sleep..."
 
 
+@pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
 @pytest.mark.parametrize("text", [POLITE, BARE, PLEADING])
 def test_each_request_form_forces_turn_in_the_same_turn(monkeypatch, text):
     rounds, belts, forced, executed = belt._drive(

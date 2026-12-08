@@ -19,7 +19,7 @@ from PIL import Image
 
 P = importlib.import_module("src.orwell_portraits")
 
-SCALE = 1 / 50            # 20 s of provider time becomes 0.4 s
+SCALE = 1 / 20            # 20 s of provider time becomes 1 s (0.4 s left too little room above a loaded runner's own delays: ORW-76)
 SHOT_S = 20 * SCALE       # one image from the provider (prod: ~20 s each on 12-04)
 CHECK_S = 4 * SCALE       # one vision photo check
 
@@ -259,7 +259,7 @@ def test_generate_answers_within_the_hold_and_the_page_polls_to_the_options(clie
     assert r.json()["state"] == "running"
     # a reload / a second tab / a retry of the lost answer while it runs: joins, buys nothing
     assert client.post("/api/orwell/portrait/studio/generate?reuse=1&rid=b").json()["state"] == "running"
-    for _ in range(400):
+    for _ in range(2000):
         st = client.get("/api/orwell/portrait/intake").json()
         if not st["generating"]:
             break
@@ -272,7 +272,7 @@ def test_generate_answers_within_the_hold_and_the_page_polls_to_the_options(clie
 
 
 def test_tapping_an_option_saves_that_option_and_a_stale_pick_is_refused(client, env):
-    for _ in range(400):
+    for _ in range(2000):
         st = client.post("/api/orwell/portrait/studio/generate?reuse=1").json()
         if st["state"] != "running":
             break

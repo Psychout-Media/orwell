@@ -53,5 +53,5 @@ def _rule(kind: str):
 
 def register() -> None:
     for k in KINDS:
-        one_check.register_rule("predisplay-" + k, k, _rule(k), mode=one_check.MODE_FINDING)
+        one_check.register_rule("predisplay-" + k, k, _rule(k), mode=one_check.MODE_COUNT)  # count until promoted: the streaming pre-display withhold and redo keep acting
     one_check.register_rule("predisplay-" + OTHER, "result", _rule(OTHER), mode=one_check.MODE_COUNT)

@@ -123,14 +123,24 @@ async def summon_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         here = {str(p.get("id")) for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id")}
         absent = [{"id": str(h["id"]), "name": str(h["name"])} for h in (state.get("house") or [])
                   if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active" and str(h["id"]) not in here]
-        who = called_in_other_room(text, absent)
-        if not who:
-            return None
-        res = await engine.summon_houseguest(who, str(client_msg_id), user=user)
-        if isinstance(res, dict):
+        from src import reading_intents as ri
+        seen = ri.verdict(user, text)
+        if seen is not None:  # ORW-1300: who the reading call says was called over; the word readers above stand down for this message
+            away = {p["id"] for p in absent}
+            called = [i for i in seen["called"] if i in away]  # ORW-1520: everyone called gets their own answer
+        else:
+            one = called_in_other_room(text, absent)
+            called = [one] if one else []
+        first = None
+        for who in called:
+            res = await engine.summon_houseguest(who, str(client_msg_id), user=user)
+            if not isinstance(res, dict):
+                continue
+            if seen is not None and res.get("outcome") != "comes":
+                ri.refuse(user, who)  # not coming, or not yet: the story never walks them in over the engine's answer
             logger.info("[orwell] summon user=%s outcome=%s lead=%s", user, res.get("outcome"), bool(res.get("lead")))  # outcome only, no names, no content
-            return res
-        return None
+            first = first or res
+        return first
     except Exception as exc:  # failsoft-ok: summon-fail-soft - a missed call costs one message; the engine keeps every fact
         try:
             from src import log_rings

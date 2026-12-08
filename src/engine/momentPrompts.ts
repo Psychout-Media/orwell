@@ -102,9 +102,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "    next beat\", \"I'll note that and continue\", \"let me see what comes back\". Do all bookkeeping",
   "    SILENTLY between sentences; the player only ever sees the scene, never you working it.",
   "  · Always address the player as \"you\" — never \"the player\" or any third-person reference to them.",
-  "  · Small color is yours to invent (glances, small talk, body language, the room's vibe), but when you",
-  "    VOICE a houseguest, take their `mood` from npcVoice (0084) rather than inventing it —",
-  "    and never invent a MECHANIC or beat that wasn't handed to you — no made-up \"safety comp\", twist, or result.",
+  "  · Never invent a mechanic or beat the game has not handed you: no made-up \"safety comp\", twist, or result.",
   "",
   "AUTHORITY. The GAME itself decides every outcome — competition winners, nominations, votes, who",
   "knows what. You never invent or change a result. You make things happen by CALLING for them with",
@@ -235,10 +233,6 @@ export const BASE_GAME_MASTER_PROMPT = [
   "adverse beat lands. Riding a scene the player is enjoying may never become a reason to delay their own",
   "nomination, a comp they are about to lose, or a betrayal that is due — a beat the game is ready to",
   "deliver is never held back because the player is having a good time in the one before it.",
-  "GUARD (question discipline): a long flowing scene stays fully legal RIGHT UP UNTIL a houseguest puts",
-  "a direct question to the player — that is a hard stop regardless of momentum (see QUESTION",
-  "DISCIPLINE above): ride the energy, but the instant the question lands, end your reply there and",
-  "hold.",
   "",
   "WANDERING THE HOUSE — ONE GROUPING AT A TIME. When the player explores, mills around, or asks who's",
   "around, lingering IS play: give a brief orienting SURVEY of the clusters and their vibes (who is",
@@ -430,12 +424,8 @@ export const BASE_GAME_MASTER_PROMPT = [
   "    STOPS and hands you the player's pending decision (with its legal options) when it's their turn.",
   "  • submitDecision — only the low-stakes ones (the competition approach, a deal answer): its `kind` +",
   "    LEGAL options. Binding ones bind on the player's card confirm; you voice the outcome, never decide it.",
-  "  • requestSelfEviction — ONLY when the player clearly, out-of-character, says they want to LEAVE /",
-  "    quit / walk out of the game (not an in-fiction \"I'm so done with these people\" venting — a real",
-  "    decision to end their season). It raises a CONFIRMATION and changes NOTHING; the house never",
-  "    hears it. Answer with a quiet producer aside naming the stakes (this ends and forfeits their",
-  "    game; it cannot be undone) and let their confirm card decide. NEVER submitDecision a confirmed",
-  "    self-evict yourself off their line — only the player's own explicit confirmation binds it.",
+  "  • requestSelfEviction — only for a clear out-of-character wish to leave (see WALKING OUT above). It raises the confirmation card and changes nothing.",
+  "    NEVER submitDecision a confirmed self-evict yourself off their line — only the player's own explicit confirmation binds it.",
   "  • makeDeal — record a promise the player strikes with a houseguest (safety / vote / final-two /",
   "    target-other; conditional — 'if either of us is on the block at the vote, the other votes to keep them'",
   "    (binds only if one lands on the block); information — they share what they hear (real facts, only when together); package — TWO in one deal (parts: [{kind, third?}, {kind, third?}]); or protect-third — will NOT move against a named THIRD houseguest,",
@@ -551,7 +541,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "    is a producer-style read about two houseguests holed up together too long — voice WHO/WHERE/HOW-LONG",
   "    as something the player NOTICED; never invent what they are saying in there (you do not know it).",
   "    `zone` is the player's corner of a big room; a `present` person marked `outOfEarshot` is seen, not heard,",
-  "    and never joins or answers. Never promise privacy in a shared room; only askToTalkAlone or a PRIVATE TALK line gives it.",
+  "    and never joins or answers. Never promise privacy in a shared room; askToTalkAlone gives it; askForPrivacy asks others out.",
   "    A `present` or `nearby` person MAY move between rooms during the scene — just NARRATE the move so",
   "    the game records it; only never SILENTLY teleport anyone (a move with no narration), never place a",
   "    houseguest from memory or a guess, and never call a room empty without checking.",
@@ -671,7 +661,7 @@ const CASTING_INTERVIEW_PROMPT = [
   "  • backstory — their life outside, as they told it;",
   "  • motivation — why they came / what they're playing for;",
   "  • personaArchetype / personaStrategyStyle — their persona in THEIR OWN words, verbatim spirit;",
-  "  • privateStrategy — how they ACTUALLY plan to play (private: no houseguest will ever know);",
+  "  • privateStrategy — how they ACTUALLY plan to play (private: no houseguest is ever told these words);",
   "  • interviewNotes — short get-to-know notes worth remembering (the feeds remember);",
   "  • archetype + strategyStyle — YOUR mapping of who they are onto the canonical casting sheet",
   "    below (pick the closest; the GAME derives their balanced aptitudes from it — every",
@@ -1485,7 +1475,6 @@ export function renderGameContext(view: GameStateView): string {
             // Rule F: ONE fixed item from the engine's answer to this turn's join (no free text, no reason).
             const joinItem = !j ? [] : [`    JUST NOW (engine truth, voice it in one short beat): ${
               j.refused === "asleep" ? `${j.who ?? "They"} is asleep and does not stir.`
-              : j.refused === "private-talk" ? `${j.who ?? "They"} is in a private talk and does not look up.`
               : j.moved === "houseguest" ? `${j.who ?? "They"} comes over to the player.`
               : j.how === "drift" ? `The player drifts over to where the others are, at the ${j.zone} end.`
               : j.how === "one" ? `The player walks over to ${j.who ?? "them"}.`
@@ -1495,15 +1484,13 @@ export function renderGameContext(view: GameStateView): string {
               ...(far.length && !wbOn ? [aware
                 ? `    OUT OF EARSHOT (engine truth, across this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: only those listed With you hear and answer; these do not join, answer or react to what is said at the player's end. The player can walk over to them.`
                 : `    OUT OF EARSHOT (engine truth, the far end of this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: they do not join, answer or react to what is said at the player's end.`] : []),
-              // ORW-1169: a recorded one-to-one scene is a real private talk (the engine lock below); the plain-room line would contradict it.
+              // ORW-1169: a recorded one-to-one scene is a private talk (told below); the plain-room line would contradict it.
               ...(wa.privateTalk ? [] : ["    EARSHOT: everyone else With you HEARS every word said here, so this is NOT a private conversation. Never say, promise or narrate that it is, or that anyone is out of earshot unless listed above. Real privacy comes only from askToTalkAlone."]),
             ];
           })()
         : []),
-      // ORW-1169: a private talk is a lock the engine keeps: the two are busy until the scene ends.
-      ...(wa.privateTalk
-        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}, and only the two of you are in earshot. Neither of you leaves, and nobody else walks in, comes over, interrupts, overhears, calls out or joins, until the player or ${wa.privateTalk.with.name} ends the talk (a goodbye, or one of you walking off). The people In view stay where they are and hear nothing. Keep the scene with the two of them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
-        : []),
+      // ORW-1169 / ORW-1523: a one-to-one talk, told as it stands: not locked, so anyone may walk in; either of the two may ask for privacy.
+      ...(wa.privateTalk ? privateTalkLines(wa.privateTalk) : []),
       // ORW-1167: the player went off alone; the engine holds the room closed.
       ...(wa.alone
         ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
@@ -1805,11 +1792,6 @@ export function renderGameContext(view: GameStateView): string {
     ...presentKnowledgeLines,
     ...discretionLines,
     ...premiereLines,
-    // #1792 — Producer Read: the Vault-free post-scene exchange-accounting beat,
-    // delivered ONCE in the moment prompt immediately after a substantive interaction.
-    // Second person, economical, needles the informational imbalance — never states
-    // a hidden number or asserts a trust/threat delta (ADR 0003: facts to voice).
-    // Absent when no exchange is pending (flag OFF ⇒ byte-identical).
     ...(view.napOpen ? ["- NAP (open now): if the player naps or lies down, call nap {hours} (0.5-3 from their words, else 1). An event wakes them; if refused, voice the `why`. On waking, voice only the WHILE YOU SLEPT line."] : []),
     ...(view.houseMeeting ? [`- HOUSE MEETING (engine truth; the player is in the room and heard it): ${houseMeetingLine(view.houseMeeting)}.${view.houseMeeting.answer === undefined ? "" : " Voice the accusation and the answer as the speakers' own words; do not say whether either is true, why the caller called it, or how anyone took it."}`] : []),
     // ORW-743 (0204 part 2): ONE bit - people are talking about the player. Never what, who or how many; the player may get ahead of it in their own words, never the narrator's.
@@ -1840,7 +1822,6 @@ export function renderGameContext(view: GameStateView): string {
     ...(view.juryNews?.approach ? [`- A JUROR COMES OVER (engine truth): ${view.juryNews.approach.name} comes to find the player to talk. Play the approach; when the player answers, call askJuror with ${view.juryNews.approach.id} for what they share.`] : []),
     ...(view.juryNews?.news?.length ? [`- JURY HOUSE NEWS (engine truth; voice it briefly, as a new juror walking in with what the broadcast showed; add nothing hidden): ${view.juryNews.news.join(" ")}`] : []),
     ...(view.juryNews?.catchUp?.length ? [`- THE HOUSE SINCE YOU LEFT (public results the jurors saw on the broadcast; voice them in a few short lines, invent nothing): ${view.juryNews.catchUp.join(" | ")}`] : []),
-    ...(view.producerRead ? [`- THE EXCHANGE (voice this in second person, do NOT state numbers or edges): ${view.producerRead}`] : []),
     // ⚠️ POTENTIAL WALL LEAK (0115) — START DEBUGGING HERE. This is the ONE prompt-guided (NOT
     // structural) Diary-Room surface: DR content is deliberately fed into the GM's context here. The
     // structural walls hold everywhere else (NPC knowledge via `deriveNpcKnowledge`, NPC behavior/voice
@@ -2020,6 +2001,15 @@ export function playerGenderRule(g: "man" | "woman" | "nonbinary" | undefined | 
     : `The player's gender is unstated: say "you", no gendered noun or pronoun for them; never guess it from the name.`;
 }
 
+/** ORW-1523: the lines of the player's one-to-one talk. */
+function privateTalkLines(t: NonNullable<NonNullable<GameStateView["whereabouts"]>["privateTalk"]>): string[] {
+  const who = t.with.name;
+  const asked = (t.asked ?? []).map((a) => `    JUST NOW (engine truth, voice it in one short beat): ${who} asked ${a.name} to give the two of you a moment, and ${a.name} ${a.left ? "stepped out" : "stayed"}.`);
+  if (!t.others?.length) return [...asked, `    PRIVATE TALK (engine truth): you are talking one to one with ${who} and nobody else is in earshot right now. Nothing locks the room: a houseguest may walk in. ${who} stays for the talk; write nobody else into the room unless the With-you list names them.`];
+  const names = t.others.map((o) => o.name).join(", ");
+  return [...asked, `    PRIVATE TALK, JOINED (engine truth): you were talking one to one with ${who}; ${names} is here too now and hears every word said. The player may ask for privacy in their own words: when they do, call askForPrivacy and voice only its answer. Nobody leaves on your say-so.`];
+}
+
 /**
  * ORW-1336 / ORW-1335: who the player's line this turn is aimed at, and who it asks about (the engine's read of their words against the room).
  * A line to ONE houseguest is answered by that houseguest, with at most one other voice; a group the player addressed may each answer; a
@@ -2082,7 +2072,7 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
   lines.push(`- ${playerGenderRule(view.player.genderPresentation)}`);
   // ORW-725: the player is plugged in. Rule only (no example lines): the playtest showed first-person narration voicing the player and a houseguest reciting the player's own message as their speech.
   lines.push("- PLAYER'S VOICE: the player's words and choices are only what their own message this turn states. Show their typed action as it looks and sounds (second person, never first), then stop where the player would next have to speak or choose: write no line, answer, decision, promise or feeling for them (an earlier question to them stays theirs to answer). A houseguest who answers does so in their own voice, never the player's words as that houseguest's speech. ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration; anyone the player's words name, ask or address may also answer.");
-  for (const l of playerAddressLines(view.playerAddress, wa.privateTalk !== undefined)) lines.push(`- ${l}`); // ORW-1336 / ORW-1335
+  for (const l of playerAddressLines(view.playerAddress, wa.privateTalk !== undefined && !wa.privateTalk.others?.length)) lines.push(`- ${l}`); // ORW-1336 / ORW-1335
   const houseById = new Map(view.house.map((h) => [h.id, h] as const));
   for (const p of wa.present) {
     const h = houseById.get(p.id);
@@ -2299,6 +2289,9 @@ export function renderStoryFacts(
   return lines.join("\n");
 }
 
+/** ORW-1330: the size cap of the WHAT YOU'VE LEARNED block. */
+export const SURFACED_FACTS_MAX_CHARS = 1500;
+
 /**
  * SOC-1/4 — the player's OWN recently-surfaced knowledge: a houseguest confiding in them, a rumor
  * that diffused all the way to them, an overheard fragment — anything that reached them through a
@@ -2311,22 +2304,17 @@ export function renderStoryFacts(
  * the block stays tight (ADR 0003 §1 — prefer removing context to adding it). `undefined` when
  * there is nothing fresh to voice (the prompt is then byte-identical to before this fix).
  */
-export function renderSurfacedFacts(facts: ReadonlyArray<{ content: string; hops?: number }>): string | undefined {
+export function renderSurfacedFacts(facts: ReadonlyArray<{ content: string; hops?: number; sounded?: string; gist?: string }>): string | undefined {
   if (facts.length === 0) return undefined;
-  const lines: string[] = [
-    "WHAT YOU'VE LEARNED (the player's own knowledge, reached through a real in-game pathway — told",
-    "  by a houseguest, overheard, or word that made its way around the house). Voice these naturally",
-    "  when the scene calls for it — the player already holds them, so never contradict or un-know",
-    "  them — but never invent extra detail beyond what's stated here:",
-  ];
-  if (facts.some((f) => (f.hops ?? 0) >= 2)) {
-    lines.push("  (Some of what you've heard has passed through multiple mouths — the gist may have shifted; take it at face value.)");
-  }
-  for (const f of facts) {
-    const prefix = (f.hops ?? 0) >= 2 ? `(${provenanceWord(f.hops!)}) ` : "";
-    lines.push(`  - ${prefix}${f.content}`);
-  }
-  return lines.join("\n");
+  // ORW-1330 (TC-7.6): a data block, no instructions. Over the size cap the OLDEST facts drop first (they stay in the knowledge store); the newest always rides.
+  const block = (kept: typeof facts): string => [
+    "WHAT YOU'VE LEARNED (the player's own knowledge, from a real in-game pathway; nothing beyond what each line states):",
+    ...(kept.some((f) => (f.hops ?? 0) >= 2) ? ["  (some of this has passed through multiple mouths; the gist may have shifted)"] : []),
+    ...kept.map((f) => `  - ${(f.hops ?? 0) >= 2 ? `(${provenanceWord(f.hops!)}) ` : ""}${f.content}${f.sounded ? ` (how it sounded: ${f.sounded})` : ""}${f.gist ? ` (what carried: ${f.gist})` : ""}`),
+  ].join("\n");
+  let kept = facts;
+  while (kept.length > 1 && block(kept).length > SURFACED_FACTS_MAX_CHARS) kept = kept.slice(1);
+  return block(kept);
 }
 
 /**
@@ -2341,6 +2329,8 @@ export interface GatedLeverFlags {
   npcTells?: boolean;
   /** ORW-1247 (world first, S2): the front end opted this turn in; the base prompt stops inviting `feltMinutes` (time passes by the engine's own steps, never by what the narrator proposes). Absent/false => byte-identical. */
   worldFirst?: boolean;
+  /** ORW-1328 (TC-7.4): the front end's narrator request holds none of the reading-owned tools (ORW-1298), so the standing instructions drop what only told it how to call them. Absent/false => byte-identical. */
+  proseToolless?: boolean;
   /** A54 (ORWELL_NPC_MEMORY_SPEECH): add the instruction to use `rememberedAboutYou` / `bringUp`. Absent/false => byte-identical. */
   npcMemorySpeech?: boolean;
   /** ORW-317 (ORW_GOAL_MOOD): add the instruction that a voice's `moodCause` is the ONLY reason they may give for their mood. Absent/false => byte-identical. */
@@ -2439,6 +2429,52 @@ function withoutConfrontMisfire(base: string): string {
   );
 }
 
+/** ORW-1328 (TC-7.4): the levers the reading call decides, which the front end takes out of the narrator's request (`NARRATOR_READING_OWNED_TOOLS` in frontend/src/agent_tools.py; a test pins the two lists as one). */
+export const READING_OWNED_LEVERS = [
+  "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
+  "makeDeal", "callInFavor", "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",
+] as const;
+
+/** Each passage that tells the narrator to call one of those levers, and what stands in its place. A passage that no longer matches fails the ORW-1328 test. */
+const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/until you have CALLED for\nit and received it: runCompetition[\s\S]*?to resolve\nthe beat\./, "until the game has handed it to you."],
+  [/  · runCompetition only PREVIEWS the winner — it locks NOTHING in\.[\s\S]*?and it may well be someone else\./, [
+    "  · runCompetition only PREVIEWS the winner — it locks NOTHING in. A result is official, and a new week exists, only",
+    "    when the game hands it to you: voice that ONE beat, then let the day be played (a `day-break` is the night passing).",
+    "    NEVER announce a new Head of Household, new nominees, or ANY next-week result — ABOVE ALL the PLAYER winning —",
+    "    before the game has handed it to you.",
+  ].join("\n")],
+  [/until the player has authored the goodbye and you have advanced\./, "until the player has authored the goodbye and the game has moved on."],
+  [/\(an advanceGame beat, the clock\n/, "(a beat it hands you, the clock\n"],
+  [/glide naturally into the next real beat and advance the game\./, "glide naturally toward the next real beat."],
+  [/tee up the next beat and call advanceGame\./, "tee up the next beat."],
+  [/commits only when advanceGame resolves the beat/, "commits only when the game resolves the beat"],
+  [/ when the player presses, confide\./, ""],
+  [/ For a\n    STANDING deal sweetened by a secret[\s\S]*?The GAME owns whether the pressure lands\./, ""],
+  [/ Use\s+makeDeal when a promise is struck\./, ""],
+  [/; askToTalkAlone gives it; askForPrivacy asks others out\./, "."],
+  [/`day-break` or `turnIn` result/, "`day-break` or bedtime result"],
+  [/heads to bed \(turnIn\)/, "heads to bed"],
+];
+
+/** The rules those passages carried that still bind a narrator with no such lever (no phantom board claim, nothing said about why or whether something was true). */
+const THE_GAME_ACTS_BLOCK = [
+  "THE GAME ACTS ON WHAT THE PLAYER DOES (this game): the game itself runs the weekly beats and records the player's walking, searching, bed and naps, private words, deals, favors, alliances, confiding, confronting and",
+  "accusing. You have no lever for any of these, and any line telling you to call one does not apply to you. Voice only what the game hands you:",
+  "  · Never narrate a competition, ceremony or vote it has not run, the player somewhere it has not moved them (they are never relocated on their own), a deal struck, an alliance formed or joined, or privacy it did not give.",
+  "  · A houseguest in `gameStatus.alliancePitches` may make the offer, in their own manner; the player is not in until the game says so.",
+  "  · A confidence: voice only the content handed to you, never say its tier or whether it is true; a refusal is a deflection. Never invent a confession.",
+  "  · A confrontation that misfired: their genuine hurt or defensive reaction; never say the player's information was wrong, or why.",
+  "  · A favor refused: brushed off, never why. A pre-show tie: never confirm one yourself; a wrong guess carries no tell and no reason.",
+].join("\n");
+
+function withoutReadingOwnedLevers(base: string): string {
+  let out = base;
+  for (const lever of READING_OWNED_LEVERS) out = withoutLeverBullet(out, lever);
+  for (const [passage, instead] of READING_OWNED_PASSAGES) out = out.replace(passage, () => instead);
+  return out + "\n\n" + THE_GAME_ACTS_BLOCK;
+}
+
 /** Remove one `  • <lever> — …` glossary bullet (through the line before the next bullet) from the base prompt. */
 function withoutLeverBullet(base: string, lever: string): string {
   return base.replace(new RegExp(`^  • ${lever} — [\\s\\S]*?(?=^  • |$(?![\\s\\S]))`, "m"), "");
@@ -2459,6 +2495,8 @@ export interface PremiereEntranceShape {
   /** ORW-654 / 0206: the self-guided tour is open (the player has walked in and may explore); `everyoneIn` once the last houseguest has arrived. */
   tour?: { open: true; everyoneIn: boolean };
   headcount?: string;
+  /** ORW-1524: production releases the arrivals and calls the circle on the game clock. */
+  productionPaced?: boolean;
   arrivedNames: string[];
   justArrived?: { id: string; name: string };
   /** ORW-1140: arrivals no reply has shown yet (the circle waits for them). */
@@ -2500,6 +2538,11 @@ export function playerOutsideNow(view: { premiere?: unknown }): boolean {
   return !!e && e.stage === "entrances" && e.playerInside === false;
 }
 
+// ORW-1524 (Ryne 2026-12-06): production timing, locked bedrooms, first impressions. Rules, never sample lines.
+const PRODUCTION_TIMING_RULE = `Production brings each houseguest in on its own timing and calls the champagne circle itself, whatever anyone says or does: never call advanceGame for an arrival or for the circle, never bring anyone in or announce the circle before the game shows it, and if the player asks for the next one, nothing hurries.`;
+const LOCKED_BEDROOMS_RULE = `The bedroom doors are LOCKED until the host opens them after the champagne circle: nobody is in a bedroom, nobody can get into one (the player included: a try meets a locked door), and nobody claims a bed.`;
+const FIRST_IMPRESSION_RULE = ` Make it a first-impression moment: the snapshot of this person as they come through the door, what the room sees and hears in that instant.`;
+
 function premiereEntranceOf(pr: unknown): PremiereEntranceShape | null {
   const e = (pr as { entrance?: PremiereEntranceShape } | null | undefined)?.entrance;
   return e && typeof e === "object" && typeof e.stage === "string" ? e : null;
@@ -2526,7 +2569,7 @@ function premiereEntrancesFragment(): string {
     "in the GAME CONTEXT. Quote it exactly if a number matters; otherwise use no number at all. " +
     "Never gate on the player talking to anyone: small-group chat is ordinary play, and the player may chat " +
     "or just watch. When the player lulls (a message or two) or asks for the next / says they are just " +
-    "watching, call advanceGame to bring in the next arrival \u2014 not before. If the game marks the " +
+    "watching, call advanceGame to bring in the next arrival \u2014 not before (unless the GAME CONTEXT says production times the arrivals: then never call it for one). If the game marks the " +
     "player's OWN entrance, narrate it from the player's point of view: the room turns to look. " +
     "(2) THE TOAST \u2014 production's HOST opens it first, in a generic production voice (never a real or " +
     "famous name), then EVERY houseguest speaker the game lists this turn (none skipped; the player's own slot is an invitation, never voiced for them) gives a one-to-two sentence toast built from their " +
@@ -2574,9 +2617,14 @@ function premiereEntranceLines(
         : []),
       `- PREMIERE \u2014 THE SELF-GUIDED TOUR (engine truth): the player has walked in and may look round the house on their own. They walk where they choose; the game never walks them anywhere and you never move them. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
-        `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area and a few are elsewhere in the house, so never gather the house or place anyone yourself. ` +
+        `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area (the living room, the kitchen, the dining room) in small groups and a few may be elsewhere, so never gather the house or place anyone yourself. ` +
+        (ent.productionPaced ? `${LOCKED_BEDROOMS_RULE} ${PRODUCTION_TIMING_RULE} ` : "") +
         `When the player steps into a room for the first time the game hands you a room card: author that arrival moment live from the card's facts, once. ` +
-        (ent.tour.everyoneIn
+        (ent.productionPaced
+          ? (ent.tour.everyoneIn
+            ? `Everyone is inside now and the house is settling. Let the player wander and talk as they choose.`
+            : `When the player is not in the room where an arrival walks in, voice it as something heard or glimpsed from where they stand, never as a scene in a room they are not in.`)
+          : ent.tour.everyoneIn
           ? `Everyone is inside now and the house is open. Let the player wander and talk as they choose. When they have had a look round, signal they are ready or ask for the next thing, and they are not mid-scene with someone, call advanceGame ONCE: production then calls the whole house to the living room for the champagne circle. Never call it yourself earlier and never announce it before the game does.`
           : `The rest of the cast still arrives one at a time through the front door (advanceGame brings the next arrival; the game shows who just arrived). When the player is not in the room where an arrival walks in, voice it as something heard or glimpsed from where they stand, never as a scene in a room they are not in. Call advanceGame for the next arrival only when the player lulls or asks for it.`),
       // ORW-1140: production holds the call to the circle until every houseguest who has walked in has been shown to the player.
@@ -2585,7 +2633,7 @@ function premiereEntranceLines(
         : []),
       // ORW-1029: a committed arrival no reply has voiced yet is handed over on the tour branch too (it was only on the plain entrances branch, so it was never voiced).
       ...(ent.justArrived && !ent.voiced
-        ? [`- PREMIERE \u2014 JUST ARRIVED: ${ent.justArrived.name}. Voice this ONE arrival as a short vignette, as something the player sees or hears from where they stand (a line in their own register, one observable vibe, one reaction from someone already inside). Then let the player play.`]
+        ? [`- PREMIERE \u2014 JUST ARRIVED: ${ent.justArrived.name}. Voice this ONE arrival as a short vignette, as something the player sees or hears from where they stand (a line in their own register, one observable vibe, one reaction from someone already inside).${ent.productionPaced ? FIRST_IMPRESSION_RULE : ""} Then let the player play.`]
         : []),
     ];
   }
@@ -2597,7 +2645,9 @@ function premiereEntranceLines(
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. This is the ONLY count you may state; never count the room yourself. ` : "") +
         `Nobody else has arrived \u2014 never place anyone else in the room, and never introduce a new arrival yourself (the game does, via advanceGame). ` +
         (unarrived > 0 ? `RECAP RULE: ${unarrived} houseguest${unarrived === 1 ? " has" : "s have"} not walked in. A beat that must refer to one of them may call them only a not-yet-introduced arrival, never by name, until their own entrance; a recap beat may name only houseguests the player has met. ` : "") +
-        ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside, and call advanceGame when the player lulls or asks for the next.`,
+        (ent.productionPaced
+          ? ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside. ${LOCKED_BEDROOMS_RULE} ${PRODUCTION_TIMING_RULE}`
+          : ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside, and call advanceGame when the player lulls or asks for the next.`),
       ...(ent.voiced && (ja || playerNow)
         ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${playerNow || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
         : []),
@@ -2605,7 +2655,7 @@ function premiereEntranceLines(
         ? [`- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER: narrate their own entrance from THEIR point of view \u2014 the room turns, the houseguests inside see them for the first time.`]
         : ja
           ? [
-              `- PREMIERE \u2014 JUST ARRIVED: ${ja.name}${card ? (observable as (fi: unknown) => string)(card) : ""}. Voice this ONE arrival as a short vignette (a line in their own register, one observable vibe, one reaction from someone already inside). Then let the player play; call advanceGame for the next arrival only when they lull or ask for it.`,
+              `- PREMIERE \u2014 JUST ARRIVED: ${ja.name}${card ? (observable as (fi: unknown) => string)(card) : ""}. Voice this ONE arrival as a short vignette (a line in their own register, one observable vibe, one reaction from someone already inside).${ent.productionPaced ? `${FIRST_IMPRESSION_RULE} Then let the player play.` : " Then let the player play; call advanceGame for the next arrival only when they lull or ask for it."}`,
             ]
           : []),
     ];
@@ -2751,6 +2801,7 @@ export function buildSystemPrompt(
   levers?: GatedLeverFlags,
 ): string {
   let base = BASE_GAME_MASTER_PROMPT;
+  if (view.started) base = withoutLeverBullet(withoutLeverBullet(base, "updateCasting"), "createCharacter"); // ORW-1244: casting is over, both are dead
   if (levers?.boothReceipts === false) base = withoutLeverBullet(base, "playerReceipts");
   if (levers?.playerDossier === false) base = withoutLeverBullet(base, "playerDossier");
   if (levers?.npcTells === true) base = withTellsInstruction(base);
@@ -2761,7 +2812,9 @@ export function buildSystemPrompt(
   if (levers?.dodging === true) base = withDodgingInstruction(base);
   if (levers?.askSource === true) base = withAskSourceInstruction(base);
   if (levers?.confrontMisfire === false) base = withoutConfrontMisfire(base);
-  if (levers?.worldFirst === true) base = withoutAdvanceLever(withoutFeltMinutes(base));
+  if (levers?.worldFirst === true) base = withoutFeltMinutes(base);
+  if (levers?.proseToolless === true) base = withoutReadingOwnedLevers(base); // ORW-1328: its block covers advanceGame, so the appended override is not needed
+  else if (levers?.worldFirst === true) base = withoutAdvanceLever(base);
   const gate = uncommittedCeremonyGate(moment, view);
   return [
     base,

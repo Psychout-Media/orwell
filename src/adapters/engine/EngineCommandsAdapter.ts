@@ -12,12 +12,11 @@ import {
   foldHiddenImpact, foldGenerativeConsequence, foldThirdPartyConsequence, foldPlayerReciprocal,
   NO_FATIGUE, type FatigueValence, type ValenceSource,
 } from "../../engine/consequence";
-import { rollOverhears } from "../../engine/presence";
+import { rollOverhears, surfaceOverheard } from "../../engine/presence";
 import { PRESENCE } from "../../engine/presenceConstants";
-import { isPrivateRoom, zonesSameEarshot, type Occupancy, type Room, type Zone } from "../../domain/house";
+import { areAdjacent, isPrivateRoom, zonesSameEarshot, type Occupancy, type Room, type Zone } from "../../domain/house";
 import { StaleBeatError, EngineRefusal } from "../../domain/errors";
 import { IMAGE_BUDGET } from "../../engine/imageConstants";
-import { computeExchangeAccounting, type ExchangeAccounting } from "../../engine/producerRead";
 
 const INTERACTION_KINDS: ReadonlySet<string> = new Set<InteractionType>([
   "alliance", "gossip", "conflict", "bonding", "strategy", "showmance", "betrayal",
@@ -74,6 +73,7 @@ export class EngineCommandsAdapter implements EngineCommands {
   private pactSink?: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown;
   private promiseSink?: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean };
   private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean };
+  private playerSceneSink?: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }) => void;
   private heardAboutMeSink?: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void;
   private assuranceSink?: (a: { from: EntityId; to: EntityId; kind: "safe" | "vote" | "loyal"; sincerity: number; source: "player" | "npc"; heardBy?: EntityId[] }) => void;
   /**
@@ -84,7 +84,7 @@ export class EngineCommandsAdapter implements EngineCommands {
    * build (back-compatible). Pure read-side; never a new rng draw, so calibration is untouched.
    */
   private zoneProvider?: (id: EntityId) => Zone | undefined;
-  private lockedRoomProvider?: () => Room | undefined;
+  private eavesdropperProvider?: () => readonly EntityId[];
   /** ORW-1167: true while a whole-house event gathers everyone as one room (whereabouts lists them all as present); a named listener is then never dropped for a far zone. */
   private gatheredProvider?: () => boolean;
   /**
@@ -99,8 +99,8 @@ export class EngineCommandsAdapter implements EngineCommands {
    * player's own persistent campaign. Unset = standalone (no campaign effect — prior behavior).
    */
   /** 0173 / ORW-610: the player's own recorded talk to the HOH counts as a pitch (the session decides; unwired = no-op). */
-  private playerTalkNote?: (withIds: readonly EntityId[], kind: string | undefined, named: EntityId | undefined) => void;
-  setPlayerTalkNote(fn: (withIds: readonly EntityId[], kind: string | undefined, named: EntityId | undefined) => void): void { this.playerTalkNote = fn; }
+  private playerTalkNote?: (withIds: readonly EntityId[], kind: string | undefined, named: EntityId | undefined, parties: readonly EntityId[]) => void;
+  setPlayerTalkNote(fn: (withIds: readonly EntityId[], kind: string | undefined, named: EntityId | undefined, parties: readonly EntityId[]) => void): void { this.playerTalkNote = fn; }
   private playerCampaignFold?: (target: EntityId, holder: EntityId) => void;
   /**
    * #1419 — the scene INITIATOR's ASYMMETRIC social-fatigue valence (the player-side mirror of the
@@ -116,12 +116,6 @@ export class EngineCommandsAdapter implements EngineCommands {
    * recorded scene; the session no-ops it outside the premiere. Unset = standalone (no premiere effect).
    */
   private playerReadSink?: (npcIds: EntityId[]) => void;
-  /**
-   * #1792 — invoked with ExchangeAccounting after a substantive recordInteraction,
-   * so the session can stash the producer-read beat for the next moment prompt.
-   * Unwired (flag OFF / standalone) ⇒ nothing computed or appended.
-   */
-  private producerReadSink?: (acc: ExchangeAccounting) => void;
   /**
    * 0065 Part A — the compare-and-swap stale-write guard for this command port. The authoritative
    * monotonic `beatSeq` lives on the session adapter (it owns the snapshot it is persisted in); the
@@ -229,6 +223,11 @@ export class EngineCommandsAdapter implements EngineCommands {
     this.statementSink = fn;
   }
 
+  /** ORW-988 - wire what the house takes in of a scene the player acted in. Unwired => inert. */
+  setPlayerSceneSink(fn: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }) => void): void {
+    this.playerSceneSink = fn;
+  }
+
   /** B24 - wire the heard-about-me writer so a recorded tell about the player becomes a belief claim for each named listener. Unwired => inert. */
   setHeardAboutMeSink(fn: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void): void {
     this.heardAboutMeSink = fn;
@@ -243,9 +242,9 @@ export class EngineCommandsAdapter implements EngineCommands {
   setZoneProvider(fn: (id: EntityId) => Zone | undefined): void {
     this.zoneProvider = fn;
   }
-  /** World first S5 (TC-2.7): wire the reader of the room of a granted private talk (undefined unless the turn opted in), so nothing is overheard from it. */
-  setLockedRoomProvider(fn: () => Room | undefined): void {
-    this.lockedRoomProvider = fn;
+  /** ORW-1523: wire the reader of the houseguests listening from near a private talk (nobody unless one is going on). */
+  setEavesdropperProvider(fn: () => readonly EntityId[]): void {
+    this.eavesdropperProvider = fn;
   }
   /** ORW-1167: wire the whole-house-event reader (see `gatheredProvider`). */
   setGatheredProvider(fn: () => boolean): void {
@@ -284,14 +283,6 @@ export class EngineCommandsAdapter implements EngineCommands {
    */
   setPlayerReadSink(fn: (npcIds: EntityId[]) => void): void {
     this.playerReadSink = fn;
-  }
-
-  /**
-   * #1792 — wire the producer-read sink so the session can stash the exchange-accounting beat.
-   * Unwired (flag OFF / standalone) ⇒ nothing computed or appended.
-   */
-  setProducerReadSink(fn: (acc: ExchangeAccounting) => void): void {
-    this.producerReadSink = fn;
   }
 
   /**
@@ -335,9 +326,6 @@ export class EngineCommandsAdapter implements EngineCommands {
         return { eventId: prior };
       }
     }
-    // #1792 — snapshot the player's knowledge BEFORE the interaction commits,
-    // so the post-commit diff can detect what the player gained.
-    const beforeIds = new Set(this.knowledge.knownTo(PLAYER).map((f) => f.factId ?? f.id));
     // 0065 Part A — refuse a scene computed against a superseded board BEFORE recording/folding.
     this.guardBeatSeq(req.expectedBeatSeq);
     // Validated references (B39/audit A4): an interaction may only name LIVING houseguests — never an
@@ -460,7 +448,7 @@ export class EngineCommandsAdapter implements EngineCommands {
     // an NPC overhearing the player's conversation, exactly as the player overhears NPCs. Gated,
     // recorded, traceable (`overheard:<eventId>`), partial and lower-confidence.
     if (occupancy && room && !foldedOnto) {
-      rollOverhears({
+      const heardBy = rollOverhears({
         eventId, room, content: req.content, participants: witnessSet,
         occupancy: upOccupancy ?? occupancy, knowledge: this.knowledge, rng: this.rng,
         // 0077: a scene behind a closed door is harder to overhear. Player channel only — its own
@@ -472,8 +460,13 @@ export class EngineCommandsAdapter implements EngineCommands {
         // set above); far zone = nothing. Zone reads are the live zone provider; unwired ⇒ no zoned
         // listeners ⇒ byte-identical to the pre-ruling adjacent-room-only overhear path.
         sceneZone, zoneOf: this.zoneProvider,
-        ...(this.lockedRoomProvider?.() !== undefined ? { lockedRoom: this.lockedRoomProvider() } : {}), // S5 (TC-2.7): a private talk the game granted is heard by nobody
       });
+      // ORW-1523: the one who only seemed to give the talk some room hears a piece of every scene while still near (no draw: they are trying to).
+      for (const who of this.eavesdropperProvider?.() ?? []) {
+        const where = (upOccupancy ?? occupancy).get(who);
+        if (witnessSet.includes(who) || heardBy.includes(who) || where === undefined || (where !== room && !areAdjacent(where, room))) continue;
+        surfaceOverheard(who, { eventId, content: req.content, knowledge: this.knowledge });
+      }
     }
     // Consequence (0023): the initiator's action moves how the OTHERS feel about them — a real,
     // recorded, HIDDEN shift (the engine owns the magnitude; the player never sees the numbers).
@@ -584,7 +577,11 @@ export class EngineCommandsAdapter implements EngineCommands {
         }
       }
     }
-    if (this.playerTalkNote && req.initiator === PLAYER) this.playerTalkNote(witnessSet.filter((w) => w !== PLAYER), req.kind, req.consequence?.aboutEdges?.find((e) => e.direction === "more-threatened" && isLiving(e.about))?.about);
+    // ORW-988: after the overhears above, so a houseguest who caught a fragment is counted as one. A staged fold (`foldOnto`) reads the recorded scene's own parties. Player acts only; the Diary Room never comes here.
+    if (this.playerSceneSink && req.initiator === PLAYER) {
+      this.playerSceneSink({ eventId, ...(req.kind ? { kind: req.kind } : {}), content: foldedOnto?.content ?? req.content, parties: foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties, witnesses: witnessSet, ...(req.ownSecret === true ? { confided: true } : {}) });
+    }
+    if (this.playerTalkNote && req.initiator === PLAYER) this.playerTalkNote(witnessSet.filter((w) => w !== PLAYER), req.kind, req.consequence?.aboutEdges?.find((e) => e.direction === "more-threatened" && isLiving(e.about))?.about, foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties);
     // L27: index the scene's SUMMARY into each houseguest's semantic recall memory (0024) — every
     // houseguest who was in it remembers it, so later story/narrative is built from the STORE recalled
     // (ADR 0003), never the chat window. The player's own knowledge already lives in the event record.
@@ -604,17 +601,6 @@ export class EngineCommandsAdapter implements EngineCommands {
         hidden: !witnessSet.includes(PLAYER), content: rationale,
       });
       if (this.soulMemo) for (const w of witnessSet) if (w !== PLAYER) this.soulMemo(w, rationale);
-    }
-    // #1792 — Producer Read: compute ExchangeAccounting and fire the sink BEFORE persist,
-    // so the pending accounting survives the commit alongside the event. Only fires for
-    // substantive interactions (matching the same guard the consequence block uses).
-    // Unwired sink ⇒ nothing computed (flag OFF ⇒ byte-identical).
-    if (this.producerReadSink && req.kind && INTERACTION_KINDS.has(req.kind)) {
-      this.producerReadSink(computeExchangeAccounting(
-        { content: req.content, kind: req.kind },
-        beforeIds,
-        this.knowledge.knownTo(PLAYER),
-      ));
     }
     // P4g: a betrayal / conflict / kindness scene is REMEMBERED by the NPCs it touched (0024 ledger) - bounded, deterministic, one write per recorded scene (this point is
     // reached once per recorded scene: an idempotent replay returned earlier). Inert unwired / writers off.

@@ -98,6 +98,8 @@ export interface HealthRecord {
   circuitOpen: boolean;
   /** ORW-277: present only after the Show Brief failed to build in a played game; codes and a count, never content. */
   briefAlarm?: { failures: number; first: "threw" | "empty" };
+  /** ORW-1421: the deferred-move ledger (moves that lost a conflict and were held and retried): counts, minutes waited and fixed reason codes only. Present once any move has been deferred. */
+  deferredMoves?: { queued: number; fired: number; retried: number; expired: number; dropped: number; droppedByReason: Record<string, number>; pending: number; waitMinutesTotal: number; waitMinutesMax: number; presenceMismatches: number };
 }
 
 export interface AdvanceResult {
@@ -662,6 +664,7 @@ export class Orchestrator {
     const plan = elapsedWorldPlan(session.perConversationClockLive() && session.messageModeNow(), slept,
       absNow !== undefined && lastAbs !== undefined ? absNow - lastAbs : 0);
     this.noteTickAbs(user, session);
+    const hungHours = session.consumeHangOutHours(); // taken BEFORE the ticks below save, so the save never carries hours already spent (ORW-1524)
     if (plan.settleSteps > 0) session.settleOvernight(plan.settleSteps); // inner processing while the house sleeps: deterministic, draws no rng
     // ORW-529: at Final 2 (fewer than two living NPCs) the tick below is a no-op that never saves, so the settled moods would be lost on a reload. Persist them through the same checkpointed advance (no tick, no rng, no beatSeq change).
     if (plan.settleSteps > 0 && this.offscreenPoolSize(user) < 2) this.advance(user, "offscreen-tick", { baseline: candidate, supplementary: true, settleOnly: true });
@@ -674,7 +677,6 @@ export class Orchestrator {
       this.advance(user, "offscreen-tick", { supplementary: true, rng: new SeededRandom(hashSeed(`${this.seed}:${user}:elapsed-tick:${absNow ?? 0}:${i}`)) });
     }
     // "Hang out until X": the house lived through those hours too - one extra society tick per SOCIETY_TICK_HOURS spent (cap 3), consumed once.
-    const hungHours = session.consumeHangOutHours();
     for (let i = 0, n = Math.min(3, Math.floor(hungHours / SOCIETY_TICK_HOURS)); i < n; i++) {
       this.advance(user, "offscreen-tick", { supplementary: true });
     }
@@ -837,8 +839,11 @@ export class Orchestrator {
 
   /** ORW-277: overlay the session's Show Brief alarm at read time (absent until a failure, so the record is otherwise unchanged). */
   private withBriefAlarm(user: string, rec: HealthRecord): HealthRecord {
-    const a = this.registry.sandboxFor(user).session.briefAlarmStatus();
-    return a ? { ...rec, briefAlarm: a } : rec;
+    const session = this.registry.sandboxFor(user).session;
+    const a = session.briefAlarmStatus();
+    const dm = session.deferredMoveStats();
+    const out: HealthRecord = a ? { ...rec, briefAlarm: a } : rec;
+    return dm.queued > 0 || dm.presenceMismatches > 0 ? { ...out, deferredMoves: dm } : out;
   }
 
   private freshHealth(user: string): HealthRecord {
@@ -985,15 +990,12 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     if (occupancy && room) {
       rollOverhears({
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
+        sounded: sandbox.session.overheardSound(s.event), // ORW-1526
+        gist: sandbox.session.overheardGist(s.event, room), // ORW-1526
         occupancy, knowledge: sandbox.engine.knowledge, rng,
-        ...(sandbox.session.privateTalkRoom() !== undefined ? { lockedRoom: sandbox.session.privateTalkRoom() } : {}), // S5 (TC-2.7): nothing is overheard from a private talk the game granted
       });
     }
   }
-  // 0070 — register this tick's scene ids with the session so `getOffscreenSceneSkeletons` returns
-  // the CURRENT batch (transient; refreshed every tick; the event store is the durable source).
-  sandbox.session.notifyOffscreenTick(scenes.map((s) => s.event.id));
-
   // 0087: decay every directed arc NOT fed this tick toward steady (the neglect cadence, mirroring 0026's
   // edge decay) — an unfed arc reverts to flat. Pure + no rng; a no-op when the trajectory layer is off.
   sandbox.session.decayUntouchedTrajectories(touchedTrajectories);
@@ -1040,6 +1042,8 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // relationship edge (only the hidden knowledge layer changes), so the seeded competition/vote/jury
   // spine is untouched even while ON. The player learns a bartered secret only if a later pathway
   // (overhear/gossip below, 0002/0094) terminates at them — never as a Vault read.
+  // ORW-988: the casting interview's private answer plants one vague rumour about the player (once a season; keyed roll; played games only).
+  sandbox.session.playerRumorTick(sandbox.engine.knowledge);
   sandbox.session.secretBarterTick(sandbox.engine.events, sandbox.engine.knowledge);
   // 0188 / ORW-619: the trap - once a day, watch the canaries set and maybe set a new one (own side stream; played games only; engine-only).
   sandbox.session.trapTick(sandbox.engine.knowledge);

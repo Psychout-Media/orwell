@@ -20,7 +20,7 @@ MODE_FINDING, MODE_COUNT = "finding", "count"
 # the plain line (a reply that leaves an arrival out is still better than a bare engine line in its place).
 MODE_ONCE = "once"
 RESULT_PASS, RESULT_FINDINGS, RESULT_UNREADABLE, RESULT_INACTIVE = "pass", "findings", "state_unreadable", "inactive"
-FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice")
+FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon", "speech-clock")
 MAX_HITS_PER_RULE = 20  # ORW-1383: the most hits one rule may contribute in one check
 MAX_REWRITE_FINDINGS = 6  # the rewrite note names at most this many sentences (the first ones, in text order)
 _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
@@ -31,6 +31,8 @@ WHITELIST: "dict[str, tuple[str, ...]]" = {
     "presence": ("present",), "asleep": ("asleep_here",), "part-of-day": ("part_of_day",), "clock": ("part_of_day",), "bed": ("beds",), "count": ("present_count",),
     "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
+    "speech-clock": ("part_of_day",),  # ORW-1530: a houseguest's spoken time
+    "canon": (),  # ORW-1315: the correction is an established line the player already heard or can see, passed as the subject and checked against the frame's own list
     "must-voice": ("arrived", "left", "hoh_room_opened", "hoh_letter", "hoh_room_open"),  # ORW-1286 (R2-3): the new HOH whose room opened this turn / whose photos and letter were shown / whose room is open to the house now. ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
 }
 PLAIN_KEYS = ("present", "part_of_day", "outcomes")  # plain_line reads these facts and no others
@@ -77,7 +79,7 @@ class Rule(NamedTuple):
 
 _lock = threading.Lock()
 _RULES: "dict[str, Rule]" = {}
-RULE_MODES: "dict[str, str]" = {}  # the ONE mode table; a rule not listed runs in `count` mode; promotion is a one-line change here
+RULE_MODES: "dict[str, str]" = {}  # the registration table; a rule not listed runs in `count` mode. Promotion for players is the setting `game_one_check_go_live_rules` (see `rule_mode`)
 _COUNTS: "dict[str, int]" = {}
 _ERRORS: "dict[str, int]" = {}
 
@@ -99,26 +101,31 @@ def registered_rules() -> "tuple[str, ...]":
         return tuple(_RULES)
 
 
+LOOP_RULES = frozenset({"fact-judge", "canon-judge", "speech-clock"})  # rules whose coroutine waits on the network
+ONCE_RULES = frozenset({"must-voice", "speech-clock"})  # ORW-1285 / ORW-1530: promoted, these ask for one rewrite and never by themselves become the plain line
 JUDGE_REDUNDANT = frozenset({"role-claim"})  # ORW-1249 C.2: the judge owns role and outcome claims; a name-plus-role pattern cannot read a quoted joke or a true negation
 
 
 def rule_mode(name: str) -> str:
-    """The rule's mode. With the fact judge on, a rule the judge makes redundant (`role-claim`) is count-only whatever the table says."""
+    """The rule's mode. A go-live rule (setting `game_one_check_go_live_rules`) is a finding; otherwise the table decides. With the fact judge on, a rule the judge makes redundant (`role-claim`) is count-only whatever either says."""
     if name in JUDGE_REDUNDANT and _judge_on():
         return MODE_COUNT
+    if name in go_live_rules():
+        return MODE_ONCE if name in ONCE_RULES else MODE_FINDING
     return RULE_MODES.get(name, MODE_COUNT)
 
 
 def _judge_on() -> bool:
     try:
+        from src.one_check_rules import fact_judge as _fj
         from src.settings import get_setting
-        return bool(get_setting("game_one_check_judge", False))
+        return _fj.OVERRIDE.get() is not None or bool(get_setting("game_one_check_judge", False))  # a measurement run forces the judge on for itself
     except Exception:  # failsoft-ok: no settings, the table decides
         return False
 
 
 def go_live_rules() -> "tuple[str, ...]":
-    """ORW-1249 C.2: the rules the verdict scores with the judge on (setting `game_one_check_go_live_rules`)."""
+    """ORW-1249: the rules that act (and the ones the C.2 verdict scores), from the setting `game_one_check_go_live_rules`."""
     try:
         from src.settings import get_setting
         v = get_setting("game_one_check_go_live_rules", ["fact-judge", "scene-breaker"])
@@ -167,7 +174,7 @@ def fail_closed_error(res: "CheckResult") -> bool:
 READ_TIMEOUT_S = 1.0  # one bounded read, and the one retry of up to as long again (decision O3)
 # Every top-level state field the two converted predicates read: the pre-display facts (`conflict_details` and what it calls, claim_commit) read the _STATE_FIELDS; the presence wall's
 # `_presence_facts` also reads `walkedIn` (the walk-out exemption, ORW-1077); claim_commit reads `playerBed`. `beatSeq` is for the source line. A test derives this list from the predicates' source.
-_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player", "clockLabel", "earlyMorning", "premiere")  # S6: the time rules read the clock label
+_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player", "clockLabel", "earlyMorning", "premiere", "week")  # S6: the time rules read the clock label; ORW-1249: the fact sheet states the week, as the measured boards did
 
 
 async def _default_reader(owner: Any):
@@ -376,6 +383,8 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
     n = int(sentence_no)
     if fact_kind in ("knowledge", "player-voice", "out-of-character"):
         return _content_free(n)
+    if fact_kind == "canon" and subject:
+        return f"this contradicts what is already established ({subject.rstrip('.')}). Keep to that; new detail that fits it is welcome."
     if fact_kind == "must-voice":  # an omission: no sentence of the reply is wrong, something the game says happened is missing
         if subject and subject in (f.get("arrived") or []):
             return f"{subject} came into the room this turn: show them arriving, in a clause, before anything else happens."
@@ -397,6 +406,9 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         return f"{_join(f['asleep_here'])} {'is' if len(f['asleep_here']) == 1 else 'are'} asleep here and cannot speak or act."
     if fact_kind in ("part-of-day", "clock") and "part_of_day" in f:
         return f"it is {f['part_of_day']}; the house has no clocks, so name the part of the day, never an hour."
+    if fact_kind == "speech-clock" and "part_of_day" in f:
+        return (f"the house has no clocks, so nobody in it can know the time: the speaker says it loosely, in words that fit the {f['part_of_day'].replace('-', ' ')}, "
+                "never as an hour or a clock reading.")
     if fact_kind == "bed" and "beds" in f:
         return f"the beds in this room are: {_join(f['beds'])}."
     if fact_kind == "count" and "present_count" in f:
@@ -424,7 +436,7 @@ def _validate_hit(h: Any, text: str) -> Hit:
     return h
 
 
-def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, attempt: int) -> Finding:
+def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, attempt: int, established: "tuple[str, ...]" = ()) -> Finding:
     if r.fact_kind not in FACT_KINDS:
         raise ValueError("fact kind")
     keys = (h.key,) if h.key in WHITELIST[r.fact_kind] else WHITELIST[r.fact_kind]
@@ -432,6 +444,8 @@ def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, atte
     subj = h.subject.strip()[:_MAX_VALUE_CHARS] if (r.fact_kind == "presence" and h.subject.strip() and h.subject.strip() in h.sentence) else ""
     if r.fact_kind == "must-voice" and h.subject.strip() in sum((fact.get(k) or [] for k in WHITELIST["must-voice"]), []):
         subj = h.subject.strip()  # ORW-1285: the name must be one the block handed over (from the frame's own projection), never free text from the rule
+    if r.fact_kind == "canon" and h.subject in established:
+        subj = h.subject
     return Finding(r.name, r.fact_kind, h.span, h.sentence_no, h.sentence, fact, tuple(str(x) for x in h.source) + (beat,),
                    build_correction(r.fact_kind, fact, h.sentence_no, subj), mode, int(attempt))
 
@@ -460,18 +474,44 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
         facts = snapshot_facts(snap, ctx)
     except Exception:  # failsoft-ok: no projection means content-free corrections only
         facts = {}
+    import asyncio
     import copy
+
+    def _call(rule):
+        """The rule's own work, run off the event loop (ORW-1493: the pre-display and presence scans of a long reply take hundreds of ms, and count rules run on every turn). An async rule reads only the
+        snapshot, so it runs here too, except a LOOP_RULES one, whose coroutine goes back to be awaited on the loop."""
+        got = rule.fn(text, copy.deepcopy(snap), ctx)
+        if not hasattr(got, "__await__"):
+            return list(got or ())
+        if rule.name in LOOP_RULES:
+            return got
+
+        async def _await():
+            return await got
+        return list(asyncio.run(_await()) or ())
+    try:
+        from src.one_check_rules.canon_judge import established_lines
+        established = tuple(established_lines(snap, ctx.side.get("canon"), text))
+    except Exception:  # failsoft-ok: no list means content-free canon corrections
+        established = ()
+
+    async def _on_loop(rule):
+        got = rule.fn(text, copy.deepcopy(snap), ctx)
+        return await got if hasattr(got, "__await__") else got
+
+    ctx.attempt = int(attempt)  # ORW-1249: the fact judge's rewrite-rate limit counts turns, so it reads only the first check
+    waiting = {r.name: asyncio.ensure_future(_on_loop(r)) for r in rules if r.name in LOOP_RULES}  # ORW-1315: the model judges wait on the network together, not one after the other
     for r in rules:
         ran.append(r.name)
         mode = rule_mode(r.name)
         if mode == MODE_ONCE:
             mode = MODE_FINDING if int(attempt) == 0 else MODE_COUNT  # ORW-1285: enters the first rewrite only
         try:
-            out = r.fn(text, copy.deepcopy(snap), ctx)
+            out = await waiting.pop(r.name) if r.name in waiting else await asyncio.to_thread(_call, r)
             if hasattr(out, "__await__"):  # S2: a rule may be async (the presence adapter awaits the wall's own predicate)
                 out = await out
             hits = [_validate_hit(h, text) for h in list(out or ())[:MAX_HITS_PER_RULE]]  # ORW-1383: a rule that returns hundreds of hits cannot flood the note
-            made = [_finding(r, h, facts, text, beat, mode, attempt) for h in hits]
+            made = [_finding(r, h, facts, text, beat, mode, attempt, established) for h in hits]
         except Exception:  # failsoft-ok: a broken rule must not break the turn; the name is all that is logged
             errors.append(r.name)
             with _lock:

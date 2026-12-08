@@ -4,6 +4,7 @@
  * UI utilities for toasts, modals, scrolling, and user feedback
  */
 
+import { scrollBehavior, prefersReducedMotion } from './orwellMotion.js';
 import themeModule from './theme.js';
 import * as Modals from './modalManager.js';
 import spinnerModule from './spinner.js';
@@ -325,7 +326,7 @@ export function showToast(msg, durationOrOpts) {
     if (actionHint && !isNarrow()) {
       const hint = document.createElement('span');
       hint.textContent = actionHint;
-      hint.style.cssText = 'font-size:9px;opacity:0.55;letter-spacing:0.4px;text-transform:uppercase;font-family:var(--mono, monospace);margin-top:1px;pointer-events:none;';
+      hint.style.cssText = 'font-size:11px;opacity:0.55;letter-spacing:0.4px;text-transform:uppercase;font-family:var(--mono, monospace);margin-top:1px;pointer-events:none;';
       stack.appendChild(hint);
     }
     body.appendChild(stack);
@@ -442,7 +443,8 @@ function _smoothScrollStep() {
   const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
   const frames = _lastStepAt > 0 ? Math.min(30, Math.max(1, (now - _lastStepAt) / 16.7)) : 1;
   _lastStepAt = now;
-  const factor = 1 - Math.pow(1 - base, frames);
+  // ORW-1414: with motion turned off the catch-up is one jump, not a glide.
+  const factor = prefersReducedMotion() ? 1 : 1 - Math.pow(1 - base, frames);
   box.scrollTop = current + diff * factor;
   _follow.noteSet(box.scrollTop);
   _scrollRafId = requestAnimationFrame(_smoothScrollStep);
@@ -1128,7 +1130,7 @@ if ('ontouchstart' in window || isNarrow()) {
         const margin = 24;
         const fullyVisible = r.top >= margin && r.bottom <= vh - margin;
         if (fullyVisible) return;
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       } catch {
         try { el.scrollIntoView(); } catch {}
       }
@@ -1171,19 +1173,27 @@ if (!window._odyEscExpandGuard) {
     const WINDOW_FLOOR = 500;   // kit non-modal band floor (was orwellWindow.js Z_BASE)
     const WINDOW_CEIL = 980;    // kit band ceiling before renormalize (was Z_CEIL)
     const MODAL_FLOOR = 1000;   // .modal family + kit modal tier floor
-    let _tick = MODAL_FLOOR;    // the one monotonic counter; modal z == _tick
+    const MODAL_CEIL = 10900;   // under the banner and toast tier (11000)
+    let _tick = MODAL_FLOOR;    // the modal ladder; sheets draw from it too (ORW-1408), so the later surface is on top
     let _winTick = WINDOW_FLOOR; // kit-band sub-cursor, saturated below MODAL_FLOOR
     return {
       // Allocate the next modal z. Monotonic, unbounded upward — the .modal
       // ladder and the kit's modal:true windows both call this, so they share
       // one ladder and can never out-climb each other.
-      nextModalZ() { return ++_tick; },
-      // Allocate the next kit-window z. Advances the SAME global tick (so focus
-      // order is one truth) but maps into the kit band, renormalizing the open
+      // Window raises do not advance it, and it renormalizes before it can reach the banners: either let the order depend on how long the session had run.
+      nextModalZ() {
+        if (_tick >= MODAL_CEIL) {
+          const up = [...document.body.children].map((el) => ({ el, z: parseInt(el.style.zIndex, 10) || 0 }))
+            .filter((o) => o.z >= MODAL_FLOOR && o.z <= MODAL_CEIL).sort((a, b) => a.z - b.z);
+          _tick = MODAL_FLOOR;
+          up.forEach((o) => { o.el.style.zIndex = String(++_tick); });
+        }
+        return ++_tick;
+      },
+      // Allocate the next kit-window z in the kit band, renormalizing the open
       // kit stack when it would touch the modal floor. `restack(els)` re-lays the
       // currently-open kit windows bottom→top so a renormalize keeps their order.
       nextWindowZ(restack) {
-        _tick++;
         if (_winTick >= WINDOW_CEIL) {
           _winTick = WINDOW_FLOOR;
           if (typeof restack === 'function') {
@@ -1235,6 +1245,14 @@ if (!window._odyEscExpandGuard) {
       // focus is still inside the closing surface → safe to return it
     } else if (active && active !== document.body) {
       return;  // the user moved focus elsewhere — don't yank it back
+    }
+    // ORW-1409: an opener inside the phone drawer that has since closed is off screen and focus would drop to the page, so it goes to the drawer's own visible button.
+    const r = opener.closest && opener.closest('#sidebar') ? opener.getBoundingClientRect() : null;
+    if (r && (!r.width || r.right <= 0 || r.left >= window.innerWidth || getComputedStyle(opener).visibility === 'hidden')) {
+      for (const id of ['hamburger-btn', 'mobile-menu-btn']) {
+        const b = document.getElementById(id);
+        if (b && b.getClientRects().length) { try { b.focus(); } catch {} if (document.activeElement === b) return; }
+      }
     }
     try { opener.focus(); } catch {}
   };

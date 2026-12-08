@@ -331,10 +331,15 @@ def test_strict_zeitgeist_no_model_is_loud(monkeypatch, run):
 
 # ── the other fail-soft sites are strict-wired too ───────────────────────────────────────
 
+async def _asks_for_lines(user=None):
+    return [{"tone": "hushed", "brief": "b", "wanted": 3}]
+
+
 def test_strict_offscreen_texture_no_model_is_loud(monkeypatch, run):
     monkeypatch.setenv("ORWELL_ENRICHMENT_POLICY", "strict")
     tex = importlib.import_module("src.orwell_offscreen_texture")
     monkeypatch.setattr(tex, "enrichment_enabled", lambda: True)  # #1936: the policy applies to the ENABLED path
+    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", _asks_for_lines)
     ep.clear_failures("olga")
     monkeypatch.setattr(ca, "_resolve_llm_fn", _none)
     result = run(tex.run_enrich(owner="olga"))
@@ -358,6 +363,7 @@ def test_soft_sites_record_nothing(monkeypatch, run):
     monkeypatch.setenv("ORWELL_ENRICHMENT_POLICY", "soft")
     tex = importlib.import_module("src.orwell_offscreen_texture")
     monkeypatch.setattr(tex, "enrichment_enabled", lambda: True)  # #1936: the policy applies to the ENABLED path
+    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", _asks_for_lines)
     cid = importlib.import_module("src.orwell_cast_identity")
     ep.clear_failures("ruth")
     monkeypatch.setattr(ca, "_resolve_llm_fn", _none)

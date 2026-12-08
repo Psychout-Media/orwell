@@ -1323,6 +1323,7 @@ FUNCTION_TOOL_SCHEMAS = [
                         "required": ["target"],
                     },
                     "actor": {"type": "string", "description": "Optional. Set ONLY when a houseguest, not the player, did the act `kind` names to the player: that houseguest's id (it must be in withIds). Omit it when the player did it."},
+                    "ownSecret": {"type": "boolean", "description": "Optional. true ONLY when the player confided to the houseguests in the scene something private about the player's own self or past that they had been keeping to themself. They hold it and may pass it on."},
                     "heardAboutMe": {
                         "type": "object",
                         "description": "Optional. Set ONLY when a houseguest in the scene TOLD the other houseguests present something about the player: that the player is gunning for them (targeting) or has betrayed someone (betrayal). `by` is the teller's id (in withIds, never the player). The engine decides how far each listener believes it.",
@@ -1753,7 +1754,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "askToTalkAlone",
-            "description": "ORW-727b — when the player asks a houseguest for a private word, or to come over, call askToTalkAlone({ npcId, room?, private? }). Asking for a private word (the default): the game picks the room (the one the player named when it is private and empty, else the nearest private one), moves the player and the houseguest there, and nobody else can come in; set room only when the player named a place. Asking the houseguest to come to them or to find them: set private to false; the houseguest goes to room (the player's own room when none is named) and the player does not move. The houseguest may DECLINE on their own read of the player: returns { outcome, room?, roomName? } with outcome accepted, declined, occupied or gathered. Voice only that result: on accepted, the two are in that room now and the scene that follows is theirs alone; on declined, they stay where they are and say no in character, never a reason; on occupied or gathered, nothing moved. When the state shows openTalkAsk, that houseguest asked the player for a private word: call this lever the moment the player says yes.",
+            "description": "ORW-727b — when the player asks a houseguest for a private word, or to come over, call askToTalkAlone({ npcId, room?, private? }). Asking for a private word (the default): the game picks the room (the one the player named when it is private and empty, else the nearest private one), moves the player and the houseguest there (nothing locks the room: others may walk in later); set room only when the player named a place. Asking the houseguest to come to them or to find them: set private to false; the houseguest goes to room (the player's own room when none is named) and the player does not move. The houseguest may DECLINE on their own read of the player: returns { outcome, room?, roomName? } with outcome accepted, declined, occupied or gathered. Voice only that result: on accepted, the two are in that room now and the two start out alone there; on declined, they stay where they are and say no in character, never a reason; on occupied or gathered, nothing moved. When the state shows openTalkAsk, that houseguest asked the player for a private word: call this lever the moment the player says yes.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1762,6 +1763,17 @@ FUNCTION_TOOL_SCHEMAS = [
                     "private": {"type": "boolean", "description": "True (the default) for a private word; false when the player asks the houseguest to come to them or find them."},
                 },
                 "required": ["npcId"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "askForPrivacy",
+            "description": "ORW-1523 — when the player asks someone who walked in (or anyone nearby) to give them some privacy, to come back in a few minutes, or says they will find them later, call askForPrivacy({ npcIds? }): npcIds are the ones asked; leave it out for everyone here who is not in the talk. Each one decides by who they are and may refuse. Returns { outcome, answers: [{ id, name, left }] } with outcome asked, nobody or gathered. Voice only that: one with left true steps out, one with left false stays and can still hear. Never decide it yourself.",
+            "parameters": {
+                "type": "object",
+                "properties": {"npcIds": {"type": "array", "items": {"type": "string"}, "description": "The houseguests being asked (from the roster); omit for everyone here who is not in the talk."}},
             },
         },
     },
@@ -2219,6 +2231,7 @@ ORWELL_GAME_TOOLS = frozenset({
     "callInFavor",
     # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided consent and room).
     "askToTalkAlone",
+    "askForPrivacy",  # ORW-1523: asking whoever walked in to give a talk some room (engine-decided)
     # B64/0049: the Vault-free presence read (who's here, who's one room over).
     "whereabouts",
     # L21/L24: the player directs their own movement (the engine never auto-relocates a person).

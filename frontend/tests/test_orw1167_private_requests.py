@@ -77,7 +77,9 @@ def test_case_b_the_location_block_states_the_private_talk():
           "privateTalk": {"with": {"id": "npc:k", "name": "Kai Role"}}}
     d = ch._whereabouts_barrier_directive(wa)
     assert "PRIVATE TALK (engine truth)" in d and "Kai Role" in d
-    assert "Nobody else walks in, comes over, interrupts, overhears" in d and "adjacent room" in d
+    assert "nobody else is in earshot right now" in d and "Nothing locks the room" in d  # ORW-1523: no lock
+    d = ch._whereabouts_barrier_directive({**wa, "privateTalk": {"with": {"id": "npc:k", "name": "Kai Role"}, "others": [{"id": "npc:v", "name": "Valerie Role"}], "asked": [{"name": "Valerie Role", "left": False}]}})
+    assert "Valerie Role is here now too and hears every word" in d and "Valerie Role stayed" in d
 
 
 def test_case_a_the_location_block_states_alone():

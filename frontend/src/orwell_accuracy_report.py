@@ -24,7 +24,7 @@ UNVOICED_BELT_MARKER = "unvoiced"
 REMOVAL_SITES_COUNTED = (
     "screen_presence_wall", "_confession_guard", "_knowledge_wall_guard",
     "_player_voice_guard", "_screen_role_claims_core", "_emit_guarded_scene (comp-repeat)",
-    "every other guard that calls guard_cuts.record_cut (refusal, fourth-wall, recital, leak-scrub, inline-planning, orphan-continuation, replay-round, replay-prefix, predisplay-withhold, "
+    "every other guard that calls guard_cuts.record_cut (refusal, fourth-wall, recital, leak-scrub, inline-planning, repeated-voice, orphan-continuation, replay-round, replay-prefix, predisplay-withhold, "
     "predisplay-drop, speaker-turn-seam, aside-screen, headcount-wall, engine-count-wall, wrong-tally-sentence, early-claim-sentence, scene-breaker and the outcome guards)",
 )
 REMOVAL_SITES_NOT_COUNTED: tuple = ()  # ORW-1271: every removal site now feeds `sentencesCut` (the six above at their own site, the rest through `guard_cuts.record_cut`)
@@ -40,6 +40,34 @@ MIDTALK_TARGET = 1.0          # mid-talk departures voiced with a visible exit a
 def strict_count(v: Any) -> int | None:
     """A count as stored: an int that is not a bool and not negative. Anything else is None (unreadable), never coerced."""
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
+def move_shares_by_day(rows: list) -> list[dict]:
+    """ORW-1282 (TC-2.5): engine moves by reason category per finished game day, from the ``move-day:<day>:<category>`` counters. A finished day is noted on every later turn,
+    so each count is read once (the largest), never summed. ``held`` is the wanders the share bound kept back."""
+    days: dict[int, dict[str, int]] = {}
+    for e in rows:
+        for k, v in (e.get("counters") if isinstance(e.get("counters"), dict) else {}).items():
+            parts = str(k).split(":")
+            n = strict_count(v)
+            if len(parts) != 3 or parts[0] != "move-day" or not parts[1].isdigit() or n is None:
+                continue
+            d = days.setdefault(int(parts[1]), {})
+            d[parts[2]] = max(d.get(parts[2], 0), n)
+    out = []
+    for day, counts in sorted(days.items()):
+        moves = {c: n for c, n in sorted(counts.items()) if c != "held"}
+        total = sum(moves.values())
+        if total:
+            out.append({"day": day, "moves": total, "shares": {c: round(n / total, 3) for c, n in moves.items()}, "held": counts.get("held", 0)})
+    return out
+
+
+def _move_line(days: list) -> str:
+    if not days:
+        return "moves by reason: not measured"
+    # the doctor's line keeps the latest three days; the JSON report holds every day
+    return "moves by reason: " + "; ".join("day %d (%d) %s, held %d" % (d["day"], d["moves"], ", ".join("%s %s" % (c, _pct(v)) for c, v in d["shares"].items()), d["held"]) for d in days[-3:])
 
 
 def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str | None = None) -> dict:
@@ -104,11 +132,18 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     ex, exu, mt, mtu = _sum("exits-handed"), _sum("exits-unvoiced"), _sum("exits-midtalk"), _sum("exits-midtalk-unvoiced")
     # ORW-1273 (TC-0.14): arrivals into the player's room the engine handed over and the reply did not voice. With the exits this is the share of engine events in the room voiced the same turn (target 95%).
     arr, aru = _sum("arrivals-handed"), _sum("arrivals-unvoiced")
-    evh, evu = ex + arr, exu + aru
+    # ORW-963: open pitches and offers (a standing deal offer, a vote pitch, an alliance pitch), each followed from when it first appears for a few replies; resolved = voiced or timed out
+    ofo, ofv, ofu = _sum("offers-opened"), _sum("offers-voiced"), _sum("offers-unvoiced")
+    ofk = {kind: _sum("offers-unvoiced:" + kind) for kind in ("deal-offer", "vote-pitch", "alliance-pitch")}
+    slp, slu = _sum("sleep-events-handed"), _sum("sleep-events-unvoiced")  # ORW-1273: waking and falling asleep in the player's room
+    evh, evu = ex + arr + slp + ofv + ofu, exu + aru + slu + ofu
     # ORW-1289 (TC-3.1 criterion 4): the reading call's turns, its fallbacks, and the p95 of its latency over the turns that made one (`reading-ms` is that turn's call time)
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
+    # ORW-1270 (TC-0.11): replies the one check read, and of those the ones shown with a closed-fact contradiction
+    checked, shown_wrong = _sum("one-check-ran"), _sum("contradiction-shown")
     med = median_ttfw_ms(ttfw_path) if ttfw_path else None
+    move_days = move_shares_by_day(rows)
     # ORW-1249 dev season: the one check's results by rule (from the turn rows' counters), the turns that had any, and samples by row id (the row's ts, never text)
     counted_by: dict[str, int] = {}
     found_by: dict[str, int] = {}
@@ -140,16 +175,20 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "cutLedgerByRule": ledger_cuts, "roundTextMismatches": mismatches,
             "removalSitesCounted": counted, "removalSitesKnown": known,
             "sentencesCutNote": f"counted at {counted} of {known} known removal sites",
-            "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
+            # ORW-1272 (TC-0.13): a turn given up for the one check's plain line is out of sync too
+            "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True or "fallback-line:one-check" in _counters(e)),
+            "repliesChecked": checked, "contradictionsShown": shown_wrong if checked else "not measured",
             "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None, "playerRewriteTurns": asked,
             "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": round((evh - evu) / evh, 3) if evh else "not measured", "voicedGoal": VOICED_TARGET, "voicedUnderGoal": bool(evh and (evh - evu) / evh < VOICED_TARGET),
-            "voicedEventsHanded": evh, "voicedNote": "arrivals and exits only; falling asleep, waking and production releases are not yet counted",
-            "arrivalsHanded": arr, "arrivalsUnvoiced": aru,
+            "voicedEventsHanded": evh, "voicedNote": "arrivals, exits, waking and falling asleep (same turn) and open pitches and offers (within a few replies)",
+            "arrivalsHanded": arr, "arrivalsUnvoiced": aru, "sleepEventsHanded": slp, "sleepEventsUnvoiced": slu,
+            "offersOpened": ofo, "offersVoiced": ofv, "offersUnvoiced": ofu, "offersUnvoicedByKind": ofk, "offersVoicedRate": round(ofv / (ofv + ofu), 3) if (ofv + ofu) else None,
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
             "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
             "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
             "ttfwMedianMs": med,
+            "moveSharesByDay": move_days,
             "ttfwSeasonP50Ms": win.get("p50"), "ttfwSeasonP95Ms": win.get("p95"), "ttfwSeasonN": win.get("n", 0),
             "wholeReplySeasonP50Ms": whole.get("p50"), "wholeReplySeasonP90Ms": whole.get("p90"), "wholeReplySeasonN": whole.get("n", 0),
             "oneCheckCountedByRule": dict(sorted(counted_by.items())), "oneCheckFoundByRule": dict(sorted(found_by.items())),
@@ -233,10 +272,13 @@ def reports_all(data: Any, ttfw_path: str | None = None) -> list[tuple[str, str,
 
 def missed_targets(r: dict) -> list[str]:
     """ORW-1269 (TC-0.10): the names of the contract measures this report misses, one short phrase each; empty when every measured one is met. A measure with nothing to measure yet
-    (no events handed, no departures, no turns) is not a miss. Closed-fact contradictions shown and new facts recorded are not here: nothing counts them yet (TC-0.11, TC-0.15)."""
+    (no events handed, no departures, no turns) is not a miss. New facts recorded is not here: nothing counts it yet (TC-0.15)."""
     out: list[str] = []
     if r.get("sentencesCut", 0) > 0:
         out.append("sentences deleted from a shown reply: %d (target 0)" % r["sentencesCut"])
+    cs = r.get("contradictionsShown")
+    if strict_count(cs):
+        out.append("replies shown contradicting a game fact: %d (target 0)" % cs)
     if r.get("desyncTurns", 0) > 0:
         out.append("turns flagged out of sync: %d (target 0)" % r["desyncTurns"])
     if r.get("voicedUnderGoal"):
@@ -271,19 +313,19 @@ def _pct(v: Any) -> str:
 def _format_base(user: str, season: str, r: dict) -> str:
     med = "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
     return ("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, "
-            "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d, player-asked rewrites %d (no target)"
+            "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, pitches and offers voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d, player-asked rewrites %d (no target), contradicting replies shown %s (of %d checked)"
             % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"],
                r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r["voicedRate"]) if r["voicedRate"] != "not measured" else "not measured",
-               ", BELOW TARGET" if r.get("voicedUnderGoal") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
+               ", BELOW TARGET" if r.get("voicedUnderGoal") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), _pct(r.get("offersVoicedRate")), r.get("midTalkDepartures", 0),
                _pct(r.get("midTalkVoicedRate")), med, r.get("readingCalls", 0), _pct(r.get("readingFallbackRate")),
-               ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"], r.get("playerRewriteTurns", 0)))
+               ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"], r.get("playerRewriteTurns", 0), r.get("contradictionsShown", "not measured"), r.get("repliesChecked", 0)))
 
 
 def format_line(user: str, season: str, r: dict) -> str:
     """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
     whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
-    return _format_base(user, season, r) + ", " + whole
+    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or [])
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:

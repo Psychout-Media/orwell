@@ -627,7 +627,7 @@ export interface LiveSeasonState {
   houseThemeDef?: import("./data/houseThemes").HouseTheme;
   /** ORW-466: the player's recent seasons' house themes (most recent first, bounded), so this season draws a different one. Carried across a confirmed restart. */
   priorHouseThemes?: string[];
-  premiereEntrance?: { order: string[]; playerPos: number; arrived: number; stage: "entrances" | "toast" | "done"; spoke: string[]; /** ORW-653 / 0205: the houseguests officially introduced at the circle (the player's own id once their slot has come up); append-only. Present only when the meet-the-cast circle is armed. */ introduced?: string[]; /** ORW-997: how many toast speakers the latest release handed over (a release may carry several batches); absent = the old fixed batch. */ lastRelease?: number; /** ORW-1130: houseguests the player already spoke with before the circle (a recorded scene); their toast is not a first introduction. Append-only. */ spokeWithPlayer?: string[]; /** ORW-1140: arrivals a delivered reply has named while the entrances ran (append-only); the circle is not called while a committed arrival is still unnamed. Present only once a narrator echo has been seen. */ voicedArrivals?: string[]; /** ORW-1140: how many times the call to the circle was held for an unvoiced arrival (bounded, so a narrator that never names someone cannot stall the premiere). */ circleHolds?: number };
+  premiereEntrance?: { order: string[]; playerPos: number; arrived: number; stage: "entrances" | "toast" | "done"; spoke: string[]; /** ORW-653 / 0205: the houseguests officially introduced at the circle (the player's own id once their slot has come up); append-only. Present only when the meet-the-cast circle is armed. */ introduced?: string[]; /** ORW-997: how many toast speakers the latest release handed over (a release may carry several batches); absent = the old fixed batch. */ lastRelease?: number; /** ORW-1130: houseguests the player already spoke with before the circle (a recorded scene); their toast is not a first introduction. Append-only. */ spokeWithPlayer?: string[]; /** ORW-1140: arrivals a delivered reply has named while the entrances ran (append-only); the circle is not called while a committed arrival is still unnamed. Present only once a narrator echo has been seen. */ voicedArrivals?: string[]; /** ORW-1140: how many times the call to the circle was held for an unvoiced arrival (bounded, so a narrator that never names someone cannot stall the premiere). */ circleHolds?: number; /** ORW-1524: the absolute game minute of production's next release (an arrival, or the call to the circle). Played games with the clock running only. */ nextAt?: number };
   /** ORW-654 / 0206 (`ORWELL_HOUSE_TOUR`): the self-guided tour, armed when a person starts playing during the premiere. `seen` = the rooms the player has stepped into (append-only; the first entry into each is the one-time room card). Absent when the flag is off or the game is headless (byte-identical). */
   houseTour?: import("./houseTour").HouseTourState;
   /** The player's declared intent for the upcoming competition (B46); consumed when it resolves. */
@@ -736,7 +736,7 @@ export interface LiveSeasonState {
   dealPlans?: PlanStore;
   /** 0195 (ORW-628): evictees whose holdings were settled (deals lapsed, favors passed or lapsed, assurances lapsed). Engine-only, once each. */
   evictedTaken?: EntityId[];
-  dealOffer?: { id: string; from: EntityId; kind: DealKind; terms: string; madeWeek: number; /** 0142 idea 4: the open deal this offer would REPLACE (a houseguest renegotiating instead of breaking). Accepting retires that deal neutrally. */ replacesDealId?: string; /** 0171 (ORWELL_FAVORS): a counter in play - the round it is and what the houseguest asks for instead. Rides the one standing offer slot. */ counter?: { round: number; ask: { kind: "target" | "protect"; target: EntityId } | { kind: "vote" } }; /** 0171: this standing offer is a FAVOR between the houseguest and the player: `favorId` set = the houseguest calls in a favor the player owes them; absent = they ask the player for a new one. */ favor?: { favorId?: string }; /** ORW-614: the player countered and was refused, and the houseguest kept this offer open. Append-only mark. */ counterRefused?: true };
+  dealOffer?: { id: string; from: EntityId; kind: DealKind; terms: string; madeWeek: number; /** 0142 idea 4: the open deal this offer would REPLACE (a houseguest renegotiating instead of breaking). Accepting retires that deal neutrally. */ replacesDealId?: string; /** 0171 (ORWELL_FAVORS): a counter in play - the round it is and what the houseguest asks for instead. Rides the one standing offer slot. */ counter?: { round: number; ask: { kind: "target" | "protect"; target: EntityId } | { kind: "vote" } }; /** 0171: this standing offer is a FAVOR between the houseguest and the player: `favorId` set = the houseguest calls in a favor the player owes them; absent = they ask the player for a new one. */ favor?: { favorId?: string }; /** ORW-614: the player countered and was refused, and the houseguest kept this offer open. Append-only mark. */ counterRefused?: true; /** ORW-963 (played games): the in-game day the offer was first seen standing, and the day the offerer asked again. */ madeDay?: number; chasedDay?: number };
   /** 0171: counters the player accepted whose condition (a rival goes up / someone is kept safe) is not yet true. Booked as a favor only when the condition holds at that week's eviction; otherwise lapsed. Append-only, engine-only. */
   favorConditions?: Array<{ id: string; owedBy: EntityId; owedTo: EntityId; origin: string; kind: "target" | "protect"; target: EntityId; week: number; state: "waiting" | "booked" | "lapsed" }>;
   lastDealOfferWeek?: number;
@@ -1080,6 +1080,10 @@ export interface LiveSeasonState {
   firstImpressions?: Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>;
   /** ORW-1080: houseguest -> the morning their first impression came back to them, and how. Once each; engine-only; played games. */
   firstReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
+  /** ORW-1367: houseguest -> (other houseguest -> their first impression of them), recorded once when a person starts playing. Engine-only (Vault class); played games. */
+  peerImpressions?: Record<string, Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>>;
+  /** ORW-1367: `holder>target` -> the day that first impression came back to the holder, and how. Once each; engine-only; played games. */
+  peerReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
@@ -1093,7 +1097,7 @@ export interface LiveSeasonState {
   /** ORW-1171 (engine-only, persisted, played games only): each time a houseguest let a private alliance or deal slip in front of people not in on it (the engine's discretion call): the tie, who slipped, who learned it, the in-game day and the beat. Append-only. */
   discretionSlips?: Array<{ tie: string; by: string; learnedBy: string[]; day: number; beat: number }>;
   /** ORW-727b (engine-only, persisted, played games only): the houseguest who agreed to a private word or to come over: the room they wait in and the in-game hour the hold lapses. One at a time (a newer ask replaces it). `private` = the room is closed to everyone else while it holds. */
-  talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the lock came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true };
+  talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the hold came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true; /** ORW-1523: the game hour the talk began. */ since?: number; /** ORW-1523: who has walked in on it: `left` / `listening` gave it room (since `at`), `stayed` did not; no answer = not asked. */ joined?: Record<string, { at: number; answer?: "left" | "stayed" | "listening" }> };
   /** ORW-727b (engine-only, persisted, played games only): a houseguest's OWN ask for a private word, standing until the hour it lapses; the player accepts it through the same lever (the room, when the houseguest has one in mind). */
   talkAsk?: { npc: string; until: number; /** ORW-1174: the room they have in mind (a new HOH's own room); the player's yes goes there unless they name another. */ room?: string };
   /** ORW-701 (engine-only, persisted): the running sequence that keeps every aimed-at-player record's id unique. Only ever grows. */
@@ -2560,6 +2564,11 @@ function currentBlocs(s: LiveSeasonState, ctx: SeasonCtx): Bloc[] {
   return detectBlocs({ rel: ctx.rel, active: s.active, loyaltyOf: ctx.loyaltyOf, ...(ctx.allianceTie ? { tieBoost: ctx.allianceTie } : {}) });
 }
 
+/** ORW-1293: the ballot `voter` means to cast between `fn` right now (their own read, blocs and promises included). A pure read: no rng, nothing recorded. */
+export function voteIntentOf(s: LiveSeasonState, ctx: SeasonCtx, voter: EntityId, fn: [EntityId, EntityId]): EntityId {
+  return voteChoice(voter, fn, ctx, currentBlocs(s, ctx), s.hoh ?? undefined);
+}
+
 /**
  * A voter's pick between the two final nominees — the enriched vote model (feature 0044, layered
  * on the 0002 threat read). The blend, every magnitude from `decisionConstants`:
@@ -3809,6 +3818,19 @@ function precomputeVotes(s: LiveSeasonState, ctx: SeasonCtx, f: FinaleProgress, 
 }
 
 /**
+ * The order the jury votes are read in. #1790 AC4: with traitorsFury ON the reveal is regrouped for drama (by the finalist voted for);
+ * the script's own order is untouched and the tally/winner are order-independent. The ONE order for the beats, the chyron and the finale view.
+ */
+export function finaleRevealOrder(f: FinaleProgress, traitorsFury?: boolean): EntityId[] {
+  return traitorsFury && f.votes
+    ? [
+        ...f.jury.filter((j) => f.votes![j] === f.finalists[0]!),
+        ...f.jury.filter((j) => f.votes![j] === f.finalists[1]!),
+      ]
+    : f.script.revealOrder;
+}
+
+/**
  * Advance the live finale ONE step (0037). Statements → each juror questions both finalists → the
  * vote → a one-at-a-time reveal → the winner. Pauses (returns null with `s.pending` set) for the
  * player's own statement / answers / juror vote; everything else resolves deterministically.
@@ -3856,15 +3878,7 @@ function advanceFinale(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource
       return { beat: "finale", content: `the jury casts their votes`, participants: [...f.finalists] };
     }
     case "reveal": {
-      // #1790 AC4 — regroup the reveal order for drama when traitorsFury is ON
-      // (groups jurors by which finalist they voted for). The original revealOrder is
-      // untouched; the tally/winner are order-independent. Pure presentation-only regrouping.
-      const revealOrder = ctx.traitorsFury && f.votes
-        ? [
-            ...f.jury.filter((j) => f.votes![j] === f.finalists[0]!),
-            ...f.jury.filter((j) => f.votes![j] === f.finalists[1]!),
-          ]
-        : f.script.revealOrder;
+      const revealOrder = finaleRevealOrder(f, ctx.traitorsFury);
       if (f.revealIx < revealOrder.length) {
         const juror = revealOrder[f.revealIx]!;
         const voted = f.votes![juror]!;
@@ -4623,6 +4637,9 @@ export function applyDecision(
       const e = s.eviction!;
       if (!e.nominees.includes(input.evict)) throw new Error("the tie-break must choose a current nominee");
       s.pending = undefined;
+      // ORW-1532: the player's tie-break is a vote too (as an NPC HOH's is): it breaks or keeps what they said about it, in the open.
+      ctx.assuranceVotedOut?.(s.hoh!, input.evict);
+      ctx.assuranceKeptAtVote?.(s.hoh!, e.nominees[0] === input.evict ? e.nominees[1] : e.nominees[0]);
       return commitStagedEviction(s, ctx, input.evict, rng);
     }
     case "final-eviction": {

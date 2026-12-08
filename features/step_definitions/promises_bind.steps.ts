@@ -19,6 +19,7 @@ type Priv = Omit<GameSessionAdapter, "live" | "openLedger" | "rel"> & {
   assuranceNominated(h: string, n: string, among?: readonly string[]): void;
   assuranceVotedOut(v: string, n: string, among?: readonly string[]): void;
   assuranceKeptAtNominations(h: string, ns: readonly string[]): void;
+  assuranceKeptAtVote(v: string, spared: string, among?: readonly string[]): void;
 };
 type Bag = { sb?: UserSandbox; g?: Priv; promiser?: string; promisee?: string; third?: string; pool?: string[]; entryId?: string; trust0?: number; refusals?: Array<{ accepted: boolean; reason?: string }>; withdraw?: { accepted: boolean }; reloaded?: Priv };
 const bag = (w: unknown): Bag => ((w as { pb0187?: Bag }).pb0187 ??= {});
@@ -56,6 +57,29 @@ Given("a house where a promiser has promised a promisee not to nominate them", f
 Given("a house where a promiser has promised a promisee to share what they hear", function () { promise(this, "share-info"); });
 Given("a house where a promiser has promised a promisee not to vote out a third houseguest", function () { promise(this, "no-evict-vote", "third"); });
 Given("a house with promise terms switched off", function () { stage(this, false); });
+Given("promise terms: a house where the player pledged to a houseguest to vote a third houseguest out", function () {
+  const b = stage(this, true);
+  const r = b.g!.recordPromiseTerm({ by: PLAYER, to: b.promisee, what: "evict-vote", subject: b.third });
+  assert.equal(r.accepted, true, `the pledge was recorded (${r.reason ?? ""})`);
+  b.entryId = r.entryId;
+});
+When("promise terms: the player votes the other nominee out in the sealed ballot", function () {
+  const b = bag(this);
+  const voters = [PLAYER, b.promisee!, b.promiser!];
+  b.g!.assuranceVotedOut(PLAYER, b.promiser!, voters);
+  b.g!.assuranceKeptAtVote(PLAYER, b.third!, voters);
+});
+Then("promise terms: the one pledged to blames every possible voter by the same share", function () {
+  const b = bag(this);
+  const shares = [PLAYER, b.promiser!].map((v) => sev(b.g!, b.promisee!, v, "deal-broken"));
+  assert.ok(shares[0]! > 0);
+  assert.ok(Math.abs(shares[0]! - shares[1]!) < 1e-9);
+});
+Then("promise terms: the pledge stays visibly open and no claim names anyone", function () {
+  const b = bag(this);
+  assert.equal(entry(b).status, "open");
+  assert.equal(lied(b.g!, b.promisee!).length, 0);
+});
 
 When("the promiser's nominations leave the promisee off the block", function () { const b = bag(this); b.g!.assuranceKeptAtNominations(b.promiser!, [b.third!]); });
 When("the promiser nominates the promisee", function () { const b = bag(this); b.g!.assuranceNominated(b.promiser!, b.promisee!); });

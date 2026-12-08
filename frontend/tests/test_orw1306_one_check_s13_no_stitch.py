@@ -10,11 +10,17 @@ import src.agent_tools  # noqa: F401  (import order: agent_tools before routes.c
 from test_one_check_wired import CALLS, _on  # noqa: F401
 from test_one_check_wired_review import _drive2
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("converted_rules_promoted")]
 
 SRC = Path(__file__).resolve().parents[1].joinpath("src", "agent_loop.py").read_text()
 R1 = "The room doesn't move for a second. Then Ana Reed lets out a breath and stands. "
 R2 = "The room doesn't move for a second. Ana Reed sits back down at the table. "
+
+
+@pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
 
 
 @pytest.fixture(autouse=True)
@@ -62,13 +68,13 @@ def test_each_stitch_path_stands_down_under_the_flag():
     assert len(re.findall(r'\("", _clean\) if _oc_no_stitch else _orphan_continuation_split\(', SRC)) == 2, "orphan-continuation cut: mid-loop and flush"
     assert len(re.findall(r"not _oc_no_stitch(?: and|\s+#)[^\n]*\n?[^\n]*_replays_shown\(_clean, full_response\)", SRC)) == 2, "replay guard: mid-loop and flush"
     assert "if _is_live_game and not tool_blocks and _scene_broken:\n            _cut_retry = None if _oc_no_stitch else _scene_cut_retry_directive(" in SRC, "scene-cut re-voice"
-    assert "not (_oc_on and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used" in SRC, "the quiet notools continuation (ORW-408 redo)"
+    assert "not (_oc_owns_pd and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used" in SRC, "the quiet notools continuation (ORW-408 redo)"
     assert "_ann_active and not (oc_defer and _no_stitch_setting()) and chat_helpers.is_announcement_tail(part)" in SRC, "announcement tail"
 
 
 def test_the_flag_never_touches_a_path_that_cuts_a_wrong_fact():
     assert "if _oc_on and all(_oc_defers(r) for r in _oc_belt.BELT_RULES):  # ORW-1249 S9" in SRC  # the round-end excision belt stays under S9 alone
-    assert "if not (_oc_on and not _oc_done) and (_pd_rw_cont or" in SRC  # the post-redo hard-fact drop stays
+    assert "if not (_oc_owns_pd and not _oc_done) and (_pd_rw_cont or" in SRC  # the post-redo hard-fact drop stays
 
 
 def test_the_announcement_tail_is_kept_for_the_check_only_under_the_flag(monkeypatch):

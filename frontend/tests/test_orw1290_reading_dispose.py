@@ -82,7 +82,7 @@ def test_acts_from_table():
     assert f(P("bed")) == [("turnIn", {})]
     assert f(P("talk"), P("ask", ids=["hg1"])) == []                   # speech commits nothing here
     assert f(P("talk"), P("move", room="kitchen")) == [("moveTo", {"room": "kitchen"})]
-    assert f(P("call-over", ids=["hg1"])) is None
+    assert f(P("call-over", ids=["hg1"])) == []                        # ORW-1300: the summon rule's, not an act of the player's
 
 
 def test_a_plain_move_is_committed_once_and_the_old_parser_runs_with_move_and_bed_off(monkeypatch):
@@ -121,13 +121,14 @@ def test_what_the_slice_does_not_dispose_is_left_to_the_old_paths(monkeypatch):
     moved = _moves(monkeypatch)
     assert run("walk with Alpha to the kitchen", read(P("move", ids=["hg1"], room="kitchen")))[0] is False
     assert run("pitch Alpha a deal", read(P("pitch", ids=["hg1"])))[0] is False
-    assert run("come here Alpha", read(P("call-over", ids=["hg1"])))[0] is False
     assert moved == []
 
 
 def test_a_bed_the_board_does_not_allow_is_not_committed_and_one_that_does_rides_the_stash(monkeypatch):
-    ok, _ = run("I'm going to bed", read(P("bed")), Eng("afternoon"))
+    ok, _ = run("I'm going to bed", read(P("bed")), Eng("evening"))
     assert ok is False
+    ok, _ = run("I take a nap for a couple of hours", read(P("bed")), Eng("afternoon"))  # ORW-1552: a daytime lie-down is a nap, for the length they said
+    assert ok is True and af.take_stash("u")["pending"] == [("nap", {"hours": 2.0})]
     ok, _ = run("I'm going to bed", read(P("bed")), Eng("night"))
     if ok:  # the board allows a night's sleep at night: turnIn goes to the agent loop through the stash
         assert af.take_stash("u")["pending"] == [("turnIn", {})]
@@ -135,7 +136,7 @@ def test_a_bed_the_board_does_not_allow_is_not_committed_and_one_that_does_rides
 
 def test_off_means_off(monkeypatch):
     moved = _moves(monkeypatch)
-    monkeypatch.delenv("ORWELL_READING_CALL")
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
     assert run("go to the kitchen", read(P("move", room="kitchen")))[0] is False and moved == []
     monkeypatch.setenv("ORWELL_READING_CALL", "1")
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # world first is on by default now: off means set off
@@ -175,10 +176,10 @@ def test_a_move_with_one_houseguest_becomes_an_escort():
     assert acts == [("escort", {"id": "npc:1", "name": "Role1", "room": "kitchen"})]
 
 
-def test_a_move_with_two_people_or_mixed_with_other_acts_stays_with_the_old_paths():
+def test_a_move_with_someone_not_in_the_house_or_mixed_with_other_acts_stays_with_the_old_paths():
     from src import reading_dispose as rd
     r = {"npc:1": "Role1", "npc:2": "Role2"}
-    assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1", "npc:2"], "room": "kitchen"}}], roster=r, here="lounge") is None
+    assert [a[1]["id"] for a in rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1", "npc:2"], "room": "kitchen"}}], roster=r, here="lounge")] == ["npc:1", "npc:2"]  # ORW-1520
     assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1"], "room": "kitchen"}}, {"kind": "bed", "targets": {}}], roster=r, here="lounge") is None
     assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:9"], "room": "kitchen"}}], roster=r, here="lounge") is None
 

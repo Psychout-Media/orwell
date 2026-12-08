@@ -71,7 +71,7 @@ function _initGroupTab() {
       row.innerHTML = `
         <span style="flex:1;min-width:0;">
           <span style="font-size:12px;font-weight:500;">${uiModule.esc(label)}</span>
-          ${sublabel && sublabel !== label ? '<span style="font-size:10px;opacity:0.35;margin-left:4px;">' + uiModule.esc(sublabel) + '</span>' : ''}
+          ${sublabel && sublabel !== label ? '<span style="font-size:11px;opacity:0.35;margin-left:4px;">' + uiModule.esc(sublabel) + '</span>' : ''}
         </span>
         <button style="background:none;border:none;color:var(--fg);opacity:0.5;cursor:pointer;font-size:16px;padding:0 4px;line-height:1;position:relative;top:-4px;" data-idx="${idx}" title="Remove">&times;</button>
       `;
@@ -430,7 +430,7 @@ export async function showModelPicker() {
           <input type="checkbox" ${selected.has(m.mid) ? 'checked' : ''} style="margin-right:6px;">
           ${logo ? '<span style="opacity:0.5;margin-right:4px;">' + logo + '</span>' : ''}
           <span style="flex:1;font-size:12px;">${uiModule.esc(m.display)}</span>
-          <span style="font-size:10px;opacity:0.3;">${uiModule.esc(m.epName)}</span>
+          <span style="font-size:11px;opacity:0.3;">${uiModule.esc(m.epName)}</span>
         `;
         row.addEventListener('click', (e) => {
           if (e.target.tagName === 'INPUT') return;
@@ -854,7 +854,7 @@ async function _streamToHolder(modelIdx, sessionId, msg, holderEl, abortCtrl) {
           else if (json.type === 'tool_output') {
             const outDiv = document.createElement('div');
             outDiv.className = 'agent-tool-output';
-            outDiv.style.cssText = 'font-size:10px;opacity:0.4;padding:2px 0;font-family:var(--mono, monospace);max-height:60px;overflow:hidden;';
+            outDiv.style.cssText = 'font-size:11px;opacity:0.4;padding:2px 0;font-family:var(--mono, monospace);max-height:60px;overflow:hidden;';
             outDiv.textContent = (json.output || '').substring(0, 200);
             bodyEl.appendChild(outDiv);
           }

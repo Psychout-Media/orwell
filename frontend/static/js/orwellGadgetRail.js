@@ -116,6 +116,17 @@
   if (window.syncRailSide) window.syncRailSide();
   else applySide(lsGet(SIDE_KEY) === "left" ? "left" : "right");
 
+  // ── ORW-1406: the TABLET tier (769px to below 1100px) ───────────────────
+  // Pinned between the sidebar and this rail, the conversation had 270px on an iPad in portrait. Below 1100px the rail is therefore the same
+  // toggleable overlay as on a phone, and the conversation keeps 560px or more. body[data-rail-overlay] is THE record of the tier (the overlay
+  // rules in style.css key on it; sidebar-layout.js reads it to give the sidebar's width back where even this is not enough).
+  var _overlayQuery = window.matchMedia("(min-width: 769px) and (max-width: 1099.98px)");
+  function _isDrawer() { return _isNarrow() || _overlayQuery.matches; }
+  function applyOverlayTier() {
+    document.body.toggleAttribute("data-rail-overlay", _overlayQuery.matches);
+  }
+  applyOverlayTier();
+
   // ── controls ────────────────────────────────────────────────────────────
   function toggleCollapsed() {
     var c = rail.getAttribute("data-collapsed") !== "true";
@@ -132,8 +143,8 @@
     var left = document.body.getAttribute("data-gadget-side") !== "left";  // fail-soft
     applySide(left ? "left" : "right"); lsSet(SIDE_KEY, left ? "left" : "right");
   }
-  // M1-5 (audit A5): the open mobile drawer sits over a SCRIM — one modal layer, the chat
-  // dimmed beneath, tap-scrim closes. Created lazily, torn down on close; desktop never
+  // M1-5 (audit A5): the open drawer sits over a SCRIM — one modal layer, the chat
+  // dimmed beneath, tap-scrim closes. Created lazily, torn down on close; the pinned rail never
   // sees it (openDrawer is drawer-mode only).
   function _scrim() {
     var s = document.getElementById("grail-scrim");
@@ -173,7 +184,7 @@
     if (!el) return;
     // After expand the body becomes scrollable; defer so layout settles first.
     window.requestAnimationFrame(function () {
-      try { el.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (_) {}
+      try { el.scrollIntoView({ block: "nearest", behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : "auto" }); } catch (_) {}
       // a brief highlight so the eye lands on the right gadget. TX-5: cancel any in-flight flash and
       // restart the animation (re-adding a present class won't restart a CSS animation), so a rapid
       // repeat focus re-flashes instead of being cut short by the previous click's timer.
@@ -276,7 +287,7 @@
   }
   function _refreshOpener() {
     if (!opener) return;
-    var show = !rail.hasAttribute("hidden") && _isNarrow() && !rail.classList.contains("grail-open");
+    var show = !rail.hasAttribute("hidden") && _isDrawer() && !rail.classList.contains("grail-open");
     if (show) opener.removeAttribute("hidden"); else opener.setAttribute("hidden", "");
   }
   // ── #740: the COMPOSER-OVERLAP GUARD ───────────────────────────────────────
@@ -360,6 +371,7 @@
       attributeFilter: ["style", "class", "hidden"] });
   }
   window.addEventListener("orwell:gamechanged", syncVisibility);
+  _overlayQuery.addEventListener("change", function () { applyOverlayTier(); closeDrawer(); });
   // #573 B: modalManager fires this when the parked-chip set changes (a window minimized/restored/
   // closed) so the control room reveals a freshly-parked chip and re-hides once the last one clears.
   window.addEventListener("orwell:dock-changed", syncVisibility);
@@ -782,8 +794,8 @@
   }
 
   function isResizable() {
-    // desktop only, and not while collapsed to the icon strip
-    if (_isNarrow()) return false;
+    // pinned rail only, and not while collapsed to the icon strip
+    if (_isDrawer()) return false;
     if (rail.getAttribute("data-collapsed") === "true") return false;
     return true;
   }
@@ -851,7 +863,7 @@
   ensureResizeHandle();
   // re-clamp the stored width if the viewport shrinks (max is viewport-relative)
   window.addEventListener("resize", function () {
-    if (_isNarrow()) return;
+    if (_isDrawer()) return;   // an overlay's width is not the player's saved column width
     var w = clampW(currentWidth());
     if (w != null) { applyWidth(w); persistWidth(w); }
   });

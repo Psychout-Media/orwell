@@ -121,7 +121,7 @@ def test_the_stamp_and_the_panel_match_the_engine_across_the_first_ceremony_hand
     from routes import chat_helpers as ch
     _fresh(_stack, 5)
     sid = _session(_stack, "orw897")
-    _start_day(_stack, sid)
+    _start_day(_stack, sid, quick=True)  # Day 1 is only staging here (the page opens after it); the nightly walk above takes it all as chat
     rows = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch()

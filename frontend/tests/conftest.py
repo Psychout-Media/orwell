@@ -57,8 +57,8 @@ import shutil as _shutil
 
 import _run_tmp  # test temp footprint
 
-_REAL_TMP = tempfile.gettempdir()
-_RUN_TMP = tempfile.mkdtemp(prefix="orwell-run-")
+_REAL_TMP = _run_tmp.base_for(tempfile.gettempdir())
+_RUN_TMP = tempfile.mkdtemp(prefix="orwell-run-", dir=_REAL_TMP)
 os.environ["TMPDIR"] = _RUN_TMP
 tempfile.tempdir = _RUN_TMP
 # Every process (the controller and each xdist worker) removes ITS OWN folder when it ends, on a normal exit and on SIGTERM (a killed run skipped atexit and stranded 2-5 GB); ORWELL_KEEP_TEST_TMP=1 keeps it.
@@ -206,8 +206,10 @@ def _fe_data_dir_for(path: str) -> str:
 def pytest_runtest_setup(item):
     if item.get_closest_marker("browser") is not None:
         os.environ["ORWELL_DATA_DIR_FE"] = _fe_data_dir_for(str(item.fspath))
+        os.environ["ORWELL_TEST_AUTH_IN_DATA_DIR"] = "1"
     else:
         os.environ.pop("ORWELL_DATA_DIR_FE", None)
+        os.environ.pop("ORWELL_TEST_AUTH_IN_DATA_DIR", None)
 
 
 # ── cross-file isolation: the M1-10 cast-authoring ledger is process-global ──────────
@@ -707,7 +709,8 @@ def _portrait_photo_check_off(monkeypatch) -> None:
 # failed first attempt and its rerun, so any state the first attempt consumed (the first-writer-wins canonical game chat, an ended season) is still there: the rerun failed BY CONSTRUCTION and
 # only that second failure was printed (CI showed `R.F`). Fix: when a test that uses one of these stack fixtures fails and a rerun is coming, finish the stack before the rerun so its setup boots a
 # new one; CI also prints the rerun tracebacks (`-rR --rerun-show-tracebacks`), so the first attempt's own failure is in the log whether or not the rerun passes.
-_RERUN_FRESH_FIXTURES = ("_stack", "_casting_stack")
+# ORW-414: every module fixture that boots a real stack belongs here (test_orw867_rerun_gets_a_fresh_stack checks it). `app_url` is the tablet-layout server, whose rerun failed on the same one.
+_RERUN_FRESH_FIXTURES = ("_stack", "_casting_stack", "stack_af", "stack_es", "stack_fl", "stack_rd", "stack_wf", "app_url")
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -753,3 +756,35 @@ def _season_boundary_marker_never_leaks_between_tests():
     except Exception:
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_live_fact_judge(monkeypatch):
+    """ORW-1249: the fact judge is ON by default; a test never reaches a model with it. Without the measurement override there is no utility endpoint (the judge fails open)."""
+    from src.one_check_rules import fact_judge as fj
+    monkeypatch.setattr(fj, "_endpoint", lambda owner: fj.OVERRIDE.get()[0] if fj.OVERRIDE.get() else None)
+
+
+@pytest.fixture
+def converted_rules_promoted(monkeypatch):
+    """ORW-1249: the rules that ship count-only (presence wall, pre-display facts, must-voice) promoted, in place of the shipped go-live set: the check's own handling of them."""
+    from src import one_check
+    from src.one_check_rules.predisplay import KINDS
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: ("presence-wall", "must-voice", *("predisplay-" + k for k in KINDS)))
+
+
+@pytest.fixture
+def readable_board(monkeypatch):
+    """ORW-1249: the one check is ON by default and gives the pause line when it cannot read the game state. A test of another layer, with no engine, hands the check an empty readable board."""
+    from src import one_check
+
+    async def board(owner):
+        return {"phase": "house", "house": [], "ceremony": {}, "beatSeq": 1}
+    monkeypatch.setattr(one_check, "_default_reader", board)
+
+
+@pytest.fixture
+def no_rule_promoted(monkeypatch):
+    """ORW-1249: nothing in the one check acts, so the streaming screens it would replace (the scene breaker among them) do."""
+    from src import one_check
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: ())

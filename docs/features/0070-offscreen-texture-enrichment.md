@@ -1,10 +1,19 @@
 # 0070 — Off-screen society texture enrichment
 
-**Status:** ✅ Built as a write-back seam (#507 engine, #511 FE driver); **the enrichment does not yet reach the player.** `recordOffscreenSceneTexture` stores the voiced prose in `textureOverrides`, whose only reader is `getOffscreenSceneSkeletons` (it feeds the FE driver back). Overhears, gossip and the retrospective still render the deterministic template content, so the "reaches the player through overhear/gossip" lines below describe the intended design, not shipped behavior. Gated by `tests/unit/offscreenTextureBoundary.test.ts` + the BDD feature + the FE live-fire gate `frontend/tests/test_offscreen_texture_live.py` (which proves the #511 FE driver is wired). *(Original status:)* spec (BDD-first). **Priority:** Wave 1 of the Hermes→Orwell integration
+**Status:** ✅ Built and on (ORW-1526). The scene-by-scene write-back this note first described is replaced by the design under "What ships" below; the sections after it are the history of the idea. Gated by `tests/unit/offscreenSkeletonWall.test.ts`, `tests/unit/offscreenTextureBoundary.test.ts`, the BDD feature and `frontend/tests/test_offscreen_texture_live.py`.
+**Priority:** Wave 1 of the Hermes→Orwell integration
 (`docs/HERMES-INTEGRATION-PLAN.md` A1). Depends on the live off-screen society (0038),
 gossip diffusion (0038), the consequence fold (0023), and the FE-driven write-back seam (0058/0062/0065).
 **Provenance:** adopts the *parallel isolated-subagent orchestration pattern* from hermes-agent
 `tools/delegate_tool.py` (MIT © 2025 Nous Research — attribution retained; **pattern only, no code lift**).
+
+## What ships (ORW-1526)
+
+- A hidden scene is Vault-class (ORW-570), so no request to a writer may be about one. The engine asks for the same four TONES whatever happened off screen (`raised`, `everyday`, `tender`, `hushed`), no finer than what `overheardLine` already lets a listener take: a pitch, a betrayal and an alliance are all `hushed`.
+- `getOffscreenSceneSkeletons` lists the tones still unwritten; `recordOffscreenSceneTexture({ tone, lines })` writes one batch. The engine drops any line with a name, a number, quoted words, a room or game talk, and keeps the first accepted batch of a season (persisted as `soundBank`).
+- A real overhear of an off-screen scene takes one line (`sounded` on the overhearer's `KnowledgeFact`), picked by the seed and the scene id, drawing from no game stream. It goes with the fact when the holder passes it on, and the narrator reads it as "how it sounded".
+- The same overhear may also carry what was caught (`gist`, `overheardGist`): who the other voice was, and either a rough topic (other people, the game, votes) or one name, never both. The engine builds it from its record's people and action, never the line's text, keyed on the seed and the scene. Loud, rambling or blunt speakers give away more; a closed-door room gives away less. It goes with the fact when passed on, may drift from the second retelling, and the narrator reads it as "what carried". It needs no model.
+- Setting `offscreen_texture_enrichment`, on by default: four model calls a season.
 
 ## Why
 

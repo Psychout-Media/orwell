@@ -430,34 +430,64 @@ def _over(fg, bg):
     return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a)]
 
 
+def _place(c):
+    return (c["key"], round(c["x"]), round(c["y"]), round(c["yc"]))
+
+
+def _measure(page, context, w, h):
+    """The text runs and a screenshot of what is behind them, taken while the page held still (ORW-1542).
+
+    A card that mounts or leaves between the two moves every run above the composer, so the old rects sample
+    whatever slid into their place (a dark face read as the "backdrop" of the name under it). Runs are measured
+    again after the screenshot; if any moved, take both again. One that never holds still is reported, not gated.
+    Returns ``(candidates, png)``, or ``([], None)`` when there is nothing to sample."""
+    args = {"selector": _CONTRAST_SELECTOR, "maxNodes": 3000, "vw": w, "vh": h}
+    for attempt in range(3):
+        try:
+            cands = page.evaluate(_COLLECT_JS, args)
+        except Exception as e:
+            record(f"contrast:COLLECT-FAILED {str(e)[:120]}", context)
+            return [], None
+        if not cands:
+            return [], None
+        # Screenshot with text X-rayed out so we sample the real backdrop. add_style_tag needs the
+        # bypass_csp context (set in main()); we remove the style right after so later passes are clean.
+        style = None
+        try:
+            style = page.add_style_tag(content=_XRAY_CSS)
+            page.wait_for_timeout(120)
+            png = page.screenshot()  # viewport-clipped (deviceScaleFactor=1 => 1px == 1 CSS px)
+        except Exception as e:
+            record(f"contrast:SCREENSHOT-FAILED {str(e)[:120]}", context)
+            return [], None
+        finally:
+            if style is not None:
+                try:
+                    style.evaluate("e => e.remove()")
+                except Exception:
+                    pass
+        try:
+            still = {_place(c) for c in page.evaluate(_COLLECT_JS, args)}
+        except Exception as e:
+            record(f"contrast:COLLECT-FAILED {str(e)[:120]}", context)
+            return [], None
+        moved = [c for c in cands if _place(c) not in still]
+        if not moved:
+            return cands, png
+        if attempt < 2:
+            page.wait_for_timeout(500)
+    for c in moved:
+        record(f"contrast-indeterminate:{c['surface']}:{c['sample']!r} (kept moving, not gated)", context)
+    return [c for c in cands if _place(c) in still], png
+
+
 def audit_contrast(page, context, w, h):
     """Screenshot-behind-text WCAG+APCA sweep; record each WCAG failure (deduped by surface:element)."""
     from PIL import Image
 
-    try:
-        cands = page.evaluate(_COLLECT_JS,
-                              {"selector": _CONTRAST_SELECTOR, "maxNodes": 3000, "vw": w, "vh": h})
-    except Exception as e:
-        record(f"contrast:COLLECT-FAILED {str(e)[:120]}", context)
-        return
+    cands, png = _measure(page, context, w, h)
     if not cands:
         return
-    # Screenshot with text X-rayed out so we sample the real backdrop. add_style_tag needs the
-    # bypass_csp context (set in main()); we remove the style right after so later passes are clean.
-    style = None
-    try:
-        style = page.add_style_tag(content=_XRAY_CSS)
-        page.wait_for_timeout(120)
-        png = page.screenshot()  # viewport-clipped (deviceScaleFactor=1 ⇒ 1px == 1 CSS px)
-    except Exception as e:
-        record(f"contrast:SCREENSHOT-FAILED {str(e)[:120]}", context)
-        return
-    finally:
-        if style is not None:
-            try:
-                style.evaluate("e => e.remove()")
-            except Exception:
-                pass
     img = Image.open(io.BytesIO(png)).convert("RGB")
     iw, ih = img.size
     px = img.load()
@@ -645,6 +675,7 @@ def _keyboard_regression_test(page):
 
 
 def main():
+    global passes
     from playwright.sync_api import sync_playwright
 
     axe_src = _axe_js()
@@ -712,6 +743,17 @@ def main():
                         audit_state(page, vp_name + "+settings", axe_src, w, h)
                         page.evaluate("(document.querySelector('#settings-modal .ow-close')||{click(){}}).click()")
                         page.wait_for_timeout(200)
+                # ORW-1418 — What You Know and the cast card float over other text (the sidebar, the phone drawer): swept from pixels
+                # on every tier. A fresh page each time, without the mounted chat transcript the passes above already cover.
+                for win, opener in (("orwell-memory", "window._orwellMemoryOpen()"), ("orwell-dossier", "window.OrwellDossier.open('npc:1')")):
+                    page.goto(rm.FE, wait_until="domcontentloaded")
+                    page.wait_for_selector("#app-loader", state="detached", timeout=30000)
+                    page.evaluate("() => { %s; }" % opener)
+                    page.wait_for_selector("#" + win, timeout=15000)
+                    page.wait_for_timeout(900)
+                    audit_axe(page, vp_name + "+" + win, axe_src)
+                    audit_contrast(page, vp_name + "+" + win, w, h)
+                    passes += 1
                 ctx.close()
             browser.close()
     finally:

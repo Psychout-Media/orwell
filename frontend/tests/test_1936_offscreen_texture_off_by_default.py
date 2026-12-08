@@ -1,11 +1,8 @@
-"""#1936 (0070) — the off-screen texture prose is either surfaced or NOT generated.
+"""0070 / ORW-1526 — the overheard sound lines are ON by default (built means on) and cost nothing once written.
 
-The enrichment paid for up to MAX_SCENES_PER_TICK LLM calls per advance to voice hidden NPC-to-NPC scenes as prose
-that no player-visible surface ever displays (audit 2026-10-25 Tier 1 #10). Option (b): it is OFF by default
-(`offscreen_texture_enrichment`), so no paid call is made until the prose is routed into an overhear/gossip
-surface. This pins (1) the default, (2) that the gate makes ZERO model resolves / engine reads / LLM calls — and
-no strict-policy failure — both from `run_enrich` and from the advance-time `kickoff_enrich`, and (3) that turning
-it on restores the full behavior. Roles only.
+#1936 shipped the setting off because nothing showed the prose. The engine now attaches it to real overhears.
+This pins (1) the default, (2) that "off" makes ZERO model resolves / engine reads / writes and no strict-policy
+failure, (3) that only a real boolean True counts, and (4) that a written bank asks no model for anything. Roles only.
 """
 import asyncio
 import importlib
@@ -20,9 +17,14 @@ def _run(coro):
     return asyncio.get_event_loop().run_until_complete(coro)
 
 
-def test_the_enrichment_is_off_by_default():
-    assert settings_mod.DEFAULT_SETTINGS["offscreen_texture_enrichment"] is False
-    assert T.enrichment_enabled() is False
+def test_the_sound_lines_are_on_by_default():
+    assert settings_mod.DEFAULT_SETTINGS["offscreen_texture_enrichment"] is True
+    assert T.enrichment_enabled() is True
+
+
+@pytest.fixture
+def switched_off(monkeypatch):
+    monkeypatch.setattr(settings_mod, "get_setting", lambda k, d=None: False if k == "offscreen_texture_enrichment" else d)
 
 
 @pytest.fixture
@@ -40,9 +42,9 @@ def spies(monkeypatch):
 
     async def skeletons(user=None):
         calls["skeletons"] += 1
-        return [{"eventId": "e1", "nature": "gossip", "participants": ["npc:1", "npc:2"], "template": "t"}]
+        return [{"tone": "hushed", "brief": "two people talking very low", "wanted": 6}]
 
-    async def write(event_id, content, user=None):
+    async def write(tone, lines, user=None):
         calls["write"] += 1
         return {"ok": True}
 
@@ -52,13 +54,13 @@ def spies(monkeypatch):
     return calls
 
 
-def test_disabled_run_enrich_makes_no_model_call_engine_read_or_write(spies):
+def test_disabled_run_enrich_makes_no_model_call_engine_read_or_write(spies, switched_off):
     res = _run(T.run_enrich("u"))
     assert res == {"voiced": 0, "total": 0, "reason": "disabled"}
     assert spies == {"resolve": 0, "skeletons": 0, "write": 0}
 
 
-def test_disabled_run_enrich_records_no_strict_policy_failure(monkeypatch, spies):
+def test_disabled_run_enrich_records_no_strict_policy_failure(monkeypatch, spies, switched_off):
     ep = importlib.import_module("src.enrichment_policy")
     seen = []
     monkeypatch.setattr(ep, "is_strict", lambda: True)
@@ -67,20 +69,30 @@ def test_disabled_run_enrich_records_no_strict_policy_failure(monkeypatch, spies
     assert seen == [], "a deliberately-off enrichment must not light the strict 'unwired class' ledger"
 
 
-def test_disabled_kickoff_schedules_nothing(monkeypatch, spies):
+def test_disabled_kickoff_schedules_nothing(monkeypatch, spies, switched_off):
     async def go():
         T.kickoff_enrich("u")
         await asyncio.sleep(0)  # let any (wrongly) scheduled task run
         return list(T._IN_FLIGHT)
 
     in_flight = _run(go())
-    assert in_flight == [] and spies == {"resolve": 0, "skeletons": 0, "write": 0}
+    assert "u" not in in_flight and spies == {"resolve": 0, "skeletons": 0, "write": 0}
 
 
-def test_enabling_it_restores_the_full_voicing_path(monkeypatch, spies):
-    monkeypatch.setattr(T, "enrichment_enabled", lambda: True)
+def test_the_default_writes_what_the_engine_asks_for(spies):
     res = _run(T.run_enrich("u"))
     assert res["voiced"] == 1 and spies["write"] == 1 and spies["resolve"] == 1
+
+
+def test_a_written_bank_resolves_no_model(monkeypatch, spies):
+    engine = importlib.import_module("src.orwell_engine")
+
+    async def nothing(user=None):
+        return []
+
+    monkeypatch.setattr(engine, "get_offscreen_scene_skeletons", nothing)
+    assert _run(T.run_enrich("u")) == {"voiced": 0, "total": 0}
+    assert spies["resolve"] == 0 and spies["write"] == 0
 
 
 def test_the_setting_is_read_through_get_setting(monkeypatch):

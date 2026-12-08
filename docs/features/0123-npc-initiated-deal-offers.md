@@ -22,6 +22,12 @@
 >   cooling: the `conflict` fold is scaled by the offerer's soul `volatility` from `playerOffer.lapse.scaleMin`
 >   (a calm houseguest shrugs) to `scaleMax` (a hothead stews). Flag-off stays byte-identical.
 
+> **Amended 2026-12-07 (ORW-963, coordinator call 2026-12-06).** In a played game an unanswered offer or vote
+> pitch has no fixed expiry. The offerer's own patience (as for alliance pitches) decides when silence reads as a
+> no; some ask once more, others wait quietly; a nominee does not withdraw their own ask. At the latest it lapses
+> when what it concerns has passed: a week's promise with its week, a final-two offer with the season. This
+> replaces "lapses at week's end" wherever it appears below.
+
 ## 1. Summary
 
 In real _Big Brother_, houseguests are **constantly** coming to *you* — "I'll use the veto on you if you

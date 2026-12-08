@@ -1149,21 +1149,16 @@ async def record_producer_profile(overlay: dict, user: str | None = None) -> dic
 
 
 async def get_offscreen_scene_skeletons(user: str | None = None) -> list:
-    """Feature 0070: read the Vault-free SKELETONS of off-screen scenes recorded this tick — public
-    participant ids + nature + the current template/voiced prose only (no hidden attributes, no
-    relationship numbers). The FE driver (``orwell_offscreen_texture``) voices each and writes prose
-    back via :func:`record_offscreen_scene_texture`. Returns ``[]`` on any non-list reply."""
+    """Feature 0070 / ORW-1526: the sound-line batches the engine still wants: ``{tone, brief, wanted}``.
+    A fixed set of tones; it says nothing about any off-screen scene. Returns ``[]`` on any non-list reply."""
     result = await _call("getOffscreenSceneSkeletons", {}, user=user)
     return result if isinstance(result, list) else []
 
 
-async def record_offscreen_scene_texture(event_id: str, content: str, user: str | None = None) -> dict:
-    """Feature 0070: write model-voiced prose BACK onto an already-recorded, already-HIDDEN off-screen
-    event (the FE-driven write-back keeps the ENGINE the source of truth). CONTENT ONLY — the engine
-    refuses any field that would pierce the closed set (witness set, hidden flag, relationship
-    numbers). Returns ``{ ok: bool }``."""
-    return await _call("recordOffscreenSceneTexture",
-                       {"eventId": event_id, "content": content}, user=user)
+async def record_offscreen_scene_texture(tone: str, lines: list, user: str | None = None) -> dict:
+    """Feature 0070 / ORW-1526: write one tone's sound lines BACK; the engine screens and keeps them.
+    Returns ``{ ok: bool }``."""
+    return await _call("recordOffscreenSceneTexture", {"tone": tone, "lines": lines}, user=user)
 
 
 async def competition_staging_view(user: str | None = None) -> dict | None:
@@ -1262,7 +1257,8 @@ def set_player_line(user, text: str | None, previous_reply: str | None = None) -
 
 
 async def get_moment_prompt(moment: str | None = None, user: str | None = None, timeout: float | None = None,
-                            brief: dict | None = None, world_first: bool = False, snapshot_id: str | None = None) -> dict:
+                            brief: dict | None = None, world_first: bool = False, snapshot_id: str | None = None,
+                            prose_toolless: bool = False) -> dict:
     """The managed system prompt to inject for this user's current (or given) moment.
 
     ``brief`` (Showrunner memory, ORWELL_SHOW_BRIEF): when given, the engine also returns ``showBrief`` — the
@@ -1276,6 +1272,8 @@ async def get_moment_prompt(moment: str | None = None, user: str | None = None, 
         args["worldFirst"] = True
         if isinstance(snapshot_id, str) and snapshot_id:
             args["snapshotId"] = snapshot_id
+    if prose_toolless is True:
+        args["proseToolless"] = True  # ORW-1328: the standing instructions drop the calling guidance for tools the request does not hold
     if brief is not None:
         args["brief"] = brief
     if _ENTRANCE_VOICED.get(str(user or "")):
@@ -1347,7 +1345,7 @@ def witness_set_for(initiator, with_ids) -> tuple:
     return witness, dropped
 
 
-async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, fold_onto: str | None = None, user: str | None = None) -> dict:
+async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, fold_onto: str | None = None, own_secret: bool = False, user: str | None = None) -> dict:
     """Record a player-present scene as an engine event (player-witnessed → the player's
     knowledge, never the Vault). An optional `kind` folds the hidden relationship impact (0023);
     an optional Vault-free `consequence` descriptor (ADR 0005) lets the caller PROPOSE which
@@ -1399,6 +1397,8 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
         req["assurance"] = {k: v for k, v in assurance.items() if k in ("kind", "from")}
     # B24 (ORWELL_HEARD_ABOUT_ME): an NPC in the scene TOLD the others something about the player ({nature: targeting|betrayal, from: the teller npc id}). Closed nature only, forwarded ONLY when
     # well-formed; the engine owns how far each listener believes it and ignores it unless the flag is on (absent / flag off => byte-identical). Never free text, never a number.
+    if own_secret is True:  # ORW-988: the player confided something about themself (only `true` crosses)
+        req["ownSecret"] = True
     if isinstance(heard_about_me, dict) and heard_about_me.get("nature") in ("targeting", "betrayal"):
         req["heardAboutMe"] = {k: v for k, v in heard_about_me.items() if k in ("nature", "from")}
     # 0212 / ORW-1340: a vote pact put to the room ({target: a houseguest id, from?: the proposer's id}). Forwarded ONLY when well-formed; the engine checks the vote is live and the target is a nominee, decides who
@@ -1858,6 +1858,31 @@ async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool 
     return await _call("askToTalkAlone", args, user=user)
 
 
+async def ask_for_privacy(npc_ids: list | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None) -> dict:
+    """ORW-1523 - the player asks whoever walked in for some privacy. Each one decides in the engine; returns the Vault-free `{outcome, answers: [{id, name, left}]}`, or None when no game is being played."""
+    args: dict = {}
+    if npc_ids:
+        args["npcIds"] = list(npc_ids)
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = idempotency_key
+    return await _call("askForPrivacy", args, user=user)
+
+
+async def dispose_ask(npc_id: str, topic: str, subject: str | None, user: str | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None) -> dict:
+    """ORW-1293 (TC-3.5): the player's question to a houseguest, answered by the engine before the settle. What the houseguest says travels in the world block; this returns only a receipt
+    `{outcome: answered|refused, reason?}`, or None outside a world-first message."""
+    args: dict = {"npcId": str(npc_id), "topic": str(topic)}
+    if subject is not None:  # a vote question names nobody
+        args["subject"] = str(subject)
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = idempotency_key
+    return await _call("disposeAsk", args, user=user)
+
+
 async def dispose_promise(what: str, to: list, subject: str | None = None, text: str | None = None, conditional: bool = False,
                           expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None) -> dict:
     """ORW-1294 (TC-3.6): the player's promise, disposed by the engine at once. The engine takes who heard it from its own earshot read and refuses a conditional;
@@ -1957,6 +1982,11 @@ async def knowledge_scope_manifest(user: str | None = None):
     return await _call("knowledgeScopeManifest", {}, user=user)
 
 
+async def record_card_repair(houseguest_id: str, repairs: list, user: str | None = None) -> dict:
+    """ORW-1490: mend one houseguest's public card text in a dealt season (an empty list asks only for the trait codes)."""
+    return await _call("recordCardRepair", {"houseguestId": houseguest_id, "repairs": repairs}, user=user)
+
+
 async def record_look_extras(houseguest_id: str, look: dict, user: str | None = None) -> dict:
     """ORW-369 (the running-season portrait upgrade): store ONE existing houseguest's ``wardrobe`` (2-3 short
     pieces) and ``onCamera`` line and ``photoHair`` through the look-only engine tool. Merges only those three cleaned fields into the
@@ -2003,9 +2033,8 @@ def noted_message_id(user: str | None) -> str | None:
 
 
 async def record_texture(message_id: str, items: list, user: str | None = None) -> dict:
-    """ORW-1250 (step 5, R2): hand the open texture of ONE shown reply back to the engine in one call (``recordTexture``). Sends exactly ``{messageId, items}``, each item ``{type: "ledger"|"roomCanon", entry}``
-    (a ledger entry is the ``recordOpenLedger`` argument object, a room-canon entry is ``{roomId, feature}``). The engine re-validates each item, records at most once per message id, and answers
-    ``{accepted, reason?, repeated?, results?}``. Vault-free; played games only."""
+    """ORW-1250 / ORW-1317: hand a shown reply's items to the engine in one call (``recordTexture``). Sends exactly ``{messageId, items}``, each item ``{type, entry}``; the front end sends ``ownLife``
+    (``{npcId, category, text}``). The engine re-validates each item, records at most once per message id, and answers ``{accepted, reason?, repeated?, results?}``. Vault-free; played games only."""
     return await _call("recordTexture", {"messageId": str(message_id), "items": list(items)}, user=user)
 
 
@@ -2085,7 +2114,7 @@ async def move_to(room: str, expected_beat_seq: int | None = None, user: str | N
     return await _call("moveTo", args, user=user)
 
 
-async def search_for_houseguest(name: str, max_legs: int | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None):
+async def search_for_houseguest(name: str, max_legs: int | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None, follow: bool = False):
     """ORW-934: the player is looking for a named houseguest. The engine walks the search leg by leg (one real step into a neighbouring room each, billing the clock, the house moving meanwhile) and returns
     ``{search: {target, outcome, reason, legs, minutes}, whereabouts, beatSeq}``. Nobody is teleported. Optional args are sent only when given."""
     args: dict = {"name": str(name)}
@@ -2095,6 +2124,8 @@ async def search_for_houseguest(name: str, max_legs: int | None = None, expected
         args["expectedBeatSeq"] = expected_beat_seq
     if idempotency_key:
         args["idempotencyKey"] = str(idempotency_key)
+    if follow:
+        args["follow"] = True  # ORW-1520: the player goes after them
     return await _call("searchForHouseguest", args, user=user)
 
 
@@ -2178,7 +2209,7 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"bedTrades": True} if _bed_trades else {}), **({"worldFirst": True} if world_first is True else {}), **({"zoneAware": True} if zone else {})}, user=user)
 
 
-async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None) -> dict:
+async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None, approach: str | None = None) -> dict:
     """ORW-1357: make the player's own zone follow what the player DID inside a zoned room, once per live player message, before the briefing is built. ``text`` is read only by the engine's own "walk over to X" parser;
     ``call_over`` are the houseguests the player calls over, ``addressed`` the one the message is addressed to (a name merely mentioned sets none). Zone only: never a room, no game time, no random draw.
     Returns ``{moved, zone, with, who?, refused?}``; idempotent per ``message_id``. Calling it also opts this message into the engine's zone-aware reading."""
@@ -2190,6 +2221,8 @@ async def join_conversation(message_id: str, user: str | None = None, text: str 
         args["callOver"] = ids
     if addressed:
         args["addressed"] = str(addressed)
+    if approach:
+        args["approach"] = str(approach)  # ORW-1520
     return await _call("joinConversation", args, user=user)
 
 

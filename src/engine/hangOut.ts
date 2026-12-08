@@ -1,4 +1,6 @@
 import type { RandomnessSource } from "../ports/RandomnessSource";
+import type { RelationshipDisposition } from "./relationshipConstants";
+import { clamp } from "../domain/num";
 
 /**
  * "Hang out until X" (PO ask 2026-11-04) - the player's safe fast-forward. A bounded run of SHORT engine-timed beats
@@ -20,7 +22,21 @@ export const HANGOUT = {
   maxStatedMinutes: 180,
   /** ORW-1054: hard cap on a wait for the NEXT SCHEDULED EVENT ("hang out until production calls"), minutes: most of a waking day (10 h); bedtime still stops it sooner. */
   maxUntilEventMinutes: 600,
+  /** ORW-889: how long the company lets an open hang-out's beat run, by temperament (a social loyalist lingers, a paranoid or a villain cuts it short). The middle is exactly the plain beat (and so is being alone), so seasons keep their pace per message. */
+  pace: { bond: 1.2, neutral: 1, clash: 0.8 },
+  paceMin: 0.75,
+  paceMax: 1.35,
 } as const;
+
+/**
+ * ORW-889: the pace of an OPEN hang-out from the personalities in company: each one's temperament, times how alike they and the player are (`alike`, 1 = neither). The mean over the company;
+ * nobody there = the middle pace. Pure, engine-only (only the resulting minutes ever show).
+ */
+export function hangOutPace(company: ReadonlyArray<{ disposition: RelationshipDisposition; alike: number }>): number {
+  if (company.length === 0) return HANGOUT.pace.neutral;
+  const mean = company.reduce((sum, c) => sum + HANGOUT.pace[c.disposition] * c.alike, 0) / company.length;
+  return clamp(mean, HANGOUT.paceMin, HANGOUT.paceMax);
+}
 
 export type HangOutStopReason = "event-due" | "pulled" | "npc-approach" | "observed" | "bedtime" | "max-beats";
 
@@ -39,6 +55,8 @@ export interface HangOutProbes {
   approach(rng: RandomnessSource, beat: number): { npc: string; desire?: string } | null;
   /** Does the player observe something noteworthy after this beat? */
   observed(rng: RandomnessSource, beat: number): { kind: string; who: string[] } | null;
+  /** ORW-889: how the company stretches the next beat of an OPEN hang-out (1 = unchanged). Never applied to a stated wait. */
+  pace?(): number;
 }
 
 export interface HangOutResult {
@@ -67,6 +85,7 @@ export function runHangOut(p: HangOutProbes, rng: RandomnessSource, opts: { maxB
   let minutes = 0;
   for (let beat = 1; beat <= cap; beat++) {
     let beatMin = HANGOUT.beatMinutesBase + HANGOUT.beatMinutesStep * rng.int(HANGOUT.beatMinutesChoices);
+    if (target === null && p.pace) beatMin = Math.round(beatMin * p.pace()); // ORW-889: no fixed length; the company sets the beat (no rng draw)
     const until = p.hoursUntilEvent();
     // Float residue guard (the 11.999... stall): a sub-minute remainder IS the event - without this every beat clamps to ~0 minutes and burns the cap doing nothing.
     if (until !== null && until * 60 < 1) {

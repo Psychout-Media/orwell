@@ -141,7 +141,7 @@
     st.id = "orwell-memory-css";
     st.textContent = `
       #orwell-memory { width: min(380px, 92vw); font-family: var(--ow-ui-font); }
-      #orwell-memory .omw-intro { font-size: .74rem; opacity: .62; line-height: 1.4; margin: 0 0 .5rem; }
+      #orwell-memory .omw-intro { font-size: .74rem; opacity: .75; line-height: 1.4; margin: 0 0 .5rem; }
       #orwell-memory .omw-group { margin: 0 0 .7rem; }
       #orwell-memory .omw-group-hd {
         font-weight: 600; color: var(--fg, #9cdef2); font-size: .82rem;
@@ -283,6 +283,7 @@
     let data;
     try {
       data = await getJSON("/api/orwell/knowledge");
+      if (data && data.unavailable) throw new Error("knowledge unavailable"); // ORW-1417: not an empty memory
     } catch (_) {
       if (window.OrwellReport) window.OrwellReport.fail("memory", "knowledge-poll", _); // G11: fail open, never silent
       _failures += 1;

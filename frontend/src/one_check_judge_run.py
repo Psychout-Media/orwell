@@ -9,8 +9,8 @@ deletes it, runs, and writes `<ops_dir>/one-check-judge-result.json`. The flag's
 
 The verdict (C.2, the Coordinator 2026-12-04): on each set, the whole one check (every rule) catches at least 17 of 18 must-catch
 rows and flags at most 1 of 18 keep rows, overall precision at least 0.9, and the judge's call p95 at most 1.2 s. It is judged with
-the turn's start unknown (`none`: the sets label sentences against a board, not a turn); `same` (nothing moved this turn) is reported
-beside it.
+the turn's start unknown (`none`: the sets label sentences against a board, not a turn). `same` (a quiet turn: the start is the row's
+board) is reported beside it; since ORW-1525 a quiet turn sends what `none` sends, so the two must agree.
 """
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ import importlib.util
 import json
 import os
 import time
+
+from src import ops_run_status
 
 _FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REQUEST_FLAG = "one-check-judge-requested"
@@ -115,6 +117,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None, endpoint=None) -> bool:
         os.remove(flag)
     except OSError:
         return False
+    ops_run_status.started(ops_dir, RESULT_FILE)
     mode = "verdict" if mode == "verdict" else "set1"
     marker = os.path.join(ops_dir, SET2_MARKER)
     if mode == "verdict" and os.path.exists(marker):
@@ -143,6 +146,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None, endpoint=None) -> bool:
 
 async def watch_ops_flag(interval_s: float = 5.0) -> None:
     from routes.admin_update_routes import _ops_dir
+    ops_run_status.mark_interrupted(_ops_dir(), RESULT_FILE)
     while True:
         try:
             await serve_ops_flag(_ops_dir())

@@ -10,9 +10,15 @@ from test_one_check_wired import _run as _run_with
 from test_orw408_sentence_rewrite import CLEAN_A, TAIL  # noqa: F401
 from test_orw1235_whole_reply import _PHANTOM, _REDO
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("converted_rules_promoted")]
 
 STATE = dict(BOARD, house=[{"id": "a", "name": "Ana Reed", "status": "active"}, {"id": "b", "name": "Bo Lane", "status": "active"}])
+
+
+@pytest.fixture(autouse=True)
+def _reading_call_off(monkeypatch):
+    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
 
 
 def _run(monkeypatch, rounds, owner="oc3", **kw):

@@ -137,10 +137,10 @@ describe("sleepers, wakes, production, summon, private talk", () => {
       summon: { name: "Ida Vance", outcome: "on-the-way", cue: "she waves and holds up a hand", lead: "two minutes" },
       privateTalk: { with: "Bo Kestrel" },
     })));
-    expect(t).toContain("Woke this turn: Tal Moss.");
+    expect(t).toContain("Woke this turn (must voice): Tal Moss.");
     expect(t).toContain("The host announces a competition: stay on the slick pole longest (must voice)");
     expect(t).toContain("Your call: Ida Vance is on the way, she waves and holds up a hand (two minutes).");
-    expect(t).toContain("Private talk with Bo Kestrel is open");
+    expect(t).toContain("Private talk with Bo Kestrel: nobody else is in earshot right now; anyone may walk in.");
   });
 
   it("the HOH-room events in view after a crown are items of the block (R2-3 data)", () => {
@@ -161,7 +161,7 @@ describe("size (TC-2.8 crit 4)", () => {
     })));
     for (const p of people) expect(t).toContain(p.name);
     expect(t).not.toContain("more");
-    for (const must of ["Wren Alder", "Bo Kestrel", "Woke this turn: Tal Moss", "Your call: Ida Vance comes", "Private talk with Juno Pike", "Asleep here: Guest Number40", `Rule: ${WORLD_BLOCK_RULE}`]) expect(t).toContain(must);
+    for (const must of ["Wren Alder", "Bo Kestrel", "Woke this turn (must voice): Tal Moss", "Your call: Ida Vance comes", "Private talk with Juno Pike", "Asleep here: Guest Number40", `Rule: ${WORLD_BLOCK_RULE}`]) expect(t).toContain(must);
     expect(t).toContain("people"); // the in-view rooms collapsed to counts first
   });
 
@@ -170,7 +170,7 @@ describe("size (TC-2.8 crit 4)", () => {
     const t = renderWorldBlock(buildWorldBlock(base({ here: people, wakes: [{ name: "Tal Moss" }], production: Array.from({ length: 4 }, (_, i) => ({ kind: "toast" as const, text: `${"toast words ".repeat(20)}${i}`, mustVoice: true })), moves: [{ id: "npc:50", name: "Wren Alder", kind: "arrival" }] })));
     expect(t.length).toBeGreaterThan(WORLD_BLOCK_MAX_CHARS);
     for (const p of people) expect(t).toContain(p.name);
-    expect(t).toContain("Woke this turn: Tal Moss");
+    expect(t).toContain("Woke this turn (must voice): Tal Moss");
   });
 
   it("a 15-person room with everything set renders at most 2,500 characters, keeping the must-voice lines", () => {
@@ -289,7 +289,7 @@ describe("the cue comes from slice S3's room event log (review Q)", () => {
     expect(sess.engineMoveNpc(npc, mine, { category: "summoned", source: "approach" })).toBe(false); // deferred: the room is frozen
     await mcp.callTool("noteMessage", { messageId: "mNext", worldFirst: true });
     const v = sess.settleWorld({ messageId: "mNext", worldFirst: true });
-    expect(v.deferredApplied).toBe(1);
+    expect(v.deferredApplied).toBeGreaterThanOrEqual(1); // ORW-1444: the tick's planned walks into or out of the room may be applied by the same settle
     const ev = sess.roomEventLog().filter((e: any) => e.id === npc).pop();
     expect(ev).toBeDefined();
     const p = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId });

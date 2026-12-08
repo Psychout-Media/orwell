@@ -106,8 +106,8 @@ def test_no_accent_hover_border_on_the_circle():
 # ── 5. the click SMOOTH-scrolls (reduced-motion safe), not instant-only ───────
 
 def test_click_uses_smooth_scroll_honoring_reduced_motion():
-    assert "behavior: \"smooth\"" in OSB or "behavior: 'smooth'" in OSB, \
-        "the click handler should smooth-scroll"
+    assert "orwellScrollBehavior" in OSB, \
+        "the click handler should smooth-scroll through the shared motion helper (ORW-1414)"
     assert "prefersReducedMotion" in OSB, \
         "smooth scroll must honor prefers-reduced-motion (instant when reduced)"
     # The old unconditional scrollHistoryInstant() call should no longer drive the click.

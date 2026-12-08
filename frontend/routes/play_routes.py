@@ -39,7 +39,8 @@ _NOT_OPEN = """<!doctype html><meta charset="utf-8"><title>Orwell</title>
 
 
 def play_ui_enabled() -> bool:
-    """ORW-1331: /play is served only when ``ORWELL_PLAY_UI`` is 1/true/yes/on (default off: dark)."""
+    """ORW-1331: /play is served only when ``ORWELL_PLAY_UI`` is 1/true/yes/on (default off: dark).
+    ships-off: ORW-1331 the owner parked the React front end."""
     return os.getenv("ORWELL_PLAY_UI", "").strip().lower() in ("1", "true", "yes", "on")
 
 

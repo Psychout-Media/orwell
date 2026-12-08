@@ -50,7 +50,6 @@
 #   ORWELL_JURY_HOUSE_PACING    The juror-player's jury house paced like the show: few talks a day, arrival news, ceremony catch-up (ORW-745).
 #   ORWELL_TRAITORS_FURY        Jury bearing thresholds (#1790).
 #   ORWELL_PRODUCER_PUSHBACK    0210 / ORW-669 (Theme C slice 3): in the player's own Diary Room the producer may raise a said-vs-did contradiction from the player's own recorded public record (a promise, then an act against the same houseguest); facts to the narrator, no outcome change, nothing reaches any houseguest (a played game only). ON; `=0` is the kill switch.
-#   ORWELL_PRODUCER_READ        Post-scene exchange accounting (#1792).
 #   ORWELL_DEAL_WITNESSES      Formation-witness collateral on deals (#1802).
 #   ORWELL_SEEDED_TIE_SURFACING Seeded pre-show ties surfacing (0059 §5).
 #       (The five above are the B2 2026-07-05 "living house" activation; the God-Mode "Living house"
@@ -141,6 +140,7 @@
 #       (2026-07-21, #1779). With it unset `secretBarterTick` returns before drawing anything (the
 #       dedicated barter-rng stream never advances, no secret changes hands) — the seeded comp/vote/jury
 #       spine is byte-identical — see `secretBarterConstants.ts:14-18`.
+#   ORWELL_PLAYER_FACTS         ORW-988: houseguests come to hold hidden things about the player - from the player's talk (took part, saw, overheard), what the player confides, and one rumour seeded by the casting interview's private answer; who picks up and spreads follows the houseguest (a played game only; =0 opts out).
 #   ORWELL_SECRET_BREAKS        0204 / ORW-647: the night it all comes out - a fact enough houseguests hold breaks in front of the awake house, or its subject blows it up when pressured and volatile; the room re-reads them, kept-out houseguests hold a grudge (a played game only; =0 opts out).
 #   ORWELL_SHOWMANCES           0207 / Theme A (ORW-660/661): heart against game - a houseguest whose showmance partner and alliance pull apart at a nomination or vote chooses by their own nature (a bounded nudge to the feeling-keep term) and is shaken either way; a showmance that ends in the house is the worst rupture (the heaviest grudge, the deepest strain); the player is in one only by their own acts (needs ORWELL_BOND_FEELINGS and ORWELL_GRUDGES; a played game only; =0 opts out).
 #   ORWELL_SHOWMANCE_PACING     0207 / ORW-736: a showmance is a slow build over weeks - each stage needs days together and chemistry accrued, can stall or fade, is noticed in steps, and a public couple forms only late (a played game only; =0 opts out).
@@ -299,11 +299,11 @@ ORWELL_PERCEIVED_BONDS=1
 ORWELL_PHILOSOPHIES=1
 ORWELL_PLAYER_AIMED=1
 ORWELL_PLAYER_DOSSIER=1
+ORWELL_PLAYER_FACTS=1
 ORWELL_PLAYER_SCENE_MOVES=1
 ORWELL_PREMIERE_ENTRANCES=1
 ORWELL_PREMIERE_ONE_STEP=1
 ORWELL_PRODUCER_PUSHBACK=1
-ORWELL_PRODUCER_READ=1
 ORWELL_PROMISE_TERMS=1
 ORWELL_REACTIVE_TWISTS=1
 ORWELL_REPLACEMENT_TERMS=1

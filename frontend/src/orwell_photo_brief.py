@@ -344,11 +344,16 @@ def _quote_in_sheet(quote: str, sheet_norm: str) -> bool:
     return False
 
 
+def _town_name(card: Optional[dict]) -> str:
+    """The hometown's own words: "outside Denver, CO" names Denver, and "outside" is no part of a town's name (ORW-1012)."""
+    return str((card or {}).get("hometown") or "").removeprefix("outside ")
+
+
 def _tie_words(text: str, card: Optional[dict] = None) -> set:
     """Content words of a phrase for the tie check, plus the person's hometown words (a town name counts at any length)."""
     out = _cw(text)
     if card:
-        town = {w.lower() for w in re.findall(r"[A-Za-z\u02bb']{3,}", str(card.get("hometown") or ""))}
+        town = {w.lower() for w in re.findall(r"[A-Za-z\u02bb']{3,}", _town_name(card))}
         out |= {w for w in _norm(text).split() if w in town}
     return out
 
@@ -550,7 +555,7 @@ def objects_from_where(card: dict, where: str, sig_text: str = "", wear: str = "
     """Up to two objects from the place sentence itself: the things it names after the place (its first clause): 'the dock behind her shop, wooden pilings and a moored dinghy' gives
     'wooden pilings' and 'a moored dinghy'. Never a person, a garment, the signature or the clothes."""
     parts = [p.strip(" .") for p in re.split(r",|;|\bwith\b|\band\b|\bbeside\b|\balong\b", str(where or ""))][1:]
-    town = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", str(card.get("hometown") or ""))}
+    town = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", _town_name(card))}
     out: list = []
     sig = _obj_tokens(sig_text)
     for part in parts:
@@ -1312,7 +1317,7 @@ def _lc(text: str, proper: Optional[set] = None) -> str:
 
 def proper_words(card: Optional[dict]) -> set:
     """Words that stay capitalised mid-sentence: those of the person's hometown."""
-    return {w.lower() for w in re.findall(r"[A-Za-z\u02bb']+", str((card or {}).get("hometown") or "")) if w}
+    return {w.lower() for w in re.findall(r"[A-Za-z\u02bb']+", _town_name(card)) if w}
 
 
 def brief_sentences(brief: dict, proper: Optional[set] = None) -> str:

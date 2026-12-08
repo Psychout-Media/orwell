@@ -102,10 +102,14 @@ READ_ONLY_TOOLS = frozenset({
     "recordHeldAssurance",
     # ORW-1294: `disposePromise` is an FE-driven write-back of the player's promise (from the turn reading) into the promise ledger, like recordOpenLedger above; the status HUD never renders it.
     "disposePromise",
+    # ORW-1293: `disposeAsk` is FE-driven turn infra (the engine's answer to the player's question goes to the narrator); the status HUD never renders it.
+    "disposeAsk",
     # ORW-407 slice 2: its resolve write-back and its read of the still-open entries; neither is rendered by the status HUD.
     "resolveOpenLedger", "openLedgerHere",
     # ORW-369: the look-only write-back (wardrobe + onCamera of one houseguest); the status HUD never renders it.
     "recordLookExtras",
+    # ORW-1490: the repair of a dealt season's public card text; the status HUD never renders it.
+    "recordCardRepair",
 })
 
 # `manageSandbox` is the ONE admin tool in the manifest (a sandbox reset / load moves the
@@ -186,7 +190,7 @@ def test_the_current_mutator_set_is_pinned():
         "recordInteraction", "runCompetition", "surfaceInformationTo", "diaryRoom", "recordImageBeat",
         "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "settleWorld", "summonHouseguest", "resolvePlayerMove", "searchForHouseguest", "joinConversation",
         "makeDeal", "formAlliance", "joinAlliance", "askJuror",
-        "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone",
+        "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone", "askForPrivacy",
         "manageSandbox", "raiseSpectatorChoice",
     }
     assert set(_manifest_tools()) == expected

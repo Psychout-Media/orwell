@@ -12,7 +12,7 @@ USER = "u-orw1133"
 
 @pytest.fixture(autouse=True)
 def _clean():
-    stores = [ch._VOICE_LOG, ch._VOICE_INTRODUCED, ch._PREMIERE_CIRCLE_CLOSED, ch._DESYNC_REGROUND]
+    stores = [ch._VOICE_LOG, ch._VOICE_INTRODUCED, ch._PREMIERE_CIRCLE_CLOSED, ch._DESYNC_REGROUND, ch._VOICE_CUT_CLAUSES, ch._PREMIERE_ENTRANCE_STAGE]
     for d in stores:
         d.clear()
     yield

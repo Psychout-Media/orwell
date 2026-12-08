@@ -44,6 +44,12 @@ NEGATIVES = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _narrator_tools_path(monkeypatch):
+    """ORW-1300: these tests drive the narrator's own action tools, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
 @pytest.mark.parametrize("text", POSITIVES)
 def test_clear_nap_declarations_are_detected(text):
     from src.agent_loop import _player_means_nap

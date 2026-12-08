@@ -43,6 +43,30 @@ def _note_rule_counts(owner: Any, res) -> None:
         pass
 
 
+#: ORW-1270 (TC-0.11): the fact kinds that are closed game facts. A rule of one of these that only counts (it does not hold the reply back) and fires on the text SHOWN is a contradiction the player read.
+CLOSED_FACT_KINDS = frozenset({"presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule"})
+
+
+def _note_shown(owner: Any, shown) -> None:
+    """ORW-1270: count the checked reply, and whether the text shown still carried a closed-fact contradiction (`shown` is the check result for that text, None for a plain or pause line). Never raises."""
+    try:
+        from src.orwell_sync_ledger import note_counter
+        note_counter(owner, "one-check-ran")
+        if shown is not None and any(f.fact_kind in CLOSED_FACT_KINDS for f in shown.counted):
+            note_counter(owner, "contradiction-shown")
+    except Exception:  # failsoft-ok: accounting only
+        pass
+
+
+def _note_plain_line(owner: Any) -> None:
+    """ORW-1272 (TC-0.13): the reply was given up for the plain engine line: a fallback turn, and out of sync. Never raises."""
+    try:
+        from src.orwell_sync_ledger import note_counter
+        note_counter(owner, "fallback-line:one-check")
+    except Exception:  # failsoft-ok: accounting only
+        pass
+
+
 def journal_line(v: Verdict) -> str:
     return "[one-check] findings=%d rules=%s rewrite=%d result=%s check_ms=%d rewrite_ms=%d" % (v.findings, ",".join(v.rules) or "-", v.rewrite, v.result, v.check_ms, v.rewrite_ms)
 
@@ -126,13 +150,17 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
     if not res.findings and one_check.fail_closed_error(res):  # ORW-1249 S10: a promoted fail-closed rule could not judge: the draft is not shown
         line = _plain(one_check.snapshot_facts(await ctx.snapshot(), ctx), tool_outcomes(tool_events))
         rules = tuple(r for r in res.errors if r in one_check.FAIL_CLOSED_RULES)
+        _note_shown(owner, None)
+        if line:
+            _note_plain_line(owner)
         return Verdict("plain", line, 0, rules, 0, check_ms, 0, 0) if line else Verdict("pause", None, 0, rules, 0, check_ms, 0, 0)
     if not res.findings:
+        _note_shown(owner, res)
         return Verdict("pass", None, 0, (), 0, check_ms, 0, 0)
     found = res.findings[:MAX_FINDINGS]
     rules = tuple(dict.fromkeys(f.rule for f in res.findings))
     snap_facts = one_check.snapshot_facts(await ctx.snapshot(), ctx)
-    t1, good = time.monotonic(), None
+    t1, good, good_check = time.monotonic(), None, None
     try:
         raw = await asyncio.wait_for(rewrite(one_check.rewrite_messages(messages, draft, found, limit=MAX_FINDINGS)), REWRITE_TIMEOUT_S)
         raw = (raw or "").strip()
@@ -140,7 +168,7 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
         if raw and tool_call_opener_index(raw) < 0:  # a rewrite that tries to call a tool is no rewrite
             again = await one_check.run_check(ctx, raw, attempt=1)  # same context: no second state read
             if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again):
-                good = raw
+                good, good_check = raw, again
     except asyncio.CancelledError:
         raise
     except Exception:  # failsoft-ok: a failed rewrite is the plain line, never the draft
@@ -159,12 +187,16 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
         return (cand, 0) if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again) else (text, 1)
     if good:
         text, dropped = await with_tail(good)
+        _note_shown(owner, good_check)
         return Verdict("rewritten", text, *base, dropped)
     if all(one_check.rule_mode(f.rule) == one_check.MODE_ONCE for f in res.findings):
         # ORW-1285 (S10): only omissions (a must-voice item left out), and the one rewrite failed or still missed: the draft stands (nothing in it is wrong; a missed departure is re-grounded next turn by the exit check)
+        _note_shown(owner, res)
         return Verdict("pass", None, *base)
     line = _plain(snap_facts, outs)
     if not line:
         return Verdict("pause", None, *base)
     text, dropped = await with_tail(line)
+    _note_shown(owner, None)
+    _note_plain_line(owner)
     return Verdict("plain", text, *base, dropped)

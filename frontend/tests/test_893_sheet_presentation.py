@@ -56,17 +56,16 @@ def test_sheet_mode_is_a_kit_presentation_mode_not_a_new_component():
     )
 
 
-def test_sheet_resolution_defaults_modal_dialogs_on_and_respects_overrides():
+def test_sheet_resolution_defaults_every_window_on_and_respects_the_exceptions():
     # The option exists with the 'auto' default…
     assert re.search(r"sheet:\s*'auto'", KIT), "the `sheet` option must default to 'auto'"
-    # …and the resolver implements: docked wins → narrow tier required → true forces,
-    # false forbids, 'auto' == modal.
+    # …and the resolver implements: docked wins → narrow tier required → a sheet unless `sheet: false`
+    # (ORW-1407: on a phone every window is a sheet).
     m = re.search(r"_resolveSheet\(\)\s*\{(.*?)\n  \}", KIT, re.S)
     assert m, "_resolveSheet() must exist"
     body = m.group(1)
     assert "this._docked" in body and "isNarrow()" in body
-    assert "this.o.sheet === true" in body and "this.o.sheet === false" in body
-    assert "this.o.modal" in body, "'auto' must resolve from modal:true"
+    assert "return this.o.sheet !== false;" in body
 
 
 # ── the sheet contract: grabber, detents, dismiss, safe-area, containment ─────
