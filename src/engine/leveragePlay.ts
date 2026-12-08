@@ -43,7 +43,7 @@ export const LEVERAGE_PLAY = {
   debtBase: 0.5,
   /** Days before the same holder presses the same target on the same secret again. */
   cooldownDays: 4,
-  /** Days a play on the player stays open for the player to answer; after that it lapses unanswered. */
+  /** Days a play on the player stays open once the player has HEARD it (ORW-959); after that it closes unanswered. One never voiced fades after `cooldownDays` at no cost. */
   answerDays: 2,
   /** A holder whose demand the player ignored: their read of the player sours (the 0093 squeeze shape at this share). */
   ignoredMult: 1.0,
@@ -60,6 +60,8 @@ export interface LeveragePlay {
   /** The held fact's id (engine-only; never projected). */
   factKey: string;
   manner: LeverageManner;
+  /** ORW-959: the day a delivered reply first voiced this approach to the player. Absent = never heard, so never ignored. */
+  voicedDay?: number;
   /** open = waiting for the player to answer; the rest are closed outcomes. */
   status: "open" | "complied" | "refused" | "noticed" | "worked" | "answered" | "lapsed";
 }
