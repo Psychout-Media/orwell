@@ -42,7 +42,9 @@ export function untrueRecapLines(digest: readonly Line[], events: readonly Ev[],
       case "alliance": return evs.every((e) => (e.type === "alliance" || !!e.type?.startsWith("alliance-")) && d.text === cut(asYou(e.content)));
       case "house": return evs.every((e) => e.type === "house-event" && d.text === cut(asYou(e.content)));
       case "overheard": return evs.every((e) => e.type === "overheard" && d.text === cut(e.content));
-      case "deal": case "betrayal": case "ceremony": return evs.every((e) => d.text === e.content);
+      case "deal": case "betrayal": return evs.every((e) => d.text === e.content);
+      // ORW-1559: a competition round keeps who went out and how many remain; the engine's colour after it is left off.
+      case "ceremony": return evs.every((e) => d.text === e.content || (e.content.startsWith(d.text) && /\b(?:is|are) out; \d+ remains?\.$/.test(d.text)));
       default: return false;
     }
   };
