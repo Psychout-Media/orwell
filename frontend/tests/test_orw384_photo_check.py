@@ -192,8 +192,8 @@ def test_fail_open(env, case):
     assert "check" not in _manifest()[P._safe_id("npc:1")]
 
 
-def test_real_timeout_is_forty_five_seconds(env, monkeypatch):
-    assert C.CHECK_TIMEOUT_S == 45.0
+def test_real_timeout_fits_the_token_cap(env, monkeypatch):
+    assert C.CHECK_TIMEOUT_S == 90.0  # ORW-1225 (c): was 45 s, shorter than a check reasoning to its 8,000-token cap; a hung check is still skipped
 
     async def slow(*a, **k):
         await asyncio.sleep(5)
