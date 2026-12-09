@@ -1089,7 +1089,7 @@ export interface LiveSeasonState {
   /** ORW-48: chore quarrels by pair (sorted ids joined with "|"): how many, and how many of them the player saw. Engine-only; a played game only. */
   choreFeuds?: Record<string, { n: number; seen: number }>;
   /** ORW-47: waking hours each houseguest with a stake in the player has gone without seeing them (`at` = the last hour counted). Engine-only; a played game only. */
-  scarce?: { at: number; hours: Record<string, number> };
+  scarce?: { at: number; hours: Record<string, number>; /** the last in-game day somebody said it out loud */ toldDay?: number };
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
   pitchSince?: Record<string, number>;
   /** ORW-340 (Vault-class, engine-only): an NPC whose hourly plan, made for one of their own goals, named the player: the approach desire it maps to, the goal behind it, and the in-game hour it was made. Cleared when they approach. */
