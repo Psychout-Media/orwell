@@ -1,4 +1,4 @@
-import { composeRuntime, createShutdown, createEngineSwitchOps, DEFAULT_HARD_EXIT_MS, DEFAULT_DRAIN_MS, DEFAULT_FLUSH_MS } from "./composition/runtime";
+import { composeRuntime, createShutdown, createEngineSwitchOps, DEFAULT_HARD_EXIT_MS, DEFAULT_DRAIN_MS, DEFAULT_FLUSH_MS, tokenPostureLine } from "./composition/runtime";
 import { startHttpMcp } from "./adapters/mcp/HttpMcpServer";
 import { createEmbeddingsStatusTracker } from "./adapters/embedding/embeddingsStatus";
 
@@ -101,6 +101,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 // eslint-disable-next-line no-console
 console.log(`Orwell engine MCP server listening on http://${host}:${port}`);
+console.log(tokenPostureLine(token, adminToken)); // ORW-241: presence only, never a value
 
 // Warm up the real embedder AFTER /health is already answering (prod incident 2026-06-19): a cold
 // cache or a blocked/slow model CDN can NEVER delay boot now. Bounded by ORWELL_EMBED_WARMUP_MS so

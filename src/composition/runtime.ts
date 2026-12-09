@@ -281,3 +281,6 @@ export { createShutdown, DEFAULT_HARD_EXIT_MS, DEFAULT_DRAIN_MS, DEFAULT_FLUSH_M
 
 // ORW-1475: the entrypoint composes the runtime only (audit E18), so the update hand-over helper is re-exported here.
 export { createEngineSwitchOps } from "./handover";
+
+// ORW-241: re-exported so the entrypoint reaches it through the runtime (the entrypoint-composes-runtime-only rule).
+export { tokenPostureLine } from "./tokenPosture";
