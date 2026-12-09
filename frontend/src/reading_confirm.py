@@ -29,7 +29,8 @@ def _listed(proposals: list, changing, roster: dict) -> list:
         t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
         who = ", ".join(str(roster.get(h, h)) for h in (t.get("ids") or []))
         detail = (f" with or toward {who}" if who else "") + (f" (place: {t['room']})" if t.get("room") else "")
-        if p.get("kind") in changing:
+        kind = "search-nameless" if p.get("kind") == "search" and not who else p.get("kind")  # ORW-1300: a search that names nobody is checked on its own
+        if kind in changing:
             out.append((i, "act", f"{p['kind']}{detail}: {str(p.get('words') or '')[:200]}"))
         if "wait" in changing and isinstance(p.get("wait"), dict):
             out.append((i, "wait", f"wait{detail}: {str(p.get('words') or '')[:200]}"))
@@ -38,6 +39,8 @@ def _listed(proposals: list, changing, roster: dict) -> list:
 
 #: the two modes the test-set run can ask for: every game-changing act and wait, or only the ones that write a record (a deal or a pledge)
 RECORD_KINDS = frozenset({"pitch", "promise"})
+#: ORW-1300: only the two reads the corpus shows going wrong without a name or a record to check: a search that names nobody, and a bare "go on"
+NARROW_KINDS = frozenset({"search-nameless", "advance"})
 
 
 async def confirm(text: str, proposals: list, *, call: Callable[..., Awaitable[list]], roster: dict, changing, timeout_s: float = 20.0, **call_kwargs) -> dict:

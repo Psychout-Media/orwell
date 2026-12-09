@@ -247,6 +247,8 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 if "wait" not in item:
                     lead_ins.append(item)
             out.append(item)
+    if len(out) > 1:  # ORW-1300: a search that names nobody is the player on their own looking for company; beside another act it is a guess, so it commits nothing
+        out = [({"kind": "talk", "targets": p["targets"], "words": p["words"], "pressed": p["pressed"], "unsure": "search"} if p["kind"] == "search" and not p["targets"]["ids"] else p) for p in out]
     acting = [p for p in out if not any(p is q for q in lead_ins)]
     return (acting or out)[:MAX_PROPOSALS]
 

@@ -306,3 +306,38 @@ def test_looking_the_house_over_is_other_and_an_invitation_to_find_me_is_talk():
     from src import reading_call
     s = reading_call._SYSTEM
     assert "wanting to see who is there or who is playing" in s and "are other (or a move), not a search" in s
+
+
+def _raw(*props):
+    return [{"name": "report_player_acts", "arguments": {"proposals": list(props)}}]
+
+
+def test_a_search_naming_nobody_beside_another_act_commits_nothing_but_alone_it_stands():
+    """ORW-1300: 'go find the rest of the house and say hello' was read as talk + a nameless search and committed the search; alone, a nameless search is ORW-1208's lone player looking for company and stands."""
+    from src import reading_call as rc
+    roster, rooms = {"a": "Role Alpha"}, ["kitchen"]
+    srch = {"kind": "search", "words": "find someone", "sure": True, "targets": {"ids": []}}
+    talk = {"kind": "talk", "words": "say hello", "sure": True, "targets": {"ids": []}}
+    both = rc.validate([{"name": rc.TOOL_NAME, "arguments": {"proposals": [talk, srch]}}], roster=roster, rooms=rooms)
+    assert [p["kind"] for p in both] == ["talk", "talk"] and both[1]["unsure"] == "search"
+    alone = rc.validate([{"name": rc.TOOL_NAME, "arguments": {"proposals": [srch]}}], roster=roster, rooms=rooms)
+    assert [p["kind"] for p in alone] == ["search"]
+    named = rc.validate([{"name": rc.TOOL_NAME, "arguments": {"proposals": [talk, {**srch, "targets": {"ids": ["a"]}}]}}], roster=roster, rooms=rooms)
+    assert [p["kind"] for p in named] == ["talk", "search"]
+
+
+def test_the_narrow_second_read_asks_only_about_a_nameless_search_and_a_bare_go_on():
+    import asyncio
+
+    from src import reading_confirm as cf
+    from src import reading_corpus_run as run_mod
+    assert run_mod.parse_flag("confirm-narrow") == (None, "narrow", False)
+    props = [{"kind": "search", "targets": {"ids": ["a"]}, "words": "x"}, {"kind": "search", "targets": {"ids": []}, "words": "y"}, {"kind": "advance", "targets": {"ids": []}, "words": "z"}, {"kind": "move", "targets": {"ids": [], "room": "kitchen"}, "words": "w"}]
+    seen = {}
+
+    async def call(**kw):
+        seen["acts"] = kw["messages"][1]["content"]
+        return [{"arguments": {"verdicts": [{"number": 1, "does": False}, {"number": 2, "does": True}]}}]
+    out = asyncio.run(cf.confirm("t", props, call=call, roster={"a": "Role Alpha"}, changing=cf.NARROW_KINDS))
+    assert seen["acts"].count("\n1. ") + seen["acts"].count("\n2. ") == 2 and "3." not in seen["acts"]
+    assert [p["kind"] for p in out["proposals"]] == ["search", "talk", "advance", "move"] and out["proposals"][1]["unsure"] == "search"
