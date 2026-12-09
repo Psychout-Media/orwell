@@ -47,10 +47,10 @@ jobs:
         # 12 and 30 are played by the social player (ACTIVE_SEEDS in tests/support/whatFired/player.ts), which reaches the late weeks in them (ORW-1575)
         seed: [1, 2, 3, 4, 5, 6, 12, 30]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -61,7 +61,7 @@ jobs:
           extra=""
           if [ "${{ matrix.seed }}" = "1" ]; then extra="--determinism"; fi
           npx tsx scripts/what-fired.ts baseline --seeds ${{ matrix.seed }} --restarts 1 $extra --out tmp/wf/seed-${{ matrix.seed }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wf-seasons-${{ matrix.seed }}
           path: tmp/wf/seed-${{ matrix.seed }}
@@ -80,16 +80,16 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       # ORW-1581: every season's trace is fetched; the flags are checked on the seasons the player lasted longest in (which seed that is moves with every game change)
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: wf-seasons-*
           path: tmp/wf/traces
@@ -100,7 +100,7 @@ jobs:
           lim=""
           if [ -n "${{ inputs.ablate_max }}" ]; then lim="--ablate-max ${{ inputs.ablate_max }}"; fi
           npx tsx scripts/what-fired.ts ablate --trace-dir tmp/wf/traces --ablate-seeds longest:3 --shard ${{ matrix.shard }}/12 $lim --out tmp/wf/ablate-${{ matrix.shard }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wf-ablate-${{ matrix.shard }}
           path: tmp/wf/ablate-${{ matrix.shard }}
@@ -114,15 +114,15 @@ jobs:
     timeout-minutes: 15
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: wf-*
           path: tmp/wf-in
@@ -142,7 +142,7 @@ jobs:
         run: |
           d=$(ls tmp/what-fired/*.md | head -1)
           { echo '## What fired'; sed -n '1,25p' "$d"; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: what-fired-report
           path: tmp/what-fired

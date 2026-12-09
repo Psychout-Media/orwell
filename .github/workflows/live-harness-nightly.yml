@@ -62,16 +62,16 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=live-harness-nightly skipped::no OPENROUTER_API_KEY secret — the nightly live-harness is a clean skip."
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.key.outputs.present == 'true'
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.key.outputs.present == 'true'
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         if: steps.key.outputs.present == 'true'
         with:
           python-version: "3.12"
@@ -96,7 +96,7 @@ jobs:
         run: |
           python3 scripts/_verify_two_window_live.py \
             || echo "::warning title=two-window-live::live two-window parity / mid-gen-join regressed — download the two-window-live-evidence artifact and inspect the per-beat table."
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.key.outputs.present == 'true'
         with:
           name: two-window-live-evidence
@@ -125,7 +125,7 @@ jobs:
           fi
       # Upload ONLY when the leg actually armed+ran, so a missing artifact is a real signal
       # (warn), not the expected pre-driver state (which would spam a false warning every night).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.key.outputs.present == 'true' && steps.overseer.outputs.armed == 'true'
         with:
           name: overseer-live-evidence
@@ -156,7 +156,7 @@ jobs:
             echo "armed=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=coalesce-live pending::scripts/_verify_coalesce_live.py not present yet (#829 redo owed) — leg skipped."
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.key.outputs.present == 'true' && steps.coalesce.outputs.armed == 'true'
         with:
           name: coalesce-live-evidence
@@ -178,7 +178,7 @@ jobs:
         run: |
           python3 scripts/_verify_dr_wall_live.py \
             || echo "::warning title=dr-wall-live::0115 Diary-Room wall red-team probe regressed — the DR canary reached a player-facing surface; download the dr-wall-live-evidence artifact and inspect narration.txt."
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.key.outputs.present == 'true'
         with:
           name: dr-wall-live-evidence
