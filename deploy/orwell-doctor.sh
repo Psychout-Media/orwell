@@ -266,14 +266,43 @@ unv = sum(1 for r in rows if any("unvoiced" in k for k in belts(r)))
 fa = sum(1 for r in rows if any(k.startswith("forced-") for k in belts(r)))
 nt = sum(1 for r in rows if tools(r) == 0)
 print("%d %d %d %d %d %d" % (n, des, rg, unv, fa, nt))
+def tally(key, prefixes=None):
+    out = {}
+    for r in rows:
+        m = r.get(key)
+        for k, v in (m.items() if isinstance(m, dict) else []):
+            if isinstance(v, int) and (prefixes is None or str(k).startswith(prefixes)):
+                out[str(k)] = out.get(str(k), 0) + v
+    return ", ".join("%s %d" % kv for kv in sorted(out.items(), key=lambda kv: (-kv[1], kv[0]))[:8]) or "none"
+print("belts fired: " + tally("beltsFired"))
+print("belts stood down or dropped something: " + tally("counters", ("stood-down:", "dropped:")))
 PY
 )" || line=""
   [[ -n "$line" ]] || { info "turn health: sync ledger unreadable (${f##*/})"; return 0; }
   local n des rg unv fa nt
-  read -r n des rg unv fa nt <<<"$line"
+  read -r n des rg unv fa nt <<<"$(head -n 1 <<<"$line")"
   local msg="turn health (last 20 game turns): desync ${des}, re-grounded ${rg}, unvoiced beats ${unv}, forced advances ${fa}, turns with no narrator tool call ${nt} (of ${n} turns)"
   if (( n > 0 && des * 2 > n )); then DEGRADED_REASONS+=("turn health: ${des} of the last ${n} game turns out of sync (more than half)"); fi
   if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
+  local extra
+  while IFS= read -r extra; do [[ -z "$extra" ]] || info "turn health: ${extra}"; done <<<"$(tail -n +2 <<<"$line")"
+}
+
+# ORW-1026: failures the front end swallowed to keep a turn alive, from the counts file it writes (site ids, numbers, exception class names).
+swallowed_failures_check() {
+  local f="${ORWELL_FAILSOFT_FILE:-${APP_DIR}/frontend/data/failsoft.json}" line
+  [[ -r "$f" ]] || { info "swallowed failures: none recorded"; return 0; }
+  line="$(python3 - "$f" 2>/dev/null <<'PY'
+import json, sys, time
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+sites = sorted((d.get("sites") or {}).items(), key=lambda kv: (-int(kv[1].get("count", 0)), kv[0]))
+since = time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(int(d.get("since", 0))))
+total = sum(int(v.get("count", 0)) for _, v in sites)
+print("%d at %d places since %s; most: %s" % (total, len(sites), since, ", ".join("%s %d (%s)" % (s, v.get("count", 0), v.get("last_class", "")) for s, v in sites[:5])))
+PY
+)" || line=""
+  [[ -n "$line" ]] || { info "swallowed failures: counts file unreadable (${f##*/})"; return 0; }
+  info "swallowed failures: ${line}"
 }
 
 # ORW-1252: the turn contract's accuracy numbers, one line per user and season, numbers, then (ORW-1269) a degraded-verdict reason for each season that misses a contract target. The numbers come from frontend/src/orwell_accuracy_report.py
@@ -668,6 +697,7 @@ diagnose() {
   slow_steps_check
   failed_units_check
   turn_health_check
+  swallowed_failures_check
   accuracy_report_check
   engine_serves_tools  && pass "engine serves player tools"    || fail "engine serves player tools"
   # An engine that ANSWERS while its unit is inactive/missing is running OUTSIDE systemd (a stray
@@ -787,6 +817,7 @@ recheck_after_repair() {
   DEGRADED_REASONS=()
   failed_units_check
   turn_health_check
+  swallowed_failures_check
 }
 
 # ---- main ------------------------------------------------------------------------------

@@ -2,11 +2,14 @@
 
 A site that must not break the turn still must not vanish: it calls ``note(site, exc)``. The first hit of a
 site and then at most one hit per ``_LOG_EVERY_S`` seconds are logged (WARNING, class name only: never the
-message text, which may carry player or cast content); every hit is counted. ``snapshot()`` feeds the doctor.
+message text, which may carry player or cast content); every hit is counted. The counts are also written to ``<DATA_DIR>/failsoft.json`` (at most every
+``_WRITE_EVERY_S``), which is what the doctor prints: it never talks to the running app.
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 import time
 from typing import Dict, Optional
@@ -18,6 +21,9 @@ _lock = threading.Lock()
 _counts: Dict[str, int] = {}
 _last_log: Dict[str, float] = {}
 _last_class: Dict[str, str] = {}
+_WRITE_EVERY_S = 30.0
+_last_write = [0.0]
+_started = time.time()
 _MAX_SITES = 1000  # bounded: a bug that mints ids cannot grow this without limit
 
 
@@ -38,7 +44,31 @@ def note(site: str, exc: Optional[BaseException] = None) -> None:
                 _last_log[site] = now
         if due:
             logger.warning("[failsoft] %s swallowed %s (count=%d; logged at most every %ds per site)", site, cls, n, int(_LOG_EVERY_S))
+        _write(now, force=due)
     except Exception:  # noqa: BLE001 - failsoft-ok: the counter itself must never break the caller
+        pass
+
+
+def counts_path() -> str:
+    from src.constants import DATA_DIR
+    return os.environ.get("ORWELL_FAILSOFT_FILE") or os.path.join(DATA_DIR, "failsoft.json")
+
+
+def _write(now: float, *, force: bool) -> None:
+    """The counts to disk (site ids, numbers and exception class names only). Never raises."""
+    try:
+        with _lock:
+            if not force and now - _last_write[0] < _WRITE_EVERY_S:
+                return
+            _last_write[0] = now
+        path = counts_path()
+        if not os.path.isdir(os.path.dirname(path)):
+            return
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"since": int(_started), "sites": snapshot()}, fh)
+        os.replace(tmp, path)
+    except Exception:  # noqa: BLE001 - failsoft-ok: the file is a convenience; the log line above already said it
         pass
 
 
