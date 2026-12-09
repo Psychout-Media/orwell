@@ -171,7 +171,7 @@ BUMPING_WRITES = frozenset({
 NON_BUMPING_WRITES = frozenset({
     # ORW-1294: `disposePromise` writes the player's typed promise into the open ledger (the same writer as recordOpenLedger / recordPromiseTerm); it commits nothing and bumps no beat
     "disposePromise",
-    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordToastsShown", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordCardRepair", "recordNpcTraits",
+    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordToastsShown", "recordOpenLedger", "recordHeldAssurance", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordCardRepair", "recordNpcTraits",
     "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "recordAllianceName", "recordWorldSnapshot", "recordCastProfile", "recordCastIdentity",
     "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture", "noteReplyDelivered",
     # ORW-1189: FE bookkeeping at the end of a turn; marks the told competition exits on the live competition, no commit and no beatSeq bump

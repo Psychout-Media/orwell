@@ -2483,6 +2483,10 @@ export type SummonOutcome = { outcome: "comes" | "on-the-way" | "not-coming"; cu
  * The frozen snapshot of one world-first turn: ids and public words only (no agenda, secret, deal, edge number or hidden reason). `here` = awake houseguests in the player's room; `awake` / `asleep` = the whole house;
  * `mustVoice` = what the reply must voice this turn (a deferred move applied by this settle: arrival / departure of the player's room; a whole-house event that seated the player: production).
  */
+/** ORW-1313: see `recordHeldAssurance`. `from` is the houseguest who gave it; `withIds` the scene's named people (optional). */
+export type RecordHeldAssuranceReq = { from: string; kind: "safe" | "vote" | "loyal"; withIds?: string[] };
+export type RecordHeldAssuranceResult = { accepted: boolean; reason?: "off" | "no-game" | "bad-shape" | "not-here" };
+
 export type TurnFactsView = {
   snapshotId: string;
   room: string;
@@ -4183,6 +4187,9 @@ export interface GameSession {
   recordOpenLedger(req: RecordOpenLedgerReq): RecordOpenLedgerResult;
   /** ORW-1250 / ORW-1317 (step 5, R1): record every open-texture item of one shown reply through one door; idempotent per `messageId`; each item is validated by the same writer its own door uses. */
   recordTexture(req: RecordTextureReq): RecordTextureResult;
+  /** ORW-1313 (TC-5.3): a houseguest's casual assurance to the player that the front end HELD off a draft's recordInteraction until the one check passed the reply that voiced it. The same
+   *  assurance row the recorded scene would have written (the engine's own sincerity roll); who heard it is the engine's earshot read, limited to the scene's named people when given. Played games only. */
+  recordHeldAssurance(req: RecordHeldAssuranceReq): RecordHeldAssuranceResult;
   /** ORW-407 slice 2: mark an open entry kept, broken or withdrawn with a note (the turn is stored; no relationship number changes). */
   resolveOpenLedger(req: ResolveOpenLedgerReq): RecordOpenLedgerResolutionResult;
   /** ORW-407 slice 2: the still-open entries that matter to those here now (bounded; player-visible fields only). [] before a played game. */

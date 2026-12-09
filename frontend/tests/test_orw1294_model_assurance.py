@@ -46,7 +46,8 @@ def test_the_players_own_assurance_is_not_written_twice_and_the_scene_still_reco
     assert "assurance" not in sent[0]
 
 
-def test_a_houseguests_assurance_is_still_sent(sent):
+def test_a_houseguests_assurance_is_still_sent(sent, monkeypatch):
+    monkeypatch.setattr("src.shown_promise_gate._check_on", lambda: False)  # ORW-1313: with the one check on it is held for the verdict instead
     _call(assurance={"kind": "vote", "by": NPC})
     assert sent[0]["assurance"] == {"kind": "vote", "from": NPC}
 

@@ -78,6 +78,7 @@ def test_model_driven_tool_forwards_assurance_and_heard_about_me(monkeypatch):
 
 
 def test_model_driven_tool_npc_assurance_and_junk_dropped(monkeypatch):
+    monkeypatch.setattr("src.shown_promise_gate._check_on", lambda: False)  # ORW-1313: with the one check on it is held for the verdict instead
     kw = _run_tool(monkeypatch, {"content": "c", "withIds": ["npc:1"], "assurance": {"kind": "vote", "by": "npc:1", "sincerity": 0.1},
                                  "heardAboutMe": {"nature": "targeting", "by": "npc:9"}})
     assert kw["assurance"] == {"kind": "vote", "from": "npc:1"}
