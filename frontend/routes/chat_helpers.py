@@ -13264,6 +13264,11 @@ async def build_chat_context(
     # (e.g. fillable PDF → markdown editor doc) so the chat route can
     # announce them to the frontend before streaming.
     auto_opened_docs: list = []
+    try:  # ORW-1561: the player's wait is counted from here
+        from src import orwell_ttfw as _ttfw
+        _ttfw.arrived(session_id)
+    except Exception:  # failsoft-ok: instrumentation only
+        pass
     preprocessed = await preprocess(
         chat_handler, message, att_ids or [], sess,
         auto_opened_docs=auto_opened_docs,

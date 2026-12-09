@@ -92,7 +92,7 @@ def test_ttfw_line_is_written_with_no_flag_set(monkeypatch, _env):
     ls = _lines(_env)
     assert len(ls) == 1
     L = ls[0]
-    assert set(L) == {"ts", "sid", "ttfw_ms", "whole_ms"}
+    assert set(L) == {"ts", "sid", "ttfw_ms", "whole_ms", "pre_ms"} and L["pre_ms"] is None  # no message arrival in a bare loop run
     assert isinstance(L["ttfw_ms"], int) and L["ttfw_ms"] >= 0
     assert isinstance(L["sid"], str) and len(L["sid"]) == 10
 
@@ -154,3 +154,36 @@ def test_ring_is_bounded_and_records_the_line(monkeypatch, _env):
     _drive(monkeypatch)
     assert len(sps.ring()) == 1 and sps.ring()[0]["ttfw_ms"] is not None
     assert sps.RING_MAX == 200
+
+
+def test_the_wait_is_counted_from_the_message_not_from_the_narrator(monkeypatch, _env):
+    """ORW-1561: reading the message and acting on it happens in the context build; the player waits through it, so the clock covers it."""
+    import time
+
+    from routes import chat_helpers as ch
+
+    class _Stop(Exception):
+        pass
+
+    async def slow_preprocess(*a, **k):
+        time.sleep(0.3)
+        raise _Stop
+
+    monkeypatch.setattr(ch, "preprocess", slow_preprocess)
+    monkeypatch.setattr(ch, "extract_preset", lambda *a, **k: None)
+
+    async def go():
+        with pytest.raises(_Stop):
+            await ch.build_chat_context(object(), None, None, None, message="hello", session_id="sess-1")
+
+    asyncio.get_event_loop().run_until_complete(go())
+    _drive(monkeypatch)
+    L = _lines(_env)[0]
+    assert L["pre_ms"] >= 300 and L["ttfw_ms"] >= L["pre_ms"] and L["whole_ms"] >= L["pre_ms"], L
+
+
+def test_an_old_arrival_is_not_charged_to_a_later_turn():
+    from src import orwell_ttfw as sps
+    sps.arrived("sess-old", clock=lambda: 0.0)
+    rec = sps.TurnRecord("sess-old", clock=lambda: sps.ARRIVAL_MAX_S + 1)
+    assert rec.pre_ms is None and rec.t_turn_start == sps.ARRIVAL_MAX_S + 1
