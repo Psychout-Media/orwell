@@ -3,6 +3,7 @@
 > **Status:** **Spec for Ryne, before build** (ORW-972, 2026-11-26; Kevin's decision: design a real bloc vote rather than settle for shielding only). No shipping code is in this PR. Amends 0043 (emergent blocs) and 0107 / 0172 (named alliances, group life) once approved.
 > **Executable spec:** [`0212-bloc-vote-pact.feature`](./0212-bloc-vote-pact.feature) (wired, ORW-1340; the calibration scenario is `@pending`, measured on a runner).
 > **Build (ORW-1340, 2026-12-01):** slices 2-4 are built behind `ORWELL_BLOC_PACT=1` (default OFF until the section 5 gates pass); slice 1's report is `tests/calibration/blocPactReport.test.ts`. Choices made where this note is silent are listed on ORW-1340 as open questions for Ryne.
+> **On (2026-12-09):** default ON (`=0` turns it off). Section 7 and the build's open questions were answered on ORW-1340 (Coordinator default, Ryne can change): judge the lift on the matched played-game report (pacts form only in played games); keep the old threat lean; a break costs the plain broken-promise amount; a breaker votes their own read; add self-preservation scaled by personality, no retaliation; the lift bar is +1.5 to 2 points and finals reach wins a clash. Measured, 200 seeds: trio agreement 93.8% to 96.6%; 8 of 1229 evictions changed; the player evicted 80 times against 78 off, of 178 on the block. Still to build: pacts formed in house-life scenes, with the telling and confession routes.
 
 ## 1. Problem (measured, on the ORW-972 card)
 

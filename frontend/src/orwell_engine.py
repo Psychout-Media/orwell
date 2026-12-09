@@ -1402,7 +1402,7 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
     if isinstance(heard_about_me, dict) and heard_about_me.get("nature") in ("targeting", "betrayal"):
         req["heardAboutMe"] = {k: v for k, v in heard_about_me.items() if k in ("nature", "from")}
     # 0212 / ORW-1340: a vote pact put to the room ({target: a houseguest id, from?: the proposer's id}). Forwarded ONLY when well-formed; the engine checks the vote is live and the target is a nominee, decides who
-    # agrees and who keeps it, and ignores it unless ORWELL_BLOC_PACT=1 (absent / flag off => byte-identical). Never free text, never a number.
+    # agrees and who keeps it, and ignores it when ORWELL_BLOC_PACT=0 (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(pact, dict) and isinstance(pact.get("target"), str) and pact.get("target"):
         req["pact"] = {k: v for k, v in pact.items() if k in ("target", "from") and isinstance(v, str) and v}
     # ORW-586 / 0187: a TYPED promise the scene carried ({what: a closed promise kind, from?: the promiser's id, subject?: who it concerns}). Forwarded ONLY when well-formed; the engine validates the ids and presence again,

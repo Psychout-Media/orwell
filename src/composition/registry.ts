@@ -107,7 +107,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   commands.setSceneMemorySink((holders, kind, subject) => session.rememberPlayerScene(holders, kind, subject));
   // B4: a recorded casual assurance ("you're safe with me") is kept on the live state (flag-gated, default ON; `ORWELL_ASSURANCES=0` turns it off).
   commands.setAssuranceSink((a) => session.recordAssurance(a));
-  // 0212 / ORW-1340: a vote pact put to the room (opt-in, `ORWELL_BLOC_PACT=1`; the engine decides who agrees and who keeps it).
+  // 0212 / ORW-1340: a vote pact put to the room (`ORWELL_BLOC_PACT`, default ON; the engine decides who agrees and who keeps it).
   commands.setPactSink((p) => session.recordBlocPact(p));
   // ORW-586: a typed promise on a recorded scene becomes a termed open-ledger entry (+ its assurance row), the engine validating everything (flag-gated, `ORWELL_PROMISE_TERMS`, default ON).
   commands.setPromiseSink((p) => {

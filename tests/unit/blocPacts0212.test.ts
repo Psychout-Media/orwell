@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { PactLedger, pactProposer, pactTarget, pactAcceptChance, pactStakes, pactPull, pactKeepChance, pactVerdict, defectsFromPact, pactBindsVote, pactAtCount, lapsePactsAtRoll, type BlocPact } from "../../src/engine/blocPacts";
+import { PactLedger, pactProposer, pactTarget, pactAcceptChance, pactStakes, pactPull, pactSelfPreservation, pactKeepChance, pactVerdict, defectsFromPact, pactBindsVote, pactAtCount, lapsePactsAtRoll, type BlocPact } from "../../src/engine/blocPacts";
 import { voteChoice, type SeasonCtx } from "../../src/engine/liveSeason";
 import { RelationshipModel } from "../../src/engine/relationships";
 import { GameSessionRegistry } from "../../src/composition/registry";
@@ -35,6 +35,14 @@ describe("0212 the pure rules", () => {
     expect(pactStakes(5, 5)).toBeGreaterThan(pactStakes(2, 5));
     expect(pactStakes(2, 0)).toBe(0);
     expect(pactKeepChance(0.9)).toBeGreaterThan(pactKeepChance(0.2));
+  });
+
+  it("self-preservation: only a watched member, only against the HOH's wish, and less for the loyal (never a bonus)", () => {
+    const watched = { hohOnMember: 0.9, hohLean: 0.2, loyalty: 0.2 };
+    expect(pactSelfPreservation(watched)).toBeLessThan(0);
+    expect(pactSelfPreservation({ ...watched, hohLean: 0.8 })).toBeCloseTo(0);
+    expect(pactSelfPreservation({ ...watched, hohOnMember: 0 })).toBeCloseTo(0);
+    expect(pactSelfPreservation({ ...watched, loyalty: 0.9 })).toBeGreaterThan(pactSelfPreservation(watched));
   });
   it("a defector breaks whatever the roll; otherwise the member's own roll under the keep chance decides", () => {
     expect(defectsFromPact(0.8, 0.5)).toBe(true);
