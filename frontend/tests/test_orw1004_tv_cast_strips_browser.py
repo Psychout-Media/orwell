@@ -87,3 +87,33 @@ def test_the_welcome_card_shows_whole(fe, vw, vh, dsf):
             assert page.evaluate(_OUTSIDE, ["#orwell-notice-zone", "#orwell-premiere-tutorial"]) == 0, f"{vw}x{vh}@{dsf}: the welcome card is cut off"
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("vw,vh,dsf", CASES)
+def test_a_docked_window_title_stays_clear_of_its_buttons(fe, vw, vh, dsf):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_context(viewport={"width": vw, "height": vh}, device_scale_factor=dsf).new_page()
+            _stub(page, "/api/orwell/state*", {"started": True, "phase": "finale", "week": 14, "player": _ME, "house": _HOUSE})
+            _stub(page, "/api/orwell/recap*", {"recap": {"finished": True, "winner": {"name": "W"}, "weeksPlayed": 14, "placement": "jury", "highlights": ["Week 1: a vote"]}})
+            page.goto(fe, wait_until="domcontentloaded")
+            for _ in range(200):
+                if page.evaluate("typeof window._orwellRetroEnsure === 'function'"):
+                    break
+                page.wait_for_timeout(150)
+            page.evaluate("sessionStorage.removeItem('orwell-retro-dismissed'); window._orwellRetroEnsure()")
+            for _ in range(100):
+                if page.evaluate("!!document.querySelector('#orwell-retro.ow-docked .ow-title')"):
+                    break
+                page.wait_for_timeout(150)
+            else:
+                raise AssertionError("the retrospective never docked")
+            page.add_style_tag(content="*{animation:none!important;transition:none!important}")
+            page.wait_for_timeout(300)
+            assert page.evaluate("""(() => { const t = document.querySelector('#orwell-retro .ow-title').getBoundingClientRect();
+              return [...document.querySelectorAll('#orwell-retro .ow-controls button')].filter(b => { const r = b.getBoundingClientRect();
+                return r.width && r.right > t.left + 0.5 && r.left < t.right - 0.5; }).length; })()""") == 0
+        finally:
+            browser.close()
