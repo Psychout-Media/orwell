@@ -633,6 +633,105 @@ async def decide(text: str, view: dict, *, call: Callable[..., Awaitable[str]], 
     return {**v, "outcome": "committed" if committed else "empty", "latencyMs": ms}
 
 
+async def _read_view(user: Optional[str], previous_reply: Optional[str], engine: Any) -> Optional[tuple]:
+    """(state, whereabouts, id->name, view) from three engine reads; None when there is no running game to plan for. Changes nothing."""
+    from routes import chat_helpers as _ch
+    from src.agent_loop import _HOUSE_ROOMS, _season_room_names
+    state = await engine.get_game_state(user=user)
+    if not isinstance(state, dict) or state.get("started") is False:
+        return None
+    status = await engine.game_status(user=user)
+    pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}
+    wa = await engine.whereabouts(user=user)
+    if not isinstance(wa, dict):
+        return None
+    house = [h for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"]
+    asleep = [a.get("id") for a in (state.get("asleep") or []) if isinstance(a, dict) and a.get("id")]
+    present_ids = [p.get("id") for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id")]
+    nm = {h["id"]: str(h["name"]) for h in house}
+    people = [{"id": i, "name": nm[i]} for i in present_ids if i in nm]
+    names = _season_room_names(user) or _ch.room_names_of(wa)
+    view = {"present": people, "awake": [p["id"] for p in people if p["id"] not in set(asleep)], "asleep": asleep,
+            "known": [{"id": h["id"], "name": str(h["name"])} for h in house], "rooms": list(_HOUSE_ROOMS), "room_names": names,
+            "here": wa.get("room"), "prev": previous_reply,
+            "lock": ((wa.get("privateTalk") or {}).get("with") or {}).get("id") if isinstance(wa.get("privateTalk"), dict) else None,
+            "talk_ask": ((state.get("openTalkAsk") or {}).get("from") or {}).get("id") if isinstance(state.get("openTalkAsk"), dict) else None,
+            "last_partner": last_partner(user, wa.get("room")), "last_speaker": last_speaker(previous_reply, people),
+            "pending": ((pend.get("kind") or pend.get("type") or "pending") if isinstance(pend, dict) and pend else None),
+            "earshot_out": sorted({p.get("id") for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("outOfEarshot") and isinstance(p.get("id"), str)})}
+    return state, wa, nm, view
+
+
+def _model_call(sess: Any, user: Optional[str]) -> Callable[..., Awaitable[str]]:
+    from src.llm_core import llm_call_async
+    from src.endpoint_resolver import resolve_session_headers
+    url = getattr(sess, "endpoint_url", "") or ""
+    model = getattr(sess, "model", "") or ""
+    hdrs = resolve_session_headers(sess, user)
+
+    async def call(**kw):
+        return await llm_call_async(url=url, model=model, headers=hdrs, call_class="utility-extraction", user=user, **kw)
+    return call
+
+
+# ── ORW-1561: the plan call started alongside the reading ──────────────────────────────────────
+#: user -> {"messages": the exact prompt sent (None until built), "task"}. Used only when the slot builds the SAME prompt after the player's own act.
+_EARLY: dict = {}
+
+
+def drop_early(user: Optional[str]) -> None:
+    box = _EARLY.pop(user or "default", None)
+    if box:
+        box["task"].cancel()
+
+
+def start_early(text: Any, user: Optional[str], *, sess: Any = None, previous_reply: Optional[str] = None, engine: Any = None, call: Any = None) -> None:
+    """Ask the planner now, while the message is still being read. Commits nothing. Never raises."""
+    try:
+        drop_early(user)
+        if not enabled() or not isinstance(text, str) or not text.strip():
+            return
+        if engine is None:
+            from src import orwell_engine as engine  # type: ignore[no-redef]
+        box: dict = {"messages": None}
+
+        async def run() -> Optional[str]:
+            from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE
+            got = await _read_view(user, previous_reply, engine)
+            if got is None or prefilter(text, got[3]):
+                return None
+            box["messages"] = build_messages(text, got[3], _EXTRACTION_UNTRUSTED_FENCE)
+            return await (call or _model_call(sess, user))(messages=box["messages"], temperature=0, max_tokens=500)
+
+        box["task"] = asyncio.get_running_loop().create_task(run())
+        box["task"].add_done_callback(lambda t: t.cancelled() or t.exception())  # a failure is the slot's to meet: it asks again
+        _EARLY[user or "default"] = box
+    except Exception as e:  # failsoft-ok: plan-commit-fail-soft - the slot asks in its own time
+        logger.debug("plan-commit early start failed: %s", e)
+
+
+def _with_early(user: Optional[str], messages: list, call: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[str]]:
+    """``call``, answered by the early request when that one sent exactly ``messages``; otherwise the early one is dropped and the model is asked now."""
+    box = _EARLY.pop(user or "default", None)
+    if box is None:
+        return call
+    if box["messages"] != messages:
+        box["task"].cancel()
+        bump("early-dropped")
+        return call
+
+    async def early(**kw):
+        try:
+            raw = await box["task"]
+        except Exception:  # failsoft-ok: the early request failed; ask again
+            raw = None
+        if raw is None:
+            return await call(**kw)
+        bump("early-used")
+        return raw
+    return early
+
+
 # ── the slot (chat_helpers, after the player's own move slot, before the briefing) ─────────────
 async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = None, previous_reply: Optional[str] = None, engine: Any = None, call: Any = None) -> bool:
     """Plan, check and commit the planned houseguest moves now; stash the scene for the loop to stage after the turn-start settle. Returns True when something was
@@ -643,40 +742,16 @@ async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = 
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]
         from routes import chat_helpers as _ch
-        from src.agent_loop import _HOUSE_ROOMS, _EXTRACTION_UNTRUSTED_FENCE, _season_room_names
-        state = await engine.get_game_state(user=user)
-        if not isinstance(state, dict) or state.get("started") is False:
+        from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE
+        got = await _read_view(user, previous_reply, engine)
+        if got is None:
             return False
-        status = await engine.game_status(user=user)
-        pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}
-        wa = await engine.whereabouts(user=user)
-        if not isinstance(wa, dict):
-            return False
-        house = [h for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"]
-        asleep = [a.get("id") for a in (state.get("asleep") or []) if isinstance(a, dict) and a.get("id")]
-        present_ids = [p.get("id") for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id")]
-        nm = {h["id"]: str(h["name"]) for h in house}
-        people = [{"id": i, "name": nm[i]} for i in present_ids if i in nm]
-        names = _season_room_names(user) or _ch.room_names_of(wa)
-        view = {"present": people, "awake": [p["id"] for p in people if p["id"] not in set(asleep)], "asleep": asleep,
-                "known": [{"id": h["id"], "name": str(h["name"])} for h in house], "rooms": list(_HOUSE_ROOMS), "room_names": names,
-                "here": wa.get("room"), "prev": previous_reply,
-                "lock": ((wa.get("privateTalk") or {}).get("with") or {}).get("id") if isinstance(wa.get("privateTalk"), dict) else None,
-                "talk_ask": ((state.get("openTalkAsk") or {}).get("from") or {}).get("id") if isinstance(state.get("openTalkAsk"), dict) else None,
-                "last_partner": last_partner(user, wa.get("room")), "last_speaker": last_speaker(previous_reply, people),
-                "pending": ((pend.get("kind") or pend.get("type") or "pending") if isinstance(pend, dict) and pend else None),
-                "earshot_out": sorted({p.get("id") for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("outOfEarshot") and isinstance(p.get("id"), str)})}
+        state, wa, nm, view = got
         from src import reading_intents as _ri
         view["asked"] = _ri.asked(user, text)
         if call is None:
-            from src.llm_core import llm_call_async
-            from src.endpoint_resolver import resolve_session_headers
-            url = getattr(sess, "endpoint_url", "") or ""
-            model = getattr(sess, "model", "") or ""
-            hdrs = resolve_session_headers(sess, user)
-
-            async def call(**kw):  # noqa: E306
-                return await llm_call_async(url=url, model=model, headers=hdrs, call_class="utility-extraction", user=user, **kw)
+            call = _model_call(sess, user)
+        call = _with_early(user, build_messages(text, view, _EXTRACTION_UNTRUSTED_FENCE), call)
         d = await decide(text, view, call=call, fence=_EXTRACTION_UNTRUSTED_FENCE)
         logger.info("[orwell] plan-commit outcome=%s ms=%.0f scene=%s moves=%d press=%s pledge=%s codes=%s user=%s", d["outcome"], d["latencyMs"], bool(d["scene"]), len(d["moves"]),
                     bool(d.get("confide")), bool(d.get("pledge")), d["codes"], user)
