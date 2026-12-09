@@ -469,6 +469,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
     witnessSet: [PLAYER, ...ev.participants.filter((p) => p !== PLAYER)],
     hidden: false,
     content: ev.content,
+    ...(ev.beat === "comp-elimination" ? { compRound: true as const } : {}),
   }));
   // One-off witnessed events (a deal made / a promise broken, 0039). Hidden iff the player is NOT
   // a witness — so a player-party deal is their knowledge, never the Vault.

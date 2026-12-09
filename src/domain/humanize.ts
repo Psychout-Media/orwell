@@ -65,7 +65,7 @@ const ID_INTRODUCERS: ReadonlySet<string> = new Set([
   // "evicts ${evictee}", "nominates ${a} and ${b}", "votes for ${voted}", "saves ${x}", …).
   "evict", "evicts", "evicted", "evicting", "name", "names", "named", "nominate", "nominates",
   "nominated", "nominating", "vote", "votes", "voted", "save", "saves", "saved", "beat", "beats",
-  "join", "joins", "tell", "tells", "told",
+  "join", "joins", "tell", "tells", "told", "leave", "leaves", "pick", "picks",
   // prepositions / conjunctions that directly precede a person reference in beat prose
   // ("votes for X", "uses the veto on X", "wins over X", "A and B", "X with/without/against Y").
   "for", "on", "over", "to", "with", "without", "against", "and", "or", "nor",

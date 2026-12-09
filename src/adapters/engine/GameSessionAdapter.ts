@@ -20977,7 +20977,7 @@ export class GameSessionAdapter implements GameSession {
         : (m.betrayed || m.blindsided) ? "sour"
         : m.disrespected ? "cool"
         : m.respected ? "warm" : "even";
-      const week = live.voteRecord?.find((r) => r.evictee === id)?.week ?? null;
+      const week = live.voteRecord?.filter((r) => r.evictee === id).at(-1)?.week ?? null;
       jurors.push({ id, name: this.nameOf(id), evictedWeek: week, bearing });
     });
     return { jurors };
@@ -20987,10 +20987,10 @@ export class GameSessionAdapter implements GameSession {
   private juryHousePacingEnabled = flagDefaultOn("ORWELL_JURY_HOUSE_PACING");
   setJuryHousePacingEnabled(on: boolean): void { this.juryHousePacingEnabled = on; }
   private juryPacingDay(): number { return this.live?.dayNumber ?? this.live?.week ?? 0; }
-  /** The PUBLIC season lines (the broadcast record: ceremony and competition beats, never a hidden scene; the same predicate `couchMoments` uses), from event index `from` to `to`. */
+  /** The PUBLIC season lines (the broadcast record: ceremony and competition results, not each knock-out round; never a hidden scene), from event index `from` to `to`. */
   private publicSeasonLines(from: number, to?: number): string[] {
     return (this.record?.events() ?? []).slice(from, to)
-      .filter((e) => !e.hidden && e.id.startsWith("season:") && e.type === "house-event" && e.content.trim().length > 0)
+      .filter((e) => !e.hidden && e.id.startsWith("season:") && e.type === "house-event" && !e.compRound && e.content.trim().length > 0)
       .map((e) => e.content.trim().slice(0, 240));
   }
   /**
@@ -21014,7 +21014,7 @@ export class GameSessionAdapter implements GameSession {
       if (seen[id] === undefined) seen[id] = seq;
       if (seen[id] !== seq) continue;
       const name = this.nameOf(id);
-      const week = live.voteRecord?.find((r) => r.evictee === id)?.week;
+      const week = live.voteRecord?.filter((r) => r.evictee === id).at(-1)?.week; // a returnee's LAST eviction
       const said = this.publicSeasonLines(live.juryFromEvent).filter((l) => l.includes(name)).slice(-JURY_HOUSE_PACING.arrivalLines);
       news.push(`${name} has just joined the jury house${week !== undefined ? `, voted out in week ${week}` : ""}.${said.length ? ` The broadcast showed: ${said.join(" ")}` : ""}`);
     }
@@ -27338,7 +27338,7 @@ export class GameSessionAdapter implements GameSession {
     if (idx < 0) return null;
     const cast = this.house.npcs.length + 1;
     const finalN = cast - idx; // houseguests remaining (incl. the player) when they were evicted
-    const week = this.live.voteRecord?.find((r) => r.evictee === me)?.week;
+    const week = this.live.voteRecord?.filter((r) => r.evictee === me).at(-1)?.week;
     let s = `You were evicted${week ? ` in week ${week}` : ""}, going out at the Final ${finalN}`;
     if (this.seatOf(me) === "jury") {
       s += ", then sat on the jury";
