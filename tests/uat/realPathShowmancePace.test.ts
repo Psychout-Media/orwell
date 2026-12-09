@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { SHOWMANCE_PACE } from "../../src/engine/attractionLife";
 import { playedGame } from "../support/playedGame";
+import { PLAYER } from "../../src/domain/ids";
 import { firstSeedWhereSync } from "../support/firstSeedWhere";
 
 /**
@@ -79,6 +80,40 @@ describe("ORW-736 REAL PATH: a showmance builds slowly in a played season", () =
     expect((off.s as unknown as Priv).live.showmancePace).toBeUndefined();
   }, 900_000);
 
-  // ORW-842 / ORW-1401: "a strong pair reaches the public couple stage within about five weeks, never before the earliest public day" is rebuilt on a constructed pair: tests/unit/showmancePacePublic842.test.ts (the played scan found no seed on any gameplay change).
-  it.todo("real path: the player's own romance runs the same pace, not attempted: it needs the player's gender facet set in casting and a houseguest drawn to them, which the played driver does not reach (ORW-736)");
+  // ORW-842 / ORW-1401: "a strong pair reaches the public couple stage within about five weeks" is rebuilt on a constructed pair: tests/unit/showmancePacePublic842.test.ts (the played scan found no seed on any gameplay change).
+});
+
+describe("ORW-842 REAL PATH: the player's own romance runs the same pace", () => {
+  it("courting a houseguest through the player's own tools builds it level by level, never faster than the minimums", async () => {
+    type Me = { live: Priv["live"] & { chemistry?: Record<string, number> }; house: { npcs: Array<{ id: string }> } };
+    let got: { rec: Pace; since: number; seed: number } | undefined;
+    for (let seed = 1; seed <= 12 && !got; seed++) {
+      const g = playedGame({ seed, user: `me-${seed}`, genderPresentation: seed % 2 ? "woman" : "man" });
+      const p = g.s as unknown as Me;
+      let courting: string | undefined, finished = false;
+      for (let i = 0; i < 4000 && !finished && !got; i++) {
+        finished = g.turn().finished === true;
+        if (i % 6 !== 3) continue;
+        // the houseguest drawn most to the player (read only, to choose whom to court: the player's own choice)
+        const living = (g.s as unknown as { livingIds(): string[] }).livingIds();
+        if (living.length && !living.includes(PLAYER)) break;
+        if (!courting || !living.includes(courting)) courting = living.filter((id) => id !== PLAYER).sort((a, b) => (p.live.chemistry?.[`chem:${b}>${PLAYER}`] ?? 0) - (p.live.chemistry?.[`chem:${a}>${PLAYER}`] ?? 0))[0];
+        const room = (g.s as unknown as { presence?: Map<string, string> }).presence?.get(courting!);
+        if (room) await g.sb.mcp.player.callTool("moveTo", { room }).catch(() => null);
+        await g.sb.mcp.player.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, courting], content: "a slow, flirtatious talk, close together", kind: "showmance" }).catch(() => null);
+        const pk = Object.keys(p.live.showmancePace ?? {}).find((k) => k.split("|").includes(PLAYER) && (p.live.showmancePace![k]!.steps.length ?? 0) >= 2);
+        if (pk) got = { rec: p.live.showmancePace![pk]!, since: p.live.romances![pk]!, seed };
+      }
+    }
+    expect(got, "a player romance climbed two steps in one of the seeds").toBeDefined();
+    process.stdout.write(`PLAYER-ROMANCE seed=${got!.seed} since=${got!.since} steps=${JSON.stringify(got!.rec.steps.map((x) => [x.day, x.from, x.to]))}\n`);
+    const min = SHOWMANCE_PACE.minDays.map((m) => m * (1 - SHOWMANCE_PACE.jitter));
+    got!.rec.steps.forEach((step, i) => {
+      expect(Math.abs(step.to - step.from)).toBe(1);
+      if (step.to < step.from) return;
+      const entered = i === 0 ? got!.since : got!.rec.steps[i - 1]!.day;
+      expect(step.day - entered, "a step up waits that level's minimum").toBeGreaterThanOrEqual(min[step.from]! - 1);
+      if (step.to === 4) expect(step.day).toBeGreaterThanOrEqual(SHOWMANCE_PACE.publicNotBeforeDay);
+    });
+  }, 900_000);
 });
