@@ -160,6 +160,7 @@ import { validateTraits, validateCulture, validateReflection } from "../../engin
 import { jurorArchetypeFor, finalHohChoice, estimateJuryShare, type FinalHohOption } from "../../engine/juryMinds";
 import type { Agenda, Goal, AgendaCharacter, AgendaView, AgendaBoard, AgendaTrigger } from "../../engine/agenda";
 import { seedAgenda, recheckAgenda, mullAgenda, tieAvoids, agendaRoll } from "../../engine/agenda";
+import { CHORE_FEUD, choreSubject } from "../../engine/choreFeud"; // ORW-48
 import { AUDIENCE, crowdFor, emptyStanding, evictionKey, fanThreatFor, favoriteOf, foldMoment, tasteOf, type CrowdReaction } from "../../engine/audience";
 import type { EditMoment, EditMomentKind } from "../../engine/editWorthiness";
 import { questionLive, questionAnswered } from "../../engine/voteQuestions";
@@ -19342,15 +19343,25 @@ export class GameSessionAdapter implements GameSession {
         const people = [...new Set([p.actor, ...p.with])].filter((x) => x !== house.player.id);
         const dodge = this.npcDodge(p, `${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}`); // ORW-1078
         let again = false;
+        let over = "";
+        let boil = false;
         if (p.kind === "chore-fight" && s.playedGame === true) {
           const key = [p.actor, partner].sort().join("|");
           const rec = ((s.choreFeuds ??= {})[key] ??= { n: 0, seen: 0 });
           again = rec.seen > 0 && !quarrelled.has(key); // "again" only of a quarrel the player has seen before: an unseen one stays unseen
-          if (!quarrelled.has(key)) { rec.n++; if (roomPlans.has(p)) rec.seen++; quarrelled.add(key); }
+          rec.subject ??= choreSubject([p.actor, partner].flatMap((id) => authored[id]?.habits ?? habitsFor(this.agendaCharacterOf(id)!, id, seed)), agendaRoll(seed, key, "chore-subject"));
+          over = `, this one about ${rec.subject}`;
+          if (!quarrelled.has(key)) {
+            rec.n++;
+            if (roomPlans.has(p)) rec.seen++;
+            quarrelled.add(key);
+            if (rec.n >= CHORE_FEUD.blowUpAt && !rec.blown) { rec.blown = true; boil = true; }
+          }
         }
-        if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge, again); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
+        if (boil) this.recordChoreBlowUp(events, p.actor, partner, s.choreFeuds![[p.actor, partner].sort().join("|")]!.subject!, stretchIndex, `${seed}:chore-blowup:${day}:${hour}`, knowledge);
+        if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge, again, over); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
         else {
-        const content = actionLine(p);
+        const content = actionLine(p) + over;
         const event: GameEvent = {
           id: `offscreen:${type}:${events.count()}:${hashSeed(`${seed}:life:${day}:${hour}:${p.actor}:${p.kind}`) % 1_000_000_000}`,
           ts: stretchIndex, type, initiator: p.actor, witnessSet: people, hidden: true, content, baseContent: content,
@@ -19415,11 +19426,11 @@ export class GameSessionAdapter implements GameSession {
    * (`roomActLine`), never the goal. It carries no `houseLife` record, so the bond record reads the actor and the first partner as the principals and the player (and anyone else there) as watchers (ORW-609).
    * It folds here through the scene's own interaction type on its own keyed stream (the orchestrator's fold uses the shared one), and the player holds it as something they witnessed.
    */
-  private recordRoomAct(events: EventStore, p: PlannedAction, type: InteractionType, people: readonly EntityId[], k: { day: number; hour: number; stretchIndex: number }, seed: number, knowledge?: KnowledgeService, dodge?: DodgeFact, again = false): void {
+  private recordRoomAct(events: EventStore, p: PlannedAction, type: InteractionType, people: readonly EntityId[], k: { day: number; hour: number; stretchIndex: number }, seed: number, knowledge?: KnowledgeService, dodge?: DodgeFact, again = false, over = ""): void {
     const me = this.house!.player.id;
     const partner = p.with[0]!;
     // ORW-1078: what the player sees when the one pressed does not answer: that they turn it aside (and hand it back), never why; the narrator words how
-    const content = roomActLine(p, (id) => this.nameOf(id)) + (again ? " again, sharper than last time" : "") + (dodge ? `; ${this.nameOf(partner)} turns the question aside${dodge.pushesBack ? " and hands it back" : ""}` : "");
+    const content = roomActLine(p, (id) => this.nameOf(id)) + over + (again ? " again, sharper than last time" : "") + (dodge ? `; ${this.nameOf(partner)} turns the question aside${dodge.pushesBack ? " and hands it back" : ""}` : "");
     const id = `roomlife:${this.roomLifeHourKey(k)}|${p.actor}|${events.count()}`;
     events.record({
       id,
@@ -19431,6 +19442,25 @@ export class GameSessionAdapter implements GameSession {
     this.rel.applyImpactDirected(partner, p.actor, sway.warm === 1 && sway.sore === 1 ? impact : scaleImpactByValence(impact, sway.warm, sway.sore), rng);
     this.recordOffscreenScene(p.actor, partner, type);
     if (knowledge && !knowledge.knownTo(me).some((f) => f.content === content)) knowledge.seedBelief(me, { content, factId: id, confidence: 1, hops: 0, distortion: 0 }, "witnessed");
+  }
+
+  /**
+   * ORW-48: a pair's third quarrel over the same thing is heard through the house. Everyone awake hears it (the player too, if they are up); each hearer's read of the two moves a little,
+   * on its own keyed stream. The line says who and over what, never anything either of them feels underneath.
+   */
+  private recordChoreBlowUp(events: EventStore, a: EntityId, b: EntityId, subject: string, ts: number, key: string, knowledge?: KnowledgeService): void {
+    const me = this.house!.player.id;
+    const awake = this.awakeNow();
+    const away = this.diaryAwayIds(); // in the Diary Room: hears nothing
+    const hearers = this.livingIds().filter((id) => id !== a && id !== b && (!awake || awake.has(id)) && !away?.has(id));
+    const heard = hearers.includes(me);
+    const name = (id: EntityId): string => (heard ? this.nameOf(id) : id);
+    const content = `${name(a)} and ${name(b)} finally had it out over ${subject}, loud enough for the whole house to hear`;
+    const id = `chore-blowup:${[a, b].sort().join("|")}`;
+    events.record({ id, ts, type: "conflict", initiator: a, witnessSet: [a, b, ...hearers], hidden: !heard, content, baseContent: content });
+    const rng = new SeededRandom(hashSeed(key));
+    for (const w of hearers) if (w !== me) for (const of of [a, b]) this.rel.applyImpactDirected(w, of, scaleImpact(natureFoldImpact("conflict"), CHORE_FEUD.hearerShare), rng);
+    if (heard) knowledge?.seedBelief(me, { content, factId: id, confidence: 1, hops: 0, distortion: 0 }, "witnessed");
   }
 
   // --- ORW-312 (ORW-253 slice 1, spec 0145): NPC agendas on the live season. VAULT-CLASS; nothing reads them yet. --------------------------------------------------------------
