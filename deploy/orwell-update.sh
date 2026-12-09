@@ -1515,6 +1515,15 @@ if [[ -f "$ENV_FILE" && -r "$ENV_DEFAULTS_LIB" ]]; then
   done < <(orwell_optin_env_defaults "${APP_DIR}/data")
   # 2. multi-user identity (cross-user isolation)
   _env_add_if_absent "ORWELL_ENGINE_MULTIUSER" "1"
+  # 3a. ORW-241: the engine's player-route secret — MINTED when neither it nor its legacy name is set (an engine with no token is
+  #     open on loopback). Never copied from the admin token: each secret is drawn fresh, install.sh's exact idiom. Both services
+  #     read data/.env and restart together below, so the front end sends the same token the engine starts requiring.
+  if ! grep -qs '^ORWELL_ENGINE_TOKEN=' "$ENV_FILE" && ! grep -qs '^BBAI_ENGINE_TOKEN=' "$ENV_FILE"; then
+    _engine_secret="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    printf 'ORWELL_ENGINE_TOKEN=%s\n' "$_engine_secret" >> "$RECON_TMP"
+    recon_added="${recon_added} ORWELL_ENGINE_TOKEN(minted)"
+    ENGINE_TOKEN_MINTED=1    # ORW-241: the restart below then covers both services, so the engine requires it this update
+  fi
   # 3. admin/God-Mode secret — MINTED (not defaulted/copied) only when absent, install.sh's exact idiom.
   if ! grep -qs '^ORWELL_ENGINE_ADMIN_TOKEN=' "$ENV_FILE"; then
     _admin_secret="$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -2044,6 +2053,8 @@ else
     # Scope from what the services are RUNNING (the marker), not from the previous checkout.
     RESTART_SCOPE="$(update_scope_since_restart "$APP_DIR")"
   fi
+  # ORW-241: a token minted into data/.env this run takes effect now: both services restart and read it together.
+  if [[ "${ENGINE_TOKEN_MINTED:-0}" == 1 ]]; then RESTART_SCOPE=both; fi
   if true; then
     # ORW-406: --force still waits for the turn (bounded); only --force-now skips it.
     if type update_wait_for_no_turn >/dev/null 2>&1; then
