@@ -35,6 +35,7 @@ VOICED_TARGET = 0.95
 #: ORW-1269 (TC-0.10): the contract's targets for the measures that have a number today (decision record 0023, "How we will know it is accurate").
 REDO_MAX_RATE = 0.05          # replies written twice: under 5% of turns
 MIDTALK_TARGET = 1.0          # mid-talk departures voiced with a visible exit and a reason: 100%
+TTFW_MAX_MS = 7000            # ORW-1252: time from message to first word, no worse than the pre-contract median (about 7 seconds), read as the season's p50
 
 
 def strict_count(v: Any) -> int | None:
@@ -289,6 +290,9 @@ def missed_targets(r: dict) -> list[str]:
     rr = r.get("redoRate")
     if isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr >= REDO_MAX_RATE:
         out.append("replies written twice: %s of turns (target under %d%%)" % (_pct(rr), round(REDO_MAX_RATE * 100)))
+    tw = r.get("ttfwSeasonP50Ms")
+    if isinstance(tw, (int, float)) and not isinstance(tw, bool) and tw > TTFW_MAX_MS:
+        out.append("time to first word: %.1fs median over %d turns (target %ds or less)" % (tw / 1000.0, int(r.get("ttfwSeasonN") or 0), TTFW_MAX_MS // 1000))
     return out
 
 
