@@ -67,6 +67,27 @@ export function meetingPrice(outcome: ListenerOutcome, archetype: string | undef
   return { ...(threat ? { threat } : {}), ...(affinity ? { affinity } : {}) };
 }
 
+/**
+ * ORW-57: a meeting that accuses nobody - the caller speaks to the gathered house about where they stand. Engine-only record, append-only. It shares the one weekly pace with accusations.
+ */
+export interface HousePlea { week: number; day: number; caller: EntityId; attendees: EntityId[]; playerPresent: boolean }
+export const PLEA = {
+  /** A listener is won over, or turned off, by how they already read the caller plus their mood that day (`roll`). */
+  wonOver: 0.55, turnedOff: 0.4, swing: 0.3,
+  won: { affinity: 0.04, trust: 0.02 },
+  /** A nominee's chance of calling one before the vote, when the voters are colder on them than on the other nominee. */
+  nomineeChance: 0.35,
+} as const;
+export function pleaOutcome(trust: number, affinity: number, roll: number): ListenerOutcome {
+  const read = (trust + affinity) / 2 + (clamp01(roll) - 0.5) * PLEA.swing;
+  return read > PLEA.wonOver ? "holds-harder" : read < PLEA.turnedOff ? "doubts" : "unmoved";
+}
+/** One listener's move toward the caller: won over warms them; either way the price of calling the house together applies. */
+export function pleaImpact(outcome: ListenerOutcome, archetype: string | undefined): { threat?: number; affinity?: number; trust?: number } {
+  const price = meetingPrice(outcome, archetype);
+  return outcome === "holds-harder" ? { ...price, affinity: (price.affinity ?? 0) + PLEA.won.affinity, trust: PLEA.won.trust } : price;
+}
+
 /** Archetype cunning (0..1): how readily the accused turns it around on the accuser. */
 const CUNNING_BY_ARCHETYPE: Readonly<Record<string, number>> = {
   mastermind: 0.9, villain: 0.8, analyst: 0.6, wildcard: 0.55, "social-butterfly": 0.5, flirt: 0.5, floater: 0.4,

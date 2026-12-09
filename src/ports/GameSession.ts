@@ -678,6 +678,8 @@ export interface GameStateView {
   playerAddress?: { kind: "one" | "group" | "room" | "unknown"; to: string[]; about: string[] };
   /** 0156 (theme 2, slice 7b): the house meeting the player was in the house and awake to hear, as the speakers' words (moment prompt only, one turn). Names only; never whether anything said is true, why it was called, ids, or how any houseguest took it. Absent otherwise. */
   houseMeeting?: HouseMeetingView;
+  /** ORW-57 (moment prompt only): the house was called together and nobody was accused: who spoke about themselves. Names only; one turn. */
+  housePlea?: { caller: string; byPlayer?: true };
   /**
    * ORW-408 (getGameState): THIS WEEK's house meeting the player was in the house and awake to hear, as a standing fact (the same names-only view as `houseMeeting`, on every read, never marked shown), so
    * the front end's pre-display check can hold a reply that voices the accused answering otherwise. Absent when the player heard none this week or is out of the game.

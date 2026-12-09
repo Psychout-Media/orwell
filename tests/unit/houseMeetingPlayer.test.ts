@@ -27,9 +27,9 @@ describe("the player's house-meeting call and the narrator seam (0156 slice 7b)"
     expect(line).toMatch(/speakers' own words/);
   });
 
-  it("nothing is held for unrelated words, a negation, a bare call, or a claim without a call", () => {
+  it("nothing is held for unrelated words, a negation, or a claim without a call", () => {
     const { s, a, b } = season();
-    for (const text of ["I go to the kitchen.", "I won't call a house meeting.", "I call a house meeting.", `${a} is going after ${b}.`]) {
+    for (const text of ["I go to the kitchen.", "I won't call a house meeting.", `${a} is going after ${b}.`]) {
       s.resolvePlayerMove({ text });
       expect(s.houseMeetingThePlayerHeard(), text).toBeUndefined();
       expect(meetingLine(s), text).toBeUndefined();
