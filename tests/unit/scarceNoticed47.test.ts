@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { PLAYER } from "../../src/domain/ids";
-import { ABSENCE, scarceBar } from "../../src/engine/absence";
+import { ABSENCE, commonRoom, scarceBar } from "../../src/engine/absence";
+import { areVisible, HOUSE_ROOMS } from "../../src/domain/house";
 import { playMixGame } from "../support/houseMixDriver";
 
 /** ORW-47 slice 1: somebody with a stake in the player notices the player has not been around, comes over about it, and cools a little if it runs into the night. Roles only. */
@@ -45,6 +46,13 @@ describe("the player's absence is noticed (ORW-47)", () => {
     expect(g.x.scarceNow(g.ally)).toBe(false);
   });
 
+  it("hours the player is in their eyeshot do not count", () => {
+    const g = game();
+    const seen = HOUSE_ROOMS.flatMap((a) => HOUSE_ROOMS.map((b) => [a, b] as const)).find(([a, b]) => commonRoom(a) && areVisible(a, b))!;
+    g.hours(g.long * 2, seen[0], seen[1]);
+    expect(g.x.scarceNow(g.ally)).toBe(false);
+  });
+
   it("still missing at night cools them a little; not otherwise", () => {
     const g = game();
     const before = g.x.rel.edge(g.ally, PLAYER).affinity;
@@ -55,6 +63,26 @@ describe("the player's absence is noticed (ORW-47)", () => {
     const after = g.x.rel.edge(g.ally, PLAYER).affinity;
     expect(after).toBeLessThan(before);
     expect(before - after).toBeLessThanOrEqual(Math.abs(ABSENCE.overnightAffinity) * 3);
+  });
+
+  it("somebody says the player has not been around, once a day, as a bare fact", () => {
+    const g = game();
+    const heard: Array<{ to: string; content: string }> = [];
+    const knowledge = new Proxy({}, { get: (_t, k) => (...args: Any[]) => {
+      if (typeof k === "string" && /seed|tell|surface|record/i.test(k)) heard.push({ to: String(args[0]), content: JSON.stringify(args) });
+      return [];
+    } });
+    g.x.rel.edge(g.ally, g.stranger).affinity = 0.9;
+    g.x.sayPlayerScarce(knowledge);
+    expect(heard, "nobody is missing anyone yet").toHaveLength(0);
+    g.hours(g.long, "kitchen");
+    g.x.live.dayNumber = 3;
+    g.x.sayPlayerScarce(knowledge);
+    expect(g.x.live.scarce.toldDay).toBe(3);
+    const first = heard.length;
+    expect(heard.some((h) => h.content.includes("hasn't been around much")), "it travels to someone").toBe(true);
+    g.x.sayPlayerScarce(knowledge);
+    expect(heard.length, "once a day").toBe(first);
   });
 
   it("played seasons: somebody comes over about it", async () => {

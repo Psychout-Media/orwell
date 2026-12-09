@@ -70,7 +70,7 @@ import {
   selectNemesis, NEMESIS, NO_NEMESIS,
   type Campaign, type CampaignActor, type Influence, type Drive, type NemesisTrack, type NemesisCandidate,
 } from "../../engine/campaigns";
-import { whisperConspicuousPairings, whisperLongDiaryStay, type DiaryStaySighting, whisperHabitSighting, type HabitSighting } from "../../engine/houseSuspicion";
+import { whisperScarce, whisperConspicuousPairings, whisperLongDiaryStay, type DiaryStaySighting, whisperHabitSighting, type HabitSighting } from "../../engine/houseSuspicion";
 import { issueNightBatch, publicTraits, validateAllianceName, normName, type TraitTable } from "../../engine/allianceNaming";
 import { pairKey, isClosePair, inDebriefWindow, habitRoom, nicknameOf, allianceNameFromHouse, noteIdentity, noteWords, validateGroupIdentity, GROUP_IDENTITY, type PairCloseness } from "../../engine/groupIdentity";
 import { runJuryHouseStretch, bearingWord, mannerGrudge } from "../../engine/juryHouse";
@@ -12376,6 +12376,7 @@ export class GameSessionAdapter implements GameSession {
     this.npcCallsHouseMeeting();
     this.whisperHabits(knowledge); // ORW-566 (spec 0183 part b): own stream, empty unless a habit was seen
     this.whisperDiaryStays(knowledge); // ORW-694 / B1-11: own stream, empty unless a long Diary Room stay was seen
+    this.sayPlayerScarce(knowledge); // ORW-47: own stream, empty unless somebody has been missing the player
 
     if (!this.house || !this.presence) return;
     const player = this.house.player.id;
@@ -15915,6 +15916,7 @@ export class GameSessionAdapter implements GameSession {
       if (id === PLAYER) continue;
       const room = this.presence?.get(id);
       if (room === playerRoom) delete rec.hours[id];
+      else if (room !== undefined && areVisible(room, playerRoom as Room)) continue; // they can see the player from where they are: not scarce (time with others is jealousy's business)
       else if (commonRoom(room) && this.hasStakeInPlayer(id)) rec.hours[id] = (rec.hours[id] ?? 0) + elapsed;
     }
   }
@@ -19006,6 +19008,24 @@ export class GameSessionAdapter implements GameSession {
       }, sighting);
     }
   }
+  /** ORW-47 (slice 2): at most once an in-game day, someone who has been missing the player says so; the one who minds it most first. */
+  private sayPlayerScarce(knowledge: KnowledgeService): void {
+    const live = this.live;
+    if (!live?.scarce || live.playedGame !== true || !this.house || !this.presence || this.napAsleep || playerOutReason(live)) return;
+    const day = live.dayNumber ?? 1;
+    if (live.scarce.toldDay === day) return;
+    const awake = this.awakeNow();
+    const npcs = this.livingIds().filter((id) => id !== PLAYER && (!awake || awake.has(id)));
+    const holder = npcs.filter((id) => this.scarceNow(id)).sort((a, b) => live.scarce!.hours[b]! - live.scarce!.hours[a]! || a.localeCompare(b))[0];
+    if (!holder) return;
+    const said = whisperScarce({
+      occupancy: this.presence, tenureOf: (id) => this.presenceTenure?.get(id) ?? 0, npcs, player: PLAYER,
+      affinity: (a, b) => this.rel.edge(a, b).affinity, nameOf: (id) => this.nameOf(id), roomRef: (r) => this.roomRefOf(r), knowledge,
+      rng: new SeededRandom(hashSeed(`house-scarce:${this.gameSeed ?? ""}:${day}:${holder}`)),
+    }, holder, PLAYER);
+    if (said) live.scarce.toldDay = day;
+  }
+
   /** ORW-466 slice 4: the bed facts a houseguest's hour reads - their sleep room, their AWAKE roommates among this stretch's actors, the one sharing their double. Empty without beds. */
   private roommateView(beds: BedsState | undefined, id: EntityId, inHouse: ReadonlySet<EntityId>, awake: ReadonlyMap<EntityId, Room>): { bedroom?: Room; roommates?: EntityId[]; bedPartner?: EntityId } {
     if (!beds) return {};
