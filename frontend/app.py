@@ -47,7 +47,6 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.base import BaseHTTPMiddleware
 
 # Core imports
 from core.constants import (
@@ -305,7 +304,9 @@ if AUTH_ENABLED:
     # first-run-setup gate so the two loopback trust decisions can't drift apart.
     from core.middleware import is_trusted_loopback as _is_trusted_loopback
 
-    class AuthMiddleware(BaseHTTPMiddleware):
+    from core.middleware import PureDispatchMiddleware as _PureDispatch
+
+    class AuthMiddleware(_PureDispatch):  # ORW-175: pure ASGI; its dispatch only answers or passes on, so it runs unchanged
         async def dispatch(self, request: Request, call_next):
             path = request.url.path
             # A genuine CORS preflight (OPTIONS + Access-Control-Request-Method)
