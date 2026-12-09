@@ -13,7 +13,11 @@ turn, and the House card the player may never have opened, do not count (they wo
 Never touched: name, age, gender, job, hometown, voice, casting type, relationships, secrets, goals, events.
 The engine (`recordCardRepair`) enforces the field list and keeps every replaced value in the save.
 
-No model call. One houseguest per background tick, never during a turn or a cast generation.
+No model call in these checks. One houseguest per background tick, never during a turn or a cast generation.
+
+Then, once per season and `FIT_VERSION`, the casting director's outfit audit (`fit_audit_pass`, a model call)
+is run over a season that never had it under today's rule, with the same bar: a rewrite that would take a said
+piece off a card is refused.
 """
 from __future__ import annotations
 
@@ -32,6 +36,8 @@ from src.constants import DATA_DIR
 logger = logging.getLogger(__name__)
 
 CHECK_VERSION = 1  # bump after a casting fix to run the checks over dealt seasons again
+FIT_VERSION = 1  # bump after a change to the outfit audit to run it over dealt seasons again
+FIT_TRIES = 3
 REPORT_DIR = Path(DATA_DIR) / "orwell_card_repair"
 _WAITS_S = (300.0, 900.0, 2700.0)  # the ORW-1470 growing wait, then every two hours
 _STEADY_S = 7200.0
@@ -341,6 +347,80 @@ async def _reshoot(hid: str, card: dict, user) -> None:
     await U.shoot_one(user, hid, card)
 
 
+async def note_fit_audited(user: Optional[str]) -> None:
+    """Casting just ran the outfit audit over this season's cast: the dealt-season step does not ask again."""
+    try:
+        from src import orwell_cast_authoring as A
+        state = await A.full_cast_for(user)
+        cast = [h for h in (state or {}).get("house") or [] if isinstance(h, dict) and h.get("id") and h.get("id") != "player"]
+        if not cast:
+            return
+        report, season = load_report(user), _season(cast)
+        if report.get("season") != season or report.get("version") != CHECK_VERSION:
+            report = {"season": season, "version": CHECK_VERSION, "guests": {}, "entries": []}
+        report["fit"] = {"done": True, "version": FIT_VERSION}
+        _save(user, report)
+    except Exception as e:  # failsoft-ok: best-effort-enrichment (at worst the audit is asked once more)
+        logger.info("[card-repair] outfit audit not noted: %s", type(e).__name__)
+
+
+async def _fit_step(user: Optional[str], cast: list, report: dict, t: float) -> str:
+    fit = report.get("fit") if (report.get("fit") or {}).get("version") == FIT_VERSION else {}
+    if fit.get("done") or len(cast) < 2:
+        return "done"
+    if fit.get("nextAt", 0) > t:
+        return "waiting"
+    from src import orwell_cast_authoring as A
+    from src import orwell_engine
+    llm_fn = await A.resolve_authoring_llm_fn(user)
+    if llm_fn is None:
+        return "done"  # no model to ask: looked at again on a later tick
+    by_id = {str(c["id"]): c for c in cast}
+    corpus = await said_corpus(user)
+    said: set = set()
+
+    async def write(hid: str, fields: dict) -> dict:
+        card = by_id[hid]
+        phys = card.get("physicalCharacteristics") or {}
+        if any(was_said(corpus, card, cast, removed_terms(phys.get(k), v, "fit-audit")) for k, v in fields.items()):
+            said.add(hid)
+            report["entries"].append({"id": hid, "field": "wardrobe", "rule": "fit-audit", "outcome": "left", "why": "already-said"})
+            return {"accepted": False, "reason": "already-said"}
+        if _busy(user):
+            raise RuntimeError("a turn started")
+        res = await orwell_engine.record_card_repair(hid, [{"field": k, "rule": "fit-audit", "value": v} for k, v in fields.items()], user=user)
+        if isinstance(res, dict) and res.get("accepted"):
+            applied = [k for k in fields if k not in (res.get("refused") or [])]
+            # the repair write only replaces: a card with no wardrobe at all gets one through the look write
+            if "wardrobe" in fields and not phys.get("wardrobe"):
+                added = await orwell_engine.record_look_extras(hid, {"wardrobe": fields["wardrobe"]}, user=user)
+                if isinstance(added, dict) and added.get("accepted"):
+                    applied.append("wardrobe")
+            report["entries"] += [{"id": hid, "field": k, "rule": "fit-audit", "outcome": "repaired"} for k in applied]
+            if applied:
+                try:
+                    await _reshoot(hid, card, user)
+                except Exception as e:  # failsoft-ok: best-effort-enrichment (the old photo stays)
+                    logger.info("[card-repair] re-shoot kick for %s failed: %s", hid, type(e).__name__)
+        return res
+
+    result: dict = {}
+    try:
+        await A.fit_audit_pass([dict(c) for c in cast], llm_fn, write, owner=user, defer=False, report=result)
+    except Exception as e:  # failsoft-ok: retried-later (counted below)
+        logger.info("[card-repair] outfit audit failed: %s", type(e).__name__)
+    tries = int(fit.get("tries") or 0) + 1
+    unfinished = not result.get("audit_ok") or any(h not in said for h in result.get("owed") or [])
+    if unfinished and tries < FIT_TRIES:
+        report["fit"] = {"version": FIT_VERSION, "tries": tries, "nextAt": round(t + _WAITS_S[tries - 1], 3)}
+        _save(user, report)
+        return "failed"
+    report["fit"] = {"version": FIT_VERSION, "done": True, "tries": tries, **({"unfinished": True} if unfinished else {})}
+    _save(user, report)
+    logger.info("[card-repair] outfit audit over the dealt season done (tries %d%s)", tries, ", unfinished" if unfinished else "")
+    return "checked"
+
+
 async def repair_tick(user: Optional[str], *, now: Optional[float] = None) -> str:
     """One scheduling step: one dealt houseguest. 'idle', 'waiting', 'checked', 'failed' or 'done'. Never raises."""
     try:
@@ -361,7 +441,9 @@ async def repair_tick(user: Optional[str], *, now: Optional[float] = None) -> st
         # a card still on genesis's draft belongs to the authoring backfill, not to a repair
         owed = [c for c in cast if c.get("biographyDraft") is not True and not report["guests"].get(str(c["id"]), {}).get("done")]
         if not owed:
-            return "done"
+            if any(c.get("biographyDraft") is True for c in cast):
+                return "done"
+            return await _fit_step(user, cast, report, t)
         card = next((c for c in owed if report["guests"].get(str(c["id"]), {}).get("nextAt", 0) <= t), None)
         if card is None:
             return "waiting"

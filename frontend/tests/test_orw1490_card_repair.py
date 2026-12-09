@@ -231,3 +231,53 @@ def test_a_shown_face_is_never_deleted_before_the_new_one_exists(monkeypatch, tm
     else:
         _run(R._reshoot("npc:1", {}, "u"))
     assert seen == [("baseline", "new"), ("shoot", "npc:1")]  # the baseline first, so no later sweep deletes it
+
+
+def _fit_model(world, monkeypatch, piece="a grey hoodie"):
+    from src import orwell_cast_authoring as A
+    world["asked"] = []
+
+    async def fake_pass(cards, llm_fn, write, *, owner=None, defer=True, report=None, **kw):
+        world["asked"].append(len(cards))
+        res = await write("npc:1", {"wardrobe": ["a linen shirt", "dark jeans"]})
+        report.update(audit_ok=True, owed=[] if res.get("accepted") else ["npc:1"])
+        return 1
+
+    async def resolve(owner):
+        return object()
+    monkeypatch.setattr(A, "fit_audit_pass", fake_pass)
+    monkeypatch.setattr(A, "resolve_authoring_llm_fn", resolve)
+
+
+def _until_done(limit=8):
+    out = []
+    for _ in range(limit):
+        out.append(_run(R.repair_tick("u")))
+        if out[-1] == "done":
+            break
+    return out
+
+
+def test_a_dealt_season_gets_the_outfit_audit_once(world, monkeypatch):
+    _fit_model(world, monkeypatch)
+    _until_done()
+    assert world["asked"] == [2]
+    assert any(r["rule"] == "fit-audit" and r["field"] == "wardrobe" for _, rs in world["calls"] for r in rs)
+    _run(R.repair_tick("u"))
+    assert world["asked"] == [2]
+
+
+def test_the_outfit_audit_never_takes_off_a_piece_already_said(world, monkeypatch):
+    world["chat"] = ["Nominee pulls the grey hoodie tight and sits down."]
+    _fit_model(world, monkeypatch)
+    _until_done()
+    assert not any(r["rule"] == "fit-audit" for _, rs in world["calls"] for r in rs)
+    assert any(e["rule"] == "fit-audit" and e["why"] == "already-said" for e in R.load_report("u")["entries"])
+    assert world["asked"] == [2], "a refusal for something said is final, not retried"
+
+
+def test_a_season_casting_just_audited_is_not_asked_again(world, monkeypatch):
+    _fit_model(world, monkeypatch)
+    _run(R.note_fit_audited("u"))
+    _until_done()
+    assert world["asked"] == []
