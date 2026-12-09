@@ -925,6 +925,13 @@ def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
             assert status.get("status") != "streaming", f"the run was not stopped: {status}"
             gate.set()
             STUB.script.append({"deltas": ["ownstop-next."], "delay": 0})
+            diag = []
+            page.on("console", lambda m: diag.append("console " + m.type + " " + m.text[:200]))
+            page.on("request", lambda r: diag.append("req " + r.method + " " + r.url[-90:]) if "/api/" in r.url else None)
+            page.on("response", lambda r: diag.append(f"res {r.status} " + r.url[-90:]) if "/api/chat" in r.url else None)
+            page.evaluate("""() => { const o = WebSocket.prototype.send; window.__sent = []; WebSocket.prototype.send = function (d) { window.__sent.push(performance.now().toFixed(0) + ' ' + String(d).slice(0, 220)); return o.call(this, d); };
+            }""")
+            diag.append("before " + str(page.evaluate(_LIVE_JS)))
             _type_send(page, "Go and make some tea.")
             try:
                 page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('ownstop-next'))",
@@ -932,6 +939,11 @@ def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
             except Exception:  # ORW-1392: this wait failed twice on the CI shard with nothing but "Timeout", so a recurrence names where the turn stopped
                 with open(_stack["fe_log"], encoding="utf-8", errors="replace") as fh:
                     tail = [ln[:200] for ln in fh.read().splitlines() if "agent-run" in ln or "ownstop" in ln or "held-reply" in ln][-20:]
+                print("DIAG", "\n".join(diag[-60:]))
+                print("DIAGSENT", page.evaluate("() => (window.__sent || []).slice(-20)"))
+                print("DIAGPAGE", page.evaluate("() => ({composer: document.querySelector('#message').value, store: Object.entries(sessionStorage).filter(([k]) => /out|queue|pend|send/i.test(k)).map(([k, v]) => k + '=' + v.slice(0, 300)), users: Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).slice(-3).map(e => e.className + ' | ' + e.textContent.slice(0, 120)), ws: window.OrwellWs && window.OrwellWs.lastRunId()})"))
+                with open(_stack["fe_log"], encoding="utf-8", errors="replace") as fh:
+                    print("DIAGLOG", "\n".join([ln[:220] for ln in fh.read().splitlines() if "chat" in ln or "ws" in ln.lower() or "agent" in ln][-60:]))
                 raise AssertionError(f"the turn after Stop never landed: {page.evaluate(_HELD_SAMPLE_JS)['bodies'][-3:]} live={page.evaluate(_LIVE_JS)} "
                                      f"stub_left={[e.get('deltas') for e in STUB.script]}\n" + "\n".join(tail))
             page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
