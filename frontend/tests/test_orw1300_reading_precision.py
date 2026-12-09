@@ -290,3 +290,12 @@ def test_a_wrong_act_behind_talk_is_a_wrong_commit():
     read = [[_p("talk"), _p("move", "kitchen")]]
     got = run_mod._wrong_commits(rows, read, corpus.field_scores(rows, read), corpus, corpus.COMMITTING)
     assert [(x["row"], x["act"], x["why"]) for x in got] == [(0, "move", ["kind"])]
+
+
+def test_looking_for_company_is_not_every_mention_of_other_people():
+    """ORW-1300: three corpus rows were read as a search (having breakfast with whoever is up, looking around the house, going to meet the rest of the house) and committed a search the player never made. The prompt keeps ORW-1208's lone player looking for someone to talk to, and says the rest is other."""
+    from src import reading_call
+    s = reading_call._SYSTEM
+    assert "goes looking for company" in s
+    assert "Only a player who is alone and wants someone to talk to" in s
+    assert "looking around the house" in s and "are other (or a move), not a search" in s
