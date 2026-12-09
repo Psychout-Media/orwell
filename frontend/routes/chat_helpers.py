@@ -13393,7 +13393,7 @@ async def build_chat_context(
             # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default ON): plan, check and commit the scene record and the planned houseguest moves before the reply.
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():
-                await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply)
+                await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply, client_msg_id=client_msg_id)
             # ORW-1247 S9 (world first only): a houseguest the player CALLS from another room goes through the engine's summon rule, after the player's own act and before the world settles.
             from src.settings import world_first_enabled as _wf_summon
             if _wf_summon():

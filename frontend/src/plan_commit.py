@@ -733,7 +733,7 @@ def _with_early(user: Optional[str], messages: list, call: Callable[..., Awaitab
 
 
 # ── the slot (chat_helpers, after the player's own move slot, before the briefing) ─────────────
-async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = None, previous_reply: Optional[str] = None, engine: Any = None, call: Any = None) -> bool:
+async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = None, previous_reply: Optional[str] = None, engine: Any = None, call: Any = None, client_msg_id: Optional[str] = None) -> bool:
     """Plan, check and commit the planned houseguest moves now; stash the scene for the loop to stage after the turn-start settle. Returns True when something was
     committed or stashed. Never raises."""
     try:
@@ -772,6 +772,15 @@ async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = 
                     pass
         if d["scene"]:
             remember_partner(user, wa.get("room"), d["scene"]["withIds"])
+            # ORW-1295 (TC-3.7): one scene record per message. The reading already recorded this one; only a pledge (which rides on the plan's own record) still needs it.
+            from src import reading_dispose as _rd_one
+            if not d["scene"].get("pledge") and _rd_one.recorded_message(user, client_msg_id):
+                d["scene"] = None
+                try:
+                    from src import orwell_sync_ledger as _sl_one
+                    _sl_one.note_counter(user, "plan-commit:scene-already-recorded")
+                except Exception:  # failsoft-ok: telemetry-only
+                    pass
         conf = await commit_confide(engine, user, d.get("confide"), text) if d.get("confide") else None
         put_stash(user, {"scene": d["scene"], "moves": done, "names": nm, "outcome": d["outcome"], "confide": conf})
         return bool(d["scene"] or done)
