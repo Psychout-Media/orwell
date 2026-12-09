@@ -5,7 +5,7 @@ the startup work that must happen in exactly one process (the task scheduler, th
 watchers, the "Nobody/Incognito" purge). At the switch the updater's slot manager writes a promote flag; the standby sees it, runs that work once (the same code a normal boot runs)
 and is then the live front end.
 
-Off unless ORWELL_FE_STANDBY=1: an ordinary boot is unchanged. This module holds no game logic and no secrets.
+Only the second process of an update has ORWELL_FE_STANDBY=1 (deploy/orwell_slot.py sets it): an ordinary boot is unchanged. This module holds no game logic and no secrets.
 """
 import asyncio
 import logging
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 PROMOTE_POLL_S = 0.1
 
 
-# ships-off: ORW-1475 Kevin's go-ahead on the release layout; only the updater's switch will set it.
+# ships-off: ORW-1475 a process role, not a feature: only the second front end of an in-place update is started with it (deploy/orwell_slot.py).
 def standby_enabled(env: Optional[Dict[str, str]] = None) -> bool:
     e = os.environ if env is None else env
     return str(e.get("ORWELL_FE_STANDBY", "")).strip().lower() in ("1", "true", "yes", "on")
@@ -50,9 +50,10 @@ class State:
         self.activated = False       # the start-up work has run (a standby is ready to take the public socket)
         self.failed: Optional[str] = None
         self.took_public = False     # set by the launcher once this process accepts on the public socket
+        self.retired = False         # set by the launcher once this process has given the public socket away
 
     def as_dict(self) -> Dict[str, object]:
-        return {"standby": self.standby, "promoted": self.promoted, "promotedAt": self.promoted_at, "activated": self.activated, "failed": self.failed, "tookPublic": self.took_public}
+        return {"standby": self.standby, "promoted": self.promoted, "promotedAt": self.promoted_at, "activated": self.activated, "failed": self.failed, "tookPublic": self.took_public, "retired": self.retired}
 
 
 STATE = State()

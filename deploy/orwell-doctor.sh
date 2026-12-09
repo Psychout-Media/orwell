@@ -699,6 +699,23 @@ for x in d.get("faults") or []:
   done <<<"$line"
 }
 
+# ORW-1475: will the next update switch with the game up, or restart? Warnings only: a box that restarts to update still plays.
+inplace_check() {
+  local lib="${APP_DIR}/deploy/orwell-inplace.sh" why out
+  [[ -r "$lib" && "$UNITS_MISSING" != 1 && "$FRONTEND_SVC" == orwell-frontend ]] || return 0
+  # shellcheck source=deploy/orwell-inplace.sh
+  . "$lib"
+  if ! why="$(orwell_inplace_wanted "$APP_DIR" "$ENV_FILE")"; then info "in-place updates: off (${why}); updates restart the services"; return 0; fi
+  if ! orwell_inplace_installed; then warn "in-place updates: the unit drop-ins are not installed; the next update installs them"; return 0; fi
+  if ! out="$(timeout 30 python3 "${APP_DIR}/deploy/orwell_switch.py" check --allowed-hosts "$(_inplace_env_value ALLOWED_HOSTS "$ENV_FILE")" 2>/dev/null)"; then
+    warn "in-place updates: not ready (${out:-no answer}); updates restart the services (needs root; check: systemctl status orwell-engine orwell-frontend)"
+  elif [[ "$out" == *'"stale": true'* ]]; then
+    warn "in-place updates: settings changed since the services started; the next update restarts them once"
+  else
+    pass "in-place updates: ready (the next update switches with the game up)"
+  fi
+}
+
 diagnose() {
   echo "==> diagnose (engine=${ENGINE_SVC} :${ENGINE_PORT}, frontend=${FRONTEND_SVC}${FE_PORT:+ :${FE_PORT}})"
   if [[ "$UNITS_MISSING" == 1 ]]; then
@@ -709,6 +726,7 @@ diagnose() {
   fi
   [[ -f "${APP_DIR}/dist/main.js" ]] && pass "build artifact: dist/main.js" || fail "build artifact missing — run: bash ${APP_DIR}/deploy/orwell-update.sh"
   update_deferred_check
+  inplace_check
   internal_token_check
   token_security_check
   engine_http_ok       && pass "engine /health answers"        || fail "engine /health answers (${ENGINE_BASE}/health)"

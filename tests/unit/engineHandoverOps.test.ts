@@ -69,6 +69,18 @@ describe("createEngineSwitchOps", () => {
     expect(ops.state()).toMatchObject({ slot: "new", owner: "new", admits: true });
   });
 
+  it("the self-check plays a game of its own and probes the data dir; a broken loop or an unwritable dir is reported, never thrown", async () => {
+    const own = new EngineOwnership({ file: file(), id: "new", standby: false });
+    const calls: string[] = [];
+    const runtime = { ...fake(own, calls), probeDataDir: () => { calls.push("probe"); } };
+    expect(await createEngineSwitchOps({ runtime, drain: async () => {} }).selftest()).toMatchObject({ ok: true });
+    expect(calls).toEqual(["probe"]);
+    const broken = createEngineSwitchOps({ runtime, drain: async () => {}, selftest: async () => { throw new Error("a new game did not start"); } });
+    expect(await broken.selftest()).toMatchObject({ ok: false, reason: "a new game did not start" });
+    const readOnly = createEngineSwitchOps({ runtime: { ...runtime, probeDataDir: () => { throw new Error("EROFS"); } }, drain: async () => {} });
+    expect(await readOnly.selftest()).toMatchObject({ ok: false, reason: "EROFS" });
+  });
+
   it("state reads an empty owner record as no owner", () => {
     const own = new EngineOwnership({ file: file(), id: "x", standby: true });
     expect(createEngineSwitchOps({ runtime: fake(own, [], []), drain: async () => {} }).state()).toMatchObject({ owner: null, epoch: 0, isOwner: false, residentGames: 0 });

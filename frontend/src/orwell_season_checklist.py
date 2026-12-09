@@ -634,3 +634,8 @@ def _register_retry_handlers() -> None:
 
 
 _register_retry_handlers()
+
+
+def running_count() -> int:
+    """ORW-1475: season-start steps running in THIS process right now (an in-place update waits for none before it switches)."""
+    return len(_ACTIVE)

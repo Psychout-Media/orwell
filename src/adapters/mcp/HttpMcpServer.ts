@@ -135,6 +135,8 @@ export interface EngineSwitchOps {
   catchUp(): Promise<Record<string, unknown>>;
   /** New engine: final catch-up, then take ownership. */
   adopt(): Promise<Record<string, unknown>>;
+  /** New engine, after it took over: play a throwaway game in memory and check the data dir can be written. */
+  selftest(): Promise<Record<string, unknown>>;
 }
 
 /** ORW-406: `/health` warm-up fields; a broken probe reports warmed so it can never wedge an updater. */
@@ -404,6 +406,7 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
         if (req.method === "POST" && opName === "resume") return runOp(() => ops.resume());
         if (req.method === "POST" && opName === "catchup") return runOp(() => ops.catchUp());
         if (req.method === "POST" && opName === "adopt") return runOp(() => ops.adopt());
+        if (req.method === "POST" && opName === "selftest") return runOp(() => ops.selftest());
         return send(404, { error: "not found" });
       }
 
@@ -461,7 +464,8 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
       // ORW-1475: only the recorded owner serves game calls, and not while it hands over: a standby engine, or one past its hand-over, answers a retryable 503 (the caller's
       // client re-reads where the engine is and tries again), and no state changes.
       if (req.method === "POST" && (match[2] === "call" || match[2] === "rpc") && options.engineOwner && !options.engineOwner.admits()) {
-        try { res.setHeader("retry-after", "1"); res.setHeader("retry-after-ms", "150"); } catch { /* headers already sent */ }
+        // "connection: close": during an update the caller reaches the engines through one port; a kept-alive connection would stay on THIS engine, the retry must open a new one.
+        try { res.setHeader("retry-after", "1"); res.setHeader("retry-after-ms", "150"); res.setHeader("connection", "close"); } catch { /* headers already sent */ }
         return send(503, { error: "engine handing over: retry shortly", code: "engine-restarting", retryable: true, reason: options.engineOwner.refusal() });
       }
 

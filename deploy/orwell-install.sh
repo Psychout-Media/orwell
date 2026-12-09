@@ -480,6 +480,11 @@ EOF
     fi
   fi
 
+  # ORW-1475: the in-place update drop-ins (the same reconcile orwell-update.sh runs).
+  # shellcheck source=deploy/orwell-inplace.sh
+  . "${APP_DIR}/deploy/orwell-inplace.sh"
+  orwell_inplace_reconcile "$APP_DIR" "${APP_DIR}/data/.env"
+
   systemctl daemon-reload
   systemctl enable --now orwell-engine orwell-frontend
   # The ops TRIGGERS are path units (their services are started by the watcher, never enabled).
@@ -493,6 +498,7 @@ EOF
   # Restarting the timer just resets its next-fire countdown (harmless) — it does NOT run a
   # backup immediately, so a re-run/update never triggers an out-of-schedule snapshot.
   systemctl restart orwell-backup.timer
+  orwell_inplace_verify_or_remove "$APP_DIR"
 }
 
 log_management() {

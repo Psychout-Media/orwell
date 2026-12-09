@@ -1,3 +1,5 @@
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { GameSessionRegistry } from "./registry";
 import { Orchestrator } from "./orchestrator";
 import { LogicalClock } from "../adapters/time/LogicalClock";
@@ -99,6 +101,8 @@ export interface Runtime {
   isShuttingDown(): boolean;
   /** ORW-404: non-blocking shutdown flush; resolves by `timeoutMs` even if a sync never settles. Never rejects. */
   flushSavesAsync(timeoutMs?: number): Promise<void>;
+  /** ORW-1475: throws when the save directory cannot be written (the update's self-check). */
+  probeDataDir(): void;
   /** ORW-1475: the owner record handle when this engine runs in a slot (undefined for a plain engine). */
   ownership: EngineOwnership | undefined;
   /**
@@ -260,6 +264,14 @@ export function composeRuntime(opts: RuntimeOptions = {}): Runtime {
     registry,
     ownership,
     catchUp,
+    // ORW-1475: the update's self-check: can this process write where the games are saved?
+    probeDataDir: (): void => {
+      if (!opts.durable) return;
+      mkdirSync(defaultSaveDir, { recursive: true });
+      const probe = join(defaultSaveDir, `.write-check-${process.pid}`);
+      writeFileSync(probe, "");
+      unlinkSync(probe);
+    },
     orchestrator,
     clock,
     beginShutdown: () => { shuttingDown = true; },
