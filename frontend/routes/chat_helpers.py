@@ -13369,6 +13369,8 @@ async def build_chat_context(
                 from src.reading_dispose import dispose_before_narrator
                 from src import reading_call as _rc_own
                 _reading_ran = _rc_own.enabled()
+                from src import plan_commit as _pc_early  # ORW-1561: the plan call runs while the message is read; the slot below reuses it only for an identical prompt
+                _pc_early.start_early(message, user, sess=sess, previous_reply=_prev_reply)
                 _reading_owned = await dispose_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
             _escort = None if _reading_owned else await escort_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user)
             # ORW-1014: with ORWELL_ACT_FIRST on, act-first owns this message (ONE owner, one idempotency key); the parser runs only when it is off or its round failed.
@@ -13391,7 +13393,7 @@ async def build_chat_context(
             # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default ON): plan, check and commit the scene record and the planned houseguest moves before the reply.
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():
-                await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply)
+                await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply, client_msg_id=client_msg_id)
             # ORW-1247 S9 (world first only): a houseguest the player CALLS from another room goes through the engine's summon rule, after the player's own act and before the world settles.
             from src.settings import world_first_enabled as _wf_summon
             if _wf_summon():

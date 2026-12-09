@@ -8,7 +8,7 @@ import type { SummaryService } from "../../services/SummaryService";
 import type { EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq } from "../../ports/EngineCommands";
 import type { EntityId } from "../../domain/ids";
 import { ASK_TOPICS } from "../../ports/GameSession";
-import type { GameSession, RecordTextureReq, ConfideResult, DisposeAskReq, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordToastsShownReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordCardRepairReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, AskForPrivacyReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
+import type { GameSession, RecordTextureReq, ConfideResult, DisposeAskReq, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordToastsShownReq, RecordOpenLedgerReq, RecordHeldAssuranceReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordCardRepairReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, AskForPrivacyReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
 
 
 /** Tools that are deliberately NOT in the advertised player channel allowlist (out-of-band
@@ -521,6 +521,12 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isStr(args["messageId"])) refuse("messageId", "the shown reply's message id (string)");
       if (!Array.isArray(args["items"])) refuse("items", "an array of {type, entry}");
       return;
+    case "recordHeldAssurance":
+      // ORW-1313: shape guard only; the engine re-validates.
+      if (!isStr(args["from"])) refuse("from", "the houseguest id (string)");
+      if (args["kind"] !== "safe" && args["kind"] !== "vote" && args["kind"] !== "loyal") refuse("kind", "an assurance kind (string)");
+      if (args["withIds"] !== undefined && !Array.isArray(args["withIds"])) refuse("withIds", "an array of ids when present");
+      return;
     case "recordOpenLedger":
       // ORW-407: shape guard only; the engine re-validates every field and rejects extra keys.
       if (!isStr(args["text"])) refuse("text", "the narrated words (string)");
@@ -530,6 +536,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["parties"] !== undefined && !Array.isArray(args["parties"])) refuse("parties", "an array of ids when present");
       if (args["about"] !== undefined && !isStr(args["about"])) refuse("about", "free text when present");
       if (args["discreet"] !== undefined && args["discreet"] !== true) refuse("discreet", "true when present (ORW-1316: said aside, heard only by those named)");
+      if (args["place"] !== undefined && !isStr(args["place"])) refuse("place", "a room id when present (ORW-1313: the room an invitation names)");
       if (args["claim"] !== undefined) { // 0155: the structured claim, when the entry is one (the engine re-validates it)
         const c = args["claim"] as Record<string, unknown> | null;
         if (!c || typeof c !== "object" || Array.isArray(c) || !isStr(c["kind"]) || !isStr(c["subject"]) || (c["object"] !== undefined && !isStr(c["object"]))) refuse("claim", "{kind, subject, object?} strings when present");
@@ -752,6 +759,9 @@ export class McpServer {
         return this.deps.session.recordTexture(args as unknown as RecordTextureReq);
       case "recordOpenLedger":
         return this.deps.session.recordOpenLedger(args as unknown as RecordOpenLedgerReq);
+      case "recordHeldAssurance":
+        // ORW-1313: the engine re-validates every field (a houseguest in earshot, a closed kind).
+        return this.deps.session.recordHeldAssurance(args as unknown as RecordHeldAssuranceReq);
       case "resolveOpenLedger":
         return this.deps.session.resolveOpenLedger(args as unknown as ResolveOpenLedgerReq);
       case "openLedgerHere":

@@ -16,6 +16,8 @@
 # DEGRADED deterministic semantic recall). Keeping the (KEY, DEFAULT) truth here means the two scripts
 # cannot drift: add or change a flag in THIS file only and both the install and the backfill pick it up.
 #
+# NOT listed, on purpose: ORWELL_UPDATE_INPLACE (ORW-1475, deploy/orwell-inplace.sh). It is a staged rollout: unset must keep meaning what deploy/orwell-inplace.sh says.
+#
 # The list is deploy OPT-IN FEATURE flags ONLY — it deliberately excludes the REQUIRED infra vars
 # (ORWELL_ENGINE_TOKEN / _ADMIN_TOKEN / _MCP_URL / _PORT, ORWELL_PORT, ORWELL_DATA_DIR, ORWELL_BIND_HOST,
 # ORWELL_ENGINE_MULTIUSER, OPENAI_API_KEY, LLM_HOSTS), which already exist on any running box and must

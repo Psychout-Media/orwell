@@ -1,5 +1,5 @@
 import type {
-  EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq,
+  EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq, ConsequenceDirection,
 } from "../../ports/EngineCommands";
 import type { EventStore } from "../../ports/EventStore";
 import type { KnowledgeService } from "../../ports/KnowledgeService";
@@ -17,6 +17,7 @@ import { PRESENCE } from "../../engine/presenceConstants";
 import { areAdjacent, isPrivateRoom, zonesSameEarshot, type Occupancy, type Room, type Zone } from "../../domain/house";
 import { StaleBeatError, EngineRefusal } from "../../domain/errors";
 import { IMAGE_BUDGET } from "../../engine/imageConstants";
+import { playerArcMove, type PlayerArcMove } from "../../engine/trajectory";
 
 const INTERACTION_KINDS: ReadonlySet<string> = new Set<InteractionType>([
   "alliance", "gossip", "conflict", "bonding", "strategy", "showmance", "betrayal",
@@ -197,6 +198,10 @@ export class EngineCommandsAdapter implements EngineCommands {
   setPresenceProvider(fn: () => Occupancy | null): void {
     this.presenceProvider = fn;
   }
+
+  /** ORW-336: a scene with the player moves each houseguest's hidden momentum toward them. Unwired => inert. */
+  private playerArcSink?: (npc: EntityId, move: PlayerArcMove) => void;
+  setPlayerArcSink(fn: (npc: EntityId, move: PlayerArcMove) => void): void { this.playerArcSink = fn; }
 
   /** P4g - wire the NPC memory ledger so a recorded betrayal / conflict / kindness scene is remembered by the NPCs it touched. Unwired => inert. */
   setSceneMemorySink(fn: (holders: readonly EntityId[], kind: string, subject?: EntityId) => void): void {
@@ -623,11 +628,28 @@ export class EngineCommandsAdapter implements EngineCommands {
     // 0203 / ORW-646: or the player owns a lie they told this houseguest (`retracts`), or tells this ally the truth about a lie told to someone else (`tellsAbout`): the engine finds the lie itself.
     const st = req.statement;
     const cleanForm = !!st && (st.retracts === true || typeof st.tellsAbout === "string") && typeof st.to === "string";
+    let ownedUpTo: EntityId | undefined; // ORW-336: an accepted retraction is an apology to that houseguest
     if (this.statementSink && st && cleanForm && req.initiator === PLAYER && awakeNamed.includes(st.to)) {
-      try { this.statementSink({ to: st.to, ...(typeof st.about === "string" ? { about: st.about } : {}), ...(st.retracts === true ? { retracts: true as const } : { tellsAbout: st.tellsAbout! }) }); } catch { /* ignored by design */ }
+      try { const said = this.statementSink({ to: st.to, ...(typeof st.about === "string" ? { about: st.about } : {}), ...(st.retracts === true ? { retracts: true as const } : { tellsAbout: st.tellsAbout! }) }); if (said.accepted && st.retracts === true) ownedUpTo = st.to; } catch { /* ignored by design */ }
     } else if (this.statementSink && req.statement && typeof req.statement.to === "string" && typeof req.statement.about === "string" && typeof req.statement.kind === "string"
       && req.initiator === PLAYER && awakeNamed.includes(req.statement.to)) {
       try { this.statementSink({ to: req.statement.to, about: req.statement.about, kind: req.statement.kind, ...(req.statement.object ? { object: req.statement.object } : {}), ...(typeof req.statement.label === "string" ? { label: req.statement.label } : {}) }); } catch { /* ignored by design */ }
+    }
+    // ORW-336: momentum toward the player. The player's own act reaches those it was aimed at (the descriptor's named houseguests, else those who took part, never a
+    // bystander); a houseguest's own act reaches that houseguest, when it was aimed at the player or was just the two of them. Direction only: the engine owns the amount.
+    if (this.playerArcSink) {
+      const took = (foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties).filter((w) => w !== PLAYER);
+      const kind = req.kind && INTERACTION_KINDS.has(req.kind) ? (req.kind as InteractionType) : undefined;
+      const directions = new Map<EntityId, ConsequenceDirection[]>();
+      if (req.initiator === PLAYER) for (const e of genEdges ?? []) if (e.toward !== PLAYER && witnessSet.includes(e.toward)) directions.set(e.toward, [...(directions.get(e.toward) ?? []), e.direction]);
+      const aimed = req.initiator !== PLAYER
+        ? (req.toward?.includes(PLAYER) || took.every((w) => w === req.initiator) ? [req.initiator] : [])
+        : directions.size ? [...directions.keys()] : (req.toward ? req.toward.filter((w) => isLiving(w) && w !== PLAYER && witnessSet.includes(w)) : took);
+      for (const npc of new Set([...aimed, ...(ownedUpTo ? [ownedUpTo] : [])])) {
+        const proposed = directions.get(npc);
+        const move = playerArcMove({ ...(kind ? { kind } : {}), ...(proposed ? { directions: proposed } : {}), intimate: (req.initiator === PLAYER && req.ownSecret === true) || npc === ownedUpTo });
+        if (move) this.playerArcSink(npc, move);
+      }
     }
     // B4: a casual assurance rides the recorded scene (one per recorded scene per assured party; an idempotent replay returned earlier). Inert unwired / flag off.
     if (this.assuranceSink && req.assurance && !assuranceCovered) {

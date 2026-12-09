@@ -843,6 +843,9 @@ export interface LiveSeasonState {
   claims?: import("./spokenClaims").ClaimLog;
   /** 0156 / ORW-330 slice 7a: the season's house meetings (`houseMeeting.ts`), append-only, kept whole, ENGINE-ONLY and never projected whole (only `houseMeetingThePlayerHeard` as names). Absent until the first meeting. */
   houseMeetings?: import("./houseMeeting").HouseMeeting[];
+  /** ORW-57: meetings that accused nobody (append-only, ENGINE-ONLY), and which one the narrator has been handed. */
+  housePleas?: import("./houseMeeting").HousePlea[];
+  housePleaShown?: { id: string; msg?: string };
   /** ORW-593: the last house meeting handed to the narrator (its id, and the player message it rode on), so a restart cannot replay it. Persisted with the season (it used to be memory-only); absent until one is shown. */
   houseMeetingShown?: { id: string; msg?: string };
   /** B4: the casual-assurance ledger (`assurances.ts` toJSON shape). Created ONLY when ORWELL_ASSURANCES is on (absent => byte-identical season state); persisted with the season. */
@@ -1101,6 +1104,8 @@ export interface LiveSeasonState {
   /** ORW-1171 (engine-only, persisted, played games only): each time a houseguest let a private alliance or deal slip in front of people not in on it (the engine's discretion call): the tie, who slipped, who learned it, the in-game day and the beat. Append-only. */
   discretionSlips?: Array<{ tie: string; by: string; learnedBy: string[]; day: number; beat: number }>;
   /** ORW-727b (engine-only, persisted, played games only): the houseguest who agreed to a private word or to come over: the room they wait in and the in-game hour the hold lapses. One at a time (a newer ask replaces it). `private` = the room is closed to everyone else while it holds. */
+  /** ORW-1313 (TC-5.3 acceptance 4): the rooms houseguests invited the player to (open-ledger entry id, who, which room, the game hour it was said). Engine-only; a stand ends after `APPOINTMENT_HOURS` or once the player has been there with them. */
+  appointments?: Array<{ entry: string; npc: string; room: string; hour: number }>;
   talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the hold came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true; /** ORW-1523: the game hour the talk began. */ since?: number; /** ORW-1523: who has walked in on it: `left` / `listening` gave it room (since `at`), `stayed` did not; no answer = not asked. */ joined?: Record<string, { at: number; answer?: "left" | "stayed" | "listening" }> };
   /** ORW-727b (engine-only, persisted, played games only): a houseguest's OWN ask for a private word, standing until the hour it lapses; the player accepts it through the same lever (the room, when the houseguest has one in mind). */
   talkAsk?: { npc: string; until: number; /** ORW-1174: the room they have in mind (a new HOH's own room); the player's yes goes there unless they name another. */ room?: string };

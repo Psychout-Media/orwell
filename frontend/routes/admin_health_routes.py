@@ -2242,6 +2242,17 @@ def setup_admin_health_routes() -> APIRouter:
         out = dict(fe_standby.STATE.as_dict())
         out["turnsInFlight"] = turn_inflight.current_total()
         out["instance"] = fe_standby.instance_id()
+        out["jobs"] = 0
+        try:
+            from src import orwell_retry_policy, orwell_season_checklist
+            out["jobs"] = orwell_retry_policy.running_count() + orwell_season_checklist.running_count()
+        except Exception:  # failsoft-ok: the count is advisory; the turn and cast signals stand
+            pass
+        if request.query_params.get("flush") == "1":
+            # Asked just before the switch, with new turns held: put what lives in memory on disk so the successor reads it at promotion.
+            from src import belt_state_persist, orwell_retry_policy
+            belt_state_persist.save_now()
+            orwell_retry_policy.flush()
         out["castActivityAgeS"] = None
         try:
             import os as _os

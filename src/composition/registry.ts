@@ -105,6 +105,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   commands.setAwakeProvider(() => session.awakeIds());
   // P4g: a recorded betrayal / conflict / kindness scene is remembered (0024 ledger) by the NPCs it touched.
   commands.setSceneMemorySink((holders, kind, subject) => session.rememberPlayerScene(holders, kind, subject));
+  // ORW-336 (0087): a scene with the player moves that houseguest's hidden momentum toward the player (played games only; engine-only state).
+  commands.setPlayerArcSink((npc, move) => session.recordPlayerArcMove(npc, move));
   // B4: a recorded casual assurance ("you're safe with me") is kept on the live state (flag-gated, default ON; `ORWELL_ASSURANCES=0` turns it off).
   commands.setAssuranceSink((a) => session.recordAssurance(a));
   // 0212 / ORW-1340: a vote pact put to the room (`ORWELL_BLOC_PACT`, default ON; the engine decides who agrees and who keeps it).

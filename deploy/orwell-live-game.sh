@@ -576,10 +576,14 @@ update_scope_since_restart() {
 # 0 when the front end's turns-in-flight file says one or more turns are running, else 1. A missing, unreadable,
 # symlinked or malformed file means "no turn" (fail open): the wait below is bounded anyway.
 update_turn_in_flight() {
-  local f="$1" v
-  [[ -f "$f" && ! -L "$f" && -r "$f" ]] || return 1
-  v="$(timeout 5 head -c 16 "$f" 2>/dev/null | tr -d ' \r\n' || true)"
-  [[ "$v" =~ ^[0-9]+$ ]] && (( 10#$v > 0 ))
+  local f v
+  # ORW-1475: a front end run by the slot process writes its own count (turns-in-flight.blue / .green); any of them counts.
+  for f in "$1" "$1.blue" "$1.green"; do
+    [[ -f "$f" && ! -L "$f" && -r "$f" ]] || continue
+    v="$(timeout 5 head -c 16 "$f" 2>/dev/null | tr -d ' \r\n' || true)"
+    [[ "$v" =~ ^[0-9]+$ ]] && (( 10#$v > 0 )) && return 0
+  done
+  return 1
 }
 
 # ORW-461: hold NEW turns while the update waits for the in-flight ones and restarts. The front end (frontend/src/turn_inflight.py) refuses a new turn at admission, with a retryable

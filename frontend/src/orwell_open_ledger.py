@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 TEXT_MAX_CHARS = 240      # the engine's cap; a longer one keeps its first sentence when that fits (ORW-1065), else it is DROPPED, never cut mid-sentence
 KIND_MAX_CHARS = 40
+# ORW-1313: the rooms of the house a houseguest may invite the player to (the engine's own room ids; the diary room is the player's alone)
+INVITE_ROOMS = ("kitchen", "living-room", "dining-room", "backyard", "hallway", "bedroom-a", "bedroom-b", "bedroom-c", "bathroom", "lounge", "hoh-room", "storage-room", "landing")
 ABOUT_MAX_CHARS = 80
 NOTE_MAX_CHARS = 160
 PARTIES_MAX = 8
@@ -54,6 +56,8 @@ _SYSTEM = (
     '"resolutions":[{"entryId":"<id from the OPEN list>","status":"kept|broken|withdrawn","note":"<why, one short sentence>"}]} . '
     '"due":{"day":"today or tomorrow","part":"morning, afternoon, evening or night"} marks a PLAN or promise tied to a day: add it when the words '
     "name the day (and the part of it, when named) the thing will happen, and only then. "
+    '"place":"<room id>" marks a houseguest telling the PLAYER where to find them ("I\'ll be up in the HOH room, come find me"): add it only when a houseguest invites the player to a place, with the room id from this list: '
+    + ", ".join(INVITE_ROOMS) + ". "
     '"discreet":true marks a line whispered or said aside to the people it names, so the rest of the room could not hear it: add it only when the narration says so (a whisper, a murmur, "quietly", "leaning in", "under his breath"), never for ordinary speech. '
     "parties and about are optional: leave them out when they do not apply. A CLAIM about houseguests may also carry "
     '"claim":{"kind":"<one of: targets-you, voted-to-evict-you, final-two-with, going-after, talking-about, lying-about, voted-against, '
@@ -353,6 +357,9 @@ def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = No
         ab = _norm(about, ABOUT_MAX_CHARS) if isinstance(about, str) else ""
         if ab:
             entry["about"] = ab if ab in (known or {}) else by_name.get(ab.lower(), ab)
+        place = it.get("place")  # ORW-1313: the room a houseguest invited the player to; the engine keeps them to it
+        if isinstance(place, str) and place in INVITE_ROOMS and speaker != "player" and "player" in to:
+            entry["place"] = place
         if it.get("discreet") is True:  # ORW-1316: a whisper is heard only by those it names (the engine narrows the hearers; this only passes the flag)
             entry["discreet"] = True
         due = _clean_due(it.get("due"))

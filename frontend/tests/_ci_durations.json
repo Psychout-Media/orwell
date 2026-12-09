@@ -813,6 +813,8 @@
  "test_orw141_speaker_line_browser.py": 0.42,
  "test_orw143_read_coalesce.py": 0.13,
  "test_orw146_static_cache_and_shell_gzip.py": 1.05,
+ "test_orw1475_continuous_play.py": 60.0,
+ "test_orw1475_slot_switch.py": 8.0,
  "test_orw147_deepseek_v4_context_window.py": 0.08,
  "test_orw148_champagne_jump.py": 0.03,
  "test_orw148_one_entrance_per_turn.py": 0.05,
