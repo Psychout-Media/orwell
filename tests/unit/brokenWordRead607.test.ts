@@ -28,10 +28,15 @@ describe("a casual word broken is not invisible (ORW-607)", () => {
     expect(goodwill()).toBe(Math.max(0, Math.min(1, before - 0.25)));
   });
 
-  it("a break hidden by a secret ballot does not count", () => {
-    const { s, x, npc } = season();
+  it("a vote promise broken by secret ballot never counts: the engine knows, the houseguest cannot", () => {
+    const { s, x, npc, goodwill } = season();
+    x.alliances.all = () => [{ id: "a", members: [PLAYER, npc], status: "active" }];
     s.recordAssurance({ from: PLAYER, to: npc, kind: "safe", sincerity: 0.9, source: "player" });
-    s.assuranceNominated(PLAYER, npc, [PLAYER, s.livingIds()[3]!]);
+    const before = goodwill();
+    s.assuranceVotedOut(PLAYER, npc, s.livingIds().filter((id) => id !== npc).slice(0, 5)); // the ballot's own call: the whole voting pool
+    expect(x.live.assurances.items[0].status, "the engine's truth is that it broke").toBe("broken");
     expect(x.brokenCasualWords(PLAYER, npc)).toBe(0);
+    expect(goodwill()).toBe(before);
   });
+
 });
