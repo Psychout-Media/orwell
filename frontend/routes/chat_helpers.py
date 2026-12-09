@@ -341,6 +341,16 @@ def _premiere_identity_note(premiere) -> str:
 # degenerate ultra-terse turns ("Name.", "Your name:") where the visible body collapses to near-
 # nothing after a long reasoning trace. This note rides the pre-game (casting) framing to hold the
 # producer persona, the register, and a minimum substance per turn. Framing only — never engine state.
+def casting_return_note(game_state) -> str:
+    """ORW-752: a player who has played before is offered the choice at the casting door too: someone new, or back as one of their own people. Facts only."""
+    own = (game_state or {}).get("ownCharacters") if isinstance(game_state, dict) else None
+    people = [f'{c.get("name")} (season {c.get("season")})' for c in (own or []) if isinstance(c, dict) and c.get("name") and isinstance(c.get("season"), int)]
+    if not people:
+        return ""
+    return ("THIS PLAYER HAS PLAYED BEFORE, as: " + "; ".join(people) + ". Early on, ask whether they are coming in as someone new or coming back as one of those. "
+            "Coming back: pass returnAs (that season number) to createCharacter. Someone new who still wants their reputation to follow them: pass start \"return\". A clean slate needs neither.")
+
+
 CASTING_REGISTER_NOTE = (
     "PRODUCTION VOICE (not for the player): you are the show's PRODUCER running this casting "
     "interview — stay IN that persona for the whole turn. Do NOT break the fourth wall or drop the "
@@ -12179,6 +12189,9 @@ async def apply_game_framing(
             # informal/meta register, and keep a minimum substance per turn (no degenerate "Name."
             # collapse). Rides every pre-game turn (the engine moment prompt OR the static fallback).
             pre_prompt = pre_prompt + "\n\n" + CASTING_REGISTER_NOTE
+            _back = casting_return_note(game_state)
+            if _back:
+                pre_prompt = pre_prompt + "\n\n" + _back
             # #1744 (F7): forbid re-asking an answered question and finalize once the required fields are
             # on file — kills the casting question-sail without engine-authoring or bounding the (seed-
             # varying) finalize turn-count. Rides every pre-game turn like the register note above.

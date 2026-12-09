@@ -768,6 +768,10 @@ export class GameSessionRegistry {
       const past = this.seasonArchive.readOwn(user);
       return { past, current: Math.max(nextSeasonNumber(known), past.reduce((m, c) => Math.max(m, c.season), 0) + 1) };
     });
+    sb.session.setReturnCarry(() => { // ORW-752: this user's own reputation and archive only
+      sb.session.setNotoriety(this.notorietyStore.read(user));
+      sb.session.setReturnArchive(this.seasonArchive.read(user));
+    });
     sb.session.setHallOfFameSource(() => this.hallStore.read(user)); // 0208 B3: this user's hall only (per-user closure; never a cross-user read)
     sb.session.setOnPersist(persist); // save-on-mutation (0030) / checkpoint-then-save (B41)
     sb.commands.setOnPersist(persist);

@@ -13166,7 +13166,7 @@ export class GameSessionAdapter implements GameSession {
     // supplying these regenerates the SAME houseguest in the new season; explicit fields still win,
     // so the player may tweak on the way through. No hidden number is read.
     // ORW-739: `returnAs` names one of the player's OWN previous characters (a season number); it restores that character's authored fields the same way `keepCharacter` does for the season just finished.
-    const carried = (this.house && req.confirmRestart && req.returnAs !== undefined)
+    const carried = (req.returnAs !== undefined && (!this.house || req.confirmRestart)) // ORW-752: also at the casting door, where there is no season on screen
       ? this.ownCharacterFor(req.returnAs)
       : (this.house && req.confirmRestart && req.keepCharacter) ? this.carryOverFields() : null;
     const { returnAs: _returnAs, ...reqRest } = req; // consumed here: the fresh sandbox's createCharacter never sees it
@@ -13218,6 +13218,8 @@ export class GameSessionAdapter implements GameSession {
       // fault on every commit, nothing persisted, and the dead season resurrected on engine restart.
       if (this.onRestart) return this.onRestart({ ...effReq, confirmRestart: false });
       // Standalone (no registry composed — tests/onboarding fixtures): legacy in-place restart.
+    } else if (effReq.carriesNotoriety) {
+      this.returnCarry?.(); // ORW-752: a return from the casting door brings the same reputation and possible returner as one from the season-end screen
     }
     // Finalize FROM the interview's incremental intake (0050): everything updateCasting recorded
     // is the base; explicit args override field-by-field. OOBE can arrive half-done or fully done —
@@ -16567,6 +16569,9 @@ export class GameSessionAdapter implements GameSession {
 
   // ─── ORW-739 - the player's OWN previous characters (rule 1: return as them) ───────────────────────
   /** Where this user's own previous characters come from (the registry binds it per user; absent in a bare session = none). `current` is the season number the season on screen takes when archived. */
+  /** ORW-752: applies this user's reputation and season archive before a return is cast. Wired by the registry. */
+  private returnCarry: (() => void) | undefined;
+  setReturnCarry(apply: (() => void) | undefined): void { this.returnCarry = apply; }
   private ownCharacterSource: (() => { past: ArchivedOwnCharacter[]; current: number }) | undefined;
   setOwnCharacterSource(read: (() => { past: ArchivedOwnCharacter[]; current: number }) | undefined): void { this.ownCharacterSource = read; }
 
@@ -27566,6 +27571,7 @@ export class GameSessionAdapter implements GameSession {
         whereabouts: null,
         player: null, house: [], casting: castingStatusOf(this.intake, [], { askPronouns: CASTING_PRONOUN_ASK_ENABLED }),
         pending: null,
+        ...((own) => (own.length > 0 ? { ownCharacters: own } : {}))(this.ownCharacterChoices()), // ORW-752: a player who has played before is offered the choice here too
       };
     }
     const unarrivedHidden = this.metOnlyRosterEnabled && !opts?.fullRoster && this.inPremiere() ? (this.notYetArrived() ?? undefined) : undefined; // ORW-710
