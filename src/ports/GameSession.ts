@@ -1492,6 +1492,11 @@ export interface RecordOpenLedgerReq {
    * hearers only the speaker and those named, never the room. Absent or not `true` => the whole earshot hears, exactly as before.
    */
   discreet?: true;
+  /**
+   * ORW-1313 (TC-5.3 acceptance 4): the room a houseguest invited the player to ("I'll be up in the HOH room, come find me"), a room id from the house. Only read when the speaker is a houseguest speaking to the player;
+   * the engine then keeps the speaker at that room for a few hours, or until the player has been there. Absent or not a room id => the entry is kept exactly as before.
+   */
+  place?: string;
 }
 
 /** ORW-407 slice 2: mark one open entry kept, broken or withdrawn, with a free-text note. */

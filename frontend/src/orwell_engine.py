@@ -2068,6 +2068,8 @@ def open_ledger_args(entry: dict) -> dict:
         args["about"] = entry["about"]
     if entry.get("due"):  # ORW-1177: a dated plan's day (today or tomorrow) and part of day; the engine counts the day itself
         args["due"] = dict(entry["due"])
+    if entry.get("place"):  # ORW-1313: the room a houseguest invited the player to (the engine re-validates it)
+        args["place"] = str(entry["place"])
     if entry.get("discreet") is True:  # ORW-1316: said aside, so the engine records only the speaker and those named as hearers
         args["discreet"] = True
     if entry.get("claim"):  # 0155 (ORW-330 slice 6): the structured claim, when the entry is one; the engine gives it its truth
