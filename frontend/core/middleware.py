@@ -6,7 +6,6 @@ import re
 import secrets
 
 from fastapi import HTTPException, Request
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 
@@ -139,15 +138,63 @@ def require_entitlement(request: Request, entitlement: str):
         raise HTTPException(403, "Not permitted")
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """Add standard security headers to all responses."""
+class PureDispatchMiddleware:
+    """ORW-175: a pure-ASGI home for a `dispatch(request, call_next)` that only DECIDES (answers itself, or passes the request on) and never
+    touches the downstream response. BaseHTTPMiddleware ran every request through a task and a memory stream (overhead on every request,
+    and cancel quirks on streamed replies); here a passed-on request goes straight to the app. `call_next` returns a marker, so a dispatch
+    written for BaseHTTPMiddleware (`return await call_next(request)`) works unchanged. Non-HTTP scopes (WebSocket, lifespan) pass
+    through untouched, as BaseHTTPMiddleware passed them."""
 
-    async def dispatch(self, request: Request, call_next) -> Response:
+    _PASS = object()
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope, receive)
+
+        async def call_next(_req):
+            return self._PASS
+
+        result = await self.dispatch(request, call_next)
+        if result is self._PASS:
+            await self.app(scope, receive, send)
+        else:
+            await result(scope, receive, send)
+
+    async def dispatch(self, request, call_next):  # pragma: no cover - subclasses define it
+        return await call_next(request)
+
+
+class SecurityHeadersMiddleware:
+    """Add standard security headers to all responses. ORW-175: pure ASGI (it was a BaseHTTPMiddleware): the nonce is set on the request
+    state before the app runs, and the headers are set on the response's start message, so a streamed body passes through unbuffered."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
         # Generate a per-request nonce for inline scripts
         nonce = secrets.token_hex(16)
+        request = Request(scope)
         request.state.csp_nonce = nonce
 
-        response = await call_next(request)
+        async def send_with_headers(message):
+            if message.get("type") == "http.response.start":
+                response = _HeaderView(message)
+                self._apply(request, response, nonce)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+    @staticmethod
+    def _apply(request, response, nonce) -> None:
         path = request.url.path
 
         # Tool render endpoints are served inside iframes — allow framing by self
@@ -223,7 +270,15 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "frame-src 'self'; "
                 "frame-ancestors 'none'"
             )
-        return response
+
+
+class _HeaderView:
+    """`.headers` over an ASGI response-start message, so the header rules read as they did on a Response (assignment replaces)."""
+
+    def __init__(self, message):
+        from starlette.datastructures import MutableHeaders
+        message["headers"] = list(message.get("headers") or [])  # edited in place: a list, whatever the app sent
+        self.headers = MutableHeaders(scope=message)
 
 
 # ========= PUBLIC-DEPLOYMENT PERIMETER (feature 0067 / ADR 0007) =========

@@ -886,6 +886,23 @@ export function applyGlassTint(tint) {
   document.body.classList.toggle('theme-tinted', tint === 'tinted');
 }
 
+// ORW-1494: the rich (filtered) wallpaper is a per-device choice, since the cost is the device's.
+const WALLPAPER_RICH_KEY = 'orwell-wallpaper-rich';
+export function applyWallpaperDetail(detail) {
+  const rich = detail === 'rich';
+  document.body.classList.toggle('wallpaper-rich', rich);
+  const ctrl = document.getElementById('theme-wallpaper-detail');
+  if (ctrl) {
+    ctrl.dataset.value = rich ? 'rich' : 'light';
+    ctrl.querySelectorAll('[data-wallpaper]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.wallpaper === ctrl.dataset.value));
+    });
+  }
+}
+function savedWallpaperDetail() {
+  try { return localStorage.getItem(WALLPAPER_RICH_KEY) === '1' ? 'rich' : 'light'; } catch (_) { return 'light'; }
+}
+
 // The fixed full-bleed wallpaper layer id. adaptiveGlass.js samples `#__wp`
 // first (see its `ids` list) so the glass legibility flip reads the chosen
 // image as its backdrop — keep this id in sync with that consumer.
@@ -2213,6 +2230,7 @@ export function initThemeUI() {
   applyBgEffectSize(_initEffectSize);
   applyGlassTier(_initTier);
   applyGlassTint(_initTint);
+  applyWallpaperDetail(savedWallpaperDetail());
   applyBgImage(_initBgImage);
   // A saved wallpaper supersedes the animated pattern.
   applyBgPattern(_initBgImage ? 'none' : _initPattern);
@@ -2442,6 +2460,18 @@ export function initThemeUI() {
     });
   }
   _syncGlassTintControl(_initTint);
+
+  const wallpaperCtrl = document.getElementById('theme-wallpaper-detail');
+  if (wallpaperCtrl && wallpaperCtrl.dataset.bound !== '1') {
+    wallpaperCtrl.dataset.bound = '1';
+    wallpaperCtrl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-wallpaper]');
+      if (!btn) return;
+      applyWallpaperDetail(btn.dataset.wallpaper);
+      try { localStorage.setItem(WALLPAPER_RICH_KEY, btn.dataset.wallpaper === 'rich' ? '1' : '0'); } catch (_) {}
+    });
+  }
+  applyWallpaperDetail(savedWallpaperDetail());
 
   // ── Background source (animation vs image) + the URL / file inputs.
   const bgSourceSelect = document.getElementById('theme-bg-source');

@@ -300,6 +300,14 @@ def pitch_disposed(user) -> bool:
 _OTHER_RECORDED: set = set()  # users whose CURRENT message's unmatched act was recorded here (the scene-record belt stands down: one scene record per message)
 
 
+_RECORDED_MESSAGE: dict = {}  # user -> the client message id whose act this module recorded (ORW-1295: the plan's scene never writes a second record for it)
+
+
+def recorded_message(user, client_msg_id: Optional[str]) -> bool:
+    """True when the reading already wrote the scene record for exactly this message. A pure read (the belt's one-shot flag below is untouched)."""
+    return bool(client_msg_id) and _RECORDED_MESSAGE.get(user or "default") == client_msg_id
+
+
 def other_recorded(user) -> bool:
     """One-shot: True once after `_record_other` wrote this user's record, then False."""
     k = user or "default"
@@ -336,6 +344,8 @@ async def _record_other(rec: dict, *, text: Any, user: Optional[str], client_msg
         return False
     from src import act_first as af
     _OTHER_RECORDED.add(user or "default")
+    if client_msg_id:
+        _RECORDED_MESSAGE[user or "default"] = client_msg_id
     note = "What the player just did is recorded in the game in their own words: " + rec["words"] + ". Voice it as the player's own act; the game has no rule for it, so add no outcome, prize or rule."
     af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [("recordInteraction", {"with": rec["ids"]}, True)], "pending": [], "blocked": [], "notes": [note]})
     af.put_commit_memo(user or "default", client_msg_id, [note])

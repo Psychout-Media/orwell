@@ -97,6 +97,9 @@ class Handover:
         if self.retired:
             return
         self.retired = True
+        from src import fe_standby, turn_inflight
+        turn_inflight.retire()   # a turn sent over a socket this process still holds is refused as held, and the page re-sends it to the successor
+        fe_standby.STATE.retired = True
         for s in list(self.server.servers):
             s.close()          # stops THIS process accepting; the shared listen queue is untouched
         logger.info("[serve] retired: no longer accepting; exiting after %.1fs", self.retire_grace_s)
@@ -132,6 +135,7 @@ async def _become_live(server, public: socket.socket, my_sock: str, live_file: s
     return handover
 
 
+# ships-off: ORW-1475 a process role, not a feature: ORWELL_FE_SERVE_GATE is set only on the second front end of an in-place update (it waits for its health turn).
 async def _standby_takeover(server, live_file: str, hdir: str):
     """Wait for promotion, then take the public socket from whichever instance is live. Returns the socket (this process now accepts on it), or None when promotion failed."""
     from src import fe_standby
@@ -139,6 +143,11 @@ async def _standby_takeover(server, live_file: str, hdir: str):
         await asyncio.sleep(0.02)
     if fe_standby.STATE.failed:
         return None
+    if os.environ.get("ORWELL_FE_SERVE_GATE") == "1":
+        # The update plays a health turn on this process first; it writes this flag only if the turn worked (else it stops this process and the old one keeps serving).
+        serve = os.path.join(os.environ.get("ORWELL_RUN_DIR") or "/run/orwell", f"serve-{fe_standby.instance_id()}")
+        while not os.path.exists(serve):
+            await asyncio.sleep(0.02)
     with open(live_file, "r", encoding="utf-8") as fh:
         live = "".join(c for c in fh.read().strip() if c.isalnum() or c in "-_")[:32]
     sock, ctl = await take_public_socket(os.path.join(hdir, f"{live}.sock"))
@@ -155,7 +164,7 @@ async def _standby_takeover(server, live_file: str, hdir: str):
     return sock
 
 
-# ships-off: ORW-1475 Kevin's go-ahead on the release layout; only the updater's switch will set it.
+# ships-off: ORW-1475 a process role, not a feature: ORWELL_FE_STANDBY marks the second front end of an in-place update (deploy/orwell_slot.py sets it); the live one never has it.
 def main(argv: Optional[List[str]] = None) -> int:
     import uvicorn
     ap = argparse.ArgumentParser()
@@ -187,6 +196,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             nonlocal handover
             while not server.started:
                 await asyncio.sleep(0.02)
+            control = os.environ.get("ORWELL_FE_CONTROL_PORT", "").strip()
+            if control.isdigit() and not standby:   # the update asks this process its state on loopback, whatever the public bind is (a standby's own --port already is that)
+                await add_listener(server, _public_socket("127.0.0.1", int(control), config.backlog))
             if hdir and not standby:
                 handover = await _become_live(server, sock, my_sock, live_file, me)
             elif hdir and standby:

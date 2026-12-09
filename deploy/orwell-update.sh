@@ -55,6 +55,10 @@ ROLLBACK=0; SET_TOKEN=0; NO_RESTART=0
 # wait. In a running game the swap goes between turns at once (hold new turns, wait for the one in flight, restart, warm, release). A cast being written right now is the one thing
 # that defers it, and it is never cut or restarted: the update waits for the cast to finish. Unlike --force it is honored from an automated caller (it never cuts a turn or a cast).
 GAP=0; [[ "${ORWELL_UPDATE_GAP:-}" == "1" ]] && GAP=1
+# ORW-1475: on a box whose units run the slot process (deploy/orwell-inplace.sh) an update starts the new engine + front end beside the running ones and moves the game over
+# between turns, with no restart and no idle wait. Any failure falls back to the gap update (a restart between turns). `--restart` (or ORWELL_UPDATE_RESTART=1) restarts on
+# purpose. Staged rollout (deploy/orwell-inplace.sh): ORWELL_UPDATE_INPLACE decides when set; unset it is on for development machines only. An update never writes it.
+RESTART_ONLY=0; [[ "${ORWELL_UPDATE_RESTART:-}" == "1" ]] && RESTART_ONLY=1
 # ORW-206 — live-game guard: before the build/restart the updater DEFERS while a player has chatted in the
 # last ORWELL_UPDATE_IDLE_MINUTES (default 30), polling until idle, then runs by itself. ORW-1074: it NEVER gives up and
 # restarts a live game; after ORWELL_UPDATE_MAX_DEFER_MINUTES (default 240) it only ALERTS and keeps waiting. `--force` (or
@@ -77,6 +81,7 @@ for __a in "$@"; do
     --set-token)  SET_TOKEN=1 ;;
     --no-restart) NO_RESTART=1 ;;
     --gap)        GAP=1 ;;
+    --restart)    RESTART_ONLY=1 ;;
     --force)      FORCE=1 ;;
     --ignore-hold) export ORWELL_UPDATE_IGNORE_HOLD=1 ;;
     --force-now)  FORCE=1; FORCE_NOW=1 ;;
@@ -125,6 +130,7 @@ type tui_active >/dev/null 2>&1 || tui_active() { return 1; }
 # be blocked by its own guard). Searched like the libs above, so the pushed /tmp copy finds it too.
 __source_lib orwell-live-game.sh || true
 __source_lib orwell-deploy-hold.sh || true   # ORW-1145: the dev live-check deploy hold (data/.deploy-hold)
+__source_lib orwell-inplace.sh || true       # ORW-1475: update in place (absent => every update restarts, as before)
 
 # ORW-1074: a --force that no human typed (no terminal on stdin, not forwarded by our own bridge from one) is NOT a force.
 if [[ $FORCE -eq 1 ]] && type update_force_honored >/dev/null 2>&1 \
@@ -217,6 +223,7 @@ if command -v pct >/dev/null 2>&1 && ! find_app >/dev/null 2>&1; then
   [[ $FORCE -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--force"
   [[ $FORCE_NOW -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--force-now"
   [[ ${GAP:-0} -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--gap"
+  [[ ${RESTART_ONLY:-0} -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--restart"
   [[ "${ORWELL_UPDATE_IGNORE_HOLD:-0}" == 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--ignore-hold"
   # Live-game guard tunables ride along (digits only, so nothing can inject into the quoted string).
   FWD_LG=""
@@ -329,6 +336,11 @@ if [[ $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && "${ORWELL_UPDATE_IGNORE_HOLD:-0}" !
     echo "==> deploy HELD until ${__hold_until} (a live check holds this box: data/.deploy-hold). Nothing was changed; the next update after the hold ends deploys the tip. Skip the hold: bash orwell-update.sh --ignore-hold"
     exit 0
   fi
+fi
+# ORW-1475: where the update can switch with the game up there is nothing to wait for but a cast: the gap rules apply (and are what a failed switch falls back to).
+if [[ $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && $NO_RESTART -eq 0 && $RESTART_ONLY -eq 0 && $FORCE_NOW -eq 0 ]] \
+   && type orwell_inplace_ready >/dev/null 2>&1 && orwell_inplace_ready "$APP_DIR"; then
+  GAP=1
 fi
 if [[ $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && $NO_RESTART -eq 0 ]] && type update_wait_for_idle_game >/dev/null 2>&1; then
   __ud_rc=0; __ud_superseded=0
@@ -1243,7 +1255,20 @@ if [[ "$ROLLBACK" -eq 1 ]]; then
   rm -f "$DEPS_STAMP"
   if restore_build "$RB_SHA" "$RB_DIST" && verify_runnable; then
     play_follow_rollback || true
-    systemctl restart "$ENGINE_SVC" "$FRONTEND_SVC"
+    # ORW-1475: a rollback is the same hand-over in reverse. A commit from before in-place updates has no slot program, so the drop-ins come out first.
+    RB_SWITCHED=0
+    if type orwell_inplace_reconcile >/dev/null 2>&1 && [[ "$FRONTEND_SVC" == orwell-frontend ]]; then
+      orwell_inplace_reconcile "$APP_DIR" "$ENV_FILE" keep
+      systemctl daemon-reload
+      if [[ $RESTART_ONLY -eq 0 ]] && orwell_inplace_ready "$APP_DIR" \
+         && orwell_inplace_switch "$APP_DIR" "$ENV_FILE" both "$(! declare -F update_restarted_sha_read >/dev/null || update_restarted_sha_read)"; then
+        RB_SWITCHED=1
+      fi
+    fi
+    if [[ $RB_SWITCHED -eq 0 ]]; then
+      systemctl restart "$ENGINE_SVC" "$FRONTEND_SVC"
+      ! declare -F orwell_inplace_verify_or_remove >/dev/null || orwell_inplace_verify_or_remove "$APP_DIR" || true
+    fi
     type update_restarted_sha_write >/dev/null 2>&1 && update_restarted_sha_write "$(git -C "$APP_DIR" rev-parse HEAD)"
     echo "==> rollback complete (now on ${RB_SHA}; the restored build was verified to start)."
     exit 0
@@ -1341,6 +1366,8 @@ fi
 PHASE="planning the release version"
 release_plan "$TARGET" || { UPDATE_ARMED=0; release_cleanup; exit 1; }   # nothing but the fetch has changed yet
 git -C "$APP_DIR" reset --hard "$TARGET"
+# ORW-1475: take the target's own in-place helpers (a target without them keeps the functions loaded above, which then take the drop-ins out).
+[[ ! -r "${APP_DIR}/deploy/orwell-inplace.sh" ]] || . "${APP_DIR}/deploy/orwell-inplace.sh"
 ENGINE_INPUTS_FP="$(engine_inputs_fp)"; ENGINE_DEPS_FP="$(engine_deps_fp)"; FRONTEND_DEPS_FP="$(frontend_deps_fp)"
 
 # Build BEFORE committing to the swap (B71/ops A4): a failed build must leave the services on the
@@ -1959,6 +1986,10 @@ if [[ "$APP_DIR" == "/opt/orwell" && -f "${APP_DIR}/deploy/systemd/orwell-ops-tl
   chmod 644 "${APP_DIR}/data/ops-tls.log"
   OPS_TLS_READY=1
 fi
+# ORW-1475: install (or take out) the in-place update drop-ins, exactly as orwell-install.sh does. With --no-restart nobody here can check the units come up, so none are added.
+if type orwell_inplace_reconcile >/dev/null 2>&1 && [[ "$FRONTEND_SVC" == orwell-frontend ]]; then
+  orwell_inplace_reconcile "$APP_DIR" "$ENV_FILE" "$([[ $NO_RESTART -eq 1 ]] && echo keep || true)"
+fi
 systemctl daemon-reload
 # STALE-FLAG GUARD: a path unit (PathExists=) fires the moment it starts if its flag is already on disk.
 # A flag dropped while a watcher was stopped would therefore run — for a reset, WIPE — at the first
@@ -2044,7 +2075,17 @@ else
     # Scope from what the services are RUNNING (the marker), not from the previous checkout.
     RESTART_SCOPE="$(update_scope_since_restart "$APP_DIR")"
   fi
-  if true; then
+  # ORW-1475: first try to switch with the services up. Only a failed or impossible switch reaches the restart below.
+  __SWITCHED=0
+  if [[ $RESTART_ONLY -eq 0 && $FORCE_NOW -eq 0 ]] && type orwell_inplace_ready >/dev/null 2>&1; then
+    if orwell_inplace_ready "$APP_DIR"; then
+      ops_progress_step 4 "switching to the new build (the game stays up)"
+      ! orwell_inplace_switch "$APP_DIR" "$ENV_FILE" "$RESTART_SCOPE" "$(! declare -F update_restarted_sha_read >/dev/null || update_restarted_sha_read)" || __SWITCHED=1
+    elif orwell_inplace_installed; then
+      RESTART_SCOPE=both   # the drop-ins are new (or a unit is not under them yet): both units restart onto them
+    fi
+  fi
+  if [[ $__SWITCHED -eq 0 ]]; then
     # ORW-406: --force still waits for the turn (bounded); only --force-now skips it.
     if type update_wait_for_no_turn >/dev/null 2>&1; then
       # The same directory the front end publishes to (frontend/src/turn_inflight.py: ORWELL_INFLIGHT_DIR, else its data dir); the service's .env is read when the updater's own environment lacks it.
@@ -2101,7 +2142,11 @@ else
       echo "==> restart services (${ENGINE_SVC}, ${FRONTEND_SVC})"
       systemctl restart "$ENGINE_SVC" "$FRONTEND_SVC"
     fi
-    type update_restarted_sha_write >/dev/null 2>&1 && update_restarted_sha_write "$(git -C "$APP_DIR" rev-parse HEAD)"
+  fi
+  type update_restarted_sha_write >/dev/null 2>&1 && update_restarted_sha_write "$(git -C "$APP_DIR" rev-parse HEAD)"
+  if [[ $__SWITCHED -eq 0 ]]; then   # after a restart only: a switch checked the new pair before it moved the game to it
+    # ORW-1475: units under the slot process must come up, else the drop-ins come out and the plain units restart.
+    ! declare -F orwell_inplace_verify_or_remove >/dev/null || orwell_inplace_verify_or_remove "$APP_DIR" || echo "WARN: the in-place check could not restart the services; run: systemctl restart ${ENGINE_SVC} ${FRONTEND_SVC}"
     # ORW-406 slice 3: warm before reporting complete (bounded; a timeout is logged and never fails the update).
     if type update_wait_for_warm >/dev/null 2>&1; then
       WARM_ENG_PORT="$(sed -n 's/^ORWELL_ENGINE_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -n1 | tr -d '"'"'"' ')"
@@ -2113,10 +2158,10 @@ else
         "$(! declare -F update_probe_host >/dev/null || update_probe_host "${ALLOWED_HOSTS:-$(sed -n 's/^ALLOWED_HOSTS=//p' "$ENV_FILE" 2>/dev/null | tail -n1 || true)}")" || true
     fi
     [[ "${__HOLD_ON:-0}" != 1 ]] || { ! declare -F update_turn_hold_end >/dev/null || update_turn_hold_end; }   # ORW-461: the new build is warm: let the held turns through
-    ops_run_record 0   # ORW-1048: see the --no-restart branch
-    trap - EXIT
-    ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485
-    ops_progress_done "updated — services restarting"
   fi
+  ops_run_record 0   # ORW-1048: see the --no-restart branch
+  trap - EXIT
+  ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485
+  if [[ $__SWITCHED -eq 1 ]]; then ops_progress_done "updated — switched with the game up"; else ops_progress_done "updated — services restarting"; fi
 fi
 echo "==> update complete ($(git -C "$APP_DIR" rev-parse --short HEAD)); previous build kept for --rollback."

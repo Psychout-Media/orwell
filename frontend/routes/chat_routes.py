@@ -220,6 +220,9 @@ def _clear_orphaned_session_endpoint(sess, owner: str | None = None) -> bool:
     """
     if not getattr(sess, "endpoint_url", ""):
         return False
+    from src import health_turn
+    if health_turn.canned_reply() is not None:   # ORW-1475: the update's health turn reaches no model, and must not adopt a shared endpoint for its reserved account
+        return False
     db = SessionLocal()
     try:
         q = db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True)

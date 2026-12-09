@@ -622,6 +622,8 @@ export interface GameStateView {
   playerSearch?: HouseSearchWalk;
   /** ORW-473: the player walked in on a private talk this turn (only on the message it happened on). */
   walkedIn?: WalkedInView;
+  /** ORW-737: the houseguests here with the player who have made them no promise about a decision still theirs to take (the HOH before nominations; the HOH or veto holder before the veto ceremony while the player is on the block). The one check rewrites a reply that has one of them promise. Absent when none. */
+  unpromised?: Array<{ name: string; about: "nomination" | "veto" }>;
   player: PlayerCard | null;
   /** ORW-710: how many houseguests are still to walk in during the premiere's entrances; they are not in `house` (no name, no card) until they arrive. Absent otherwise. */
   unarrivedCount?: number;
@@ -678,6 +680,8 @@ export interface GameStateView {
   playerAddress?: { kind: "one" | "group" | "room" | "unknown"; to: string[]; about: string[] };
   /** 0156 (theme 2, slice 7b): the house meeting the player was in the house and awake to hear, as the speakers' words (moment prompt only, one turn). Names only; never whether anything said is true, why it was called, ids, or how any houseguest took it. Absent otherwise. */
   houseMeeting?: HouseMeetingView;
+  /** ORW-57 (moment prompt only): the house was called together and nobody was accused: who spoke about themselves. Names only; one turn. */
+  housePlea?: { caller: string; byPlayer?: true };
   /**
    * ORW-408 (getGameState): THIS WEEK's house meeting the player was in the house and awake to hear, as a standing fact (the same names-only view as `houseMeeting`, on every read, never marked shown), so
    * the front end's pre-display check can hold a reply that voices the accused answering otherwise. Absent when the player heard none this week or is out of the game.
@@ -1490,6 +1494,11 @@ export interface RecordOpenLedgerReq {
    * hearers only the speaker and those named, never the room. Absent or not `true` => the whole earshot hears, exactly as before.
    */
   discreet?: true;
+  /**
+   * ORW-1313 (TC-5.3 acceptance 4): the room a houseguest invited the player to ("I'll be up in the HOH room, come find me"), a room id from the house. Only read when the speaker is a houseguest speaking to the player;
+   * the engine then keeps the speaker at that room for a few hours, or until the player has been there. Absent or not a room id => the entry is kept exactly as before.
+   */
+  place?: string;
 }
 
 /** ORW-407 slice 2: mark one open entry kept, broken or withdrawn, with a free-text note. */
@@ -2481,6 +2490,10 @@ export type SummonOutcome = { outcome: "comes" | "on-the-way" | "not-coming"; cu
  * The frozen snapshot of one world-first turn: ids and public words only (no agenda, secret, deal, edge number or hidden reason). `here` = awake houseguests in the player's room; `awake` / `asleep` = the whole house;
  * `mustVoice` = what the reply must voice this turn (a deferred move applied by this settle: arrival / departure of the player's room; a whole-house event that seated the player: production).
  */
+/** ORW-1313: see `recordHeldAssurance`. `from` is the houseguest who gave it; `withIds` the scene's named people (optional). */
+export type RecordHeldAssuranceReq = { from: string; kind: "safe" | "vote" | "loyal"; withIds?: string[] };
+export type RecordHeldAssuranceResult = { accepted: boolean; reason?: "off" | "no-game" | "bad-shape" | "not-here" };
+
 export type TurnFactsView = {
   snapshotId: string;
   room: string;
@@ -4181,6 +4194,9 @@ export interface GameSession {
   recordOpenLedger(req: RecordOpenLedgerReq): RecordOpenLedgerResult;
   /** ORW-1250 / ORW-1317 (step 5, R1): record every open-texture item of one shown reply through one door; idempotent per `messageId`; each item is validated by the same writer its own door uses. */
   recordTexture(req: RecordTextureReq): RecordTextureResult;
+  /** ORW-1313 (TC-5.3): a houseguest's casual assurance to the player that the front end HELD off a draft's recordInteraction until the one check passed the reply that voiced it. The same
+   *  assurance row the recorded scene would have written (the engine's own sincerity roll); who heard it is the engine's earshot read, limited to the scene's named people when given. Played games only. */
+  recordHeldAssurance(req: RecordHeldAssuranceReq): RecordHeldAssuranceResult;
   /** ORW-407 slice 2: mark an open entry kept, broken or withdrawn with a note (the turn is stored; no relationship number changes). */
   resolveOpenLedger(req: ResolveOpenLedgerReq): RecordOpenLedgerResolutionResult;
   /** ORW-407 slice 2: the still-open entries that matter to those here now (bounded; player-visible fields only). [] before a played game. */

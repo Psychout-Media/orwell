@@ -162,3 +162,11 @@ export function whisperLongDiaryStay(deps: HouseSuspicionDeps, s: DiaryStaySight
   if (!spreadSuspicion(own ? { ...deps, playerAsleep: true } : deps, origin, `word in the house: ${deps.nameOf(s.who)} was in the Diary Room a long while`)) return undefined;
   return { who: s.who, origin };
 }
+
+/**
+ * ORW-47 (slice 2): someone who has been missing `who` says so to the people they talk to - a position fact only, never why it bothers them. No gate of its own (the caller says at most one a day),
+ * the caller's DEDICATED rng, no relationship fold. It reaches `who`, the player, only if the talk carries to them: somebody tells them.
+ */
+export function whisperScarce(deps: HouseSuspicionDeps, holder: EntityId, who: EntityId): boolean {
+  return deps.npcs.includes(holder) && spreadSuspicion(deps, holder, `word in the house: ${deps.nameOf(who)} hasn't been around much`);
+}

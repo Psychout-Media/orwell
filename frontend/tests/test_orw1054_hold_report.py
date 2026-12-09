@@ -58,3 +58,37 @@ def test_the_script_prints_aggregates_only(tmp_path):
 def test_a_settings_file_is_refused(tmp_path):
     p = subprocess.run([sys.executable, str(SCRIPT), "--log", str(tmp_path / "settings.json"), "--db", str(tmp_path / "app.db")], capture_output=True, text=True)
     assert p.returncode != 0 and "refused" in (p.stderr + p.stdout)
+
+
+def test_the_doctor_prints_the_last_days_holds_and_flags_a_repeated_line(tmp_path):
+    """The doctor's own function, run for real over a journal stub and a database: an old repeat is outside the day, a recent one warns."""
+    import os
+    import sqlite3
+    import subprocess
+    import sys
+
+    from test_orw1207_doctor_turn_health import _fn
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    db = tmp_path / "app.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE chat_messages (session_id TEXT, role TEXT, content TEXT, seq INTEGER, timestamp TEXT)")
+    for i in range(6):
+        con.execute("INSERT INTO chat_messages VALUES ('s', 'user', 'old line', ?, datetime('now', '-3 days'))", (i,))
+    con.execute("INSERT INTO chat_messages VALUES ('s', 'user', 'a fresh line', 9, datetime('now'))")
+    con.commit()
+    (tmp_path / "journalctl").write_text("#!/bin/sh\necho 'x production holds nominations for user=u - not due yet (message 12/150); the house stays social'\n")
+    (tmp_path / "journalctl").chmod(0o755)
+
+    def run():
+        script = f'info() {{ echo "INFO $*"; }}\nwarn() {{ echo "WARN $*"; }}\nAPP_DIR={root}\n' + _fn("hold_report_check") + "\nhold_report_check\n"
+        env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", ORWELL_APP_DB=str(db), ORWELL_PYTHON=sys.executable)
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60).stdout
+
+    out = run()
+    assert out.startswith("INFO") and "nominations 12" in out and "repeated player line 0" in out, out
+    for i in range(10, 15):
+        con.execute("INSERT INTO chat_messages VALUES ('s', 'user', 'next', ?, datetime('now'))", (i,))
+    con.commit()
+    out = run()
+    assert out.startswith("WARN") and "repeated player line 5" in out and "next" not in out.split("line 5")[1], out

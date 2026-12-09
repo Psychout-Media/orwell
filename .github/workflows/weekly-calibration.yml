@@ -27,10 +27,10 @@ jobs:
         shard: [0, 1, 2, 3]
     name: gradient shard ${{ matrix.shard }}/4
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -40,7 +40,7 @@ jobs:
           GRADIENT_SHARD: ${{ matrix.shard }}
           GRADIENT_RESULTS_DIR: gradient-shards
         run: npx vitest run tests/property/calibrationGradient.property.test.ts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: gradient-shard-${{ matrix.shard }}
@@ -53,15 +53,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: gradient-shard-*
           path: gradient-shards
@@ -83,7 +83,7 @@ jobs:
             fs.writeFileSync("report/2-gradient.md", `#### Gradient (${rows.length} seeds)\n\n| | jury reach | wins |\n|---|---|---|\n| passive | ${reach("passive")}/${rows.length} | ${wins("passive")} |\n| active | ${reach("active")}/${rows.length} | ${wins("active")} |\n\n`);'
           grep -oE "GRADIENT REPORT: .*" gradient.log | head -1 | sed 's/^/    /' >> report/2-gradient.md || true
           cat report/2-gradient.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: report-gradient
@@ -99,10 +99,10 @@ jobs:
         arm: [passive, solid, reckless]
     name: PO arm ${{ matrix.arm }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -123,7 +123,7 @@ jobs:
           for p in "${pids[@]}"; do wait "$p" || fail=1; done
           tail -n 5 slice-*.log || true
           exit $fail
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: po-shards-${{ matrix.arm }}
@@ -136,15 +136,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: po-shards-*
           path: po-shards
@@ -169,7 +169,7 @@ jobs:
             fs.writeFileSync("report/1-po.md", md + "\n");'
           grep -oE "PO REPORT over [0-9]+ seeds: [^{]*" po.log | head -1 | sed 's/^/    /' >> report/1-po.md || true
           cat report/1-po.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: report-po
@@ -180,10 +180,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30 # 20 passive seasons: ~3 min on a runner
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -198,7 +198,7 @@ jobs:
           mkdir -p report
           { echo "#### Jury reach (passive)"; echo; grep -oE "JURY REPORT: .*" jury.log | head -1 | sed 's/^/    /' || echo "    (no report line)"; echo; } > report/3-jury.md
           cat report/3-jury.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: report-jury
@@ -209,10 +209,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60 # 12 seasons sharing the cores: ~25-40 min here (608 s on a runner)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -236,7 +236,7 @@ jobs:
             echo
           } > report/4-season-mix.md
           cat report/4-season-mix.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: report-season-mix
@@ -247,10 +247,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20 # 12 week-1 seasons in one process: ~2 min
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -272,7 +272,7 @@ jobs:
             echo
           } > report/5-house-mix.md
           cat report/5-house-mix.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: report-house-mix
@@ -287,7 +287,7 @@ jobs:
     permissions:
       issues: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: report-*
           path: report

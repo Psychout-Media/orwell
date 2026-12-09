@@ -105,9 +105,11 @@ function buildUserSandbox(user = "default"): UserSandbox {
   commands.setAwakeProvider(() => session.awakeIds());
   // P4g: a recorded betrayal / conflict / kindness scene is remembered (0024 ledger) by the NPCs it touched.
   commands.setSceneMemorySink((holders, kind, subject) => session.rememberPlayerScene(holders, kind, subject));
+  // ORW-336 (0087): a scene with the player moves that houseguest's hidden momentum toward the player (played games only; engine-only state).
+  commands.setPlayerArcSink((npc, move) => session.recordPlayerArcMove(npc, move));
   // B4: a recorded casual assurance ("you're safe with me") is kept on the live state (flag-gated, default ON; `ORWELL_ASSURANCES=0` turns it off).
   commands.setAssuranceSink((a) => session.recordAssurance(a));
-  // 0212 / ORW-1340: a vote pact put to the room (opt-in, `ORWELL_BLOC_PACT=1`; the engine decides who agrees and who keeps it).
+  // 0212 / ORW-1340: a vote pact put to the room (`ORWELL_BLOC_PACT`, default ON; the engine decides who agrees and who keeps it).
   commands.setPactSink((p) => session.recordBlocPact(p));
   // ORW-586: a typed promise on a recorded scene becomes a termed open-ledger entry (+ its assurance row), the engine validating everything (flag-gated, `ORWELL_PROMISE_TERMS`, default ON).
   commands.setPromiseSink((p) => {
@@ -469,6 +471,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
     witnessSet: [PLAYER, ...ev.participants.filter((p) => p !== PLAYER)],
     hidden: false,
     content: ev.content,
+    ...(ev.beat === "comp-elimination" ? { compRound: true as const } : {}),
   }));
   // One-off witnessed events (a deal made / a promise broken, 0039). Hidden iff the player is NOT
   // a witness — so a player-party deal is their knowledge, never the Vault.
@@ -766,6 +769,10 @@ export class GameSessionRegistry {
       const known = this.seasonArchive.read(user);
       const past = this.seasonArchive.readOwn(user);
       return { past, current: Math.max(nextSeasonNumber(known), past.reduce((m, c) => Math.max(m, c.season), 0) + 1) };
+    });
+    sb.session.setReturnCarry(() => { // ORW-752: this user's own reputation and archive only
+      sb.session.setNotoriety(this.notorietyStore.read(user));
+      sb.session.setReturnArchive(this.seasonArchive.read(user));
     });
     sb.session.setHallOfFameSource(() => this.hallStore.read(user)); // 0208 B3: this user's hall only (per-user closure; never a cross-user read)
     sb.session.setOnPersist(persist); // save-on-mutation (0030) / checkpoint-then-save (B41)

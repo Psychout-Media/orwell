@@ -38,15 +38,15 @@ describe("re-shard wiring", () => {
   });
   it("every FE-deps install goes through the cached composite; the mirror venv reuses it", () => {
     expect(ci).not.toContain("pip install -r frontend/requirements.lock.txt");
-    expect(ci).not.toContain("uses: actions/setup-python@v5");
+    expect(ci).not.toContain("uses: actions/setup-python@");
     expect(job("mirror-parity")).toContain("run: python3 -m venv --system-site-packages frontend/.venv");
     expect(action).toContain("path: ${{ env.pythonLocation }}");
     expect(action).toContain("key: fe-python-${{ runner.os }}-${{ env.pythonLocation }}-${{ hashFiles('frontend/requirements.lock.txt') }}");
     expect(action).toMatch(/if: steps\.deps\.outputs\.cache-hit != 'true'\n\s+name: install front-end deps \(cache miss\)\n\s+shell: bash\n\s+run: pip install -r frontend\/requirements\.lock\.txt/);
     // restore everywhere, save only on main: a PR never pays the ~1 min compression (every job of the first cold run did)
-    expect(action).toContain("uses: actions/cache/restore@v4");
-    expect(action).toMatch(/if: steps\.deps\.outputs\.cache-hit != 'true' && github\.ref == 'refs\/heads\/main'\n\s+uses: actions\/cache\/save@v4/);
-    expect(action).not.toMatch(/uses: actions\/cache@v4/);
+    expect(action).toContain("uses: actions/cache/restore@");
+    expect(action).toMatch(/if: steps\.deps\.outputs\.cache-hit != 'true' && github\.ref == 'refs\/heads\/main'\n\s+uses: actions\/cache\/save@[0-9a-f]{40}/);
+    expect(action).not.toMatch(/uses: actions\/cache@/);
   });
   it("both FE pytest lanes print every test's time, so the shard table can be refreshed from any green run (bot review)", () => {
     expect(job("fe-unit")).toMatch(/run: cd frontend && python3 -m pytest tests\/ -m "not browser" -n 4 .*--durations=0\n/);

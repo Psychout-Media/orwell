@@ -212,9 +212,20 @@ def _admit_cancel(key: str) -> None:
         publish_inflight(_total_locked())
 
 
+_retired = False
+
+
+def retire() -> None:
+    """ORW-1475: this front end has given the public socket to its successor and is about to exit: every new turn from now on is refused as held (the page re-sends it, to the successor)."""
+    global _retired
+    _retired = True
+
+
 def check_and_admit(token: Optional[str]) -> Optional[float]:
     """The one admission gate for a new chat turn. Returns the epoch second the hold lasts until when the turn must be REFUSED (nothing has started, so the client may re-send it
     unchanged), or None when it is admitted (and now counted as in flight until its stream registers)."""
+    if _retired:
+        return time.time() + 2.0
     until = hold_until()
     if until is not None:
         return until

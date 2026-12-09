@@ -1,11 +1,13 @@
 """ORW-223 part C, slice C2 - time-to-first-word (TTFW) logging. Always on, fail-soft, near zero cost.
 
-The agent loop stamps when it starts handling a narrated game turn and when the first non-empty narrator delta (reasoning excluded)
+The clock starts when the player's message reaches the turn's context build (``arrived``; ORW-1561: it used to start at the agent loop, after the message had already been
+read and acted on, so the wait was under-reported). The agent loop stamps when the first non-empty narrator delta (reasoning excluded)
 reaches the consumer. ``ttfw_ms`` goes into a bounded in-memory ring and one JSONL line per narrated turn.
 
 JSONL line (``<DATA_DIR>/ttfw.jsonl``, append-only, ids / ints ONLY - no narration, no names)::
 
-    {"ts": float epoch, "sid": 10-hex sha1 of the session id | null, "ttfw_ms": int, "whole_ms": int}  (whole_ms: ORW-1276, message to the whole reply handed to the client)
+    {"ts": float epoch, "sid": 10-hex sha1 of the session id | null, "ttfw_ms": int, "whole_ms": int, "pre_ms": int | null}
+    (whole_ms: ORW-1276, message to the whole reply handed to the client; pre_ms: ORW-1561, the part before the agent loop: reading the message, the acts, the context)
 
 Nothing here can affect a turn: every failure is swallowed.
 """
@@ -49,13 +51,34 @@ def clear_ring() -> None:
         _RING.clear()
 
 
+#: ORW-1561: session hash -> when its message arrived; taken by the next ``begin_turn`` of that session. A stamp older than ARRIVAL_MAX_S belonged to a turn that never ran.
+_ARRIVED: dict = {}
+ARRIVAL_MAX_S = 300.0
+
+
+def arrived(session_id: Any, clock: Callable[[], float] = time.monotonic) -> None:
+    key = _hash(session_id)
+    if key is None:
+        return
+    with _LOCK:
+        if len(_ARRIVED) > RING_MAX:
+            _ARRIVED.clear()
+        _ARRIVED[key] = clock()
+
+
 class TurnRecord:
     """One turn's stamps. ``clock`` is injectable (monotonic seconds) so TTFW is testable."""
 
     def __init__(self, session_id: Any = None, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
         self.session_id = session_id
-        self.t_turn_start: float = clock()
+        began = clock()
+        with _LOCK:
+            at = _ARRIVED.pop(_hash(session_id), None)
+        if at is not None and not 0 <= began - at <= ARRIVAL_MAX_S:
+            at = None
+        self.t_turn_start: float = began if at is None else at
+        self.pre_ms: Optional[int] = None if at is None else int(round((began - at) * 1000))
         self.t_first_word: Optional[float] = None
         self.t_whole: Optional[float] = None  # ORW-1276: the whole reply has left the loop (the stream's end)
 
@@ -86,6 +109,7 @@ class TurnRecord:
             "sid": _hash(self.session_id),
             "ttfw_ms": self.ttfw_ms,
             "whole_ms": self.whole_ms,
+            "pre_ms": self.pre_ms,
         }
 
 

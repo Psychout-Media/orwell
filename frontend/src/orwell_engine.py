@@ -1402,7 +1402,7 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
     if isinstance(heard_about_me, dict) and heard_about_me.get("nature") in ("targeting", "betrayal"):
         req["heardAboutMe"] = {k: v for k, v in heard_about_me.items() if k in ("nature", "from")}
     # 0212 / ORW-1340: a vote pact put to the room ({target: a houseguest id, from?: the proposer's id}). Forwarded ONLY when well-formed; the engine checks the vote is live and the target is a nominee, decides who
-    # agrees and who keeps it, and ignores it unless ORWELL_BLOC_PACT=1 (absent / flag off => byte-identical). Never free text, never a number.
+    # agrees and who keeps it, and ignores it when ORWELL_BLOC_PACT=0 (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(pact, dict) and isinstance(pact.get("target"), str) and pact.get("target"):
         req["pact"] = {k: v for k, v in pact.items() if k in ("target", "from") and isinstance(v, str) and v}
     # ORW-586 / 0187: a TYPED promise the scene carried ({what: a closed promise kind, from?: the promiser's id, subject?: who it concerns}). Forwarded ONLY when well-formed; the engine validates the ids and presence again,
@@ -2050,6 +2050,15 @@ async def record_toasts_shown(names: list, user: str | None = None) -> dict:
     return await _call("recordToastsShown", {"names": list(names)}, user=user)
 
 
+async def record_held_assurance(from_id: str, kind: str, with_ids: list | None = None, user: str | None = None) -> dict:
+    """ORW-1313 (TC-5.3): write a houseguest's casual assurance to the player that a draft's recordInteraction carried, once the one check passed the reply that voiced it
+    (``recordHeldAssurance``). The engine re-validates, rolls its own sincerity and takes who heard it from its earshot read (the scene's named people when given). No beat."""
+    args: dict = {"from": from_id, "kind": kind}
+    if with_ids:
+        args["withIds"] = [str(i) for i in with_ids]
+    return await _call("recordHeldAssurance", args, user=user)
+
+
 def open_ledger_args(entry: dict) -> dict:
     """The exact ``recordOpenLedger`` arguments for one cleaned open-ledger entry (shared by ``record_open_ledger`` and the ORW-1250 ``record_texture`` door, so the two never drift)."""
     args = {"text": entry["text"], "speaker": entry["speaker"], "addressedTo": list(entry["addressedTo"]), "kind": entry["kind"]}
@@ -2059,6 +2068,8 @@ def open_ledger_args(entry: dict) -> dict:
         args["about"] = entry["about"]
     if entry.get("due"):  # ORW-1177: a dated plan's day (today or tomorrow) and part of day; the engine counts the day itself
         args["due"] = dict(entry["due"])
+    if entry.get("place"):  # ORW-1313: the room a houseguest invited the player to (the engine re-validates it)
+        args["place"] = str(entry["place"])
     if entry.get("discreet") is True:  # ORW-1316: said aside, so the engine records only the speaker and those named as hearers
         args["discreet"] = True
     if entry.get("claim"):  # 0155 (ORW-330 slice 6): the structured claim, when the entry is one; the engine gives it its truth

@@ -3988,6 +3988,8 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             # holding-store look write, and a live write would put next-season sheets on the running season's cards.
             if look_write_fn is not None:
                 await fit_audit_pass(list(authored_cards.values()), llm_fn, look_write_fn, owner=user)  # ORW-480: the cast-level look-fits-life audit
+                from src import orwell_card_repair as _CR
+                await _CR.note_fit_audited(user)  # ORW-1490: this season does not need the dealt-season audit
                 try:  # ORW-563: ONE batched believability judgement per cast (a far outlier is re-picked and its clothes rewritten)
                     from src import orwell_cast_believability as _B
                     _taken = {str(c.get("presentation") or "") for c in (cast or []) if isinstance(c, dict)} - {""}
@@ -4162,8 +4164,7 @@ async def _resolve_llm_fn(owner: Optional[str], *, prefix: str = "utility",
                 _added.append((_tu, _tm, _th))
         if _added:
             logger.info(
-                "[cast-authoring] narration-first routing: primary %s; explicit utility fallback %s",
-                model, [m for (_u2, m, _h2) in _added])
+                f"[cast-authoring] narration-first routing: primary {model}; explicit utility fallback {[m for (_u2, m, _h2) in _added]}")
             candidates = candidates + _added
     _temperature = _AUTHOR_TEMPERATURE if temperature is None else float(temperature)
 
@@ -4181,8 +4182,7 @@ async def _resolve_llm_fn(owner: Optional[str], *, prefix: str = "utility",
         if len(kept) != len(candidates):
             dropped = [m for (_u, m, _h) in candidates if _is_image_model(m)]
             logger.warning(
-                "[utility-llm] skipping image-only model(s) %s for JSON authoring — "
-                "they cannot do text/chat completion", dropped,
+                f"[utility-llm] skipping image-only model(s) {dropped} for JSON authoring — they cannot do text/chat completion",
             )
         candidates = kept
         if not candidates:
@@ -4570,7 +4570,7 @@ async def run_authoring(cast: list[dict], owner: Optional[str],
                 return True
             await _RPg.run_with_retry(_pub, step="cast-authoring:game-updated", owner=owner, backoff_retries=1, budget_s=10.0)  # ORW-1482 (AU28): retried, then recorded
         except Exception as e:  # failsoft-ok: the push is best-effort; the poll reconciles
-            logger.info("[cast-authoring] game-updated push failed: %s", type(e).__name__)
+            logger.info(f"[cast-authoring] game-updated push failed: {type(e).__name__}")
     return written
 
 
@@ -4646,7 +4646,7 @@ def _claim_authoring(user: Optional[str], ids) -> set:
     mine = {str(i) for i in ids if str(i) not in held or now - held[str(i)] > _AUTHORING_CLAIM_TTL_S}
     for i in mine:
         if i in held:
-            logger.warning("[cast-authoring] stale authoring claim taken over for %s: %s held %.0fs by a run that never released it", _safe_user(user), i, now - held[i])
+            logger.warning(f"[cast-authoring] stale authoring claim taken over for {_safe_user(user)}: {i} held {now - held[i]:.0f}s by a run that never released it")
         held[i] = now
     return mine
 
@@ -4745,7 +4745,7 @@ async def pipeline_cast_for(owner: Optional[str]) -> Optional[dict]:
     try:
         pc = await orwell_engine.pipeline_cast(user=owner)
     except Exception as e:
-        logger.info("[cast-authoring] pipeline cast read unavailable for %s: %s", _safe_user(owner), e)
+        logger.info(f"[cast-authoring] pipeline cast read unavailable for {_safe_user(owner)}: {e}")
         return None
     if not isinstance(pc, dict):
         return None
@@ -4831,7 +4831,7 @@ async def backfill_unauthored(missing_ids: list, user: Optional[str]) -> int:
         try:
             state = await orwell_engine.get_game_state(user=user)
         except Exception as e:
-            logger.info("[cast-authoring] backfill state read failed for %s: %s", _safe_user(user), e)
+            logger.info(f"[cast-authoring] backfill state read failed for {_safe_user(user)}: {e}")
             return 0
     if not isinstance(state, dict) or state.get("started") is False:
         return 0
@@ -4860,7 +4860,7 @@ async def backfill_unauthored(missing_ids: list, user: Optional[str]) -> int:
             from src import orwell_portraits
             orwell_portraits.kickoff_authored_reshoot(hid, user)
         except Exception as e:
-            logger.info("[cast-authoring] authored re-shoot kick for %s failed: %s", hid, e)
+            logger.info(f"[cast-authoring] authored re-shoot kick for {hid} failed: {e}")
 
     # ORW-1224: skip houseguests another run is already authoring (the main run, or an earlier backfill)
     claimed = _claim_authoring(user, [hg.get("id") or hg.get("name") for hg in subset])
@@ -4871,8 +4871,7 @@ async def backfill_unauthored(missing_ids: list, user: Optional[str]) -> int:
         written = await run_authoring(subset, user, on_authored=_reshoot)
     finally:
         _release_authoring(user, claimed)
-    logger.info("[cast-authoring] backfill for %s: authored %d/%d requested",
-                _safe_user(user), written, len(subset))
+    logger.info(f"[cast-authoring] backfill for {_safe_user(user)}: authored {written}/{len(subset)} requested")
     if written < len(subset):  # ORW-1483 (AU36): the debounce stamp is in memory and lost on a restart; the cards this run did not author go on the PERSISTED list, a timer drives it
         try:
             from src import orwell_retry_policy as _RPb
@@ -4882,7 +4881,7 @@ async def backfill_unauthored(missing_ids: list, user: Optional[str]) -> int:
                     _RPb.defer_now("cast-authoring:backfill", f"card {hid_} was not authored by the backfill run; the retry list asks again", kind="unauthored-card", owner=user,
                                    item=hid_, reason="backfill-incomplete", substitute="left-unauthored")
         except Exception as e:  # failsoft-ok: the list is recovery bookkeeping
-            logger.info("[cast-authoring] could not list the unfinished backfill: %s", type(e).__name__)
+            logger.info(f"[cast-authoring] could not list the unfinished backfill: {type(e).__name__}")
     return written
 
 
@@ -4911,14 +4910,14 @@ def kickoff_authoring_backfill(missing_ids: list, user: Optional[str], force: bo
             try:
                 t.result()
             except Exception as e:  # pragma: no cover - defensive
-                logger.warning("[cast-authoring] background backfill error: %s", e)
+                logger.warning(f"[cast-authoring] background backfill error: {e}")
 
         task.add_done_callback(_done)
     else:  # non-async callers (tests drive backfill_unauthored directly)
         try:
             __import__("src.llm_core", fromlist=["run_isolated"]).run_isolated(backfill_unauthored(list(missing_ids), user))
         except Exception as e:
-            logger.warning("[cast-authoring] sync backfill error: %s", e)
+            logger.warning(f"[cast-authoring] sync backfill error: {e}")
     return True
 
 
@@ -4958,8 +4957,7 @@ def _env_float(name: str, default: float) -> float:
     try:
         return float(raw)
     except (TypeError, ValueError):
-        logger.warning("[house-entry-gate] malformed %s=%r — using the default %s",
-                       name, raw, default)
+        logger.warning(f"[house-entry-gate] malformed {name}={raw!r} — using the default {default}")
         return float(default)
 
 
@@ -5187,15 +5185,13 @@ def kickoff_house_ready_watch(owner: Optional[str],
     def _release(ready: dict) -> None:
         clear_house_entry_gate_block(owner)
         logger.info(
-            "[house-entry-gate] gate CLEARED for %s — cast authored %s/%s; opening the "
-            "season and running the deferred post-start kicks", k,
-            ready.get("authored"), ready.get("total"))
+            f'[house-entry-gate] gate CLEARED for {k} — cast authored {ready.get("authored")}/{ready.get("total")}; opening the season and running the deferred post-start kicks')
         if on_ready is not None:
             try:
                 on_ready()
             except Exception as e:
                 logger.warning(
-                    "[house-entry-gate] deferred post-start kick failed for %s: %s", k, e)
+                    f"[house-entry-gate] deferred post-start kick failed for {k}: {e}")
         try:
             from src import orwell_game_session
             orwell_game_session.publish_game_updated(owner)
@@ -5214,9 +5210,7 @@ def kickoff_house_ready_watch(owner: Optional[str],
                 # Still below the threshold after the long watch window — stay LOUD (the marker
                 # stays, the overlay keeps reporting the holding state, the operator sees it).
                 logger.error(
-                    "[house-entry-gate] watch expired for %s — cast still %s/%s authored; house "
-                    "entry remains held (set ORWELL_ALLOW_FLOOR_START=1 to override).", k,
-                    ready.get("authored"), ready.get("total"))
+                    f'[house-entry-gate] watch expired for {k} — cast still {ready.get("authored")}/{ready.get("total")} authored; house entry remains held (set ORWELL_ALLOW_FLOOR_START=1 to override).')
                 record_house_entry_gate_block(owner, ready)
                 try:  # ORW-971: the expired watch is the stuck-hold alert (RED on /admin/status, a FAIL in the doctor)
                     from src import log_rings
@@ -5252,7 +5246,7 @@ def kickoff_house_ready_watch(owner: Optional[str],
                         _release(ready)
                         break
         except Exception as e:  # noqa: BLE001 - background helper never raises
-            logger.warning("[house-entry-gate] watch failed for %s: %s", k, e)
+            logger.warning(f"[house-entry-gate] watch failed for {k}: {e}")
         finally:
             if _HOUSE_READY_WATCHES.get(k) is task_ref[0]:
                 _HOUSE_READY_WATCHES.pop(k, None)

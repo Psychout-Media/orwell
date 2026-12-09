@@ -21,7 +21,13 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-CHECK_TIMEOUT_S = 45.0
+# ORW-1225 (c): one check call may reason up to its whole token cap, so its wall clock must fit that cap. Real checks ran at about 130-150 output
+# tokens a second, and two 45 s timeouts fired on a check still inside its 8,000-token budget (and the out-of-tokens retry below could never finish).
+# CHECK_TIMEOUT_S is now one call's limit (8,000 tokens at 100 a second is 80 s); the whole check allows two calls, for that one retry.
+CHECK_MAX_TOKENS = 8000
+CHECK_MIN_TOKENS_PER_S = 100
+CHECK_TIMEOUT_S = 90.0
+CAST_CHECK_TIMEOUT_S = 90.0  # the whole-cast check (3,000-token cap) keeps its 90 s
 CHECK_CALL_CLASS = "portrait-check"
 DEFAULT_CHECK_MODEL = "deepseek-flash"
 CHECK_PROVIDER = "deepseek"
@@ -329,7 +335,7 @@ def build_request(model_id: str, image_url: str, facts: dict) -> dict:
         # deepseek-flash reasons before it answers; on 5 of 12 real cast photos the 2000 budget ran out in the
         # reasoning and the content came back empty with finish_reason length, so the photo was kept UNCHECKED
         # silently. This gives the check room to answer.
-        "max_tokens": 8000,
+        "max_tokens": CHECK_MAX_TOKENS,
     }
 
 
@@ -611,7 +617,7 @@ async def _cast_call(pngs: list, user) -> Optional[dict]:
         return None
     model_id = _check_model_id(user)
     url, headers = await asyncio.to_thread(_resolve_deepseek, model_id, user or None)
-    async with httpx.AsyncClient(timeout=CHECK_TIMEOUT_S * 2) as client:
+    async with httpx.AsyncClient(timeout=CAST_CHECK_TIMEOUT_S) as client:
         resp = await client.post(url, json=build_cast_request(model_id, sheet, len(pngs)), headers=headers)
     if resp.status_code != 200:
         logger.info("[portrait-check] cast http %s", resp.status_code)
@@ -633,7 +639,7 @@ async def check_cast(pngs: list, user) -> Optional[dict]:
         from src import orwell_portraits as P
         if P.image_gen_disabled() or not check_enabled(user) or len(pngs or []) < 3:
             return None
-        return await asyncio.wait_for(_cast_call(pngs, user), timeout=CHECK_TIMEOUT_S * 2)
+        return await asyncio.wait_for(_cast_call(pngs, user), timeout=CAST_CHECK_TIMEOUT_S)
     except BaseException as e:  # failsoft-ok: fail-open (the cast stands as shot)
         if isinstance(e, (KeyboardInterrupt, SystemExit)) or (
                 isinstance(e, asyncio.CancelledError) and not isinstance(e, asyncio.TimeoutError)):
@@ -668,7 +674,7 @@ async def check_portrait(png: bytes, facts: dict, user) -> Optional[dict]:
         from src import orwell_portraits as P
         if P.image_gen_disabled() or not check_enabled(user) or not png:
             return None
-        return await asyncio.wait_for(_call(png, facts or {}, user), timeout=CHECK_TIMEOUT_S)
+        return await asyncio.wait_for(_call(png, facts or {}, user), timeout=CHECK_TIMEOUT_S * 2)  # ORW-1225 (c): room for the one out-of-tokens retry
     except BaseException as e:  # failsoft-ok: fail-open (the photo is kept as is)
         if isinstance(e, (KeyboardInterrupt, SystemExit)) or (
                 isinstance(e, asyncio.CancelledError) and not isinstance(e, asyncio.TimeoutError)):

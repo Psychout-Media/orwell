@@ -167,11 +167,11 @@ describe("result reuse (ORW-413 PR 2)", () => {
   it("the marker is keyed by the tested tree and the workflow hash, read only on pull requests, written only by record-proof after a passing, non-reused run", () => {
     expect(yml).toContain("key=ci-proof-v1-$tree-$wf");
     expect(yml).toContain("tree=\"$(git rev-parse 'HEAD^{tree}')\"");
-    expect(yml).toMatch(/name: restore the proof marker \(pull requests only\)\n\s+id: proof\n\s+if: github\.event_name == 'pull_request'\n\s+uses: actions\/cache\/restore@v4/);
+    expect(yml).toMatch(/name: restore the proof marker \(pull requests only\)\n\s+id: proof\n\s+if: github\.event_name == 'pull_request'\n\s+uses: actions\/cache\/restore@[0-9a-f]{40}/);
     const rp = yml.slice(yml.indexOf("\n  record-proof:\n"));
     expect(rp).toContain("if: needs.ci-gate.result == 'success' && needs.changes.outputs.reuse != 'true' && github.event_name == 'pull_request'");
-    expect(rp).toContain("uses: actions/cache/save@v4");
-    expect(yml.match(/actions\/cache\/save@v4/g)).toHaveLength(1);
+    expect(rp).toContain("uses: actions/cache/save@");
+    expect(yml.match(/actions\/cache\/save@/g)).toHaveLength(1);
     // the verdict trusts nothing but an exact three-line marker
     expect(yml).toContain('[ "$l2" = "$TREE" ] && [ "$l3" = "$WF" ]');
   });
@@ -184,7 +184,7 @@ describe("result reuse (ORW-413 PR 2)", () => {
   it("the heavy-sim legs cache their verdict by the hash of src/ and the sim tests, and save only when the job succeeded", () => {
     const j = yml.slice(yml.indexOf("\n  heavy-sims:\n"), yml.indexOf("\n  coverage:\n"));
     expect(j).toContain("hashFiles('src/**', 'tests/uat/**', 'tests/property/**', 'tests/calibration/**', 'tests/support/**'");
-    expect(j).toContain("uses: actions/cache@v4");
+    expect(j).toContain("uses: actions/cache@");
     expect(j).not.toContain("actions/cache/save");
   });
 });

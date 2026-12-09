@@ -4620,6 +4620,10 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     if isinstance(_hear_raw, dict) and "by" not in _hear_raw and isinstance(_hear_raw.get("from"), str):
         _hear_raw = {**_hear_raw, "by": _hear_raw["from"]}
     _assurance = _validate_assurance(_assure_raw, _with)
+    if _assurance:
+        from src import shown_promise_gate as _spg
+        if _spg.hold(owner, _assurance, _with):  # ORW-1313: a houseguest's assurance waits for the one check's verdict on the reply that voices it
+            _assurance = None
     _heard = _validate_heard_about_me(_hear_raw, _with)
     _pact = _validate_pact(args.get("pact"), _with)  # 0212 / ORW-1340: a vote pact put to the room (the engine decides who agrees)
     _actor = _validate_actor(args.get("actor"), _with)  # ORW-609: who acted (a houseguest in the scene), else the player

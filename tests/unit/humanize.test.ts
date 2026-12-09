@@ -60,6 +60,7 @@ describe("A8 — id humanization is whole-token, never a blind substring replace
     expect(humanizeIds("player wins Head of Household", entities)).toBe("Hero wins Head of Household");
     expect(humanizeIds("the vote is read: player", entities)).toBe("the vote is read: Hero");
     expect(humanizeIds("npc:1 evicts player", entities)).toBe("Ada evicts Hero"); // final-eviction beat shape
+    expect(humanizeIds("npc:1 leaves player a cold goodbye message", entities)).toBe("Ada leaves Hero a cold goodbye message"); // ORW-745: seen in the jury catch-up
   });
 
   // #927 — the PLAYER-FACING hot path (humanizeIds / makeForPlayerScrub) was hardened the SAME way the

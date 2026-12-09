@@ -72,6 +72,28 @@ describe("ORW-739: start new or return as one of my own previous characters", ()
     expect(inner(sb).house!.player.character.archetype).toBe("mastermind");
   });
 
+  it("ORW-752: after a reset to the casting door the choice is offered there too, and a return carries over; a new start carries nothing", async () => {
+    const reg = new GameSessionRegistry(undefined, { seasonArchive: new InMemoryUserSeasonArchive() });
+    const user = "u-own-door";
+    let sb = reg.sandboxFor(user);
+    sb.session.createCharacter({ playerName: "Role Alpha", seed: 7, archetype: "villain", strategyStyle: "aggressive" });
+    finish(sb, "m1");
+    reg.resetUser(user); // the season-end screen's "Recreate" door
+    sb = reg.sandboxFor(user);
+    const door = sb.session.getGameState() as { started: boolean; ownCharacters?: unknown };
+    expect(door.started).toBe(false);
+    expect(door.ownCharacters).toEqual([{ season: 1, name: "Role Alpha" }]);
+    await sb.mcp.player.callTool("createCharacter", { seed: 9, returnAs: 1 });
+    expect(inner(sb).house!.player.name).toBe("Role Alpha");
+    expect(inner(sb).house!.player.character.archetype).toBe("villain");
+    expect(sb.session.carriedNotoriety()).not.toBeNull();
+
+    reg.resetUser(user);
+    sb = reg.sandboxFor(user);
+    await sb.mcp.player.callTool("createCharacter", { seed: 10, playerName: "Role Beta" });
+    expect(sb.session.carriedNotoriety()).toBeNull();
+  });
+
   it("a first-season player (nothing played) is never offered the choice and archives nothing", () => {
     const archive = new InMemoryUserSeasonArchive();
     const reg = new GameSessionRegistry(undefined, { seasonArchive: archive });

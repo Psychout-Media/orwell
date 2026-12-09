@@ -26,6 +26,7 @@ from src.settings import get_setting, prose_toolless_enabled, world_first_enable
 from src import guard_cuts as _guard_cuts  # ORW-1208: every guard cut is recorded and counted
 from src.failsoft_counter import note as _failsoft_note  # ORW-1026: a swallowed failure is counted, not silent
 from src import agent_gates as _gates  # A60: the nudge gates as pure functions (verbatim extraction)
+from src import shown_promise_gate as _shown_promise_gate  # ORW-1313: a houseguest's draft assurance waits for the one check
 from src import speaker_turns as _speaker_turns  # ORW-1028: the speaker-turn seam (a turn that lost its head goes whole; quote marks stay paired)
 from src.prompt_security import untrusted_context_message
 from src.tool_security import blocked_tools_for_owner, plan_mode_disabled_tools
@@ -2619,6 +2620,15 @@ def _note_belt_refused(belt: str) -> None:
         pass
 
 
+def _note_belt_outcome(owner, name: str) -> None:
+    """ORW-1026: something a belt dropped, counted on the turn's row for the doctor."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(owner, name)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+
+
 def _note_belt(owner, belt: str, n: int = 1) -> None:
     """Gap #3 belt-fire telemetry: count a guardrail-belt firing in the Vault-free sync ledger
     (`orwell_sync_ledger.note_belt` — names + counts only, drained into the next recorded
@@ -3883,7 +3893,7 @@ def _validate_assurance(raw, scene_ids) -> dict | None:
 def _validate_pact(raw, scene_ids) -> dict | None:
     """0212 / ORW-1340: validate the scene's optional vote-pact proposal ("we all vote out X this week"). Only the TARGET (a houseguest id; it need not be in the scene) and WHO proposed it come
     from the model: "player" (the default), or an NPC id that was in the scene. Anything else is dropped (never coerced). The engine checks the vote is live and the target is a nominee, decides who agrees and who
-    keeps it, and ignores the field unless ORWELL_BLOC_PACT=1."""
+    keeps it, and ignores the field when ORWELL_BLOC_PACT=0."""
     if not isinstance(raw, dict):
         return None
     target = raw.get("target")
@@ -5085,6 +5095,7 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                     _summons = hid in _asked if _asked is not None else _player_summoned(last_user, _roster_names.get(hid))
                     if room == _proom and not _summons and not _unnamed_invite and hid not in _companion_ids(owner) and not _narration_voices(narration, _roster_names.get(hid)):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
                         logger.info(f"[orwell] auto-move-npc: dropped unrequested arrival of {hid} into the player's room")
+                        _note_belt_outcome(owner, "dropped:auto-move-npc")
                         # ORW-1168: the prose already showed them arriving; the engine did not move them. Correct the narration next turn, never leave it silently contradicted.
                         try:
                             from routes import chat_helpers as _ch_d
@@ -5609,6 +5620,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             if _off_scene:
                 logger.info(f"[orwell] auto-record: dropped off-scene withIds {_off_scene} "
                            f"(#1730 — not in engine whereabouts) user={owner}")
+                _note_belt_outcome(owner, "dropped:auto-record")
             if not ids:
                 from src import fold_ledger as _fl_decl
                 if session_id is not None:  # ORW-26: tell the E22 guard this turn's extraction already found nobody present (no second identical LLM call)
@@ -10277,12 +10289,13 @@ async def _pd_redo_with_keepalive(*args):
             task.cancel()
 
 
-async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens, owner) -> str:
+async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens, owner, call_class: str = "narration") -> str:
     """ORW-1249: the check's ONE rewrite call: same model, no tools, non-streaming, no retry (the caller bounds it at 12 s). ORW-1327 (TC-7.2): it runs at the narration temperature, the same as the first draft it replaces (it was 0.0).
+    ORW-1383 (AA): it carries the turn's call class, so it gets the same token policy as the draft it replaces and its spend is metered and traced under that class.
     Returns the reply text, "" when it is empty."""
     from src.llm_core import llm_call_async
     from src.settings import narration_temperature
-    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=1, user=_meter_user(owner))
+    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=1, user=_meter_user(owner), call_class=call_class)
     return _MOVE_THINK_RE.sub("", raw or "").strip()
 
 
@@ -11575,7 +11588,7 @@ async def _stream_agent_loop_impl(
 
     async def _oc_rewrite(msgs):
         from src.tool_parsing import tool_call_opener_index
-        raw = await _one_check_rewrite_text(msgs, endpoint_url, model, headers, _effective_max_tokens, owner)
+        raw = await _one_check_rewrite_text(msgs, endpoint_url, model, headers, _effective_max_tokens, owner, call_class=_call_class or "narration")
         if not raw or tool_call_opener_index(raw) >= 0:
             return ""
         try:  # S3: a correction a still-deleting rule queued from the DRAFT concerns a sentence the player will not see: take it back before the rewrite's own pass queues its own
@@ -14315,7 +14328,7 @@ async def _stream_agent_loop_impl(
                             _applied_promises: list = []
                             if await _auto_promise(_turn_narration_visible, _last_user_for_confide,
                                                    _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                   applied_out=_applied_promises, skip_by=_turn_promise_by):
+                                                   applied_out=_applied_promises, skip_by=_shown_promise_gate.skip_by(owner, _turn_promise_by)):  # ORW-1313
                                 for _ in (_applied_promises or [None]):
                                     _note_belt(owner, "auto-promise")
                         # ORW-860: the model recorded the scene itself but its call carried no promise, and the player's own words commit to one: bank it (success-gated telemetry).

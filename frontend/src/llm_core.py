@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from typing import Optional, Dict, List, Tuple
 from src.model_context import get_context_length, DEFAULT_CONTEXT
 from urllib.parse import urlparse
+from src import health_turn
 
 logger = logging.getLogger(__name__)
 
@@ -1613,6 +1614,8 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
              max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None, 
              timeout: int = LLMConfig.DEFAULT_TIMEOUT, prompt_type: Optional[str] = None) -> str:
     """Synchronous LLM call with optional prompt type enhancement."""
+    if health_turn.canned_reply() is not None:
+        return health_turn.canned_reply()
     url, model, headers = _enforce_text_route(url, model, headers)
     h = _provider_headers(_detect_provider(url))
     # Tolerate headers that arrive as a JSON string (some sessions stored them
@@ -1777,6 +1780,8 @@ async def llm_call_async(
     session: Optional[str] = None,
 ) -> str:
     """The public non-streaming chokepoint over the traced utility call."""
+    if health_turn.canned_reply() is not None:
+        return health_turn.canned_reply()
     return await _llm_call_async_traced(
         url, model, messages, temperature=temperature, max_tokens=max_tokens,
         headers=headers, timeout=timeout, max_retries=max_retries,
@@ -1789,6 +1794,8 @@ async def llm_tool_call_async(url: str, model: str, messages: List[Dict], tools:
     """ORW-1014 - ONE non-streaming OpenAI-style call that returns the model's tool calls as ``[{"name", "arguments": dict}]`` (empty when it
     made none). For the act-first round: a small closed toolset with a forced ``tool_choice``. No retries (the caller fails soft), thinking is
     disabled on deepseek.com exactly as on every other call. Raises on a transport error, an HTTP error or an unsupported provider."""
+    if health_turn.canned_reply() is not None:
+        return []
     url, model, headers = _enforce_text_route(url, model, headers)
     provider = _detect_provider(url)
     if provider in ("anthropic", "ollama"):
@@ -2256,6 +2263,10 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
       - event: error                       — errors
       - data: [DONE]                       — end of stream
     """
+    if health_turn.canned_reply() is not None:
+        for chunk in health_turn.canned_stream():
+            yield chunk
+        return
     try:
         url, model, headers = _enforce_text_route(url, model, headers)  # ORW-287
     except Exception as _refused:  # TextRoutingRefused: surface as the outage UX, never a silent OpenRouter text call
@@ -2959,6 +2970,10 @@ def _summarize_stream_error(err_chunk: Optional[str]) -> str:
 
 async def stream_llm_with_fallback(candidates, messages, **kwargs):
     """The public streaming chokepoint over the traced fallback chain."""
+    if health_turn.canned_reply() is not None:   # ORW-1475: the update's health turn never reaches a provider
+        for chunk in health_turn.canned_stream():
+            yield chunk
+        return
     async for chunk in _stream_llm_with_fallback_traced(candidates, messages, **kwargs):
         yield chunk
 

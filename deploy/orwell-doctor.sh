@@ -266,14 +266,67 @@ unv = sum(1 for r in rows if any("unvoiced" in k for k in belts(r)))
 fa = sum(1 for r in rows if any(k.startswith("forced-") for k in belts(r)))
 nt = sum(1 for r in rows if tools(r) == 0)
 print("%d %d %d %d %d %d" % (n, des, rg, unv, fa, nt))
+def tally(key, prefixes=None):
+    out = {}
+    for r in rows:
+        m = r.get(key)
+        for k, v in (m.items() if isinstance(m, dict) else []):
+            if isinstance(v, int) and (prefixes is None or str(k).startswith(prefixes)):
+                out[str(k)] = out.get(str(k), 0) + v
+    return ", ".join("%s %d" % kv for kv in sorted(out.items(), key=lambda kv: (-kv[1], kv[0]))[:8]) or "none"
+print("belts fired: " + tally("beltsFired"))
+print("belts stood down or dropped something: " + tally("counters", ("stood-down:", "dropped:")))
 PY
 )" || line=""
   [[ -n "$line" ]] || { info "turn health: sync ledger unreadable (${f##*/})"; return 0; }
   local n des rg unv fa nt
-  read -r n des rg unv fa nt <<<"$line"
+  read -r n des rg unv fa nt <<<"$(head -n 1 <<<"$line")"
   local msg="turn health (last 20 game turns): desync ${des}, re-grounded ${rg}, unvoiced beats ${unv}, forced advances ${fa}, turns with no narrator tool call ${nt} (of ${n} turns)"
   if (( n > 0 && des * 2 > n )); then DEGRADED_REASONS+=("turn health: ${des} of the last ${n} game turns out of sync (more than half)"); fi
   if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
+  local extra
+  while IFS= read -r extra; do [[ -z "$extra" ]] || info "turn health: ${extra}"; done <<<"$(tail -n +2 <<<"$line")"
+}
+
+# ORW-1026: failures the front end swallowed to keep a turn alive, from the counts file it writes (site ids, numbers, exception class names).
+swallowed_failures_check() {
+  local f="${ORWELL_FAILSOFT_FILE:-${APP_DIR}/frontend/data/failsoft.json}" line
+  [[ -r "$f" ]] || { info "swallowed failures: none recorded"; return 0; }
+  line="$(python3 - "$f" 2>/dev/null <<'PY'
+import json, sys, time
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+sites = sorted((d.get("sites") or {}).items(), key=lambda kv: (-int(kv[1].get("count", 0)), kv[0]))
+since = time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(int(d.get("since", 0))))
+total = sum(int(v.get("count", 0)) for _, v in sites)
+print("%d at %d places since %s; most: %s" % (total, len(sites), since, ", ".join("%s %d (%s)" % (s, v.get("count", 0), v.get("last_class", "")) for s, v in sites[:5])))
+PY
+)" || line=""
+  [[ -n "$line" ]] || { info "swallowed failures: counts file unreadable (${f##*/})"; return 0; }
+  info "swallowed failures: ${line}"
+}
+
+# ORW-1054: how long the house was held "not due yet" and whether a player was stuck repeating one line, over the last day. Real play only lives on this box, so the check is
+# here. Aggregates only. The script runs isolated (-I) as the database file's owner, and opens it read-only.
+hold_report_check() {
+  local db="${ORWELL_APP_DB:-${APP_DIR}/frontend/data/app.db}" mod="${APP_DIR}/frontend/scripts/hold_report.py" py log line owner
+  [[ -r "$db" && -r "$mod" ]] || return 0
+  py="${ORWELL_PYTHON:-${APP_DIR}/venv/bin/python}"; [[ -x "$py" ]] || py="$(command -v python3 || true)"
+  [[ -n "$py" ]] || return 0
+  local -a drop=()
+  if [[ $EUID -eq 0 ]] && command -v runuser >/dev/null 2>&1; then
+    owner="$(stat -c %U "$db" 2>/dev/null || true)"
+    [[ -n "$owner" && "$owner" != "root" ]] && drop=(runuser -u "$owner" --)
+  fi
+  log="$(mktemp)" || return 0
+  journalctl -u "${FRONTEND_SVC:-orwell-frontend}" --since "24 hours ago" --no-pager 2>/dev/null | grep -F 'production holds ' > "$log" || true
+  chmod 0644 "$log"
+  line="$(timeout 30 ${drop[@]+"${drop[@]}"} "$py" -I "$mod" --log "$log" --db "$db" --since-hours 24 --line 2>/dev/null)" || line=""
+  rm -f "$log"
+  case "$line" in
+    "") info "event holds: report unavailable" ;;
+    FLAG*) warn "event holds (last 24 h): ${line#FLAG }" ;;
+    *) info "event holds (last 24 h): ${line#OK }" ;;
+  esac
 }
 
 # ORW-1252: the turn contract's accuracy numbers, one line per user and season, numbers, then (ORW-1269) a degraded-verdict reason for each season that misses a contract target. The numbers come from frontend/src/orwell_accuracy_report.py
@@ -646,6 +699,23 @@ for x in d.get("faults") or []:
   done <<<"$line"
 }
 
+# ORW-1475: will the next update switch with the game up, or restart? Warnings only: a box that restarts to update still plays.
+inplace_check() {
+  local lib="${APP_DIR}/deploy/orwell-inplace.sh" why out
+  [[ -r "$lib" && "$UNITS_MISSING" != 1 && "$FRONTEND_SVC" == orwell-frontend ]] || return 0
+  # shellcheck source=deploy/orwell-inplace.sh
+  . "$lib"
+  if ! why="$(orwell_inplace_wanted "$APP_DIR" "$ENV_FILE")"; then info "in-place updates: off (${why}); updates restart the services"; return 0; fi
+  if ! orwell_inplace_installed; then warn "in-place updates: the unit drop-ins are not installed; the next update installs them"; return 0; fi
+  if ! out="$(timeout 30 python3 "${APP_DIR}/deploy/orwell_switch.py" check --allowed-hosts "$(_inplace_env_value ALLOWED_HOSTS "$ENV_FILE")" 2>/dev/null)"; then
+    warn "in-place updates: not ready (${out:-no answer}); updates restart the services (needs root; check: systemctl status orwell-engine orwell-frontend)"
+  elif [[ "$out" == *'"stale": true'* ]]; then
+    warn "in-place updates: settings changed since the services started; the next update restarts them once"
+  else
+    pass "in-place updates: ready (the next update switches with the game up)"
+  fi
+}
+
 diagnose() {
   echo "==> diagnose (engine=${ENGINE_SVC} :${ENGINE_PORT}, frontend=${FRONTEND_SVC}${FE_PORT:+ :${FE_PORT}})"
   if [[ "$UNITS_MISSING" == 1 ]]; then
@@ -656,6 +726,7 @@ diagnose() {
   fi
   [[ -f "${APP_DIR}/dist/main.js" ]] && pass "build artifact: dist/main.js" || fail "build artifact missing — run: bash ${APP_DIR}/deploy/orwell-update.sh"
   update_deferred_check
+  inplace_check
   internal_token_check
   token_security_check
   engine_http_ok       && pass "engine /health answers"        || fail "engine /health answers (${ENGINE_BASE}/health)"
@@ -668,6 +739,8 @@ diagnose() {
   slow_steps_check
   failed_units_check
   turn_health_check
+  swallowed_failures_check
+  hold_report_check
   accuracy_report_check
   engine_serves_tools  && pass "engine serves player tools"    || fail "engine serves player tools"
   # An engine that ANSWERS while its unit is inactive/missing is running OUTSIDE systemd (a stray
@@ -787,6 +860,8 @@ recheck_after_repair() {
   DEGRADED_REASONS=()
   failed_units_check
   turn_health_check
+  swallowed_failures_check
+  hold_report_check
 }
 
 # ---- main ------------------------------------------------------------------------------

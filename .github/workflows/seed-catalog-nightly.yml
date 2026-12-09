@@ -32,10 +32,10 @@ jobs:
         leg: [0, 1, 2, 3]
     name: record leg ${{ matrix.leg }}/4
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -62,7 +62,7 @@ jobs:
           node ci/seed-scan-rescue.mjs --misses "$ORWELL_SEED_MISS_LOG" --out "$RUNNER_TEMP/probed.json"
           mkdir -p catalog-lines
           node -e 'const j=require(process.argv[1]); const fs=require("fs"); for (const [key, seeds] of Object.entries(j.probed||{})) fs.appendFileSync("catalog-lines/catalog-probed.jsonl", JSON.stringify({ key, seeds })+"\n");' "$RUNNER_TEMP/probed.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: catalog-lines-${{ matrix.leg }}
@@ -75,10 +75,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4   # the merge script lives in ci/ (ORW-1445); a sparse checkout of that one folder is enough
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 the merge script lives in ci/ (ORW-1445); a sparse checkout of that one folder is enough
         with:
           sparse-checkout: ci
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: catalog-lines-*
           path: catalog-lines
@@ -88,7 +88,7 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           node ci/seed-catalog-merge.mjs catalog-lines out/seed-catalog.json   # ORW-1445: a torn line is skipped and counted, never fatal
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: seed-catalog
           path: out/seed-catalog.json

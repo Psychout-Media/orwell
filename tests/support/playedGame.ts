@@ -27,12 +27,12 @@ export interface PlayedGame {
 }
 
 /** `from`: a save (`snapshot()`) of a played game to load instead of casting a new one: the persistence path, so two copies of one played moment can be played on differently. */
-export function playedGame(opts: { seed: number; user?: string; before?: (s: GameSessionAdapter) => void; policy?: AnswerPolicy; from?: unknown }): PlayedGame {
+export function playedGame(opts: { seed: number; user?: string; /** what the player recorded about themselves in casting */ genderPresentation?: string; before?: (s: GameSessionAdapter) => void; policy?: AnswerPolicy; from?: unknown }): PlayedGame {
   const reg = new GameSessionRegistry();
   const sb = reg.sandboxFor(opts.user ?? `played-${opts.seed}`);
   const s = sb.session;
   opts.before?.(s);
-  if (opts.from !== undefined) s.restore(JSON.parse(JSON.stringify(opts.from))); else s.createCharacter({ playerName: "The Player", seed: opts.seed });
+  if (opts.from !== undefined) s.restore(JSON.parse(JSON.stringify(opts.from))); else s.createCharacter({ playerName: "The Player", seed: opts.seed, ...(opts.genderPresentation ? { genderPresentation: opts.genderPresentation } : {}) });
   const orch = new Orchestrator(reg, new FakeClock(), { seed: opts.seed, turnDriven: true, auxTicksNever: true });
   reg.setCommit((u) => orch.commitPlayerTurn(u));
   let msg = 0, playing = opts.from !== undefined, finished = false;

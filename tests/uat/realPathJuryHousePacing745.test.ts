@@ -67,6 +67,14 @@ describe("ORW-745 - the juror-player's jury house, played", () => {
     expect(arrived, "an evictee joins the jury while the player is a juror").toBeDefined();
     const p1 = s.getMomentPrompt({}).systemPrompt;
     expect(p1).toContain(`${arrived!.name} has just joined the jury house`);
+    // the week is this eviction's, and the ceremonies since the player left are carried (0129): nominations, the veto
+    const week = s.snapshot().live!.voteRecord?.filter((r) => r.evictee === arrived!.id).at(-1)?.week;
+    if (week !== undefined) expect(p1).toContain(`${arrived!.name} has just joined the jury house, voted out in week ${week}`);
+    const digests = blocks.filter((b) => b.startsWith("- THE HOUSE SINCE YOU LEFT")).join("\n");
+    expect(digests).toMatch(/ nominates /);
+    expect(digests).toMatch(/ veto/);
+    expect(digests, "knock-out rounds are not the news").not.toMatch(/ out; \d+ remain/);
+    expect(blocks.join("\n"), "no raw id").not.toMatch(/(leaves|picks|evicts|nominates) player\b/);
     s.advanceGame();
     expect(s.getMomentPrompt({}).systemPrompt, "once, not on every later beat").not.toContain(`${arrived!.name} has just joined the jury house`);
     const hidden = engine.events.queryAll().filter((e) => e.hidden && !e.witnessSet.includes(PLAYER)).map((e) => String(e.content)).filter((c) => c.trim().length >= 12);

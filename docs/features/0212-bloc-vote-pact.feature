@@ -1,4 +1,4 @@
-# Feature 0212 - the bloc vote pact (ORW-1340). WIRED into the BDD gate (steps: features/step_definitions/bloc_vote_pact.steps.ts); opt-in behind ORWELL_BLOC_PACT=1. The calibration
+# Feature 0212 - the bloc vote pact (ORW-1340). WIRED into the BDD gate (steps: features/step_definitions/bloc_vote_pact.steps.ts); on by default since 2026-12-09 (ORWELL_BLOC_PACT=0 turns it off). The calibration
 # gates are a runner measurement (tests/calibration/blocPactReport.test.ts), so that scenario is @pending here. Roles only, never names.
 Feature: The bloc vote pact
   Allies agree a vote target in a scene and vote it together, bound by personality and stakes.

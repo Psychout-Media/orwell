@@ -131,6 +131,9 @@ describe("ORW-1475 hand-over between two engines over one data dir", () => {
       const refused = await call(B, "p1", "noteMessage", { messageId: "x" });
       expect(refused.status).toBe(503);
       expect(refused.body).toMatchObject({ code: "engine-restarting", retryable: true, reason: "standby" });
+      // the refusal closes the connection: behind the update's one port, a kept-alive connection would otherwise stay on the engine that refuses
+      const held = await fetch(`${B.base}/player/call`, { method: "POST", headers: { "content-type": "application/json", "x-orwell-user": "p1", authorization: "Bearer player-secret" }, body: JSON.stringify({ name: "noteMessage", args: { messageId: "y" } }) });
+      expect([held.status, held.headers.get("connection")]).toEqual([503, "close"]);
       expect(versions(dir, "p1")).toEqual(vA);
       expect(B.store.writes).toEqual([]);
 

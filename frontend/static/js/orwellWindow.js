@@ -421,6 +421,8 @@ function ensureCss() {
       display: flex; flex-direction: column;
     }
     .ow-window.ow-docked > .ow-titlebar { cursor: default; }
+    /* ORW-1004: a docked window is narrow; a title centred over the whole bar ran under the window buttons, so it takes only the space beside them. */
+    body .ow-window.ow-docked > .ow-titlebar > .ow-title { position: static; transform: none; max-width: none; flex: 1 1 0; min-width: 0; order: 1; text-align: center; }
     /* #871: a NON-draggable window (modal:true centered dialogs, fixed/pinned panels — anything
        created with draggable:false) must NOT advertise the grab/move cursor on its titlebar: it
        lies, implying a drag that can't happen. The base .ow-titlebar carries cursor:move for the

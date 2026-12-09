@@ -341,6 +341,16 @@ def _premiere_identity_note(premiere) -> str:
 # degenerate ultra-terse turns ("Name.", "Your name:") where the visible body collapses to near-
 # nothing after a long reasoning trace. This note rides the pre-game (casting) framing to hold the
 # producer persona, the register, and a minimum substance per turn. Framing only — never engine state.
+def casting_return_note(game_state) -> str:
+    """ORW-752: a player who has played before is offered the choice at the casting door too: someone new, or back as one of their own people. Facts only."""
+    own = (game_state or {}).get("ownCharacters") if isinstance(game_state, dict) else None
+    people = [f'{c.get("name")} (season {c.get("season")})' for c in (own or []) if isinstance(c, dict) and c.get("name") and isinstance(c.get("season"), int)]
+    if not people:
+        return ""
+    return ("THIS PLAYER HAS PLAYED BEFORE, as: " + "; ".join(people) + ". Early on, ask whether they are coming in as someone new or coming back as one of those. "
+            "Coming back: pass returnAs (that season number) to createCharacter. Someone new who still wants their reputation to follow them: pass start \"return\". A clean slate needs neither.")
+
+
 CASTING_REGISTER_NOTE = (
     "PRODUCTION VOICE (not for the player): you are the show's PRODUCER running this casting "
     "interview — stay IN that persona for the whole turn. Do NOT break the fourth wall or drop the "
@@ -2949,6 +2959,15 @@ def reset_stale_beat_rejections() -> None:
     """Reset the stale-beat counter (tests/ops)."""
     global _STALE_BEAT_REJECTIONS
     _STALE_BEAT_REJECTIONS = 0
+
+
+def _note_belt_outcome(user, name: str) -> None:
+    """ORW-1026: a belt that stood down or dropped something is counted on the turn's row, so the doctor can show it."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(user, name)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
 
 
 def _refresh_beat_seq(user, *responses) -> None:
@@ -10466,6 +10485,7 @@ _DESIRE_LINES = {
     "plea": "wants to plead their case before it is decided",
     "probe": "wants to sound out where the player stands before the next event",
     "check-in": "just wants a word with the player",
+    "scarce": "have noticed the player has not been around lately and want to know they are still with them (voice it in their own way; never name hours or keep score)",
     "gossip": "heard something they want to pass on to the player: voice only what the engine lists them as telling the player (if it lists nothing, they only want a word)",
 }
 
@@ -12169,6 +12189,9 @@ async def apply_game_framing(
             # informal/meta register, and keep a minimum substance per turn (no degenerate "Name."
             # collapse). Rides every pre-game turn (the engine moment prompt OR the static fallback).
             pre_prompt = pre_prompt + "\n\n" + CASTING_REGISTER_NOTE
+            _back = casting_return_note(game_state)
+            if _back:
+                pre_prompt = pre_prompt + "\n\n" + _back
             # #1744 (F7): forbid re-asking an answered question and finalize once the required fields are
             # on file — kills the casting question-sail without engine-authoring or bounding the (seed-
             # varying) finalize turn-count. Rides every pre-game turn like the register note above.
@@ -12410,15 +12433,18 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
     # something the player said ("Scene (auto-recorded): the player said: '(Production cue ...'"). There is no player scene to fold: stand down.
     if is_beat_cue_message(player_message):
         logger.info("[orwell] E22 guard: stood down - a hidden beat cue turn (the engine committed the beat; the player said nothing) user=%s", user)
+        _note_belt_outcome(user, "stood-down:e22-guard")
         return False
     from src.ooc_aside import is_aside_only
     if is_aside_only(narration) or is_aside_only(player_message):
         logger.info("[orwell] E22 guard: stood down — OOC aside turn (ORW-185) user=%s", user)
+        _note_belt_outcome(user, "stood-down:e22-guard")
         return False
     if session_id is not None:
         try:
             if staged_this_turn:
                 logger.info("[orwell] E22 guard: stood down — the 0055 belt already staged this turn's scene fold (ORW-185) user=%s", user)
+                _note_belt_outcome(user, "stood-down:e22-guard")
                 return False
         except Exception as _fs_exc:  # fail-open: the guard's floor must still run
             _failsoft_note("chat_helpers:ensure_turn_recorded:1", _fs_exc)
@@ -12430,6 +12456,7 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
         _bn = last_beat_seq(user)
         if isinstance(_bn, int) and _bn > beat_seq_before:
             logger.info("[orwell] E22 guard: stood down - a bare progress prompt and the board advanced (beatSeq %s -> %s), no scene to fold (ORW-288) user=%s", beat_seq_before, _bn, user)
+            _note_belt_outcome(user, "stood-down:e22-guard")
             return False
     # ORW-706: a write tool call that was REFUSED (exit_code != 0) committed nothing, so it must not stand the fallback down (dev playtest: six refused recordInteraction calls
     # stood the guard down by name and the player's promise was never folded). Each failure cancels one call of that name.
@@ -12456,6 +12483,7 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
             and beat_now <= beat_seq_before
         )
         if not progression_noop:
+            _note_belt_outcome(user, "stood-down:e22-guard")
             logger.info("[orwell] E22 guard: stood down — turn wrote %s (beatSeq %s → %s) user=%s",
                         writes, beat_seq_before, beat_now, user)
             return False
@@ -12470,8 +12498,10 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
             _far_nobody = False
         if _far_nobody:  # ORW-1357: not a solo turn: the houseguests the player talked with were seated out of earshot and dropped (counted where they were dropped)
             logger.info("[orwell] E22 guard: stood down - participants out of earshot were dropped from the scene record, nothing left to fold (ORW-1357) user=%s", user)
+            _note_belt_outcome(user, "stood-down:e22-guard")
         else:
             logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (a solo / board-took-the-beat turn), nothing to fold (ORW-346) user=%s", user)
+            _note_belt_outcome(user, "stood-down:e22-guard")
         return False
     _warned = False
 
@@ -12519,8 +12549,10 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
                 _far_nobody2 = False
             if _far_nobody2:  # ORW-1357: see above
                 logger.info("[orwell] E22 guard: stood down - participants out of earshot were dropped from the scene record, nothing left to fold (ORW-1357) user=%s", user)
+                _note_belt_outcome(user, "stood-down:e22-guard")
             else:
                 logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (ORW-346) user=%s", user)
+                _note_belt_outcome(user, "stood-down:e22-guard")
             return False
         _count_underwrite()
         # LAST resort: the bounded `kind`-floor digest (no model, a solo beat, or a hiccup above).
@@ -13264,6 +13296,11 @@ async def build_chat_context(
     # (e.g. fillable PDF → markdown editor doc) so the chat route can
     # announce them to the frontend before streaming.
     auto_opened_docs: list = []
+    try:  # ORW-1561: the player's wait is counted from here
+        from src import orwell_ttfw as _ttfw
+        _ttfw.arrived(session_id)
+    except Exception:  # failsoft-ok: instrumentation only
+        pass
     preprocessed = await preprocess(
         chat_handler, message, att_ids or [], sess,
         auto_opened_docs=auto_opened_docs,
@@ -13332,6 +13369,8 @@ async def build_chat_context(
                 from src.reading_dispose import dispose_before_narrator
                 from src import reading_call as _rc_own
                 _reading_ran = _rc_own.enabled()
+                from src import plan_commit as _pc_early  # ORW-1561: the plan call runs while the message is read; the slot below reuses it only for an identical prompt
+                _pc_early.start_early(message, user, sess=sess, previous_reply=_prev_reply)
                 _reading_owned = await dispose_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
             _escort = None if _reading_owned else await escort_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user)
             # ORW-1014: with ORWELL_ACT_FIRST on, act-first owns this message (ONE owner, one idempotency key); the parser runs only when it is off or its round failed.
@@ -13354,7 +13393,7 @@ async def build_chat_context(
             # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default ON): plan, check and commit the scene record and the planned houseguest moves before the reply.
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():
-                await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply)
+                await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply, client_msg_id=client_msg_id)
             # ORW-1247 S9 (world first only): a houseguest the player CALLS from another room goes through the engine's summon rule, after the player's own act and before the world settles.
             from src.settings import world_first_enabled as _wf_summon
             if _wf_summon():

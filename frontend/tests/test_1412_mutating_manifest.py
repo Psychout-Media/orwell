@@ -100,6 +100,8 @@ READ_ONLY_TOOLS = frozenset({
     "recordToastsShown",
     # ORW-407: `recordOpenLedger` is an FE-driven write-back of a narrated commitment/claim; the status HUD never renders it.
     "recordOpenLedger",
+    # ORW-1313: `recordHeldAssurance` is an FE-driven write-back of a houseguest's assurance held until the one check passed the reply; a background persist, the status HUD never renders it.
+    "recordHeldAssurance",
     # ORW-1294: `disposePromise` is an FE-driven write-back of the player's promise (from the turn reading) into the promise ledger, like recordOpenLedger above; the status HUD never renders it.
     "disposePromise",
     # ORW-1293: `disposeAsk` is FE-driven turn infra (the engine's answer to the player's question goes to the narrator); the status HUD never renders it.
