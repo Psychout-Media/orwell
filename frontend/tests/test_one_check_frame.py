@@ -246,7 +246,7 @@ def test_tool_outcomes_are_read_from_the_context():
 
 
 def test_knowledge_correction_is_content_free():
-    assert "Secret" not in oc.build_correction("knowledge", {"present": ["Secret"]}, 3) and "(3)" in oc.build_correction("knowledge", {}, 3)
+    assert "Secret" not in oc.build_correction("knowledge", {"present": ["Secret"]}, 3) and "(3)" not in oc.build_correction("knowledge", {}, 3)  # ORW-1383: the rewrite note quotes the sentence; no splitter's number
     assert oc.public_fact("presence", {"present": [{"name": HIDDEN[0]}], "votes": HIDDEN[0]}) == {}
 
 

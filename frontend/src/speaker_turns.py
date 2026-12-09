@@ -27,6 +27,8 @@ _SENT_SPLIT = re.compile(r"(?<=[.!?\n])")
 _OPENER_PREV = " \t\n\u00a0-\u2013\u2014:([{*_"
 _LEAD_CLOSER_RE = re.compile(r"^[ \t]*[\"\u201d\u2019']+")
 _CLOSER_FOR = {'"': '"', "“": "”"}
+_INCH_AFTER = re.compile(r"\d['’]\d{1,2}$")  # ORW-1383 (Y): the " in a height such as 6'2" is an inch mark, not a quote
+_INCH_MARK = re.compile(r"(\d['’]\d{1,2})\"")
 
 
 def _cut_by(sentence: str) -> Optional[str]:
@@ -102,6 +104,7 @@ class TurnSeam:
         self.residue = False        # the paragraph starts with a blank: the head was cut before this text reached us
         self.open_quote: Optional[str] = None
         self.prev = ""              # last character emitted in the current paragraph
+        self.tail = ""              # ORW-1383: the last few characters emitted in the current paragraph (an inch mark is read from them)
         self.emitted_any = False
         self.nl_run = 0             # consecutive newlines at the end of the emitted text
         self.pending: Optional[List[tuple]] = None  # ORW-1366: an untagged paragraph that opens with a quote mark is judged when it is COMPLETE (a paragraph end or the round's end); its parts wait here as (text, kept) meanwhile
@@ -120,6 +123,7 @@ class TurnSeam:
             return post or ""
 
     def _feed(self, pre: str, post: str) -> str:
+        pre, post = pre.replace("\r", ""), post.replace("\r", "")  # ORW-1383 (Y): a CRLF break is a plain line end (else "\r\n\r\n" came out as a mixed "\r\n\n")
         if not post and not pre:
             return post
         aligned = _align(pre, post) if pre != post else [(p, p) for p in split_parts(post)]
@@ -248,7 +252,7 @@ class TurnSeam:
         self.head_seen = self.tagged = self.drop_turn = self.residue = self.para_out = self.cut_head = False
         self.rehead_tag = None
         self.open_quote = None
-        self.prev = ""
+        self.prev = self.tail = ""
         if not (had_content or self.emitted_any):
             return  # leading blank lines of a reply
         room = max(0, 2 - self.nl_run)
@@ -261,7 +265,9 @@ class TurnSeam:
         """`s` with orphan closing marks removed, tracking the open quote."""
         buf = []
         for ch in s:
-            if ch == '"':
+            if ch == '"' and _INCH_AFTER.search(self.tail):
+                pass  # ORW-1383 (Y): an inch mark is kept and opens or closes nothing
+            elif ch == '"':
                 if self.open_quote == '"':
                     self.open_quote = None
                 elif self.open_quote is None:
@@ -281,6 +287,7 @@ class TurnSeam:
                     continue
             buf.append(ch)
             self.prev = ch
+            self.tail = (self.tail + ch)[-6:]
         text = "".join(buf)
         if text:
             self.emitted_any = True
@@ -329,6 +336,6 @@ def malformed(text: str) -> List[str]:
         kinds.append("headless")
     if any(not TAG_RE.search(p) and p.lstrip()[:1] in ('"', "“") and not TurnSeam._narrated(p.lstrip()) for p in paras):
         kinds.append("bare_quote")
-    if any(p.count('"') % 2 == 1 or p.count("“") != p.count("”") for p in paras):
+    if any(_INCH_MARK.sub(r"\1", p).count('"') % 2 == 1 or p.count("“") != p.count("”") for p in paras):
         kinds.append("unbalanced")
     return kinds

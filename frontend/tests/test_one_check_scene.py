@@ -389,10 +389,10 @@ def test_setting_on_in_count_mode_the_finding_is_counted_so_the_ledger_is_comple
 
 
 def test_the_correction_for_an_unannounced_result_is_content_free(monkeypatch):
-    """The frame builds it: the sentence number and "not announced", never the claim's names or a hidden value."""
+    """The frame builds it: "not announced", never the claim's names, a hidden value or a sentence number (ORW-1383: the note quotes the sentence itself)."""
     r = _check(VOTED_OUT + " Bo Lane smiles.", dict(_state(), eviction={"evictee": {"name": "Hidden Zed"}}), mode="finding")
     c = r.findings[0].correction
-    assert c == "sentence (1) states a result that has not been announced; leave it out."
+    assert c == "this sentence states a result that has not been announced; leave it out."
     assert "Hidden" not in c and "Ana" not in c and "Bo" not in c
 
 

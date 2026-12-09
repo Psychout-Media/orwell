@@ -41,7 +41,7 @@ def _rw(monkeypatch, reply="", exc=None, delay=0.0):
     from src import agent_loop as al
     calls = []
 
-    async def stub(msgs, endpoint_url, model, headers, max_tokens, owner):
+    async def stub(msgs, endpoint_url, model, headers, max_tokens, owner, **_kw):  # ORW-1383: the call class is a keyword
         calls.append(msgs)
         if delay:
             await asyncio.sleep(delay)
@@ -113,6 +113,7 @@ def test_the_rewrite_call_is_at_narration_temperature_non_streaming_without_tool
     out = asyncio.run(al._one_check_rewrite_text([{"role": "user", "content": "x"}], "u", "m", {}, 4096, "o"))
     assert out == "Ana Reed waits." and seen["temperature"] == 0.7 and seen["timeout"] == 12  # ORW-1327 (TC-7.2): the same temperature as the first draft
     assert seen["max_retries"] == 1 and "tools" not in seen  # ORW-1531: one attempt (0 used to be no attempt at all)
+    assert seen["call_class"] == "narration"  # ORW-1383 (AA): the draft's own class: its token policy, and its spend metered and traced under it
 
 
 def test_a_clean_draft_is_released_as_is_with_one_journal_line(monkeypatch, caplog):
