@@ -878,6 +878,8 @@ def _wait_stub_took(entry):
     assert not any(e is entry for e in STUB.script), "the turn never reached the narrator"
 
 
+# ORW-1589: "the turn after Stop never landed" (60 s wait, fe-browser-tests shard 7/10) failed 3 merge-queue runs on unrelated PRs and is not reproduced locally or on the CI-shard loop (7/7 green). Parked for at most a week while the cause is found; it runs in the nightly.
+@pytest.mark.quarantine(card="ORW-1589", added="2026-12-09")
 @pytest.mark.flaky(reruns=0)
 def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
     """ORW-1379: while its reply is held the SENDING window's button stays Stop; a late end-of-run signal of an older run changes nothing; pressing Stop
