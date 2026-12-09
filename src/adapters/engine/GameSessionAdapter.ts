@@ -501,7 +501,7 @@ import {
 } from "../../engine/showrunner";
 import { SHOWRUNNER } from "../../engine/showrunnerConstants";
 import { derivedLoyalty, cohesionOf, mutualBond, detectBlocs } from "../../engine/blocs";
-import { PactLedger, type BlocPact, type PactVerdict, pactProposer, pactTarget, targetLean, acceptsPact, pactStakes, pactPull, pactVerdict, defectsFromPact, pactBindsVote, pactAtCount, pactRollKey, pactAcceptKey } from "../../engine/blocPacts";
+import { PactLedger, type BlocPact, type PactVerdict, pactProposer, pactTarget, targetLean, acceptsPact, pactStakes, pactPull, pactSelfPreservation, pactVerdict, defectsFromPact, pactBindsVote, pactAtCount, pactRollKey, pactAcceptKey } from "../../engine/blocPacts";
 import type { ReserveTwist, TwistKind } from "../../engine/reserveTwists";
 import type { CeremonyState, SessionCore, TrackedSighting } from "../../engine/sessionSnapshot";
 import { cloneSession, fastClone, retroArmedIntroductions } from "../../engine/sessionSnapshot";
@@ -2834,7 +2834,8 @@ export class GameSessionAdapter implements GameSession {
       const inside = members.filter((x) => x !== m);
       const bondToMembers = inside.reduce((a, x) => a + this.rel.bondStrength(m, x), 0) / inside.length;
       const weakestInside = Math.min(...inside.map((x) => this.rel.bondStrength(m, x)));
-      const pull = pactPull({ loyalty: this.pactLoyaltyOf(m), honesty: 1 - this.fakingCunningOf(m), bondToMembers, lean: targetLean(this.rel.edge(m, p.target).threat, this.rel.edge(m, other).threat), stakes });
+      const pull = pactPull({ loyalty: this.pactLoyaltyOf(m), honesty: 1 - this.fakingCunningOf(m), bondToMembers, lean: targetLean(this.rel.edge(m, p.target).threat, this.rel.edge(m, other).threat), stakes,
+        self: s.hoh && s.hoh !== m ? pactSelfPreservation({ hohOnMember: this.rel.edge(s.hoh, m).threat, hohLean: targetLean(this.rel.edge(s.hoh, p.target).threat, this.rel.edge(s.hoh, other).threat), loyalty: this.pactLoyaltyOf(m) }) : 0 });
       verdicts[m] = pactVerdict({ pull, roll: new SeededRandom(hashSeed(pactRollKey(seed, id, m))).next(), defects: defectsFromPact(this.rel.bondStrength(m, other), weakestInside) });
     }
     return l.add({ week: s.week, ...(s.dayNumber !== undefined ? { day: s.dayNumber } : {}), proposer: p.proposer, members, declined, target: p.target, other, source: p.source, verdicts });

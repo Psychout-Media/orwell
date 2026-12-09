@@ -45,6 +45,8 @@ export const PACT = {
   acceptCeil: 0.95,
   /** The stakes term of the keep pull: a pact that can carry the vote pulls its members harder, a hopeless one less (+/- this at the extremes). */
   stakesWeight: 0.1,
+  /** Self-preservation: the most a member's fear for their own seat takes off the keep pull. */
+  selfWeight: 0.2,
 } as const;
 
 const clamp = clampGuarded;
@@ -140,12 +142,21 @@ export function pactStakes(pactBallots: number, needed: number): number {
 }
 
 /**
- * The keep pull of ONE member (0..1), on the ORW-723 weights: loyalty, honesty, the member's bond to the pact's other members, and how much they fear the target (the pull a vote promise reads as
- * "calm toward the assured" reads here as "the target is the one I would cut anyway"), plus the stakes term. Monotone up in each.
+ * Self-preservation (<= 0): a member the HOH is already watching gets cold feet about a pact that goes against whom the HOH wants gone, and the less loyal they are the more it weighs.
+ * `hohOnMember` = the HOH's threat read of the member; `hohLean` = the HOH's own lean toward the pact's target (`targetLean`: 0.5 = no preference). No retaliation term: only their own seat.
  */
-export function pactPull(i: { loyalty: number; honesty: number; bondToMembers: number; lean: number; stakes: number }): number {
+export function pactSelfPreservation(i: { hohOnMember: number; hohLean: number; loyalty: number }): number {
+  const against = clamp(1 - 2 * clamp(i.hohLean, 0, 1), 0, 1);
+  return -PACT.selfWeight * clamp(i.hohOnMember, 0, 1) * against * (1 - 0.7 * clamp(i.loyalty, 0, 1));
+}
+
+/**
+ * The keep pull of ONE member (0..1), on the ORW-723 weights: loyalty, honesty, the member's bond to the pact's other members, and how much they fear the target (the pull a vote promise reads as
+ * "calm toward the assured" reads here as "the target is the one I would cut anyway"), plus the stakes term. Monotone up in each. `self` (<= 0) is the self-preservation term.
+ */
+export function pactPull(i: { loyalty: number; honesty: number; bondToMembers: number; lean: number; stakes: number; self?: number }): number {
   const A = ASSURANCE;
-  return clamp(A.pullLoyalty * clamp(i.loyalty, 0, 1) + A.pullHonesty * clamp(i.honesty, 0, 1) + A.pullBond * clamp(i.bondToMembers, 0, 1) + A.pullCalm * clamp(i.lean, 0, 1) + i.stakes, 0, 1);
+  return clamp(A.pullLoyalty * clamp(i.loyalty, 0, 1) + A.pullHonesty * clamp(i.honesty, 0, 1) + A.pullBond * clamp(i.bondToMembers, 0, 1) + A.pullCalm * clamp(i.lean, 0, 1) + i.stakes + (i.self ?? 0), 0, 1);
 }
 /** The chance a member keeps the pact: the same logistic a vote promise uses (`assuranceKeepChance`). */
 export function pactKeepChance(pull: number): number { return assuranceKeepChance(pull); }

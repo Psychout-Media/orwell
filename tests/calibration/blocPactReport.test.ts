@@ -39,7 +39,7 @@ const trioAgree = (voteOf: Record<string, EntityId>): [number, number] => {
 describe.skipIf(!RUN)("0212 bloc pact balance report (matched snapshots, pact on vs off)", () => {
   it("prints the vote-outcome difference", () => {
     GameSessionAdapter.setTimeOfDayEnabled(false);
-    const t = { votes: 0, withBloc: 0, pacts: 0, members: 0, kept: 0, broken: 0, visible: 0, moved: 0, evictChanged: 0, onA: 0, onN: 0, offA: 0, offN: 0, ballots: 0, targetOut: 0 };
+    const t = { votes: 0, withBloc: 0, pacts: 0, members: 0, kept: 0, broken: 0, visible: 0, moved: 0, evictChanged: 0, onA: 0, onN: 0, offA: 0, offN: 0, ballots: 0, targetOut: 0, meUp: 0, meOutOn: 0, meOutOff: 0 };
     try {
       for (let seed = 1; seed <= N; seed++) {
         const g = newLiveGame(seed, "bp");
@@ -67,6 +67,7 @@ describe.skipIf(!RUN)("0212 bloc pact balance report (matched snapshots, pact on
             t.ballots += ballots.length;
             t.moved += ballots.filter((k) => on.rec!.voteOf[k] !== off.rec!.voteOf[k]).length;
             if (on.rec.evictee !== off.rec.evictee) t.evictChanged++;
+            if ((l.finalNominees as string[]).includes("player")) { t.meUp++; if (on.rec.evictee === "player") t.meOutOn++; if (off.rec.evictee === "player") t.meOutOff++; }
             const [a1, n1] = trioAgree(on.rec.voteOf), [a0, n0] = trioAgree(off.rec.voteOf);
             t.onA += a1; t.onN += n1; t.offA += a0; t.offN += n0;
           }
@@ -78,6 +79,7 @@ describe.skipIf(!RUN)("0212 bloc pact balance report (matched snapshots, pact on
     console.log(`[0212 report] seeds=${N} weeks<=${WEEKS} votes=${t.votes} (with a detected bloc: ${t.withBloc})`);
     console.log(`[0212 report] pacts=${t.pacts} members=${t.members} verdicts kept=${t.kept} broken=${t.broken} breaks the count showed=${t.visible} pact target evicted=${t.targetOut}/${t.pacts}`);
     console.log(`[0212 report] ballots moved by the pact=${t.moved}/${t.ballots} (${pct(t.moved, t.ballots)}%), evictions changed=${t.evictChanged}/${t.votes} (${pct(t.evictChanged, t.votes)}%)`);
+    console.log(`[0212 report] player on the block=${t.meUp}, evicted: pact on ${t.meOutOn} vs off ${t.meOutOff} (the finals-reach read: the pact acts only in played games)`);
     console.log(`[0212 report] trio ballot agreement: pact on ${pct(t.onA, t.onN)}% (${t.onA}/${t.onN}) vs off ${pct(t.offA, t.offN)}% (${t.offA}/${t.offN})`);
   }, 3_600_000);
 });
