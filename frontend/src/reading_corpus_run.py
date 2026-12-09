@@ -54,10 +54,10 @@ def _harm(read: list, why: list) -> str:
 
 
 def parse_flag(text: str) -> tuple:
-    """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges) and `baseline`. Empty = the default model, the new reading, no second read."""
+    """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges; or `confirm-narrow`: only a search that names nobody and a bare go-on) and `baseline`. Empty = the default model, the new reading, no second read."""
     tokens = (text or "").split()
-    models = [t for t in tokens if t not in ("confirm", "confirm-records", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
-    return (models[0] if models else None), "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
+    models = [t for t in tokens if t not in ("confirm", "confirm-records", "confirm-narrow", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
+    return (models[0] if models else None), "narrow" if "confirm-narrow" in tokens else "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
 
 
 def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
@@ -132,7 +132,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
             else:
                 r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
             if confirm and not baseline and r["outcome"] == "read":
-                c = await reading_confirm.confirm(row["text"], r["proposals"], call=call, roster=roster, changing=reading_confirm.RECORD_KINDS if confirm == "records" else rc.GAME_CHANGING | {"wait"}, url=url, model=model, headers=headers)
+                c = await reading_confirm.confirm(row["text"], r["proposals"], call=call, roster=roster, changing=reading_confirm.NARROW_KINDS if confirm == "narrow" else reading_confirm.RECORD_KINDS if confirm == "records" else rc.GAME_CHANGING | {"wait"}, url=url, model=model, headers=headers)
                 r = {**r, "proposals": c["proposals"]}
                 confirms[0] += c["asked"]
                 confirms[1] += c["failed"]
