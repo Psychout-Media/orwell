@@ -368,9 +368,11 @@ def _join(v: Any) -> str:
 
 
 def _content_free(n: int, announced: bool = True) -> str:
+    # ORW-1383 (AA): no sentence number. The rewrite note quotes the sentence right before this line and numbers its items in its own order, and a rule's
+    # sentence_no comes from that rule's splitter, so "sentence (3)" beside item (1) could point the model at the wrong sentence. `n` stays for the finding's log fields.
     if not announced:
-        return f"sentence ({n}) states a result that has not been announced; leave it out."
-    return f"sentence ({n}) states what the game does not support; leave it out."
+        return "this sentence states a result that has not been announced; leave it out."
+    return "this sentence states what the game does not support; leave it out."
 
 
 _ANNOUNCED_KEYS = ("hoh", "nominees", "veto_decision", "evicted", "competition_result")

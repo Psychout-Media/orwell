@@ -10277,12 +10277,13 @@ async def _pd_redo_with_keepalive(*args):
             task.cancel()
 
 
-async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens, owner) -> str:
+async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens, owner, call_class: str = "narration") -> str:
     """ORW-1249: the check's ONE rewrite call: same model, no tools, non-streaming, no retry (the caller bounds it at 12 s). ORW-1327 (TC-7.2): it runs at the narration temperature, the same as the first draft it replaces (it was 0.0).
+    ORW-1383 (AA): it carries the turn's call class, so it gets the same token policy as the draft it replaces and its spend is metered and traced under that class.
     Returns the reply text, "" when it is empty."""
     from src.llm_core import llm_call_async
     from src.settings import narration_temperature
-    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=1, user=_meter_user(owner))
+    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=1, user=_meter_user(owner), call_class=call_class)
     return _MOVE_THINK_RE.sub("", raw or "").strip()
 
 
@@ -11575,7 +11576,7 @@ async def _stream_agent_loop_impl(
 
     async def _oc_rewrite(msgs):
         from src.tool_parsing import tool_call_opener_index
-        raw = await _one_check_rewrite_text(msgs, endpoint_url, model, headers, _effective_max_tokens, owner)
+        raw = await _one_check_rewrite_text(msgs, endpoint_url, model, headers, _effective_max_tokens, owner, call_class=_call_class or "narration")
         if not raw or tool_call_opener_index(raw) >= 0:
             return ""
         try:  # S3: a correction a still-deleting rule queued from the DRAFT concerns a sentence the player will not see: take it back before the rewrite's own pass queues its own
