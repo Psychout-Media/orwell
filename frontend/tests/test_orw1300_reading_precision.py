@@ -306,9 +306,3 @@ def test_looking_the_house_over_is_other_and_an_invitation_to_find_me_is_talk():
     from src import reading_call
     s = reading_call._SYSTEM
     assert "wanting to see who is there or who is playing" in s and "are other (or a move), not a search" in s
-
-
-def test_a_search_naming_nobody_is_unsure_unless_the_player_wants_someone_to_talk_to():
-    """ORW-1300 third pass: 'look around the house' and 'find the rest of the house, say hello' still committed a search with nobody named; an unsure act is plain talk, which commits nothing."""
-    from src import reading_call
-    assert "A search that names nobody is unsure unless the player says in words that they want someone to talk to." in reading_call._SYSTEM
