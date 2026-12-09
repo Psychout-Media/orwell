@@ -1086,6 +1086,8 @@ export interface LiveSeasonState {
   peerReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
+  /** ORW-48: chore quarrels by pair (sorted ids joined with "|"): how many, and how many of them the player saw. Engine-only; a played game only. */
+  choreFeuds?: Record<string, { n: number; seen: number }>;
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
   pitchSince?: Record<string, number>;
   /** ORW-340 (Vault-class, engine-only): an NPC whose hourly plan, made for one of their own goals, named the player: the approach desire it maps to, the goal behind it, and the in-game hour it was made. Cleared when they approach. */

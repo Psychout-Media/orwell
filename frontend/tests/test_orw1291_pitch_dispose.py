@@ -166,3 +166,19 @@ def test_with_them_there_the_pitch_is_put_to_the_engine():
     eng = RoomEng([{"id": "hg1"}])
     assert go(read(pitch()), eng) is True and ("makeDeal", "hg1", "final-two") in eng.calls
     af.take_stash("u")
+
+
+class TermEng(RoomEng):
+    async def make_deal(self, with_id, kind, terms, user=None, **k):
+        self.calls.append(("term", k.get("term")))
+        return self.answer
+
+
+def test_a_named_length_reaches_the_engine():
+    """ORW-1583 (dev week): "this week" deals still read open after the eviction, because no length was ever sent."""
+    for weeks, want in ((1, {"weeks": 1}), (None, None)):
+        raw = [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "pitch", "targets": {"ids": ["hg1"]}, "words": "x", "dealKind": "safety", **({"weeks": weeks} if weeks else {})}]}}]
+        eng = TermEng([{"id": "hg1"}])
+        assert go(read(*rc.validate(raw, roster=ROSTER, rooms=["living-room"])), eng) is True
+        assert ("term", want) in eng.calls
+        af.take_stash("u")

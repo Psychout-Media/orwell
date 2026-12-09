@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { playUntil } from "./playedSeason";
+import { firstStop, wfScan } from "./playedSeason";
 import { GameSessionRegistry } from "../../src/composition/registry";
 
 /**
@@ -9,7 +9,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
  */
 describe("an open alliance pitch is in the narrator's moment prompt (played)", () => {
   it("while a pitch is open the prompt names it, its id and the lever", async () => {
-    const at = await playUntil(3, (s) => (s.sess.gameStatus().alliancePitches?.length ?? 0) > 0, { user: "wf-2", maxMessages: 1500 }); // ORW-46: comparing notes moves the played season; seed 3 reaches an open pitch (was 4). ORW-1524 drift: the production-timed premiere re-seeds the played season; seed 4 reaches an open pitch (ORW-1154: was 2, before that 1)
+    const at = await firstStop((s) => (s.sess.gameStatus().alliancePitches?.length ?? 0) > 0, wfScan(3), { maxMessages: 1500 }); // ORW-880: any season that reaches an open pitch (ORW-48 moved seed 3)
     const pitch = at.sess.gameStatus().alliancePitches![0]!;
     const prompt = at.sess.getMomentPrompt({}).systemPrompt as string;
     const line = prompt.split("\n").find((l: string) => l.startsWith("- ALLIANCE PITCH")) ?? "";

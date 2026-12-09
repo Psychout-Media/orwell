@@ -453,7 +453,7 @@ import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, pickAskedC
 import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
-import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal } from "../../engine/houseMeeting";
+import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal, meetingPrice } from "../../engine/houseMeeting";
 import { decideTellToPlayer, newsWorthBringing, presentedBand, sayable, tellChance, toPlayerKey, type SayableBelief } from "../../engine/claimsToPlayer";
 import { COUPLE_TOLD, coupleContent, coupleFactId, couplePair, passableCouples, retold, writeCouple } from "../../engine/coupleTold"; // ORW-767
 import { HIDE, HIDDEN_TYPES, hideChance } from "../../engine/fakedDistance";
@@ -3466,6 +3466,8 @@ export class GameSessionAdapter implements GameSession {
     for (const l of listeners) {
       const acc = accusation.get(l); if (!acc) continue;
       const out = listenerOutcome(this.rel.edge(l, caller).trust, this.rel.edge(l, accused).trust, answer);
+      // ORW-57: calling the house together costs the caller, player or houseguest alike (hidden).
+      this.rel.applyImpactDirected(l, caller, meetingPrice(out, this.agendaCharacterOf(l)?.archetype), { next: () => 0.5 } as RandomnessSource); // no jitter, no draw
       const held = find(l, acc.id), red = redirectClaims.get(l) ? find(l, redirectClaims.get(l)!.id) : undefined;
       if (!held) continue;
       if (out === "holds-harder") {
@@ -19175,7 +19177,10 @@ export class GameSessionAdapter implements GameSession {
       const showmance = this.showmancePartnerOf(id);
       const avoid = tieAvoids(this.agendaView(id)?.character ?? character);
       if (!room && this.goalPlansOn()) this.maintainGoalPlans(id, day); // ORW-625: goal plans advance only for the usual stretch, never for the room's speculative look
+      const feud = new Map<EntityId, number>(); // ORW-48
+      for (const o of others) { const f = s.choreFeuds?.[[id, o].sort().join("|")]; if (f) feud.set(o, f.n); }
       const hv: Parameters<typeof chooseHourAction>[0] = {
+        ...(feud.size ? { feud } : {}),
         owner: id, character, agenda: s.agendas?.[id], ...(avoid.length ? { avoid } : {}), habits: authored[id]?.habits ?? habitsFor(character, id, seed),
         ...(this.routinesEnabled && s.playedGame === true ? { routines: this.routinesOf(id, character, authored[id]?.habits, seed) } : {}), // ORW-651
         ...(this.morningAnchorOf(id, character, authored[id]?.habits, seed) ? { morningAnchor: true } : {}), // ORW-979
@@ -19266,6 +19271,7 @@ export class GameSessionAdapter implements GameSession {
     }
     const gate = this.offscreenShowmanceGate();
     const out: OffscreenScene[] = [];
+    const quarrelled = new Set<string>(); // ORW-48: two plans in one hour are one quarrel
     for (const scene of assembleScenes(plans)) {
       for (const p of scene.actions) {
         const partner = p.with[0];
@@ -19293,7 +19299,14 @@ export class GameSessionAdapter implements GameSession {
         if (type === "showmance" && !(gate.plausible(p.actor, partner) && ((!gate.hasActiveShowmance(p.actor) && !gate.hasActiveShowmance(partner)) || this.showmancePartnerOf(p.actor) === partner))) type = "bonding";
         const people = [...new Set([p.actor, ...p.with])].filter((x) => x !== house.player.id);
         const dodge = this.npcDodge(p, `${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}`); // ORW-1078
-        if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
+        let again = false;
+        if (p.kind === "chore-fight" && s.playedGame === true) {
+          const key = [p.actor, partner].sort().join("|");
+          const rec = ((s.choreFeuds ??= {})[key] ??= { n: 0, seen: 0 });
+          again = rec.seen > 0 && !quarrelled.has(key); // "again" only of a quarrel the player has seen before: an unseen one stays unseen
+          if (!quarrelled.has(key)) { rec.n++; if (roomPlans.has(p)) rec.seen++; quarrelled.add(key); }
+        }
+        if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge, again); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
         else {
         const content = actionLine(p);
         const event: GameEvent = {
@@ -19360,11 +19373,11 @@ export class GameSessionAdapter implements GameSession {
    * (`roomActLine`), never the goal. It carries no `houseLife` record, so the bond record reads the actor and the first partner as the principals and the player (and anyone else there) as watchers (ORW-609).
    * It folds here through the scene's own interaction type on its own keyed stream (the orchestrator's fold uses the shared one), and the player holds it as something they witnessed.
    */
-  private recordRoomAct(events: EventStore, p: PlannedAction, type: InteractionType, people: readonly EntityId[], k: { day: number; hour: number; stretchIndex: number }, seed: number, knowledge?: KnowledgeService, dodge?: DodgeFact): void {
+  private recordRoomAct(events: EventStore, p: PlannedAction, type: InteractionType, people: readonly EntityId[], k: { day: number; hour: number; stretchIndex: number }, seed: number, knowledge?: KnowledgeService, dodge?: DodgeFact, again = false): void {
     const me = this.house!.player.id;
     const partner = p.with[0]!;
     // ORW-1078: what the player sees when the one pressed does not answer: that they turn it aside (and hand it back), never why; the narrator words how
-    const content = roomActLine(p, (id) => this.nameOf(id)) + (dodge ? `; ${this.nameOf(partner)} turns the question aside${dodge.pushesBack ? " and hands it back" : ""}` : "");
+    const content = roomActLine(p, (id) => this.nameOf(id)) + (again ? " again, sharper than last time" : "") + (dodge ? `; ${this.nameOf(partner)} turns the question aside${dodge.pushesBack ? " and hands it back" : ""}` : "");
     const id = `roomlife:${this.roomLifeHourKey(k)}|${p.actor}|${events.count()}`;
     events.record({
       id,
@@ -21942,7 +21955,8 @@ export class GameSessionAdapter implements GameSession {
       const bareNext = req.bareNext === true;
       if ((req.untilEvent === true || bareNext) && statedMinutes === null) { // a player-stated length, band or clock time keeps its own (3 h) bound
         const hrs = hoursUntilDue(live);
-        if (hrs !== null && hrs > 1e-6) {
+        // ORW-1584: when the next scheduled thing is TOMORROW, waiting for a call does not run the rest of the day to bedtime (the player owns their bedtime): it is the ordinary hang-out.
+        if (hrs !== null && hrs > 1e-6 && (bareNext || !dueTomorrow(live))) {
           const m = Math.min(hrs * 60 + 2, HANGOUT.maxUntilEventMinutes); // two minutes of slack: every beat is clamped to the event, so the wait ends ON it, never a float remainder short of it
           statedMinutes = statedMinutes === null ? m : Math.min(statedMinutes, m);
           untilEventCap = HANGOUT.maxUntilEventMinutes;
