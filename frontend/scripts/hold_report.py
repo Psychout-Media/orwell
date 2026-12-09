@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ORW-1054: the nightly hold report. READ-ONLY; AGGREGATES ONLY; no bound is applied here (the bound is the ORW-947 design call).
+"""ORW-1054: the nightly hold report. READ-ONLY; AGGREGATES ONLY; held messages are printed, not bounded (ORW-947: talking while an event is not due is play); a repeated player line is flagged.
 
 Prints ONE JSON object:
   * per phase: how many hold runs the journal shows, and the largest held-message count a run reached ("production holds <phase> ... not due yet (message n/N)");
@@ -64,10 +64,13 @@ def identical_runs(messages_by_session: dict) -> list:
     return runs
 
 
-def _player_messages(db_path: str) -> dict:
+def _player_messages(db_path: str, since_hours: float | None = None) -> dict:
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
-        rows = con.execute("SELECT session_id, content FROM chat_messages WHERE role = 'user' ORDER BY session_id, COALESCE(seq, 0), timestamp").fetchall()
+        where, args = "role = 'user'", []
+        if since_hours:
+            where, args = where + " AND timestamp >= datetime('now', ?)", [f"-{float(since_hours)} hours"]
+        rows = con.execute(f"SELECT session_id, content FROM chat_messages WHERE {where} ORDER BY session_id, COALESCE(seq, 0), timestamp", args).fetchall()
     finally:
         con.close()
     out: dict = {}
@@ -87,15 +90,25 @@ def report(lines, messages_by_session: dict, flag_run: int = FLAG_RUN) -> dict:
     }
 
 
+def plain_line(out: dict) -> str:
+    """FLAG or OK, then the numbers. The bound (ORW-947): any number of messages may pass while an event is not due; the player repeating one line FLAG_RUN times in a row is the stuck sign."""
+    held = ", ".join(f"{p} {v['max_held']}" for p, v in sorted(out["phases"].items())) or "none"
+    return (f"{'FLAG' if out['flag'] else 'OK'} longest run of one repeated player line {out['longest_identical_player_run']} (flag at {out['flag_run']}); "
+            f"most messages held before an event, by phase: {held}")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--log", required=True)
     ap.add_argument("--db", required=True)
     ap.add_argument("--flag-run", type=int, default=FLAG_RUN)
+    ap.add_argument("--since-hours", type=float, default=None, help="only player messages this recent (default: all)")
+    ap.add_argument("--line", action="store_true", help="one plain line instead of JSON (the doctor)")
     a = ap.parse_args(argv)
     with open(_guard_path(a.log), encoding="utf-8", errors="replace") as fh:
         lines = fh.readlines()
-    print(json.dumps(report(lines, _player_messages(_guard_path(a.db)), a.flag_run), sort_keys=True))
+    out = report(lines, _player_messages(_guard_path(a.db), a.since_hours), a.flag_run)
+    print(plain_line(out) if a.line else json.dumps(out, sort_keys=True))
     return 0
 
 

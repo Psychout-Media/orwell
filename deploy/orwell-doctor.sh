@@ -305,6 +305,30 @@ PY
   info "swallowed failures: ${line}"
 }
 
+# ORW-1054: how long the house was held "not due yet" and whether a player was stuck repeating one line, over the last day. Real play only lives on this box, so the check is
+# here. Aggregates only. The script runs isolated (-I) as the database file's owner, and opens it read-only.
+hold_report_check() {
+  local db="${ORWELL_APP_DB:-${APP_DIR}/frontend/data/app.db}" mod="${APP_DIR}/frontend/scripts/hold_report.py" py log line owner
+  [[ -r "$db" && -r "$mod" ]] || return 0
+  py="${ORWELL_PYTHON:-${APP_DIR}/venv/bin/python}"; [[ -x "$py" ]] || py="$(command -v python3 || true)"
+  [[ -n "$py" ]] || return 0
+  local -a drop=()
+  if [[ $EUID -eq 0 ]] && command -v runuser >/dev/null 2>&1; then
+    owner="$(stat -c %U "$db" 2>/dev/null || true)"
+    [[ -n "$owner" && "$owner" != "root" ]] && drop=(runuser -u "$owner" --)
+  fi
+  log="$(mktemp)" || return 0
+  journalctl -u "${FRONTEND_SVC:-orwell-frontend}" --since "24 hours ago" --no-pager 2>/dev/null | grep -F 'production holds ' > "$log" || true
+  chmod 0644 "$log"
+  line="$(timeout 30 ${drop[@]+"${drop[@]}"} "$py" -I "$mod" --log "$log" --db "$db" --since-hours 24 --line 2>/dev/null)" || line=""
+  rm -f "$log"
+  case "$line" in
+    "") info "event holds: report unavailable" ;;
+    FLAG*) warn "event holds (last 24 h): ${line#FLAG }" ;;
+    *) info "event holds (last 24 h): ${line#OK }" ;;
+  esac
+}
+
 # ORW-1252: the turn contract's accuracy numbers, one line per user and season, numbers, then (ORW-1269) a degraded-verdict reason for each season that misses a contract target. The numbers come from frontend/src/orwell_accuracy_report.py
 # (the same module `accuracy_report` in orwell_sync_ledger.py and the admin health report use): nothing is re-derived here, this only prints what it returns.
 # That module imports nothing from the app, so it is run BY FILE PATH with an isolated interpreter (`-I`: no site, no current directory, no environment): the doctor must
@@ -698,6 +722,7 @@ diagnose() {
   failed_units_check
   turn_health_check
   swallowed_failures_check
+  hold_report_check
   accuracy_report_check
   engine_serves_tools  && pass "engine serves player tools"    || fail "engine serves player tools"
   # An engine that ANSWERS while its unit is inactive/missing is running OUTSIDE systemd (a stray
@@ -818,6 +843,7 @@ recheck_after_repair() {
   failed_units_check
   turn_health_check
   swallowed_failures_check
+  hold_report_check
 }
 
 # ---- main ------------------------------------------------------------------------------
