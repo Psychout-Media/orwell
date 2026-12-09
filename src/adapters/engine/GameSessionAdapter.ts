@@ -323,6 +323,7 @@ import type { CompEffort } from "../../engine/liveSeason";
 import { ToldLedger } from "../../engine/heldFacts";
 import { buildShowBrief, openThreadsSection, upcomingLine, TURN_FACTS_MAX_CHARS } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock, type WorldBlockAnswer } from "../../engine/worldBlock";
+import { APPOINTMENT_HOURS } from "../../engine/invitations";
 import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
 import { isKnownRoom, roomCanonEntries, roomCanonProposal, canonBriefSection, saidByThose } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
@@ -2005,6 +2006,7 @@ export class GameSessionAdapter implements GameSession {
     const stepped = this.presenceStepForMinutes(stepMinutes, undefined, new Set(moved)); // S4: the player-facing map moves for those minutes, before the picture is frozen
     for (const m of stepped) if (!wasHere.has(m.id)) wasHere.set(m.id, m.from);
     for (const m of this.talkWalkInSweep()) { stepped.push(m); if (!wasHere.has(m.id)) wasHere.set(m.id, m.from); } // ORW-1523
+    this.invitationSweep(); // ORW-1313: a houseguest who invited the player to a room goes and waits there
     if (this.sendOccupancy && (moved.length > 0 || stepped.length > 0)) this.sendOccupancy = new Map([...this.sendOccupancy, ...[...moved, ...stepped.map((m) => m.id)].map((mid) => [mid, this.presence!.get(mid) as Room] as const)]) as Occupancy; // an arrival the player is shown this turn is in the room for this turn's scenes (witnessing follows what the player saw)
     this.settling = true;
     try { this.gatherForCeremony(); } finally { this.settling = false; } // the same seating `whereabouts` runs first, so the snapshot and the board are one read
@@ -9460,7 +9462,55 @@ export class GameSessionAdapter implements GameSession {
     }
   }
   /** Who is tethered to the player's room right now: marked and not lapsed, or holding an unanswered question for the player. Played games only. */
+  /**
+   * ORW-1313 (TC-5.3 acceptance 4): a houseguest said "I'll be up in the HOH room, come find me". The engine keeps them to it: the stand is written beside the ledger entry (never on it), only for a houseguest
+   * speaking to the player, only for a room of the house, only in a played game (and not in the jury house). Returns whether a stand was written.
+   */
+  private noteInvitation(entry: string, speaker: string, addressedTo: readonly string[], place: unknown, jury: boolean): boolean {
+    const s = this.live;
+    if (!s || s.playedGame !== true || jury || typeof place !== "string" || !(HOUSE_ROOM_IDS as readonly string[]).includes(place)) return false;
+    if (speaker === OPEN_LEDGER_PLAYER || !addressedTo.includes(OPEN_LEDGER_PLAYER) || !this.house?.npcs.some((n) => n.id === speaker)) return false;
+    if (place === "diary-room") return false; // the player's own room, never a place a houseguest waits
+    const list = s.appointments ?? [];
+    const hour = this.absHour();
+    s.appointments = [...list.filter((a) => a.npc !== speaker), { entry, npc: speaker, room: place, hour }]; // a newer invitation from the same houseguest replaces the older one
+    return true;
+  }
+  /** The invitations still standing: the entry is open, the window has not run out, and the player has not yet been there with them. A stand that ended is dropped here (the list only shrinks). */
+  private standingInvitations(): Array<{ entry: string; npc: EntityId; room: Room }> {
+    const s = this.live;
+    if (!s?.appointments?.length) return [];
+    const now = this.absHour();
+    const playerRoom = this.presence?.get(PLAYER);
+    const keep = s.appointments.filter((a) => {
+      const e = this.openLedger.entries.find((x) => x.id === a.entry);
+      if (!e || e.status !== "open" || now - a.hour >= APPOINTMENT_HOURS) return false;
+      return !(playerRoom === a.room && this.presence?.get(a.npc as EntityId) === a.room); // met: they were there when the player came
+    });
+    if (keep.length !== s.appointments.length) s.appointments = keep;
+    return keep.map((a) => ({ entry: a.entry, npc: a.npc as EntityId, room: a.room as Room }));
+  }
+  /** Walk each houseguest who invited the player somewhere to that room, once they are free (awake, in the house, not in a talk with the player). A move the engine refuses leaves them where they are; nothing is forced. */
+  private invitationSweep(): void {
+    if (this.live?.playedGame !== true || !this.presence || this.houseEventInSession() || this.ceremonyHeld) return;
+    const stands = this.standingInvitations();
+    if (stands.length === 0) return;
+    const awake = this.awakeNow();
+    const away = this.notInHouseNow();
+    const talking = this.tetheredBase();
+    for (const st of stands) {
+      if (this.presence.get(st.npc) === st.room || talking.has(st.npc) || (awake && !awake.has(st.npc)) || away?.has(st.npc)) continue;
+      if (this.roomAccessFor(st.room, st.npc) !== "open") continue;
+      this.engineMoveNpc(st.npc, st.room, { category: "routine-personality", source: "invitation" });
+    }
+  }
+  /** Who is held where they are: the talk and approach holds (`tetheredBase`) plus a houseguest already waiting in the room they invited the player to. */
   private tetheredIds(): Set<EntityId> {
+    const out = this.tetheredBase();
+    for (const st of this.standingInvitations()) if (this.presence?.get(st.npc) === st.room) out.add(st.npc);
+    return out;
+  }
+  private tetheredBase(): Set<EntityId> {
     const out = new Set<EntityId>();
     const live = this.live;
     if (!live || live.playedGame !== true) return out;
@@ -9602,7 +9652,7 @@ export class GameSessionAdapter implements GameSession {
     // when the player turns in, so the player-facing occupancy never leaves a sleeper wandering the kitchen. Player-facing map only (the calibration base already drops sleepers); no rng; a played game with the clock running only.
     if (this.live?.playedGame === true) { const up = this.awakeNow(); if (up) this.seatInOwnBeds(this.presenceActive().filter((id) => !up.has(id)), this.presence, true); }
     this.gatherForCeremony(true); // ORW-247: the tick ran on its own streams (calibration untouched); a live ceremony keeps the house in its room
-    if (!minuteMode) this.talkWalkInSweep(1); // ORW-1523 (on the minute map the settle runs it)
+    if (!minuteMode) { this.talkWalkInSweep(1); this.invitationSweep(); } // ORW-1523 (on the minute map the settle runs it); ORW-1313
     this.observeSeatChanges(prev, next, me);
   }
 
@@ -27130,7 +27180,7 @@ export class GameSessionAdapter implements GameSession {
     if (!this.house || !this.live || this.live.playedGame !== true) return { accepted: false, reason: "no-game" };
     if (this.openLedgerAsLoaded !== undefined) return { accepted: false, reason: "locked" };
     const known = new Set<string>(this.house.npcs.map((n) => n.id as string));
-    const { claim, discreet, ...entry } = (req ?? {}) as RecordOpenLedgerReq; // 0155: the structured claim is the engine's to handle; the ledger entry itself is unchanged. ORW-1316: `discreet` only narrows who heard
+    const { claim, discreet, place, ...entry } = (req ?? {}) as RecordOpenLedgerReq; // 0155: the structured claim is the engine's to handle; the ledger entry itself is unchanged. ORW-1316: `discreet` only narrows who heard
     const p = openLedgerProposal(entry, known);
     if (typeof p === "string") return { accepted: false, reason: p };
     // ORW-618 (0189 part 2): the player as a JUROR is out of the house, so the room is the jury house and who is present is the jurors. Every party must be a juror (or the player): the sequester.
@@ -27165,6 +27215,7 @@ export class GameSessionAdapter implements GameSession {
     }
     if (out.outcome !== "recorded") return { accepted: false, reason: out.outcome };
     this.openLedger = out.ledger;
+    if (place !== undefined && out.id) this.noteInvitation(out.id, p.speaker, p.addressedTo, place, !!pool);
     // 0155 / ORW-330 slice 6: a claim the narrator wrote on its own becomes an engine claim (a re-statement above never re-tells it).
     if (claim) {
       const told = this.tellNarratedClaim(claim, p.speaker, p.addressedTo, hearers, p.speaker === OPEN_LEDGER_PLAYER && p.kind.toLowerCase() === "statement" ? "player" : "narrated");
