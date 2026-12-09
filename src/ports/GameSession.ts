@@ -622,6 +622,8 @@ export interface GameStateView {
   playerSearch?: HouseSearchWalk;
   /** ORW-473: the player walked in on a private talk this turn (only on the message it happened on). */
   walkedIn?: WalkedInView;
+  /** ORW-737: the houseguests here with the player who have made them no promise about a decision still theirs to take (the HOH before nominations; the HOH or veto holder before the veto ceremony while the player is on the block). The one check rewrites a reply that has one of them promise. Absent when none. */
+  unpromised?: Array<{ name: string; about: "nomination" | "veto" }>;
   player: PlayerCard | null;
   /** ORW-710: how many houseguests are still to walk in during the premiere's entrances; they are not in `house` (no name, no card) until they arrive. Absent otherwise. */
   unarrivedCount?: number;

@@ -43,7 +43,7 @@ TOOL_NAME = "reportContradictions"
 TOOL_CHOICE = {"type": "function", "function": {"name": TOOL_NAME}}
 KEYS = ("hoh", "nominees", "veto-holder", "veto-used", "evicted", "in-house", "player-status", "moved-this-turn", "vote")
 # The judge's key -> the frame's whitelisted outcome key (the correction's value); "" = every outcome key the snapshot has.
-FRAME_KEY = {"hoh": "hoh", "nominees": "nominees", "veto-used": "veto_decision", "evicted": "evicted"}
+FRAME_KEY = {"promise": "no_promise", "hoh": "hoh", "nominees": "nominees", "veto-used": "veto_decision", "evicted": "evicted"}
 MAX_CALLS = 3
 MAX_TOKENS = 200
 RATE_WINDOW = 100
@@ -63,6 +63,20 @@ TOOL = {"type": "function", "function": {
     "description": "The sentences the FACTS contradict (an empty list when none).",
     "parameters": {"type": "object", "properties": {"contradictions": {"type": "array", "maxItems": 12, "items": {
         "type": "object", "properties": {"sentence": {"type": "integer", "minimum": 1}, "key": {"type": "string", "enum": list(KEYS)}},
+        "required": ["sentence", "key"]}}}, "required": ["contradictions"]}}}
+
+# ORW-737: sent ONLY when the sheet carries a NO PROMISE line, so every other turn's call stays byte for byte the measured one.
+PROMISE_LINE = "NO PROMISE GIVEN: "
+PROMISE_PROMPT = (
+    " One more kind, key \"promise\", and for it words inside quotation marks DO count: the NO PROMISE GIVEN line names houseguests who have "
+    "not promised the player something. Report a sentence in which one of them gives exactly that promise, in speech or by a handshake or "
+    "nod the narrator describes as sealing it. Do not report a refusal, a dodge, a hedge, a condition, a question, the player's own words, "
+    "or another houseguest's.")
+PROMISE_TOOL = {"type": "function", "function": {
+    "name": TOOL_NAME,
+    "description": TOOL["function"]["description"],
+    "parameters": {"type": "object", "properties": {"contradictions": {"type": "array", "maxItems": 12, "items": {
+        "type": "object", "properties": {"sentence": {"type": "integer", "minimum": 1}, "key": {"type": "string", "enum": [*KEYS, "promise"]}},
         "required": ["sentence", "key"]}}}, "required": ["contradictions"]}}}
 
 _lock = threading.Lock()
@@ -166,6 +180,9 @@ def fact_sheet(snap: dict, *, before: Optional[dict] = None, live: Optional[dict
         lines.append(f"THIS EVICTION: {_name(ev['evictee'])} evicted" + (f" ({tally})" if tally else ""))
     elif lv.get("evicted"):
         lines.append(f"LAST VOTE: {lv['evicted']} evicted" + (f", {lv['tally']}" if lv.get("tally") else ""))
+    owed = one_check.unpromised_lines(s)
+    if owed:  # ORW-737: the player's own name for "you"
+        lines.append(PROMISE_LINE + "; ".join(x.replace(" you off", " the player off").replace(" on you", " on the player") for x in owed))
     mv = moved(before, live)
     told = [str(o) for o in outcomes if str(o).strip()]
     if not mv and not told:  # ORW-1525: a quiet turn reads like an unknown start (the measured, passing sheet)
@@ -202,9 +219,13 @@ def batches(paras: "list[list[tuple[int, int, str]]]", n: int = MAX_CALLS) -> "l
     return paras
 
 
+def _asks_promise(sheet: str) -> bool:
+    return "\n" + PROMISE_LINE in sheet
+
+
 def _messages(sheet: str, batch) -> "list[dict]":
     body = "\n".join(f"({i}) {' '.join(s.split())}" for i, _o, s in batch)
-    return [{"role": "system", "content": PROMPT}, {"role": "user", "content": f"FACTS:\n{sheet}\n\nREPLY:\n{body}"}]
+    return [{"role": "system", "content": PROMPT + (PROMISE_PROMPT if _asks_promise(sheet) else "")}, {"role": "user", "content": f"FACTS:\n{sheet}\n\nREPLY:\n{body}"}]
 
 
 def _cost(model: str, usage: dict) -> Optional[float]:
@@ -242,7 +263,8 @@ async def _call_batch(sheet: str, batch, *, call, endpoint) -> "list[tuple[int, 
     t0 = time.monotonic()
     with _lock:
         _STATS["calls"] += 1
-    calls = await call(url, model, _messages(sheet, batch), [TOOL], tool_choice=TOOL_CHOICE, temperature=0.0, max_tokens=MAX_TOKENS,
+    asks = _asks_promise(sheet)
+    calls = await call(url, model, _messages(sheet, batch), [PROMISE_TOOL if asks else TOOL], tool_choice=TOOL_CHOICE, temperature=0.0, max_tokens=MAX_TOKENS,
                        headers=headers, timeout=max(timeout_s(), 5.0), usage_out=usage)
     ms = (time.monotonic() - t0) * 1000.0
     cost = _cost(model, usage)
@@ -264,7 +286,7 @@ async def _call_batch(sheet: str, batch, *, call, endpoint) -> "list[tuple[int, 
             if not isinstance(it, dict):
                 continue
             n, k = it.get("sentence"), it.get("key")
-            if isinstance(n, int) and not isinstance(n, bool) and n in nums and k in KEYS:
+            if isinstance(n, int) and not isinstance(n, bool) and n in nums and (k in KEYS or (asks and k == "promise")):
                 out.append((n, k))
     return out
 

@@ -29,7 +29,7 @@ _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
 # reasons and who knows a secret are not here and never will be. Knowledge, player-voice and out-of-character corrections are content-free (no keys).
 WHITELIST: "dict[str, tuple[str, ...]]" = {
     "presence": ("present",), "asleep": ("asleep_here",), "part-of-day": ("part_of_day",), "clock": ("part_of_day",), "bed": ("beds",), "count": ("present_count",),
-    "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result"), "result": ("tool_outcome",),
+    "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result", "no_promise"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
     "speech-clock": ("part_of_day",),  # ORW-1530: a houseguest's spoken time
     "canon": (),  # ORW-1315: the correction is an established line the player already heard or can see, passed as the subject and checked against the frame's own list
@@ -174,7 +174,7 @@ def fail_closed_error(res: "CheckResult") -> bool:
 READ_TIMEOUT_S = 1.0  # one bounded read, and the one retry of up to as long again (decision O3)
 # Every top-level state field the two converted predicates read: the pre-display facts (`conflict_details` and what it calls, claim_commit) read the _STATE_FIELDS; the presence wall's
 # `_presence_facts` also reads `walkedIn` (the walk-out exemption, ORW-1077); claim_commit reads `playerBed`. `beatSeq` is for the source line. A test derives this list from the predicates' source.
-_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player", "clockLabel", "earlyMorning", "premiere", "week")  # S6: the time rules read the clock label; ORW-1249: the fact sheet states the week, as the measured boards did
+_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player", "clockLabel", "earlyMorning", "premiere", "week", "unpromised")  # S6: the time rules read the clock label; ORW-1249: the fact sheet states the week, as the measured boards did
 
 
 async def _default_reader(owner: Any):
@@ -297,6 +297,16 @@ def _marked(*nodes: Any) -> bool:
     return any(isinstance(n, dict) and (n.get("announced") is True or n.get("public") is True) for n in nodes)
 
 
+_UNPROMISED = {"nomination": "keep you off the block", "veto": "use the veto on you"}
+
+
+def unpromised_lines(snap: Optional[dict]) -> "list[str]":
+    """ORW-737: one short line per houseguest the engine says has made the player no promise (`unpromised`). A closed pair of decisions; anything else is dropped."""
+    items = snap.get("unpromised") if isinstance(snap, dict) else None
+    return [f"{str(u['name']).strip()} has not promised to {_UNPROMISED[u['about']]}" for u in (items if isinstance(items, list) else [])
+            if isinstance(u, dict) and u.get("about") in _UNPROMISED and str(u.get("name") or "").strip()]
+
+
 def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> dict:
     """The player-knowable projection of the snapshot, keyed by whitelist key. A key is present only when the snapshot says it and, for a result that is announced to the house (HOH,
     nominees, veto decision, evictee), only when the snapshot MARKS it public (`announced` / `public` True; the veto decision counts once `decision.made` is True). Everything else is absent."""
@@ -332,6 +342,9 @@ def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> 
     ev = s.get("eviction") if isinstance(s.get("eviction"), dict) else {}
     if isinstance(ev.get("evictee"), dict) and _marked(ev, ev["evictee"]) and _names([ev["evictee"]]):
         out["evicted"] = _names([ev["evictee"]])
+    owed = unpromised_lines(s)
+    if owed:  # ORW-737: who has made the player no promise
+        out["no_promise"] = owed
     if ctx is not None and ctx.tool_outcomes:
         out["tool_outcome"] = list(ctx.tool_outcomes)
     if ctx is not None:  # ORW-1285 (S10): this turn's world block must-voice names (empty unless a world-first turn sent a block)
@@ -419,6 +432,9 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         return f"the next event is {f['next_event']}" + (f" ({f['next_event_when']})." if "next_event_when" in f else ".")
     if fact_kind == "result" and "tool_outcome" in f:
         return f"what happened: {_join(f['tool_outcome'])}."
+    if fact_kind == "outcome" and "no_promise" in f:
+        return (f"sentence ({n}) has someone promise what they have not: {_join(f['no_promise'])}. They do not commit either way, in their own manner: no promise, no handshake, "
+                "no word on it.")
     if fact_kind == "outcome":
         return "the public facts are " + "; ".join(f"{k.replace('_', ' ')}: {_join(v)}" for k, v in f.items()) + "."
     return _content_free(n)
@@ -441,7 +457,7 @@ def _validate_hit(h: Any, text: str) -> Hit:
 def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, attempt: int, established: "tuple[str, ...]" = ()) -> Finding:
     if r.fact_kind not in FACT_KINDS:
         raise ValueError("fact kind")
-    keys = (h.key,) if h.key in WHITELIST[r.fact_kind] else WHITELIST[r.fact_kind]
+    keys = (h.key,) if h.key in WHITELIST[r.fact_kind] else tuple(k for k in WHITELIST[r.fact_kind] if k != "no_promise")  # ORW-737: only a promise finding carries it
     fact = public_fact(r.fact_kind, {k: facts[k] for k in keys if k in facts})
     subj = h.subject.strip()[:_MAX_VALUE_CHARS] if (r.fact_kind == "presence" and h.subject.strip() and h.subject.strip() in h.sentence) else ""
     if r.fact_kind == "must-voice" and h.subject.strip() in sum((fact.get(k) or [] for k in WHITELIST["must-voice"]), []):
