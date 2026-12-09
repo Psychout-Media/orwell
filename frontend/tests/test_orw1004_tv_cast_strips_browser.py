@@ -60,3 +60,30 @@ def test_both_cast_strips_show_every_face(fe, vw, vh, dsf):
             assert page.evaluate("(() => { const b = document.getElementById('gadget-rail-body'); return b.scrollWidth - b.clientWidth; })()") <= 0
         finally:
             browser.close()
+
+
+@pytest.mark.parametrize("vw,vh,dsf", CASES)
+def test_the_welcome_card_shows_whole(fe, vw, vh, dsf):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_context(viewport={"width": vw, "height": vh}, device_scale_factor=dsf).new_page()
+            _stub(page, "/api/orwell/state", {"started": True, "phase": "premiere", "moment": "premiere", "week": 1, "asleep": [], "player": _ME,
+                                              "house": _HOUSE, "premiere": {"met": ["npc:1"], "remaining": [h["id"] for h in _HOUSE[1:]]}})
+            _stub(page, "/api/orwell/status", {"started": True, "phase": "premiere", "week": 1, "nominees": []})
+            _stub(page, "/api/orwell/whereabouts", {"whereabouts": {"room": "living-room", "present": _HOUSE}})
+            _stub(page, "/api/orwell/roster", {"roster": [_ME] + _HOUSE})
+            page.goto(fe, wait_until="domcontentloaded")
+            for _ in range(200):
+                if page.evaluate("!!document.getElementById('orwell-premiere-tutorial')"
+                                 " && document.querySelectorAll('#orwell-room-strip .ors-chip').length === 15"):
+                    break
+                page.wait_for_timeout(150)
+            else:
+                raise AssertionError("the welcome card and the room strip never showed")
+            page.add_style_tag(content="*{animation:none!important;transition:none!important}")
+            page.wait_for_timeout(300)
+            assert page.evaluate(_OUTSIDE, ["#orwell-notice-zone", "#orwell-premiere-tutorial"]) == 0, f"{vw}x{vh}@{dsf}: the welcome card is cut off"
+        finally:
+            browser.close()
