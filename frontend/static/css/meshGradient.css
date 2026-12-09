@@ -54,9 +54,12 @@
     radial-gradient(72vmax 72vmax at 74% 92%, color-mix(in srgb, var(--lbg-c3) calc(90% * var(--lbg-intensity)), transparent), transparent 82%),
     radial-gradient(64vmax 64vmax at 20% 86%, color-mix(in srgb, var(--lbg-c4) calc(90% * var(--lbg-intensity)), transparent), transparent 80%);
   background-size: 150% 150%;
-  filter: blur(54px) saturate(1.55) brightness(1.14);
   will-change: transform;
 }
+/* ORW-1494: the live filters on these two full-screen layers were the main frame cost (about 10x), and the gradients are already soft,
+   so they are off by default. Theme window > Wallpaper > Rich puts them back. */
+body.wallpaper-rich .login-bg-gradient::before { filter: blur(54px) saturate(1.55) brightness(1.14); }
+body.wallpaper-rich .login-bg-gradient::after { filter: blur(30px); mix-blend-mode: screen; }
 /* A drifting diagonal "aurora ray" of brighter light streaking across. */
 .login-bg-gradient::after {
   content: ""; position: absolute; inset: -30%;
@@ -64,7 +67,6 @@
     transparent 36%,
     color-mix(in srgb, var(--lbg-ray) calc(24% * var(--lbg-intensity)), transparent) 50%,
     transparent 64%);
-  filter: blur(30px); mix-blend-mode: screen;
   will-change: transform, opacity;
 }
 .login-bg-gradient.is-animated::before {
