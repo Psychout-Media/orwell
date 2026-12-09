@@ -28,6 +28,8 @@ export const CONFIDENCE = {
   keptDealGoodwill: 0.4,
   openDealGoodwill: 0.2,
   brokenDealPenalty: 0.5,
+  /** ORW-607: a broken casual or spoken word costs less than a broken deal. */
+  brokenWordPenalty: 0.25,
 
   // ── the disclosure ladder: motive bands (owner steer #1) ────────────────────────────────────────
   // Start at the confidant band (`THREAD.confidantBondThreshold` ≈ 0.7) and step up; tuned vs the UAT.

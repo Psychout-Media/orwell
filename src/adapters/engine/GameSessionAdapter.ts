@@ -2955,7 +2955,7 @@ export class GameSessionAdapter implements GameSession {
     const ledger = AssuranceLedger.fromJSON(this.live.assurances);
     let broke = false;
     const witnesses: EntityId[] = [];
-    for (const a of ledger.openFor(holder).filter((x) => x.to === nominee)) { if (ledger.resolve(a.id, "broken")) { broke = true; witnesses.push(...(a.heardBy ?? [])); } }
+    for (const a of ledger.openFor(holder).filter((x) => x.to === nominee)) { if (ledger.resolve(a.id, "broken", sealedAmong === undefined)) { broke = true; witnesses.push(...(a.heardBy ?? [])); } }
     if (!broke) return;
     this.live.assurances = ledger.toJSON();
     this.foldBrokenPromise({ promiser: holder, assured: nominee, witnesses, ...(sealedAmong ? { sealedAmong } : {}) });
@@ -23674,6 +23674,12 @@ export class GameSessionAdapter implements GameSession {
     };
   }
 
+  /** ORW-607: THE one read of the words `by` has given `to` outside the deal ledger and visibly broken: casual assurances, and spoken promises that no assurance already stands for. */
+  private brokenCasualWords(by: EntityId, to: EntityId): number {
+    const said = this.live?.assurances ? AssuranceLedger.fromJSON(this.live.assurances).all.filter((a) => a.from === by && a.to === to && a.status === "broken" && a.seen === true).length : 0;
+    return said + this.openLedger.entries.filter((e) => e.status === "broken" && e.term?.by === (by as string) && e.term.to === (to as string) && termAssuranceKind(e.term) === undefined).length;
+  }
+
   /**
    * 0075 — the banked-goodwill scalar ∈ [0,1] derived from the 0039 deal ledger (NOT a new authored
    * signal): kept word + an open pact build it, a broken deal subtracts. Bounded by `CONFIDENCE`.
@@ -23686,6 +23692,8 @@ export class GameSessionAdapter implements GameSession {
       else if (d.status === "open") g += CONFIDENCE.openDealGoodwill;
       else if (d.status === "broken") g -= CONFIDENCE.brokenDealPenalty;
     }
+    // ORW-607: a word broken outside a formal deal counts too: a casual assurance or a spoken promise the player is known to have broken (never one a secret ballot hid).
+    g -= this.brokenCasualWords(PLAYER, npcId) * CONFIDENCE.brokenWordPenalty;
     // 0107: a NAMED alliance the player shares with this houseguest banks a little good favor (bounded,
     // saturation-diluted) — the "easy favor with your allies" lever. 0 when they share none.
     g += allianceFavor(this.alliances.all(), npcId, PLAYER);
