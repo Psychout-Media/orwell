@@ -18,4 +18,27 @@ describe("a chore quarrel comes back (ORW-48)", () => {
     }
     expect(repeats, "some pair has it out more than once").toBeGreaterThan(0);
   }, 900_000);
+
+  it("a repeat is about the same thing, and a pair's third quarrel is heard through the house, once", async () => {
+    let blown = 0, repeated = 0;
+    for (let seed = 1; seed <= 14 && !(blown && repeated); seed++) {
+      let sess: Any;
+      await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 8, onStep: (s) => { sess = s; } });
+      const events = sess.record.events() as Any[];
+      for (const [key, r] of Object.entries((sess.live.choreFeuds ?? {}) as Record<string, { n: number; subject?: string; blown?: true }>)) {
+        expect(r.subject, `seed ${seed}: every quarrel has a subject`).toBeTruthy();
+        const loud = events.filter((e) => e.id === `chore-blowup:${key}`);
+        expect(loud.length, `seed ${seed}: heard once, only from the third`).toBe(r.n >= 3 ? 1 : 0);
+        if (r.n >= 2) repeated++;
+        if (loud.length) {
+          blown++;
+          expect(loud[0].content).toContain(r.subject!);
+          expect(loud[0].witnessSet.length, "far more than the two of them").toBeGreaterThan(3);
+          expect(loud[0].hidden).toBe(!loud[0].witnessSet.includes("player"));
+        }
+      }
+    }
+    expect(repeated).toBeGreaterThan(0);
+    expect(blown, "some pair boils over").toBeGreaterThan(0);
+  }, 900_000);
 });
