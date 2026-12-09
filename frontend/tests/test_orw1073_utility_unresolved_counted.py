@@ -36,3 +36,14 @@ def test_a_resolved_utility_tier_records_nothing(monkeypatch):
     monkeypatch.setattr(resolver, "resolve_endpoint", lambda tier, owner=None: ("http://cheap", "cheap-model", {}))
     assert al._resolve_belt_endpoint("player-1", "u", "m", {})[1] == "cheap-model"
     assert seen == []
+
+
+def test_the_update_health_check_turn_is_not_a_soft_failure(monkeypatch):
+    """Dev logged this at every restart: the health-check turn runs as a synthetic user with no endpoints. A real owner with the same miss still counts."""
+    from src.health_turn import HEALTH_USER
+    seen = _soft(monkeypatch)
+    monkeypatch.setattr(resolver, "resolve_endpoint", lambda tier, owner=None: ("", "", {}))
+    assert al._resolve_belt_endpoint(HEALTH_USER, "u", "m", {})[1] == "m"
+    assert seen == []
+    al._resolve_belt_endpoint("player-1", "u", "m", {})
+    assert seen == [("belts:utility-unresolved", "player-1")]
