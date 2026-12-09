@@ -104,7 +104,7 @@ export interface RecordInteractionReq {
    */
   assurance?: { kind: "safe" | "vote" | "loyal"; from?: EntityId; sincerity?: number };
   /**
-   * 0212 / ORW-1340 (behind ORWELL_BLOC_PACT, opt-in): in this scene someone put a vote pact to the others present - "we all vote out `target` this week". `from` is the proposer (default the initiator; an NPC
+   * 0212 / ORW-1340 (ORWELL_BLOC_PACT, default ON): in this scene someone put a vote pact to the others present - "we all vote out `target` this week". `from` is the proposer (default the initiator; an NPC
    * only when proposing to the player). The model proposes only that a pact was made: the ENGINE checks the vote is live and `target` is a nominee, decides who of the others present agrees, and later whether each
    * member keeps it. The player is never bound. Refused or malformed => ignored, never an error.
    */

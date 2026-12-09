@@ -28,6 +28,7 @@
 # Per-flag rationale (kept here as SOURCE comments — deliberately NOT emitted into data/.env, so the
 # installer's written .env stays byte-identical to its historical hand-written block, and the updater's
 # add-if-absent loop only ever sees real KEY=VALUE lines — see orwell_optin_env_defaults below):
+#   ORWELL_BLOC_PACT            0212 / ORW-1340: allies agree an eviction target and vote it together, each keeping or breaking it by their own nature (a played game only; =0 opts out).
 #   ORWELL_EMBEDDINGS / ORWELL_EMBED_CACHE  Semantic recall (ADR 0004 / E86a): the REAL local-ONNX
 #       fastembed provider (version-pinned; model prefetched into <data_dir>/models, offline thereafter).
 #       Missing ⇒ the engine falls back to DEGRADED deterministic recall.
@@ -175,6 +176,7 @@ ORWELL_BAD_SLEEP_REACH=1
 ORWELL_BARTER_APPETITE=1
 ORWELL_BEDTIME_GATE=1
 ORWELL_BED_RUSH=1
+ORWELL_BLOC_PACT=1
 ORWELL_BOND_FEELINGS=1
 ORWELL_BOND_RATES=1
 ORWELL_BOND_RECORD=1

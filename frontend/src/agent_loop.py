@@ -3883,7 +3883,7 @@ def _validate_assurance(raw, scene_ids) -> dict | None:
 def _validate_pact(raw, scene_ids) -> dict | None:
     """0212 / ORW-1340: validate the scene's optional vote-pact proposal ("we all vote out X this week"). Only the TARGET (a houseguest id; it need not be in the scene) and WHO proposed it come
     from the model: "player" (the default), or an NPC id that was in the scene. Anything else is dropped (never coerced). The engine checks the vote is live and the target is a nominee, decides who agrees and who
-    keeps it, and ignores the field unless ORWELL_BLOC_PACT=1."""
+    keeps it, and ignores the field when ORWELL_BLOC_PACT=0."""
     if not isinstance(raw, dict):
         return None
     target = raw.get("target")

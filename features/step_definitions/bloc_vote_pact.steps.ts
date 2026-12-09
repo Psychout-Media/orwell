@@ -324,8 +324,8 @@ Then("the pact never casts that member's ballot", function (this: BbWorld) {
 Given("the pact flag off", function (this: BbWorld) {
   const c = st(this);
   const was = process.env.ORWELL_BLOC_PACT;
-  const run = (env: string | undefined): string => {
-    if (env === undefined) delete process.env.ORWELL_BLOC_PACT; else process.env.ORWELL_BLOC_PACT = env;
+  const run = (env: string): string => {
+    process.env.ORWELL_BLOC_PACT = env;
     try {
       const p = parkedVotes().find((x) => x.blocs.some((b) => b.length >= 2))!;
       GameSessionAdapter.setTimeOfDayEnabled(false);
@@ -339,12 +339,12 @@ Given("the pact flag off", function (this: BbWorld) {
       return JSON.stringify(g.session.snapshot());
     } finally { if (was === undefined) delete process.env.ORWELL_BLOC_PACT; else process.env.ORWELL_BLOC_PACT = was; }
   };
-  c.offSnaps = [run(undefined), run("0")];
+  c.offSnaps = [run("0"), run("0")];
 });
 
 Then("a seeded season is byte-identical to main", function (this: BbWorld) {
   const [unset, zero] = st(this).offSnaps!;
-  assert.equal(unset, zero, "unset and =0 are the same season");
+  assert.equal(unset, zero, "off, the same season every time");
   assert.ok(!unset!.includes("blocPacts") && !unset!.includes("bloc-pact"), "no pact row, no pact why: the season state has nothing main lacks");
 });
 

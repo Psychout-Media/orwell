@@ -7,7 +7,7 @@ import { BLOC } from "./blocs";
  * 0212 / ORW-1340 - THE BLOC VOTE PACT. Allies whose eviction vote is live agree a target out loud; the agreement is a small ledger row (members, the target, the week), never an ally label on a houseguest
  * (ADR 0002: detection stays derived). At the vote each member's keep or break is their OWN keyed roll on a personality-and-stakes pull (the ORW-723 machinery a vote promise uses). A kept pact binds the
  * member's ballot to the target; a broken one leaves the member's own read. Everything here is Vault-class: the row, the roster, the target before the vote, every pull and roll are engine-only.
- * Pure data + deterministic predicates: no I/O, no shared rng (the caller passes keyed draws), no Vault surface. Wiring lives in the adapter behind `ORWELL_BLOC_PACT` (opt-in, `=1`).
+ * Pure data + deterministic predicates: no I/O, no shared rng (the caller passes keyed draws), no Vault surface. Wiring lives in the adapter behind `ORWELL_BLOC_PACT` (default ON, `=0` off).
  */
 export type PactSource = "npc" | "player";
 export type PactStatus = "open" | "resolved" | "lapsed";
