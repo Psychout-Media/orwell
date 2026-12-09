@@ -2413,6 +2413,16 @@ def _asked_to_go_somewhere(text: str, room_names) -> bool:
     return bool(themed) and bool(re.search(r"\b" + _GO_VERB + r"\b", msg, re.IGNORECASE))
 
 
+def _reading_failed(owner) -> bool:
+    from src.reading_turn import turn_reading_failed
+    return turn_reading_failed(owner)
+
+
+def _player_said_they_are_going(text: str, room_names) -> bool:
+    """ORW-1578: either of the two existing checks on the player's own words (an intent to go, or a go-verb with a house room)."""
+    return _player_asked_to_move(text, room_names) or _asked_to_go_somewhere(text, room_names)
+
+
 # Live hotfix (Ryne: "I shouldn't be able to just poof there by speaking the name of it"): the auto-move belt moved an engaged player alone into a bedroom because a room was NAMED in the talk. Only an INTENT TO GO in the
 # player's own words moves them: "I go / head / walk to <room>", "let's go to <room>", an imperative at the start of a sentence, or following someone out. Mentioning, asking about or discussing a room moves nobody.
 _PI_SUBJECT = (r"(?:(?:^|(?<=[.!?;\n\"\u201c\u2014]))\s*|\b(?:and\s+then|then|so|and)\s+|\blet(?:'s|\u2019s|\s+us|\s+me)\s+|"
@@ -2738,6 +2748,33 @@ def _strip_leading_recital(owner, round_num: int, round_response: str, clean: st
         return round_response, kept, True
     except Exception:  # failsoft-ok: detector error shows the text as today
         return round_response, clean, False
+
+
+async def _strip_unknown_speaker(owner, round_num: int, round_response: str, clean: str, carry: dict):
+    """ORW-1558: remove a speaker line for someone who is not in this game's cast (`src/cast_speaker_guard.py`). Pre-emission; the raw/stored text drops it too (shown == stored), and the next turn is
+    re-grounded on the real cast. Fail-open. Returns (round_response, clean)."""
+    if not clean or _TURN_IS_CASTING.get():
+        return round_response, clean
+    try:
+        from src import cast_speaker_guard as _cs
+        kept, removed, who = await _cs.screen(owner, clean, carry)
+        if not removed:
+            return round_response, clean
+        idx = round_response.rfind(clean)
+        if idx >= 0:
+            round_response = round_response[:idx] + kept + round_response[idx + len(clean):]
+        else:
+            round_response = _apply_mirror_ops(round_response, ((removed, ""),))
+        _guard_cuts.record_cut("unknown-speaker", removed, owner)
+        if who:
+            from routes import chat_helpers
+            chat_helpers.note_unknown_speakers(owner, who)
+            _note_belt(owner, "unknown-speaker-withheld", len(who))
+            logger.warning(f"[orwell] speaker line for someone not in the cast withheld round={round_num} user={owner}")
+        return round_response, kept
+    except Exception as _fs_exc:  # failsoft-ok: detector error shows the text as today
+        _failsoft_note("agent_loop:_strip_unknown_speaker:1", _fs_exc)
+        return round_response, clean
 
 
 def _note_forced_choice(owner, tool: str, *, honored: bool) -> None:
@@ -4340,6 +4377,8 @@ def _restore_move_tools_for_act_first(schemas, owner, disabled_tools=None):
             return schemas
         if _af_r.peek_outcome(owner) == "acted":
             return schemas
+        if _prose_toolless_this_turn(owner):  # ORW-1588: the reading owns the move this turn and a narrator moveTo is ignored; offering it made the model call it round after round and write nothing
+            return schemas
         if disabled_tools and "moveTo" in disabled_tools:
             return schemas
         extra = [t for t in FUNCTION_TOOL_SCHEMAS if (t.get("function") or {}).get("name") == "moveTo"]
@@ -5474,6 +5513,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
         # reads the `reasoning`/`thinking` field, so the answer is recoverable even when the model
         # routes everything there.)
         _note_belt_attempt("auto-record-scene")  # ORW-1042: the gate passed; its extraction is next (live, or the turn's prefetched one)
+        _note_counter(owner, "scene-record:asked")  # ORW-1314: the readout's social-scene numbers
         if raw is None:  # ORW-294: a prefetched scene section (the merged extraction) skips the call
             raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
                                        temperature=0, max_tokens=1500, timeout=45,
@@ -5766,6 +5806,18 @@ def _reading_promised(owner, text=None) -> bool:
         from src import reading_dispose as _rd
         return _rd.promise_took(owner, text)
     except Exception:  # failsoft-ok: the belts run as before
+        return False
+
+
+def _reading_heard_a_deal(owner) -> bool:
+    """ORW-1583: this turn's reading understood the player as offering a deal or a promise. The back-up extraction then runs whatever words the answer used; it still records only what both sides agreed."""
+    try:
+        from src import reading_turn as _rt
+        if not _rt.turn_was_read(owner):
+            return False
+        return any(isinstance(p, dict) and (p.get("kind") == "promise" or (p.get("kind") == "pitch" and (p.get("dealKind") or not p.get("socialKind"))))
+                   for p in ((_rt.take(owner) or {}).get("proposals") or []))
+    except Exception:  # failsoft-ok: the word-list gate still stands
         return False
 
 
@@ -6747,7 +6799,7 @@ async def _auto_record_deal(narration, last_user, house, endpoint_url, model, he
                 '{"deals":[{"withId":"<the houseguest id from the roster>",'
                 '"kind":"<one of: ' + _kinds_csv + '>",'
                 '"terms":"<one short clause of what was promised, as spoken>",'
-                '"termWeeks":<integer weeks it runs counting this week, ONLY if a duration was explicitly named, else null>,'
+                '"termWeeks":<integer weeks it runs counting this week (\'this week\' is 1), ONLY if a duration was explicitly named, else null>,'
                 '"renewal":<true ONLY if this deal is both sides renewing a deal that ran out, else false>}]}\n'
                 "List a deal ONLY when BOTH sides explicitly AGREED to a concrete commitment, with the kind that matches "
                 "the words actually spoken; if no listed kind matches what was spoken, leave that deal out. If it was loose talk, a one-sided pitch, a 'maybe', or a refusal, leave it "
@@ -7694,8 +7746,9 @@ _REAL_HOST_SURNAMES: tuple[str, ...] = (
 _REAL_NETWORKS: tuple[str, ...] = ("CBS", "NBC", "MTV", "Netflix", "Hulu")
 # ORW-1305 (TC-4.6): "Fox", "ABC" and "Bravo" are ordinary words and names ("a fox", "easy as ABC", "Bravo!"); they are the real network only in a network context ("on Fox", "Fox News", "the Bravo channel"), capitalised.
 # Parity-locked with the JS _REAL_NETWORK_CONTEXT_RE.
+# ORW-1564: a name that carries on ("on the Fox River", "Fox Valley") is a place, not the broadcaster; a houseguest's hometown line was cut from their toast on dev.
 _REAL_NETWORKS_AMBIGUOUS_RE = re.compile(
-    r"\b(?i:on|watch(?:ed|ing)?|aired?|airs|via|network|channel)\s+(?i:the\s+)?(?:Fox|ABC|Bravo)\b|\b(?:Fox|ABC|Bravo)\s+(?i:as\s+(?:the|our|a)\s+(?:network|channel|broadcaster)|network|news|channel|studios?|broadcast|TV|television|reality)\b")
+    r"\b(?i:on|watch(?:ed|ing)?|aired?|airs|via|network|channel)\s+(?i:the\s+)?(?:Fox|ABC|Bravo)\b(?!\s+(?!(?:News|Network|Channel|TV|Television|Studios?)\b)[A-Z][a-z])|\b(?:Fox|ABC|Bravo)\s+(?i:as\s+(?:the|our|a)\s+(?:network|channel|broadcaster)|network|news|channel|studios?|broadcast|TV|television|reality)\b")
 # Season-numbering / continuity — "Season 25", "BB25", "BB 25" when used as a real-continuity claim
 _SEASON_CONTINUITY_RE = re.compile(
     r"\bSeason\s+\d+\b(?!\s+of\s+(?:my|his|her|their|our|your|its)\b)|"      # "Season 25" (not "Season 2 of my life", ORW-1305)
@@ -9089,7 +9142,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         await _cr.ensure(owner)  # ORW-1189: a restart mid-competition re-seeds the told exits from the engine
         _oc_judging = bool(oc_report or _OC_REWRITE_PASS.get())  # ORW-1249 S8: each promoted half of the comp-repeat screen is left to the check
         _cr_skip = tuple(k for k, r in (("fact", "comp-repeat-fact"), ("verbatim", "comp-repeat-verbatim")) if _oc_judging and _oc_defers(r))
-        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}))  # passed only when set: the setting-off call is unchanged
+        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}), **({"rewrite": True} if _OC_REWRITE_PASS.get() else {}))  # passed only when set: the setting-off call is unchanged
         if _cr_drops:
             for _cr_r, _cr_s in _cr_drops:  # ORW-1259: each repeated competition sentence cut leaves a ledger line
                 _guard_cuts.record_cut("comp-repeat", _cr_s, owner)
@@ -11495,6 +11548,7 @@ async def _stream_agent_loop_impl(
         clean = _scrub_inline_planning_leak(_scrub_game_leak(text, record_owner=owner, game=True), reasoning_empty=True, at_bubble_start=True, record_owner=owner)
         rr, clean, _rf, _to = _screen_reply_chunk(owner, round_num, rr, clean, "", text, False)
         rr, clean, _ = _strip_leading_recital(owner, round_num, rr, clean, "")
+        rr, clean = await _strip_unknown_speaker(owner, round_num, rr, clean, {})  # ORW-1558
         _oc_tok = _OC_REWRITE_PASS.set(True)  # ORW-1249 S5: the rewrite's outcome claims are judged by the re-check, not cut here, once that family is a finding
         try:
             guarded, _ooc = await _guard_stream_chunk(clean, owner, ooc_open="", scene_broken=False, emitted_visible=False, cutaway_emitted=False, flush=True)
@@ -11978,6 +12032,7 @@ async def _stream_agent_loop_impl(
         _ooc_open = ""  # N-6: the PENDING (held, unclosed) `((...))` aside text carried across this round's streamed chunks; always resolved by the round's trailing flush, so nothing is carried between rounds (each round is a fresh completion, not a continuation)
         _round_emitted_text = ""  # F-1: exactly what the player SAW this round (the persisted text must equal it)
         _pw_carry: dict = {}  # ORW-917: the presence wall's quote/drop state across this round's streamed chunks
+        _cs_carry: dict = {}  # ORW-1558: the cast-speaker guard's line state across this round's streamed chunks
         _ts_seam = _speaker_turns.TurnSeam()  # ORW-1028: the speaker-turn seam after every guard: a turn that lost its head goes whole; quote marks stay paired
         _visible_emitted_len = 0  # length of round_response already streamed as visible content
         # T0-5: has THIS round already flushed real visible narration? Gates the inline-planning
@@ -12749,6 +12804,7 @@ async def _stream_agent_loop_impl(
                                     round_response, _clean, _rf_hit, _turn_opened = _screen_reply_chunk(owner, round_num, round_response, _clean, _round_emitted_text, _complete, _turn_opened)  # ORW-1055 / ORW-1360
                                     _turn_refusal_withheld = _turn_refusal_withheld or _rf_hit
                                     round_response, _clean, _ = _strip_leading_recital(owner, round_num, round_response, _clean, _round_emitted_text)
+                                    round_response, _clean = await _strip_unknown_speaker(owner, round_num, round_response, _clean, _cs_carry)  # ORW-1558
                                 if _clean:
                                     # A2: run the whole-scene circuit-breaker + 0065 Part C per-sentence
                                     # pre-emission outcome guard (see `_emit_guarded_scene`'s docstring for
@@ -13053,6 +13109,7 @@ async def _stream_agent_loop_impl(
                     round_response = ""
                     # review of #3573: the redo starts from FRESH state, never the abandoned draft's (its speaker-turn seam could eat a good redo whole)
                     _ts_seam = _speaker_turns.TurnSeam()
+                    _cs_carry.clear()  # ORW-1558
                     _prev_chunk_dropped, _ooc_open, _round_visible_emitted = False, "", False
                 if _redo:
                     round_response += _redo
@@ -13102,6 +13159,7 @@ async def _stream_agent_loop_impl(
                 round_response, _clean, _rf_hit, _turn_opened = _screen_reply_chunk(owner, round_num, round_response, _clean, _round_emitted_text, _game_buf, _turn_opened)  # ORW-1055 / ORW-1360
                 _turn_refusal_withheld = _turn_refusal_withheld or _rf_hit
                 round_response, _clean, _ = _strip_leading_recital(owner, round_num, round_response, _clean, _round_emitted_text)
+                round_response, _clean = await _strip_unknown_speaker(owner, round_num, round_response, _clean, _cs_carry)  # ORW-1558
             if _round_replay:
                 pass  # a dropped replay round: nothing to guard or emit (and no cutaway line — it is not a board fabrication)
             elif _clean or _ooc_open:
@@ -13720,7 +13778,7 @@ async def _stream_agent_loop_impl(
                 # handshakes and the model records one; the belt back-fills the OTHERS (it skips the partners the
                 # model already dealt with, whether the engine took or refused them). Still one belt run per turn.
                 _want_deal = (_turn_deal_nudges < (2 if _turn_model_deal_partners else 1)
-                              and bool(_DEAL_SIGNAL_RE.search(_turn_narration))
+                              and (bool(_DEAL_SIGNAL_RE.search(_turn_narration)) or _reading_heard_a_deal(owner))  # ORW-1583: the answer can be a yes no word list knows
                               and not _pitch_disposed(owner))  # ORW-1291: the engine already answered this message's pitch before the narrator; no second, extracted deal
                 # 0075 confide belt: the player PRESSED an ally to open up but the model never called
                 # confide, so the trust-gated disclosure never fired. Gated on a cheap press-language
@@ -14064,6 +14122,11 @@ async def _stream_agent_loop_impl(
                             await _cr.after_turn(_turn_narration_visible, owner)
                         except Exception as _cr_e:  # failsoft-ok: comp-repeat-hook (after_turn guards itself; this guards the import)
                             logger.debug(f"[comp-repeat] skipped: {_cr_e}")
+                        try:  # ORW-1573: banked BEFORE any end-of-turn silent advance, so a toast this reply showed early is never released after it
+                            from src import orwell_toasts_shown as _ts_shown
+                            await _ts_shown.after_turn(_turn_narration_visible, owner)
+                        except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
+                            logger.debug(f"[toasts-shown] skipped: {_ts_e}")
                         try:
                             from src import orwell_narration_use as _nu
                             await _nu.after_turn(_turn_narration_visible, owner)
@@ -14281,6 +14344,7 @@ async def _stream_agent_loop_impl(
                                 # gap #3 telemetry — only a recordInteraction the belt actually FIRED
                                 # counts (a withIds:[] extraction / failed call is a no-op)
                                 _note_belt(owner, "auto-record-scene")
+                                _note_counter(owner, "scene-record:recorded")
 
                     async def _bank_scene_consequences() -> None:
                         """Everything recorded after a narrated turn: the two side records (room canon, open ledger) and the
@@ -15538,6 +15602,11 @@ async def _stream_agent_loop_impl(
                 desc = "moveTo: BLOCKED"
                 result = {"error": "The player went to bed this turn and did not ask to go anywhere: they stay in bed. Do not move them; narrate the sleep only.", "exit_code": 1, "blocked": True}
                 logger.info("[orwell] ORW-940 moveTo refused after turnIn in the same turn user=%s", owner)
+            elif block.tool_type == "moveTo" and str(_act_first_outcome or "").lower().startswith(("noaction", "skipped")) and not _reading_failed(owner) and not _player_said_they_are_going(_extract_last_user_message(messages) or "", _season_room_names(owner)):
+                # ORW-1578: nothing read an act in the player's message (it was read as none, or had no cue to read) and it says nothing about going anywhere, so the narrator does not walk them off. A reading that failed or timed out refuses nothing (ORW-1128).
+                desc = "moveTo: BLOCKED"
+                result = {"error": "The player did not say they are going anywhere: they stay where they are. Do not move them; narrate this room.", "exit_code": 1, "blocked": True}
+                logger.info("[orwell] ORW-1578 moveTo refused: the player did not ask to go user=%s", owner)
             else:
                 yield (
                     f'data: {json.dumps({"type": "tool_start", "tool": block.tool_type, "command": cmd_display, "round": round_num})}\n\n'
@@ -15884,6 +15953,7 @@ async def _stream_agent_loop_impl(
                     elif block.tool_type == "tradeSecret":
                         _turn_trade_nudges = 1
             if _is_live_game and block.tool_type == "recordInteraction":
+                _note_counter(owner, "scene-record:model")
                 # ORW-750: a model-driven record that carried a promise or assurance stands the voiced-promise belt down for that houseguest.
                 try:
                     _ri_args = json.loads(block.content) or {}
@@ -16036,6 +16106,11 @@ async def _stream_agent_loop_impl(
     # Gating the WHOLE desync spine on `owner` made it inert single-tenant (a premature vote tally
     # streamed un-held). The non-desync belts below stay `owner`-gated (unchanged scope).
     if _is_live_game:
+        try:  # ORW-1573: every live turn's SHOWN reply (the banking above does not run on every path; the same reply is read once)
+            from src import orwell_toasts_shown as _ts_shown_end
+            await _ts_shown_end.after_turn(_visible_move_narration(full_response), owner)
+        except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
+            logger.debug(f"[toasts-shown] skipped: {_ts_e}")
         _turn_narration_full = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)  # ORW-1249 S3: the post-turn checks read the checked final text too
         try:
             from routes.chat_helpers import record_post_turn_desync_check

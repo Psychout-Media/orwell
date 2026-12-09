@@ -41,6 +41,18 @@ export interface PlayOpts {
    * lasts longer plays a different season. The nightly what-fired report, the whole-season mix guard and the survival tests turn it on.
    */
   survive?: boolean;
+  /**
+   * ORW-1563: try each late-game lever a few times from week `PROBE_FROM_WEEK`, while the player is still in. The surviving player keeps these for week `HOSTILE_FROM_WEEK` on, so a season that voted it out earlier
+   * measured every flag behind them as ZERO. The nightly what-fired report turns it on; the real-path tests and the mix guard do not (their seeded seasons stay as they are).
+   */
+  probeLevers?: boolean;
+  /** ORW-1569: the player walks the house like a real one (seeded, on its own stream): now and then they go to a neighbouring room, so walk-ins, interruptions and room features get a chance. */
+  roams?: boolean;
+  /**
+   * ORW-1575 (with `survive`): the social player. Before HOSTILE_FROM_WEEK, whatever the survival script leaves free goes to talk, mostly with the same few houseguests: no assurances, confiding, alliances of their own
+   * making or deals outside the lobbying the survival script already does. From that week on it plays the usual rotation. Over 12 seeds it lasted longer than plain `survive`; asking for deals and alliances early lasted no longer.
+   */
+  active?: boolean;
   /** ORW-810: called once with the live session BEFORE the character is created: the place for a switch read at createCharacter (the premiere entrances). */
   beforeCreate?: (sess: any) => void;
   /** ORW-741: called once when the season ends (finished, capped or watched), with the live session: the place to read a post-season view, or flip a read-only feature and read it again. */
@@ -87,6 +99,8 @@ export interface SeasonRecord {
   dealStances?: Record<string, number>;
   /** the game week the player left the game (evicted), when they did: a season where the player goes early exercises the late game only as a spectator */
   playerOutWeek?: number;
+  /** ORW-1575: this season was played by the social player (`PlayOpts.active`) */
+  active?: boolean;
   /** ORW-741: generic footprints of what the season reached (counts), derived from the saved state and the post-season views, not from a list of features: see `milestonesOf`. */
   milestones: Record<string, number>;
   scenes: MixScene[];
@@ -165,12 +179,22 @@ export const ALL_DEAL_KINDS = ["safety", "vote", "final-two", "target-other", "c
 const DEAL_TRIES = 3;
 /** ORW-778: the game week from which the scripted player plays its hostile and risky moves (fights, accusations, exposing, confronting, and making deals: a houseguest may take a deal with a plan to break it, and the first scripted seasons showed a player with many deals flipped on by most of the house). Before it the player is a pleasant floater building a base. */
 export const HOSTILE_FROM_WEEK = 9;
+/** ORW-1563: the week the probe moves start, and the moves, one per eligible talk turn in this order: deals pitched with a third houseguest in the room, two accusations, two public claims (the second one carries the repetition cost). */
+export const PROBE_FROM_WEEK = 2;
+export const LEVER_PROBES = ["makeDeal", "makeDeal", "makeDeal", "accuseTie", "accuseTie", "exposeSecret", "exposeSecret"] as const;
+
+/** ORW-1575: the nightly report's extra seeds, played by the social player (`active`) because that player reached the end in them. A game change can move them; the report's weeks-with-the-player line shows it. */
+export const ACTIVE_SEEDS: readonly number[] = [12, 30];
+
+/** ORW-1569: how often (per talk turn) a roaming player goes next door. */
+export const ROAM_CHANCE = 0.15;
 
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const { seed } = opts;
   const maxMessages = opts.maxMessages ?? 40000, advEvery = opts.advanceEvery ?? 6, talkEvery = opts.talkEvery ?? 2, sampleEvery = opts.sampleEvery ?? 25;
   const user = opts.user ?? `wf-${seed}`;
   const rnd = mulberry(seed * 7919 + 13);
+  const roam = mulberry(seed * 6007 + 29); // ORW-1569: its own stream, so a run without roaming draws exactly what it did before
   // the production clock (a fixed-epoch logical play-clock) in BOTH the in-memory and the durable run, so the only difference a comparison can see is the save and the restart
   const mk = (): Runtime => composeRuntime(opts.saveDir ? { saveStore: new FileSaveStore(opts.saveDir), seed } : { seed });
   let rt = mk();
@@ -181,7 +205,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     admin: (n, a) => rt.registry.resolver()("admin", user).callTool(n, a) as Promise<any>,
   });
   let { call, admin } = bind();
-  const rec: SeasonRecord = { seed, finished: false, messages: 0, advances: 0, week: 1, stopped: "cap", eventTypes: {}, houseLifeActions: {}, eventFields: {}, stateKeysPopulated: [], stateKeysSeen: [], pendingKinds: {}, pendingRepeats: {}, faults: [], crashes: [], refused: {}, noEffect: {}, tried: {}, scenes: [], milestones: {}, trace: [] };
+  const rec: SeasonRecord = { seed, finished: false, messages: 0, advances: 0, week: 1, stopped: "cap", eventTypes: {}, houseLifeActions: {}, eventFields: {}, stateKeysPopulated: [], stateKeysSeen: [], pendingKinds: {}, pendingRepeats: {}, faults: [], crashes: [], refused: {}, noEffect: {}, tried: {}, scenes: [], milestones: {}, trace: [], ...(opts.active === true ? { active: true } : {}) };
   const populated = new Set<string>(), seen = new Set<string>();
   const crash = (tool: string, at: number, e: unknown): void => {
     const what = scrub(`${(e as Error)?.name ?? "Error"}: ${(e as Error)?.message ?? String(e)}`);
@@ -230,6 +254,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const spentFacts = new Set<string>(); const tradedTo = new Set<string>();
   const dealTries = new Map<string, number>(); const dealMade = new Set<string>();
   let allianceId: string | undefined;
+  const probes: Array<(typeof LEVER_PROBES)[number]> = opts.probeLevers === true ? [...LEVER_PROBES] : [];
 
   const pass = async (tag: string): Promise<void> => { // the held night, played the way a person plays it: hang out through the day, turn in at night
     for (let k = 0; k < 60; k++) {
@@ -254,7 +279,9 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const p = r?.pending as PendingDecision | null | undefined;
     if (!p) { lastPendingKey = ""; repeats = 0; return; }
     rec.pendingKinds[p.kind] = (rec.pendingKinds[p.kind] ?? 0) + 1;
-    const key = `${p.kind}|${r.status?.week ?? ""}|${(p.options ?? []).map((o) => o.id).join(",")}`;
+    // ORW-1562: every watch step of a staged ceremony is its own `ceremony-step` card, so the step is part of what makes it "the same card again".
+    const c = (p.kind as string) === "ceremony-step" ? sess().live?.ceremony : undefined;
+    const key = `${p.kind}|${r.status?.week ?? ""}|${(p.options ?? []).map((o) => o.id).join(",")}${c ? `|${c.kind}:${c.at}` : ""}`;
     if (key === lastPendingKey) { repeats++; rec.pendingRepeats[p.kind] = Math.max(rec.pendingRepeats[p.kind] ?? 0, repeats); } else { lastPendingKey = key; repeats = 0; }
     if ((p.kind as string) === "ceremony-step") { await must("advanceGame", {}, msg); return; }
     const veto = p.kind === "veto-decision" || rnd() < 0.4 ? "always-use-veto" : "never-use-veto"; // a player on the block (or holding the veto) uses it // a varied player: sometimes uses the veto
@@ -336,8 +363,24 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     return true;
   };
 
+  /** ORW-1575: the houseguests the social player keeps close (the first five met who are still in the house). */
+  let close: string[] = [];
+  const chat = async (t: number, present: readonly string[]): Promise<void> => {
+    const out = outNow();
+    close = close.filter((id) => !out.has(id));
+    for (const id of present) if (close.length < 5 && !close.includes(id)) close.push(id);
+    const near = close.filter((id) => present.includes(id));
+    const npc = t % 3 !== 0 && near.length ? near[t % near.length]! : present[t % present.length]!;
+    if (t % 16 === 12) { await social("diaryRoom", { entry: "I think I am in a decent spot this week." }); return; }
+    await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: t % 4 === 1 ? "we plan the week together" : "we talk about home and laugh for a while", kind: t % 4 === 1 ? "strategy" : "bonding" });
+  };
+
   const talk = async (t: number): Promise<void> => {
-    const wa = await read("whereabouts", {});
+    let wa = await read("whereabouts", {});
+    if (opts.roams === true && roam() < ROAM_CHANCE) {
+      const rooms: string[] = (wa?.nearby ?? []).map((x: { room?: string }) => x.room).filter((r: unknown): r is string => typeof r === "string" && !!r);
+      if (rooms.length) { await social("moveTo", { room: rooms[Math.floor(roam() * rooms.length)]! }); wa = await read("whereabouts", {}); }
+    }
     const present: string[] = (wa?.present ?? []).map((x: { id: string }) => x.id).filter((id: string) => id !== "player");
     // answer an approach first: a houseguest who came to the player is spoken to (a bonding approach warmly, a probing one carefully)
     const inits = (await read("socialInitiatives", {})) as Array<{ houseguest: { id: string }; motive: string }> | null;
@@ -345,7 +388,15 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     // ORW-1117: the surviving player takes a one-hour daytime nap now and then, so the nap lever (flag ORWELL_NAP) is reached and the nightly ablation can measure it (the lever refuses by itself outside its window)
     if (opts.survive === true && t % 24 === 11 && ["morning", "afternoon"].includes(sess().live?.timeOfDay)) { const n = await social("nap", { hours: 1 }); if (n?.ok === true) return; }
     if (present.length === 0) { await social("hangOut", { maxBeats: 2 }); return; }
+    if (probes.length && week >= PROBE_FROM_WEEK && t % 4 === 2 && present.length >= 2 && !sess().live?.evictionOrder?.includes(sess().house?.player?.id)) {
+      const move = probes.shift()!, a = present[probes.length % present.length]!, b = present[(probes.length + 1) % present.length]!;
+      if (move === "makeDeal") { const d = await pitchDeal({ with: a, kind: "safety", terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(a); }
+      else if (move === "accuseTie") await social("accuseTie", { aId: a, bId: b });
+      else await social("exposeSecret", { bluff: true, subject: a });
+      return;
+    }
     if (opts.survive === true && await survive(t, present)) return;
+    if (opts.active === true && week < HOSTILE_FROM_WEEK) { await chat(t, present); return; }
     const npc = present[t % present.length]!, other = present[(t + 1) % present.length]!;
     // ORW-778: the hostile moves (a fight, an accusation, a secret used against someone, a confrontation) make enemies and raise the player's threat, so a player who means to last keeps them for the late game
     const hostile = opts.survive !== true || week >= HOSTILE_FROM_WEEK;

@@ -12,6 +12,7 @@ from typing import Any, List, NamedTuple, Optional
 
 from core.models import ChatMessage
 from core.database import SessionLocal
+from src import premiere_shown  # ORW-1574
 from src.failsoft_counter import note as _failsoft_note  # ORW-1026: a swallowed failure is counted, not silent
 from core.database import Session as DBSession, ModelEndpoint
 from src.llm_core import normalize_model_id
@@ -600,6 +601,7 @@ def clear_social_runway(user) -> None:
     _PREMIERE_TOAST_SPEAKERS.pop(key, None)
     for _d in (_ARRIVALS_NAMED, _ARRIVALS_SHOWN, _ARRIVALS_FRAMED, _ARRIVAL_VOICE_HOLDS, _TOAST_BATCH_NAMED, _ENTRANCE_FRAMES):  # ORW-704 / ORW-997
         _d.pop(key, None)
+    premiere_shown.drop(key)  # ORW-1574: a reset season owes nothing from the old one
     for _d in (_COMP_PAUSED, _COMP_CONT, _COMP_STEER_BASE):  # review of ORW-232: a restart mid-pause must not leak the old pause / steer into the new season
         _d.pop(key, None)
 
@@ -1105,6 +1107,23 @@ _ARRIVALS_FRAMED: dict = {}     # runway key -> names the narrator was framed wi
 _ARRIVAL_VOICE_HOLDS: dict = {}  # runway key -> consecutive turns the next release was held for an unnamed arrival
 _ARRIVAL_VOICE_HOLD_CAP = 2
 _ARRIVALS_SHOWN: dict = {}      # ORW-1029: runway key -> names of every arrival (before or after the player) a reply the player was shown has voiced; the "not voiced" note is never armed for these
+_PREMIERE_RESTORED: set = set()  # ORW-1574: runway keys whose record has been read back from disk in this process
+
+
+def _restore_premiere_shown(key) -> None:
+    """ORW-1574: once per process, read back what the player had already been shown before a restart."""
+    if key in _PREMIERE_RESTORED:
+        return
+    _PREMIERE_RESTORED.add(key)
+    kept = premiere_shown.load(key)
+    if kept.get("named"):
+        _ARRIVALS_NAMED.setdefault(key, set()).update(kept["named"])
+    if kept.get("shown"):
+        _ARRIVALS_SHOWN.setdefault(key, set()).update(kept["shown"])
+    if kept.get("toast"):
+        _TOAST_BATCH_NAMED.setdefault(key, tuple(kept["toast"]))
+
+
 _ARRIVAL_POSTREPLY_DEFERS: dict = {}  # ORW-1029: runway key -> consecutive turns the end-of-turn silent arrival commit was left for the next turn's pre-reply release
 
 
@@ -1182,6 +1201,8 @@ def _note_entrance_frame(user, key, stage, ent) -> bool:
         if sig is None:
             _ENTRANCE_FRAMES.pop(key, None)
         else:
+            if prev is None and (sig[2] in _ARRIVALS_NAMED.get(key, set()) if stage != "toast" else _TOAST_BATCH_NAMED.get(key) == tuple(x for x in sig[1] if x not in ("host", "player"))):
+                n = 1  # ORW-1574: already voiced before a restart (a release nothing has voiced is never in these records)
             if stage == "toast":
                 people = tuple(x for x in sig[1] if x not in ("host", "player"))
                 # ORW-1129: the player's own slot is released alone; a reply has invited it, so the player's next message IS their toast (or their pass) and the circle moves on.
@@ -1270,6 +1291,7 @@ def note_premiere_narration(user, narration: str) -> None:
         people = [x for x in (sp or []) if x != "host"]
         if people and all(_name_voiced_in(narration, x) for x in people):
             _TOAST_BATCH_NAMED[key] = tuple(people)
+        premiere_shown.save(key, named, _ARRIVALS_SHOWN.get(key), _TOAST_BATCH_NAMED.get(key))  # ORW-1574
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:note_premiere_narration:1", _fs_exc)
         pass
@@ -1289,6 +1311,7 @@ def note_premiere_turn(user, game_state) -> None:
         else:
             _PREMIERE_PRODUCTION.discard(key)
         if stage in ("entrances", "toast", "tour"):
+            _restore_premiere_shown(key)  # ORW-1574: before anything is judged owed
             _PREMIERE_ENTRANCE_STAGE[key] = stage
             _PREMIERE_CIRCLE_CLOSED.discard(key)  # ORW-1133: a circle in progress is not closed
             _PREMIERE_MSGS.pop(key, None)
@@ -1342,6 +1365,8 @@ def note_premiere_turn(user, game_state) -> None:
         _PREMIERE_ENTRANCE_STAGE.pop(key, None)
         for _d in (_ARRIVALS_NAMED, _ARRIVALS_SHOWN, _ARRIVALS_FRAMED, _ARRIVAL_VOICE_HOLDS, _TOAST_BATCH_NAMED, _ENTRANCE_FRAMES):
             _d.pop(key, None)  # ORW-704: the staged premiere is over (or a new game): nothing is owed
+        if phase:  # a real read of a game that is past its entrances (never an empty or failed read)
+            premiere_shown.drop(key)
         try:
             from src import orwell_engine as _oe_clear
             _oe_clear.set_entrance_voiced(user, False)
@@ -2587,6 +2612,7 @@ def _desync_key(user):
 #                                                               a wrong-room placement.
 # Process-local (like `_LAST_BEAT_SIG`); fail-open everywhere — a restart or any hiccup just shows live.
 _TURN_WHEREABOUTS: dict = {}      # frozen W0 per user — the snapshot this turn's prose was grounded in
+_TURN_PLAYER_MSG: dict = {}       # the player's own words this turn (ORW-1208: who they spoke to)
 _TURN_NPC_MOVES: dict = {}        # engine-CONFIRMED FE belt NPC moves this turn: [{"id", "room"}, ...]
 _TURN_FREEZE_OK: dict = {}        # False once the model issues a move the FE could not capture
 # BL-007: did the model call whereabouts on the immediately-preceding turn?
@@ -5814,7 +5840,17 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     facts = facts or {}
     roster = set(facts.get("in_view") or ()) | set(facts.get("active_offscene") or ()) | set(facts.get("evicted") or ())
     first_counts = _first_name_counts(roster)
+    # ORW-1208 (12-08 replay): someone the player spoke to by name, handed over as LEAVING this turn, may answer on the way out; their answer was cut for not showing the exit in the same sentence.
+    _said = _TURN_PLAYER_MSG.get(user or "") or ""
+    _asked = {n for n in (facts.get("exempt_left") or ()) if _said and _mentioned_anywhere(_said, n, first_counts)}
+    if _asked:
+        facts = {**facts, "exempt": set(facts.get("exempt") or ()) | _asked}
     alt_facts = _presence_facts(alt_state, user) if isinstance(alt_state, dict) else None
+    # The turn that ENDS a house event (12-08 practice week): the engine releases the whole house at once, while the reply is still telling the finish with everyone there. Whoever was gathered when
+    # the player sent the message is accepted too, so the finish is not cut line by line.
+    _w0 = _TURN_WHEREABOUTS.get(user or "")
+    if alt_facts is None and isinstance(state, dict) and isinstance(_w0, dict) and _w0.get("houseEvent"):
+        alt_facts = _presence_facts({**state, "whereabouts": _w0}, user)
     if alt_facts:
         _alt_roster = roster | set(alt_facts["in_view"]) | set(alt_facts["active_offscene"]) | set(alt_facts["evicted"])
         _alt_counts = _first_name_counts(_alt_roster)
@@ -6237,6 +6273,18 @@ async def record_post_turn_sighting_check(user, narration: str) -> None:
         logger.warning("[orwell] post-turn sighting check skipped for user=%s: %s", user, _exc_detail(e))
 
 
+def note_unknown_speakers(user, invented) -> None:
+    """Stash the next-turn re-ground for people the narrator voiced who are not in the cast (NARR-3; ORW-1558: also the line withheld before display)."""
+    directive = (
+        "RE-GROUND ON THE ACTUAL CAST — last turn you voiced " + _join_names(list(dict.fromkeys(invented))) + " as if "
+        "they were in the house, but no such houseguest exists. The cast is a FIXED roster the engine "
+        "owns; you must NEVER invent a houseguest. Re-read the live roster (gameStatus / "
+        "getGameState) and voice ONLY the houseguests who are actually in the season — use their "
+        "EXACT names, and never introduce a name that is not on the roster."
+    )
+    _reground_enqueue(_desync_key(user), directive)  # BL-004: bounded append (combine, never clobber)
+
+
 async def record_post_turn_roster_check(user, narration: str) -> None:
     """NARR-3 (#613) post-turn roster-validation backstop. Stash a gentle next-turn re-ground when the
     narration STAGED a houseguest name that exists in NEITHER the active nor the out-of-house roster —
@@ -6269,14 +6317,7 @@ async def record_post_turn_roster_check(user, narration: str) -> None:
                 break
         if not invented:
             return
-        directive = (
-            "RE-GROUND ON THE ACTUAL CAST — last turn you voiced " + _join_names(invented) + " as if "
-            "they were in the house, but no such houseguest exists. The cast is a FIXED roster the engine "
-            "owns; you must NEVER invent a houseguest. Re-read the live roster (gameStatus / "
-            "getGameState) and voice ONLY the houseguests who are actually in the season — use their "
-            "EXACT names, and never introduce a name that is not on the roster."
-        )
-        _reground_enqueue(_dkey, directive)  # BL-004: bounded append (combine, never clobber)
+        note_unknown_speakers(user, invented)
         logger.warning(
             "[orwell] invented-houseguest detected for user=%s (%s) — re-grounding next turn",
             user, ", ".join(invented),
@@ -8823,6 +8864,15 @@ def _sentence_has_house_awake_claim(text: str) -> bool:
                           or _sentence_has_morning_light_claim(text)))
 
 
+def _cast_names_masked(sentence: str, status: dict) -> str:
+    """ORW-1564: a houseguest's NAME is not a time of day. A cast member called Dawn had every sentence naming them held as a daybreak claim at night (and the turn seam then dropped their whole turn). Capitalised
+    names only, so "at dawn" is still a claim."""
+    names = _status_names(status.get("awake")) + _status_names(status.get("asleep"))
+    for name in sorted({w for n in names for w in (n, *n.split())}, key=len, reverse=True):
+        sentence = re.sub(r"(?<!\w)" + re.escape(name) + r"(?!\w)", "Alex", sentence)
+    return sentence
+
+
 async def screen_streamed_house_awake(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
     """ORW-422: HOLD (False) a sentence asserting the house is up / greeting the player while the engine clock is before the 8am wake (houseguests asleep); else EMIT. Same hold + next-turn re-ground as the
     unbacked-morning screen. Fail-open: any hiccup, absent clock, 8am or later, or an explicitly empty asleep list returns True."""
@@ -8837,7 +8887,10 @@ async def screen_streamed_house_awake(user, sentence: str, status_in: Optional[d
         lab = status.get("clockLabel")
         if not (_clock_is_before_house_wake(lab) or status.get("earlyMorning") is True):
             return True
-        light = _sentence_has_morning_light_claim(sentence)  # ORW-474: a light claim is a clock claim: held whoever is awake
+        claim = _cast_names_masked(sentence, status)
+        if not _sentence_has_house_awake_claim(claim):
+            return True  # ORW-1564: the only "claim" was a houseguest's own name
+        light = _sentence_has_morning_light_claim(claim)  # ORW-474: a light claim is a clock claim: held whoever is awake
         if not light:
             if status.get("asleep") == []:
                 return True
@@ -11869,6 +11922,7 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _loc
             # ADR 0009 (D1): pin this same in-memory snapshot as the per-turn occupancy freeze (below).
             freeze_capture_whereabouts(user, game_state.get("whereabouts"))
+            _TURN_PLAYER_MSG[user or ""] = str(player_msg or "")
             # ORW-1138: the question "where is everyone" is answered from the engine's whereabouts; the part of the day rides the per-turn context as one hard line
             _wie = _where_is_everyone_directive(player_msg, game_state.get("whereabouts"))
             if _wie:

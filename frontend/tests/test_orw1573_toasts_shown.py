@@ -1,0 +1,70 @@
+"""ORW-1573 - one reply voices toasts of houseguests the engine has not released: after the reply is shown, one model reading says who gave their own toast and it is written back (``recordToastsShown``),
+so the engine never releases them again. Through the REAL game-turn loop with a stub narrator and a stub reading; invented names only."""
+import asyncio
+
+import pytest
+
+from test_a2_presence_wall import _house, _state
+from test_one_check_wired import _clean, _run  # noqa: F401  (the registry reset fixture rides along)
+
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+
+ANA, BO, CY = "Ana Reed", "Bo Lane", "Cy Moss"
+ENTRANCE = {"stage": "toast", "index": 16, "total": 16, "arrivedNames": [ANA, BO, CY], "speakers": [{"id": "a", "name": ANA}], "toastRemaining": 3}
+BOARD = dict(_state("living-room", present=[ANA, BO, CY], house=_house(active=[ANA, BO, CY])), beatSeq=3, phase="premiere", premiere={"entrance": ENTRANCE})
+REPLY = ('Ana Reed raises her glass. "To good locks." Bo Lane lifts his glass to the room. "Bo, welder, and here is to a loud summer." '
+         "Cy Moss clinks her glass against his and laughs.")
+
+
+@pytest.fixture
+def circle(monkeypatch):
+    from routes import chat_helpers as ch
+    from src import orwell_engine as oe
+    from src import orwell_toasts_shown as ts
+    ts._LAST.clear()
+    written, asked = [], []
+
+    async def record(names, user=None):
+        written.append(list(names))
+        return {"recorded": len(names)}
+
+    async def call(url, model, messages, tools, **kw):
+        asked.append(messages[-1]["content"])
+        return [{"name": ts.TOOL_NAME, "arguments": {"toasts": [
+            {"name": BO, "words": "Bo, welder, and here is"},
+            {"name": CY, "words": "words that are nowhere in the reply"},  # an unbacked report is thrown away
+        ]}}]
+
+    monkeypatch.setattr(oe, "record_toasts_shown", record)
+    monkeypatch.setattr(ts, "_endpoint", lambda owner: ("http://stub", "m", {}))
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", call)
+    for owner in ("o1573", "o1573u"):
+        monkeypatch.setitem(ch._PREMIERE_ENTRANCE_STAGE, ch._runway_key(owner), "toast")
+    return written, asked, oe, ts
+
+
+def test_the_real_loop_writes_back_the_toast_the_shown_reply_ran_ahead_with(monkeypatch, circle):
+    written, asked, _oe, _ts = circle
+    shown, _stored, _extra = _run(monkeypatch, [{"deltas": [REPLY]}], state=BOARD, owner="o1573")
+    assert "loud summer" in shown, "the reply is shown whole: nothing is cut"
+    assert written == [[BO]] and len(asked) == 1, "read once, written once"
+    assert ANA not in asked[0].split("Passage:")[0], "the released speaker is not asked about"
+
+
+def test_nothing_is_read_outside_the_toast_and_a_failed_reading_records_nothing(monkeypatch, circle):
+    written, asked, oe, ts = circle
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD, premiere={"entrance": dict(ENTRANCE, stage="entrances")})
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u")) == 0 and asked == []
+
+    async def toast(user=None, timeout=None):
+        return dict(BOARD)
+
+    async def down(*a, **k):
+        raise TimeoutError("no model")
+
+    monkeypatch.setattr(oe, "get_game_state", toast)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u", call=down)) == 0 and written == []

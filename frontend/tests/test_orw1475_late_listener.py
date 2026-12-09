@@ -1,0 +1,165 @@
+"""ORW-1475: a standby front end takes the public port from the live one with no refused connection.
+Two REAL front ends (orwell_serve.py): A is live on the public port, B waits in standby on a private port. A client opens a NEW connection every few milliseconds the whole time.
+B is promoted. Asserts: zero failed requests, B answers afterwards, A has exited, and prints the longest wait any request saw."""
+import tempfile
+from pathlib import Path
+import inspect
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+
+import pytest
+
+FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def test_the_protocol_factory_matches_what_uvicorn_passes_its_own_listeners():
+    """If a uvicorn upgrade changes how Server.startup builds its protocol, the late listener must change with it: this fails first."""
+    from uvicorn.server import Server
+    src = inspect.getsource(Server.startup)
+    assert "config.http_protocol_class(" in src
+    for part in ("config=config", "server_state=self.server_state", "app_state=self.lifespan.state", "_loop=_loop"):
+        assert part in src, part
+    sys.path.insert(0, FRONTEND)
+    import orwell_serve
+    assert inspect.signature(orwell_serve.make_protocol_factory).parameters.keys() == {"server"}
+
+
+def _free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def _get(url, timeout=5):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.status, r.read().decode()
+
+
+def _boot(tmp, name, port, standby, hdir, data, run, infl):
+    env = dict(os.environ, ORWELL_GAME_BUILD="1", AUTH_ENABLED="false", LOCALHOST_BYPASS="true", ORWELL_ENGINE_MCP_URL="http://127.0.0.1:1",
+               DATABASE_URL="sqlite:///" + str(tmp / "app.db"), ORWELL_DATA_DIR_FE=str(data), ORWELL_INFLIGHT_DIR=str(infl), ORWELL_RUN_DIR=str(run),
+               ORWELL_FE_INSTANCE=name, ORWELL_FE_HANDOVER_DIR=str(hdir), ORWELL_FE_STANDBY=("1" if standby else "0"))
+    log = tmp / f"{name}.log"
+    p = subprocess.Popen([sys.executable, "orwell_serve.py", "app:app", "--host", "127.0.0.1", "--port", str(port), "--timeout-graceful-shutdown", "5"],
+                         cwd=FRONTEND, env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    return p, log
+
+
+def _wait_state(port, pred, secs, procs=()):
+    end = time.time() + secs
+    last = None
+    while time.time() < end:
+        for pr in procs:
+            assert pr.poll() is None, "a front end exited early"
+        try:
+            code, body = _get(f"http://127.0.0.1:{port}/api/admin/fe-state", 3)
+            last = json.loads(body)
+            if pred(last):
+                return last
+        except Exception:
+            pass
+        time.sleep(0.1)
+    raise AssertionError(f"state never matched; last={last}")
+
+
+def test_a_promoted_standby_takes_the_public_port_with_no_failed_request(tmp_path):
+    for d in ("data", "run", "infl"):
+        (tmp_path / d).mkdir()
+    data, run, infl = (tmp_path / d for d in ("data", "run", "infl"))
+    hdir = Path(tempfile.mkdtemp(prefix="h-"))  # a unix socket path has a short system limit, and pytest's own folder can be past it
+    pub, priv = _free_port(), _free_port()
+    a, alog = _boot(tmp_path, "blue", pub, False, hdir, data, run, infl)
+    b = None
+    try:
+        _wait_state(pub, lambda s: s["instance"] == "blue" and not s["standby"], 120, [a])
+        b, blog = _boot(tmp_path, "green", priv, True, hdir, data, run, infl)
+        _wait_state(priv, lambda s: s["standby"] and s["instance"] == "green", 120, [a, b])
+        assert (hdir / "blue.sock").exists() and (hdir / "live").read_text().strip() == "blue"
+
+        results = []          # (ok, seconds, who)
+        stop = threading.Event()
+
+        def hammer():
+            while not stop.is_set():
+                t0 = time.monotonic()
+                try:
+                    code, _ = _get(f"http://127.0.0.1:{pub}/api/version", 10)
+                    results.append((code == 200, time.monotonic() - t0))
+                except Exception as exc:  # a refused or reset connection is exactly what must never happen
+                    results.append((False, time.monotonic() - t0, repr(exc)))
+                time.sleep(0.003)
+        th = threading.Thread(target=hammer, daemon=True)
+        th.start()
+        time.sleep(0.5)
+        (run / "promote-green").write_text("")
+        st = _wait_state(priv, lambda s: s["activated"] and s["tookPublic"], 60, [a, b])
+        t_switch = time.monotonic()
+        time.sleep(1.0)
+        end = time.monotonic() + 30
+        while len(results) <= 100 and time.monotonic() < end:  # a loaded box sends them slower: keep asking until there is enough traffic to judge
+            time.sleep(0.05)
+        stop.set()
+        th.join(5)
+        assert st["failed"] is None
+        failed = [r for r in results if not r[0]]
+        assert not failed, failed[:3]
+        assert len(results) > 100, len(results)
+        longest = max(r[1] for r in results)
+        print(f"\nORW-1475 late-listener hand-over: {len(results)} requests during the switch, 0 failed, longest wait {longest * 1000:.0f} ms")
+        assert longest < 5.0, longest      # the target is under 5 s; a box at load 20 has been seen at 1.8 s, an idle one at 0.1 s
+        # the old front end stopped accepting and exits by itself; the new one answers on the public port
+        deadline = time.time() + 20
+        while time.time() < deadline and a.poll() is None:
+            time.sleep(0.1)
+        assert a.poll() is not None, "the retired front end did not exit"
+        assert _wait_state(pub, lambda s: s["instance"] == "green" and s["promoted"], 10)["tookPublic"] is True
+        del t_switch
+        # and again: the front end that took over is now the live one and can be replaced the same way (a second update)
+        assert (hdir / "live").read_text().strip() == "green" and (hdir / "green.sock").exists()
+        priv2 = _free_port()
+        c, clog = _boot(tmp_path, "blue2", priv2, True, hdir, data, run, infl)
+        procs2 = [c]
+        try:
+            _wait_state(priv2, lambda s: s["standby"] and s["instance"] == "blue2", 120, [b, c])
+            results.clear()
+            stop.clear()
+            th = threading.Thread(target=hammer, daemon=True)
+            th.start()
+            time.sleep(0.3)
+            (run / "promote-blue2").write_text("")
+            _wait_state(priv2, lambda s: s["activated"] and s["tookPublic"], 60, [b, c])
+            time.sleep(0.7)
+            stop.set()
+            th.join(5)
+            failed2 = [r for r in results if not r[0]]
+            assert not failed2, failed2[:3]
+            deadline = time.time() + 20
+            while time.time() < deadline and b.poll() is None:
+                time.sleep(0.1)
+            assert b.poll() is not None, "the second retired front end did not exit"
+            assert _wait_state(pub, lambda s: s["instance"] == "blue2" and s["promoted"], 10)["tookPublic"] is True
+            print(f"ORW-1475 second hand-over: {len(results)} requests, 0 failed, longest wait {max(r[1] for r in results) * 1000:.0f} ms")
+        finally:
+            for pr in procs2:
+                if pr.poll() is None:
+                    pr.terminate()
+                    try:
+                        pr.wait(20)
+                    except subprocess.TimeoutExpired:
+                        pr.kill()
+    finally:
+        for pr in (a, b):
+            if pr is not None and pr.poll() is None:
+                pr.terminate()
+                try:
+                    pr.wait(20)
+                except subprocess.TimeoutExpired:
+                    pr.kill()

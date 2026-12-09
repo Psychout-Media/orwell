@@ -100,7 +100,8 @@ async function main() {
         if (he?.kind === "hoh-competition" && Array.isArray(he.competing) && lastHoh && (gs.week ?? 0) > hohWeek)
           rec("W4 the outgoing HOH does not play the next HOH comp", !he.competing.some((c) => c.id === lastHoh), `seed ${seed} week ${gs.week}: outgoing HOH ${lastHoh} is in the field`);
         const st2 = await call<{ hoh?: { id?: string } | null; week?: number }>("gameStatus");
-        if (st2.hoh?.id && (st2.week ?? 0) > hohWeek) { lastHoh = st2.hoh.id; hohWeek = st2.week ?? hohWeek; }
+        // ORW-1577: a double eviction crowns a second Head of Household inside the same week, and THAT one is the outgoing HOH next week.
+        if (st2.hoh?.id && (st2.week ?? 0) >= hohWeek) { lastHoh = st2.hoh.id; hohWeek = st2.week ?? hohWeek; }
       }
       const adv = (await call<{ pending?: { kind: string; options?: Array<{ id: string }> }; held?: { next?: string; minutesUntil?: number } }>("advanceGame"));
       await checkEviction(`message ${i}`);

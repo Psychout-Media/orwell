@@ -1,7 +1,7 @@
 import { mixShares, type MixScene } from "../houseMixDriver";
 import type { FlagInfo, FeatureInfo } from "./discover";
 import type { SeasonRecord } from "./player";
-import { MASKS, ALL_DEAL_KINDS } from "./player";
+import { MASKS, ALL_DEAL_KINDS, HOSTILE_FROM_WEEK } from "./player";
 import type { Difference, RestartVerdict } from "./compare";
 import { PHASES, BANDS, poolSeason, inBand, type Phase, type Kind, type Share } from "../wholeSeasonMix";
 
@@ -33,12 +33,14 @@ export const UNREACHABLE_IN_SCRIPT: Readonly<Record<string, string>> = {
   ORWELL_VOICED_CLAIMS: "acts only once the front end echoes the narration (recordNarrationUse); the scripted player sends no narration",
   ORWELL_SAY_IT_FIRST: "opens only when most of the house holds a secret about the player; the scripted player never comes to own one",
   ORWELL_SEASON_MEMORY: "a returning player's reputation; the script plays one first season per account",
+  ORWELL_MEMORY_CALLBACKS: "read only by the front end (the narrator's framing); an engine-only season cannot see it",
 };
 export interface FlagRow { envKey: string; source: string; defaultOn: boolean; verdict: FlagVerdict; firedIn: number; measuredIn: number; firstFire: number | null; specs: string[]; themes: string[] }
 export interface Summary {
   date: string;
   seeds: number[];
-  seasons: Array<{ seed: number; stopped: string; messages: number; week: number; events: number }>;
+  /** `playerWeeks` (ORW-1575): the game week the player was evicted in, or the week the run ended when they never were (`playerStayed`); late-game features are measured with the player only that far */
+  seasons: Array<{ seed: number; stopped: string; messages: number; week: number; events: number; playerOutWeek: number | null; playerWeeks: number; playerStayed: boolean; active: boolean }>;
   flags: FlagRow[];
   specs: Array<{ id: string; title: string; flags: string[]; verdict: FlagVerdict | "no-flag" }>;
   themes: Array<{ theme: string; flags: number; zero: string[] }>;
@@ -108,7 +110,7 @@ export function buildSummary(inp: Inputs): Summary {
   return {
     date: inp.date,
     seeds: rs.map((r) => r.seed),
-    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: Object.values(r.eventTypes).reduce((a, b) => a + b, 0) })),
+    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: Object.values(r.eventTypes).reduce((a, b) => a + b, 0), playerWeeks: r.playerOutWeek ?? r.week, playerStayed: r.playerOutWeek === undefined, playerOutWeek: r.playerOutWeek ?? null, active: r.active === true })),
     flags, specs, themes,
     eventTypes: ev.map((e) => ({ type: e.k, perSeason: e.perSeason, seasons: e.seasons })),
     houseLifeActions: hl.map((e) => ({ action: e.k, perSeason: e.perSeason, seasons: e.seasons })),
@@ -159,11 +161,15 @@ export function renderMarkdown(s: Summary, d: Diff): string {
   const L: string[] = [];
   const zero = s.flags.filter((f) => f.verdict === "ZERO"), fires = s.flags.filter((f) => f.verdict === "fires"), nm = s.flags.filter((f) => f.verdict === "not-measured");
   L.push(`# What fired report ${s.date}`, "", `Played seasons: ${s.seasons.length} (seeds ${s.seeds.join(", ")}); a scripted player, no model calls. Flags discovered: ${s.flags.length} (fires ${fires.length}, ZERO ${zero.length}, not measured ${nm.length}).`, "");
+  const weeks = s.seasons.map((x) => x.playerWeeks);
+  L.push(`Weeks with the player per seed: ${s.seasons.map((x) => `${x.seed}: ${x.playerWeeks}${x.playerStayed ? " (never evicted)" : ""}${x.active ? " [social]" : ""}`).join(", ")}. Range ${weeks.length ? `${Math.min(...weeks)}-${Math.max(...weeks)}` : "-"}.`, "");
   L.push("## Diff against the last report", "");
   const dl = (t: string, xs: string[]): void => { L.push(`- ${t}: ${xs.length ? xs.join("; ") : "none"}`); };
   dl("new zeros (built but never fired)", d.newZeros); dl("zeros that now fire", d.clearedZeros); dl("new faults", d.newFaults); dl("new crashes", d.newCrashes); dl("new loops or stalls", d.newLoops); dl("new restart differences", d.newRestartDifferences); dl("event types that stopped appearing", d.vanishedEventTypes); dl("state keys newly never populated", d.newEmptyStateKeys);
   L.push("", "## 2. Crashes, stalls and loops", "");
-  L.push(tbl(["seed", "stopped", "messages", "week", "events"], s.seasons.map((x) => [x.seed, x.stopped, x.messages, x.week, x.events])), "");
+  L.push(tbl(["seed", "stopped", "messages", "week", "events", "player out in week"], s.seasons.map((x) => [x.seed, x.stopped, x.messages, x.week, x.events, x.playerOutWeek ?? "never"])), "");
+  // ORW-1563: a ZERO or a vanished event type that needs a surviving player means nothing when the player left early, so the report says how many seasons got there
+  L.push(`The player was still in at week ${HOSTILE_FROM_WEEK} (when the script starts its late-game moves) in ${s.seasons.filter((x) => (x.playerOutWeek ?? x.week) >= HOSTILE_FROM_WEEK).length} of ${s.seasons.length} seasons. Whatever needs the player alive late (their alliance breaking apart, their late deals and secrets) can only show in those.`, "");
   L.push(`Loops and stalls: ${s.loops.length ? "" : "none"}`); for (const l of s.loops) L.push(`- seed ${l.seed}: ${l.what}`);
   L.push("", `Crashes (an exception out of a load-bearing tool): ${s.crashes.length ? "" : "none"}`); for (const c of s.crashes) L.push(`- ${c.tool}: ${c.what} (seeds ${c.seeds.join(", ")}; ${c.count} times)`);
   L.push("", `Typed faults (sandboxHealth, includes tick-failure): ${s.faults.length ? "" : "none"}`); for (const f of s.faults) L.push(`- ${f.kind}${f.detail ? ` (${f.detail})` : ""}: seeds ${f.seeds.join(", ")}`);

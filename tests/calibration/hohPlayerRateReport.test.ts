@@ -12,20 +12,23 @@ import { describe, it, expect, vi } from "vitest";
  * Measured 2026-11-24 (seeds 1-12, weeks 1-5, shipped flags): the player won A 0/45, B 0/36, C 1/53 of the HOH comps they were in. At the comps they lost, the mean gap to the winner
  * was stat -0.12, temperature -0.29 to -0.33, emotion -0.02 to -0.05, intent 0 (always "compete"), rest -0.48 (A) / -0.28 (B) / +0.02 (C). Removing every rest term from the same
  * rolls would have given the player 1/45 (A) and 0/36 (B). The player's stats are 0.5 on average against an NPC mean of 0.556 (about 9th of 16 on the comp's stat).
+ * Measured 2026-12-08 (seeds 1-24, weeks 1-5, after ORW-868): the unauthored headless player (the cast's mean aptitude) won 7/121 (5.8%), near a fair share of about 7.7%
+ * for fields of 16 down to 11. The played arms author a floater (0.45/0.5/0.55) through the what-fired driver, so they measure that archetype, not parity: A 0/54, B 1/72.
  */
 type Rec = { field: string[]; type: string; winner: string; terms: Record<string, { stat: number; temp: number; emo: number; intent: number; rest: number; total: number; intentName: string; deficit: number }> };
 const calls: Rec[] = [];
 vi.mock("../../src/domain/competitionOutcome", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../src/domain/competitionOutcome")>();
   const { TEMPERATURE_CONSTANTS } = await import("../../src/domain/temperatureConstants");
-  const RELEVANT: Record<string, "physical" | "mental" | "social"> = { physical: "physical", mental: "mental", social: "social", endurance: "physical" };
+  // ORW-868: the resolver's own stat map (every competition type), so each rebuilt stat term is the stat the resolver actually scored.
+  const RELEVANT = orig.RELEVANT;
   return {
     ...orig,
     resolveCompetition: (...args: Parameters<typeof orig.resolveCompetition>) => {
       const [competitors, type, intents, , constants, secondary] = args;
       const res = orig.resolveCompetition(...args);
       const w = (constants ?? TEMPERATURE_CONSTANTS).outcome;
-      const stat = RELEVANT[type] ?? "physical";
+      const stat = RELEVANT[type];
       const terms: Rec["terms"] = {};
       for (const c of competitors) {
         const eff = secondary && secondary !== stat ? c.stats[stat] * (1 - w.mixedSecondaryWeight) + c.stats[secondary] * w.mixedSecondaryWeight : c.stats[stat];
@@ -112,7 +115,7 @@ function headlessArm(): Arm {
   for (const seed of SEEDS) {
     const from = calls.length; const t = tracker(arm);
     const s = new GameSessionRegistry().sandboxFor(`wf-${seed}`).session as any; // eslint-disable-line @typescript-eslint/no-explicit-any
-    s.createCharacter({ playerName: "The Player", seed, archetype: "floater" });
+    s.createCharacter({ playerName: "The Player", seed }); // ORW-868: unauthored, like the played arms, so all three arms measure the same player (the cast's mean aptitude)
     for (let i = 0; i < 9000; i++) {
       const v = s.advanceGame(); if (v.held) endHeldNightSync(s);
       if (v.pending) resolvePending(v.pending, (r) => void s.submitDecision(r));

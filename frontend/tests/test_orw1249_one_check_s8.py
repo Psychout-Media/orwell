@@ -75,4 +75,4 @@ def test_the_guard_call_sites_defer_only_to_promoted_rules_the_check_is_judging(
     src = Path(__file__).resolve().parents[1].joinpath("src", "agent_loop.py").read_text()
     assert 'not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("role-claim"))' in src
     assert '("fact", "comp-repeat-fact"), ("verbatim", "comp-repeat-verbatim")) if _oc_judging and _oc_defers(r))' in src
-    assert '_cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}))' in src
+    assert '_cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}), **({"rewrite": True} if _OC_REWRITE_PASS.get() else {}))' in src

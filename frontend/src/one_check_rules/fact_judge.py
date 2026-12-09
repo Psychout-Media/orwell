@@ -219,6 +219,17 @@ def _cost(model: str, usage: dict) -> Optional[float]:
         return None
 
 
+def _count_turn(owner, name: str) -> None:
+    """The judge's turns, timeouts and errors on the turn's ledger row, so they outlive the process (the playtest readout). Counts only; never raises."""
+    if OVERRIDE.get() is not None:  # a measurement run is not play
+        return
+    try:
+        from src.orwell_sync_ledger import note_counter
+        note_counter(owner, name)
+    except Exception:  # failsoft-ok: accounting only
+        pass
+
+
 def _note_error(kind: str) -> None:
     with _lock:
         _STATS["errors"][kind] = _STATS["errors"].get(kind, 0) + 1
@@ -357,6 +368,7 @@ async def judge(text: str, sheet: str, *, owner=None, call=None, endpoint=None) 
         call = ov[1]
     if call is None:
         from src.llm_core import llm_tool_call_async as call
+    _count_turn(owner, "fact-judge-turns")
     paras = paragraphs(sents, text)
     started, rest = [], []
     for p in paras:  # a paragraph the agent loop already sent (prejudge) reuses that call; the rest are batched
@@ -373,9 +385,11 @@ async def judge(text: str, sheet: str, *, owner=None, call=None, endpoint=None) 
         res = await asyncio.wait_for(asyncio.gather(*jobs), timeout_s())
     except asyncio.TimeoutError:
         _note_error("timeout")
+        _count_turn(owner, "fact-judge-timeout")
         return None
     except Exception as e:  # failsoft-ok: the other rules decide
         _note_error(type(e).__name__)
+        _count_turn(owner, "fact-judge-error")
         return None
     by_no = {i: (off, s) for i, off, s in sents}
     seen, out = set(), []

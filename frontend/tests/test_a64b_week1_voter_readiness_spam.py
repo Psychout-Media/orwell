@@ -14,7 +14,7 @@ pytestmark = pytest.mark.browser
 def test_readiness_spam_at_the_due_eviction_card_does_not_double_fire(_stack):  # noqa: F811
     """A player who VOTES (the first of VOTER_SEEDS whose player keeps their vote). This is the voter path's week-1 walk, so it takes the same clock checks (1)-(3), (5), (6) first, then (4)
     at the due vote card."""
-    sid, obs = _walk_seeded_week(_stack, VOTER_SEEDS, "vote", "a64-spam")
+    sid, obs = _walk_seeded_week(_stack, VOTER_SEEDS, "vote", "a64-spam", quick_day1=True)
     _assert_week_one_honours_the_clock(obs)
     _assert_the_eviction_landed(obs)
     _, st = _schedule(_stack)

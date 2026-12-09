@@ -21,7 +21,7 @@ REC = {
         {"kind": "arrival", "text": "You walked into the house"},
         {"kind": "toast", "text": "The champagne toast: toasts from A and B"},
         {"kind": "deal", "text": "The Player and A make a safety deal"},
-        {"kind": "bond", "text": "You grew closer to B"},
+        {"kind": "talk", "text": "B came to talk with you"},
     ],
     "surfaced": ["A is wary of B"],
     "yourDay": [],
@@ -72,7 +72,7 @@ def test_the_recap_is_its_own_row_with_the_header_and_grouped_kinds(rig):
     assert m.content.startswith("Day 1 in review.")
     assert "You walked into the house" in m.content and "Tomorrow:" in m.content and "Word that reached you" in m.content
     kinds = [d["kind"] for d in m.metadata["recap"]["digest"]]
-    assert kinds == ["arrival", "toast", "deal", "bond", "talk"]  # grouped in the card's order, not the order of the record
+    assert kinds == ["arrival", "toast", "deal", "talk", "talk"]  # grouped in the card's order, not the order of the record
     assert published == [("sid1", "message-added", {"type": "day_recap", "day": 1})]
     assert mgr.saves == 1
 
@@ -168,10 +168,19 @@ def test_the_card_renders_as_its_own_message_on_a_tv_and_a_phone(_stack, size): 
         page.wait_for_selector(".ow-day-recap", timeout=15000)
         _settled(page)
         card = page.inner_text(".ow-day-recap")
-        assert "Day 1 in review" in card and "You grew closer to B" in card and "Tomorrow" in card, card
+        assert "Day 1 in review" in card and "B came to talk with you" in card and "Tomorrow" in card, card
         assert page.evaluate("() => document.querySelector('.msg[data-kind=day-recap]') !== null")
         assert page.evaluate("() => { const m = document.querySelector('.msg[data-kind=day-recap]'); return !m.querySelector('.msg-footer') || getComputedStyle(m.querySelector('.msg-footer')).display === 'none'; }")
         assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")  # no sideways scroll on a phone
         fs = page.evaluate("() => parseFloat(getComputedStyle(document.querySelector('.ow-day-recap')).fontSize)")
         assert fs >= (24 if size[0] >= 2400 else 14), fs
         browser.close()
+
+
+def test_orw1559_a_premiere_nights_lines_are_never_silently_cut():
+    arrivals = [{"kind": "arrival", "text": f"Houseguest{i} arrives"} for i in range(16)]
+    talks = [{"kind": "talk", "text": f"You talked with Houseguest{i}"} for i in range(6)]
+    card = dr.card_from_recap({"day": 1, "digest": arrivals + talks})
+    assert [d["text"] for d in card["digest"]] == [d["text"] for d in arrivals + talks]
+    many = [{"kind": "arrival", "text": f"Line {i}"} for i in range(dr._MAX_LINES + 5)]
+    assert dr.card_from_recap({"day": 1, "digest": many})["digest"][-1]["text"] == "And 5 more moments"

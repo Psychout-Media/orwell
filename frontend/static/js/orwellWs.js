@@ -714,6 +714,8 @@
       delete _pending[cid];
       _ownTurnLive = false;
       var e = new Error("ws-ack-timeout"); e.code = "ws-ack-timeout";
+      // ORW-941: the server never sees an ack that was lost, so the page reports it over plain HTTP, naming the turn, and the server counts it.
+      try { if (window.OrwellReport) window.OrwellReport.fail('ws:ack-timeout', 'WsAckTimeout', 'turn ' + String(payload.clientMsgId || cid), { red: true, corrected: 'history reconcile' }); } catch (_) {}
       try { p.reject(e); } catch (_) {}
     }, TURN_ACK_TIMEOUT_MS);
     if (_ackTimer && typeof _ackTimer.unref === "function") { try { _ackTimer.unref(); } catch (_) {} }   // Node test harnesses must be able to exit; a browser timer has no unref

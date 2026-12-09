@@ -19,7 +19,7 @@ on:
     inputs:
       seeds:
         description: "played seasons (seed numbers, comma separated)"
-        default: "1,2,3,4,5,6"
+        default: "1,2,3,4,5,6,12,30"
       ablate_max:
         description: "limit the flags ablated per shard (blank = all)"
         default: ""
@@ -44,7 +44,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        seed: [1, 2, 3, 4, 5, 6]
+        # 12 and 30 are played by the social player (ACTIVE_SEEDS in tests/support/whatFired/player.ts), which reaches the late weeks in them (ORW-1575)
+        seed: [1, 2, 3, 4, 5, 6, 12, 30]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,16 +88,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # ORW-1581: every season's trace is fetched; the flags are checked on the seasons the player lasted longest in (which seed that is moves with every game change)
       - uses: actions/download-artifact@v4
         with:
-          name: wf-seasons-1
-          path: tmp/wf/seed-1
+          pattern: wf-seasons-*
+          path: tmp/wf/traces
+          merge-multiple: true
         continue-on-error: true
-      - name: ablate this shard's flags against seed 1 (each flag in its own process; stops at the first difference)
+      - name: ablate this shard's flags (each flag in its own process; stops at the first difference, and at the first seed it fires in)
         run: |
           lim=""
           if [ -n "${{ inputs.ablate_max }}" ]; then lim="--ablate-max ${{ inputs.ablate_max }}"; fi
-          npx tsx scripts/what-fired.ts ablate --trace-dir tmp/wf/seed-1 --ablate-seeds 1 --shard ${{ matrix.shard }}/12 $lim --out tmp/wf/ablate-${{ matrix.shard }}
+          npx tsx scripts/what-fired.ts ablate --trace-dir tmp/wf/traces --ablate-seeds longest:3 --shard ${{ matrix.shard }}/12 $lim --out tmp/wf/ablate-${{ matrix.shard }}
       - uses: actions/upload-artifact@v4
         with:
           name: wf-ablate-${{ matrix.shard }}

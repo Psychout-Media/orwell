@@ -172,7 +172,15 @@ def _plain_walk(p: dict, dest: str) -> bool:
 MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "follow", "turnIn"})
 
 
-def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional[list]:
+def company_room(wa: Any) -> Optional[str]:
+    """Where a player who is ALONE goes to find someone: the neighbouring room with the most houseguests. None when someone is already with them, or nobody is next door."""
+    if not isinstance(wa, dict) or wa.get("present"):
+        return None
+    near = [(len(n.get("present") or []), n.get("room")) for n in (wa.get("nearby") or []) if isinstance(n, dict) and n.get("room") and n.get("present")]
+    return max(near, key=lambda x: x[0])[1] if near else None
+
+
+def acts_from(proposals: list, *, roster: dict, here: Optional[str], company: Optional[str] = None) -> Optional[list]:
     """The (tool, args) acts this slice commits from a reading's proposals, in the order read; [] when none; None when a proposal holds an act it does not dispose (the old paths then own the whole message)."""
     from src import reading_intents as ri
     acts: list = []
@@ -207,6 +215,10 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
             if room != here:
                 acts.append(("moveTo", {"room": room}))
         elif kind == "search":
+            if not ids:  # looking for anyone to talk to: alone, they go where people are (the narrator walked them there in words only, and every line there was then cut)
+                if company:
+                    acts.append(("moveTo", {"room": company}))
+                continue
             if len(ids) != 1 or ids[0] not in roster:
                 return None
             acts.append(("search", {"who": roster[ids[0]]}))
@@ -357,7 +369,7 @@ def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
         return {"id": ids[0], "name": roster[ids[0]], "social": p["socialKind"], "terms": terms}  # ORW-1292
     if p.get("dealKind") not in DEAL_KINDS:
         return None
-    return {"id": ids[0], "name": roster[ids[0]], "kind": p["dealKind"], "terms": terms}
+    return {"id": ids[0], "name": roster[ids[0]], "kind": p["dealKind"], "terms": terms, **({"weeks": p["weeks"]} if p.get("weeks") else {})}
 
 
 async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any) -> bool:
@@ -365,9 +377,13 @@ async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_
     The narrator is told the answer as fact to voice. True when the engine answered (the narrator's own makeDeal and the post-reply extraction then stand down for this message); False when it did not."""
     if pitch.get("social") == "form-alliance":
         return await _dispose_alliance(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
+    wa = await engine.whereabouts(user=user)
+    present = (wa or {}).get("present") if isinstance(wa, dict) else None
+    if isinstance(present, list) and pitch["id"] not in {p.get("id") for p in present if isinstance(p, dict) and not p.get("outOfEarshot")}:
+        return _nobody_to_hear(pitch, text=text, user=user, client_msg_id=client_msg_id)
     if pitch.get("social"):
         return await _dispose_social(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
-    r = await engine.make_deal(pitch["id"], pitch["kind"], pitch["terms"], user=user)
+    r = await engine.make_deal(pitch["id"], pitch["kind"], pitch["terms"], user=user, **({"term": {"weeks": pitch["weeks"]}} if pitch.get("weeks") else {}))
     if not isinstance(r, dict) or r.get("error"):
         return False
     from src import act_first as af
@@ -384,6 +400,17 @@ async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_
         _led.note_counter(user, "reading-disposed", 1)
     except Exception:  # failsoft-ok: telemetry only
         pass
+    return True
+
+
+def _nobody_to_hear(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str]) -> bool:
+    """ORW-1583: the one the player is asking has gone. Nothing is struck with someone who did not hear it, and no later path strikes it from the same words either."""
+    from src import act_first as af
+    _PITCH_DISPOSED.add(user or "default")
+    note = (f"{pitch['name']} is not here and did not hear what the player just said: nothing was agreed and no deal exists. Say plainly that {pitch['name']} is no longer there to answer; "
+            "never have anyone answer for them.")
+    af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [], "pending": [], "blocked": [("makeDeal", {"with": pitch["id"]})], "notes": [note]})
+    af.put_commit_memo(user or "default", client_msg_id, [note])
     return True
 
 
@@ -542,7 +569,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
                 except Exception:  # failsoft-ok: telemetry only
                     pass
                 return True
-        acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
+        acts = acts_from(res.get("proposals") or [], roster=roster, here=here, company=company_room(wa))
         if not acts:
             answered += await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
             accused += await _accuse(accuse_later)

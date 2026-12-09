@@ -8,7 +8,7 @@ import { discoverFlags, discoverFeatures, commentsByFlag, tagsOf } from "../supp
 import { firstDifference, restartPoints, restartVerdict } from "../support/whatFired/compare";
 import { buildSummary, diffSummaries, renderMarkdown, assertClean, GUARD_REFERENCE, LOOP_REPEATS, type Inputs } from "../support/whatFired/report";
 import { phaseTable, UNREACHABLE_IN_SCRIPT } from "../support/whatFired/report";
-import { scrub, ALL_DEAL_KINDS, type SeasonRecord, type TraceRow } from "../support/whatFired/player";
+import { scrub, ALL_DEAL_KINDS, ACTIVE_SEEDS, type SeasonRecord, type TraceRow } from "../support/whatFired/player";
 
 /** ORW-729: the what-fired tool's own machinery under CI (the nightly itself never runs here). */
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -78,6 +78,14 @@ describe("ORW-1196: flags the script cannot reach", () => {
   });
 });
 
+describe("ORW-1563: the report says whether the player lasted to the late moves", () => {
+  it("prints each season's eviction week and how many seasons had the player in at week 9", () => {
+    const md = renderMarkdown(buildSummary(inputs({ seasons: [season(1, { week: 13, playerOutWeek: 4 }), season(2, { week: 13, playerOutWeek: 11 })] })), diffSummaries(null, buildSummary(inputs())));
+    expect(md).toContain("still in at week 9 (when the script starts its late-game moves) in 1 of 2 seasons");
+    expect(md).toContain("player out in week");
+  });
+});
+
 describe("the save/restart comparer", () => {
   const row = (i: number, over: Partial<TraceRow> = {}): TraceRow => ({ i, ev: i * 2, last: `h${i}`, ...over });
   const base = [row(0), row(1, { st: "s1" }), row(2), row(3, { st: "s3" })];
@@ -143,6 +151,15 @@ describe("the mix by phase", () => {
   });
 });
 
+describe("ORW-1575: how long the player lasted", () => {
+  it("prints the weeks with the player per seed and their range, marking a player never evicted and the social player", () => {
+    const s = buildSummary(inputs({ seasons: [season(1, { playerOutWeek: 3 }), season(12, { week: 14, active: true })] }));
+    const md = renderMarkdown(s, diffSummaries(null, s));
+    expect(md).toContain("Weeks with the player per seed: 1: 3, 12: 14 (never evicted) [social]. Range 3-14.");
+    expect(() => assertClean(md)).not.toThrow();
+  });
+});
+
 describe("what the report may print", () => {
   it("renders from counts and kinds, and passes its own clean check", () => {
     const md = renderMarkdown(buildSummary(inputs()), diffSummaries(null, buildSummary(inputs())));
@@ -175,6 +192,10 @@ describe("the nightly wiring", () => {
     expect(jobs.length).toBe(3);
     for (const j of jobs) expect(j).toMatch(/continue-on-error: true/);
     expect(ci).not.toMatch(/what-fired/);
+  });
+  it("ORW-1575: plays every social-player seed", () => {
+    const seeds = /\n {8}seed: \[([\d, ]+)\]/.exec(wf)![1]!.split(",").map(Number);
+    for (const s of ACTIVE_SEEDS) expect(seeds).toContain(s);
   });
   it("calls no model and reads no secret", () => {
     expect(wf).not.toMatch(/secrets\.(?!GITHUB_TOKEN)/);

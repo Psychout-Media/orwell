@@ -829,7 +829,8 @@ export class OrwellWindow {
    * windows only), safe-area insets, slide-up/-down motion, and scroll
    * containment on the body — while the window SEMANTICS are unchanged (the
    * same modal scrim/stack/focus-trap/aria-modal, Escape via the ui.js arbiter,
-   * focus-return, minimize-to-dock, onClose). 'auto' and `sheet:true` sheet every
+   * focus-return, minimize-to-dock, onClose). `detent: 'full'` opens the sheet at
+   * the large size (long content, ORW-1404). 'auto' and `sheet:true` sheet every
    * window, modal or not (ORW-1407); `sheet:false` forbids it. Sheet mode opts OUT of slot/drag/resize
    * geometry entirely (F5: the detent classes own the height — no geometry key
    * is ever minted), and crossing the breakpoint re-homes the window through
@@ -905,7 +906,8 @@ export class OrwellWindow {
     // .ow-no-drag so its titlebar drops the grab/move cursor (a docked window is already covered
     // by .ow-docked). Gated on the same `draggable` flag that suppresses the "Drag to move" tooltip.
     el.className = 'ow-window' + (docked ? ' ow-docked' : '') + (this.o.draggable ? '' : ' ow-no-drag')
-      + (sheet ? ' ow-sheet-mode ow-detent-medium' : '');
+      + (sheet ? ' ow-sheet-mode ow-detent-' + (this.o.detent === 'full' ? 'full' : 'medium') : '');
+    if (sheet) el.dataset.owDetent = this.o.detent === 'full' ? 'full' : 'medium';
     el.setAttribute('data-ow-window', '');
     if (docked) el.setAttribute('data-ow-docked', '');
     if (sheet) { el.setAttribute('data-ow-sheet-mode', ''); el.dataset.owDetent = 'medium'; }

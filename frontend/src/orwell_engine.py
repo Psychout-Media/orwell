@@ -2045,6 +2045,11 @@ async def record_narration_use(text: str, user: str | None = None) -> dict:
     return await _call("recordNarrationUse", {"text": text}, user=user)
 
 
+async def record_toasts_shown(names: list, user: str | None = None) -> dict:
+    """ORW-1573: the houseguests the shown reply gave a champagne toast to (``recordToastsShown``). The engine decides who counts; answers ``{recorded}``."""
+    return await _call("recordToastsShown", {"names": list(names)}, user=user)
+
+
 async def record_held_assurance(from_id: str, kind: str, with_ids: list | None = None, user: str | None = None) -> dict:
     """ORW-1313 (TC-5.3): write a houseguest's casual assurance to the player that a draft's recordInteraction carried, once the one check passed the reply that voiced it
     (``recordHeldAssurance``). The engine re-validates, rolls its own sincerity and takes who heard it from its earshot read (the scene's named people when given). No beat."""

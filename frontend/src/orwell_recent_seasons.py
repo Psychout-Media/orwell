@@ -14,6 +14,7 @@ construction: only public card facts (name, town, job, visible mark) are stored,
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
 from pathlib import Path
@@ -30,6 +31,19 @@ _MAX_ITEMS = 80
 _MAX_CHARS = 120
 
 _LOCK = threading.Lock()
+logger = logging.getLogger(__name__)
+
+
+def recurrence_line(earlier: list, season: dict) -> str:
+    """ORW-511: the one repeat report of a season that just started: per kind, how many of its values a remembered season already used, out of how many. Counts only."""
+    parts = []
+    for k in FACT_KINDS:
+        now = season.get(k) or []
+        if not now:
+            continue
+        used = {v.lower() for s in earlier for v in s.get(k) or []}
+        parts.append("%s=%d/%d" % (k, sum(v.lower() in used for v in now), len(now)))
+    return "[season-recurrence] against %d earlier season(s): %s" % (len(earlier), " ".join(parts))
 
 
 def _key(user: str | None) -> str:
@@ -105,6 +119,7 @@ def record_season(user: str | None, facts: dict) -> None:
             k = _key(user)
             prev = data.get(k) if isinstance(data.get(k), dict) else {}
             seasons = [s for s in (_clean_season(x) for x in (prev.get("seasons") or [])) if s]
+            logger.info(recurrence_line(seasons[-WINDOW:], season))
             seasons.append(season)
             data[k] = {"version": 1, "seasons": seasons[-WINDOW:]}
             atomic_write_json(str(LEDGER_PATH), data, indent=2)

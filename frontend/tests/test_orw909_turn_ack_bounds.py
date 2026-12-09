@@ -107,11 +107,14 @@ async function handshake(hasRunFirst, runId) {
   // ── 4: no ack and no run at all ⇒ the request is given up after the bound with ws-ack-timeout (the caller reconciles from history and never re-sends) ──
   {
     const WS = boot(); await tick(); await handshake(false);
+    const reports = []; global.window.OrwellReport = { fail: (...a) => reports.push(a) };
     WS._setTurnAckTimingForTest(0, 40);
     const p = WS.sendTurn({ message: "hello", clientMsgId: "m4" });
     let state = "pending"; p.then(() => { state = "accepted"; }, (e) => { state = "rejected:" + e.code; });
     await new Promise((r) => setTimeout(r, 120));
     assert(state === "rejected:ws-ack-timeout", "an ack that never comes is given up with ws-ack-timeout; got " + state);
+    // ORW-941: and it is reported, naming the turn, so the server can count it
+    assert(reports.length === 1 && reports[0][0] === "ws:ack-timeout" && reports[0][2] === "turn m4" && reports[0][3].red === true, "the lost ack must be reported once; got " + JSON.stringify(reports));
   }
   console.log("OK"); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -82,7 +82,11 @@ Not scannable, because no list exists. Measured by ORW-508 on 23 real casts: one
 
 ## 5. No memory across seasons (class 5)
 
-The ORW-508 branch adds a `recentSeasons` module (hometown first). Sites with no cross-season memory today: house theme (`drawHouseTheme(seed, recent)` takes a recent list that nothing fills), competitions (no-repeat window is inside one season), alliance names, curiosity needle, producer persona, cast names (prior-season exclusion exists inside one game only). Owners: houseThemes, competitions, alliance names ORW-509; cast names and jobs ORW-508 (recentSeasons); curiosity needle ORW-509 (`avoid` input in 2843); producer persona ORW-511, to take `recent` from the same memory once it lands. One recurrence report per played season, shared with ORW-510, is a later step.
+Updated 2026-12-08. The front end remembers the last six seasons per player (`frontend/src/orwell_recent_seasons.py`: names, hometowns, jobs, marks) and hands them to the engine as "already used" lists; the house theme takes the recent themes (`priorHouseThemes`).
+
+Still without cross-season memory, kept by decision: competitions (the no-repeat window is inside one season), alliance names (made from this season's own members), the curiosity needle and the producer persona (once a season; the floors have wide ranges, and the live writer authors both).
+
+**Recurrence report:** one line per started season in the front-end journal, `[season-recurrence]`, with how many names, hometowns, jobs and marks repeat an earlier remembered season. Live narration repeats are the ORW-510 record (a counts line each narrated turn).
 
 ## Fixed here (ORW-511)
 

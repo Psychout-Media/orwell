@@ -76,3 +76,8 @@ def test_save_writes_one_file_per_season_with_its_misses(tmp_path):
     s1 = json.loads((out / "p-s1.json").read_text())
     assert s1["season"] == "s1" and s1["report"]["sentencesCut"] == 1 and s1["misses"]
     assert json.loads((out / "p-s2.json").read_text())["misses"] == []
+
+
+def test_the_cut_ledger_never_changes_the_turn_count():
+    r = _report([_row(cutLedger={"a-rule": {"cuts": 7, "chars": 90}})] + [_row() for _ in range(3)])
+    assert r["turns"] == 4 and r["cutLedgerByRule"]
