@@ -2619,6 +2619,15 @@ def _note_belt_refused(belt: str) -> None:
         pass
 
 
+def _note_belt_outcome(owner, name: str) -> None:
+    """ORW-1026: something a belt dropped, counted on the turn's row for the doctor."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(owner, name)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+
+
 def _note_belt(owner, belt: str, n: int = 1) -> None:
     """Gap #3 belt-fire telemetry: count a guardrail-belt firing in the Vault-free sync ledger
     (`orwell_sync_ledger.note_belt` — names + counts only, drained into the next recorded
@@ -5085,6 +5094,7 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                     _summons = hid in _asked if _asked is not None else _player_summoned(last_user, _roster_names.get(hid))
                     if room == _proom and not _summons and not _unnamed_invite and hid not in _companion_ids(owner) and not _narration_voices(narration, _roster_names.get(hid)):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
                         logger.info(f"[orwell] auto-move-npc: dropped unrequested arrival of {hid} into the player's room")
+                        _note_belt_outcome(owner, "dropped:auto-move-npc")
                         # ORW-1168: the prose already showed them arriving; the engine did not move them. Correct the narration next turn, never leave it silently contradicted.
                         try:
                             from routes import chat_helpers as _ch_d
@@ -5609,6 +5619,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             if _off_scene:
                 logger.info(f"[orwell] auto-record: dropped off-scene withIds {_off_scene} "
                            f"(#1730 — not in engine whereabouts) user={owner}")
+                _note_belt_outcome(owner, "dropped:auto-record")
             if not ids:
                 from src import fold_ledger as _fl_decl
                 if session_id is not None:  # ORW-26: tell the E22 guard this turn's extraction already found nobody present (no second identical LLM call)

@@ -2951,6 +2951,15 @@ def reset_stale_beat_rejections() -> None:
     _STALE_BEAT_REJECTIONS = 0
 
 
+def _note_belt_outcome(user, name: str) -> None:
+    """ORW-1026: a belt that stood down or dropped something is counted on the turn's row, so the doctor can show it."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(user, name)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+
+
 def _refresh_beat_seq(user, *responses) -> None:
     """Refresh `user`'s last-seen `beatSeq` from one or more engine responses. EVERY engine response
     that carries `beatSeq` (status/state reads and every mutation's response) flows through here so the
@@ -12411,15 +12420,18 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
     # something the player said ("Scene (auto-recorded): the player said: '(Production cue ...'"). There is no player scene to fold: stand down.
     if is_beat_cue_message(player_message):
         logger.info("[orwell] E22 guard: stood down - a hidden beat cue turn (the engine committed the beat; the player said nothing) user=%s", user)
+        _note_belt_outcome(user, "stood-down:e22-guard")
         return False
     from src.ooc_aside import is_aside_only
     if is_aside_only(narration) or is_aside_only(player_message):
         logger.info("[orwell] E22 guard: stood down — OOC aside turn (ORW-185) user=%s", user)
+        _note_belt_outcome(user, "stood-down:e22-guard")
         return False
     if session_id is not None:
         try:
             if staged_this_turn:
                 logger.info("[orwell] E22 guard: stood down — the 0055 belt already staged this turn's scene fold (ORW-185) user=%s", user)
+                _note_belt_outcome(user, "stood-down:e22-guard")
                 return False
         except Exception as _fs_exc:  # fail-open: the guard's floor must still run
             _failsoft_note("chat_helpers:ensure_turn_recorded:1", _fs_exc)
@@ -12431,6 +12443,7 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
         _bn = last_beat_seq(user)
         if isinstance(_bn, int) and _bn > beat_seq_before:
             logger.info("[orwell] E22 guard: stood down - a bare progress prompt and the board advanced (beatSeq %s -> %s), no scene to fold (ORW-288) user=%s", beat_seq_before, _bn, user)
+            _note_belt_outcome(user, "stood-down:e22-guard")
             return False
     # ORW-706: a write tool call that was REFUSED (exit_code != 0) committed nothing, so it must not stand the fallback down (dev playtest: six refused recordInteraction calls
     # stood the guard down by name and the player's promise was never folded). Each failure cancels one call of that name.
@@ -12457,6 +12470,7 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
             and beat_now <= beat_seq_before
         )
         if not progression_noop:
+            _note_belt_outcome(user, "stood-down:e22-guard")
             logger.info("[orwell] E22 guard: stood down — turn wrote %s (beatSeq %s → %s) user=%s",
                         writes, beat_seq_before, beat_now, user)
             return False
@@ -12471,8 +12485,10 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
             _far_nobody = False
         if _far_nobody:  # ORW-1357: not a solo turn: the houseguests the player talked with were seated out of earshot and dropped (counted where they were dropped)
             logger.info("[orwell] E22 guard: stood down - participants out of earshot were dropped from the scene record, nothing left to fold (ORW-1357) user=%s", user)
+            _note_belt_outcome(user, "stood-down:e22-guard")
         else:
             logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (a solo / board-took-the-beat turn), nothing to fold (ORW-346) user=%s", user)
+            _note_belt_outcome(user, "stood-down:e22-guard")
         return False
     _warned = False
 
@@ -12520,8 +12536,10 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
                 _far_nobody2 = False
             if _far_nobody2:  # ORW-1357: see above
                 logger.info("[orwell] E22 guard: stood down - participants out of earshot were dropped from the scene record, nothing left to fold (ORW-1357) user=%s", user)
+                _note_belt_outcome(user, "stood-down:e22-guard")
             else:
                 logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (ORW-346) user=%s", user)
+                _note_belt_outcome(user, "stood-down:e22-guard")
             return False
         _count_underwrite()
         # LAST resort: the bounded `kind`-floor digest (no model, a solo beat, or a hiccup above).
