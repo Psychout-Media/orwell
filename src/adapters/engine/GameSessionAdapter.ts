@@ -332,10 +332,10 @@ import { forbiddenCanonTerm, roomMapEntry } from "../../domain/houseFixtures";
 import { notorietyBias, recognitionFor } from "../../engine/notoriety";
 import type { NotorietySummary, OpenSetSeasonOutcome } from "../../engine/notoriety";
 import {
-  deriveTrajectory, decayTrajectory, STEADY,
+  deriveTrajectory, decayTrajectory, STEADY, stepPlayerArc, fadePlayerArc, playerArcSigned, type PlayerArcMove,
   type Trajectory, type FoldSignal,
 } from "../../engine/trajectory";
-import { TRAJECTORY_CONSTANTS } from "../../engine/trajectoryConstants";
+import { TRAJECTORY_CONSTANTS, PLAYER_ARC } from "../../engine/trajectoryConstants";
 import { buildSystemPrompt, momentForPhase, requiredLeverForPhase, renderStoryFacts, renderSurfacedFacts, renderHardConstraints, dedupeKeepNewest, playerOutsideNow } from "../../engine/momentPrompts";
 import {
   producerForSeed, renderProducerVoice, mergeProducer, validateProducerProfile,
@@ -9060,7 +9060,21 @@ export class GameSessionAdapter implements GameSession {
     if (this.live?.playedGame === true && this.npcMemoryEnabled) this.applyMemoryToPulls(id, pulls);
     if (this.live?.playedGame === true && this.tellReactionsEnabled) this.applyTellAvoidToPulls(id, pulls);
     if (this.live?.playedGame === true && this.routineHauntsEnabled) this.applyPlayerHauntToPulls(id, pulls, neutralBond);
+    if (this.live?.playedGame === true) this.applyPlayerArcToPulls(id, pulls);
     return pulls.length ? pulls : null;
+  }
+
+  /**
+   * ORW-336 (0087): momentum toward the player leans movement a little. Warming strengthens a pull toward them and softens an avoid; cooling does the reverse; with no
+   * pull at all it adds a weak one. It never turns a seek into an avoid or back, so it cannot set anyone's course on its own. Engine-only, no rng, played games only.
+   */
+  private applyPlayerArcToPulls(id: EntityId, pulls: MovementPull[]): void {
+    const x = this.playerArcFor(id);
+    if (Math.abs(x) < PLAYER_ARC.minMomentum || !this.presenceActive().includes(PLAYER)) return;
+    const lean = PLAYER_ARC.gain * Math.abs(x);
+    const existing = pulls.find((p) => p.target === PLAYER);
+    if (existing) existing.weight *= (x > 0) !== existing.avoid ? 1 + lean : 1 - lean;
+    else pulls.push({ target: PLAYER, weight: MOVEMENT_INTENT.minCharge * (1 + lean), avoid: x < 0 });
   }
 
   /**
@@ -16001,6 +16015,7 @@ export class GameSessionAdapter implements GameSession {
       if (!living.has(hg.id)) continue;
       for (let i = 0; i < steps; i++) evolveEmotion(hg.soul, "calm", undefined, undefined, { soulDepth: this.soulDepthEnabled });
     }
+    for (let i = 0; i < steps; i++) this.fadePlayerArcs(); // ORW-336: momentum toward the player cools while the house sleeps (no off-screen ticks run then)
     this.mullAgendasOvernight(); // ORW-312: asleep, each houseguest's goals fade without progress (inner processing only: no scheming, no rng)
     this.learnBreaksOvernight(); // ORW-597: a quiet break reaches the wronged side once they have caught the breaker lying to them
     this.foldExposureOvernight(); // 0186: a houseguest who learns their final two is not the only one loses trust in the double-dealer (what they hold, never the truth)
@@ -16517,6 +16532,36 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /**
+   * ORW-336 (0087): one scene with the player, folded into this houseguest's momentum toward them. PLAYED games only, so a headless seeded run never has such an arc.
+   * VAULT-ONLY: read by `applyPlayerArcToPulls` and the approach ranking, shown nowhere. Persisted with the other arcs.
+   */
+  recordPlayerArcMove(npc: EntityId, move: PlayerArcMove): void {
+    if (!this.trajectoriesEnabled || this.live?.playedGame !== true || npc === PLAYER) return;
+    const key = `${npc}->${PLAYER}`;
+    const next = stepPlayerArc(this.trajectories.get(key) ?? STEADY, move);
+    if (next.phase === "steady") this.trajectories.delete(key); else this.trajectories.set(key, next);
+  }
+
+  private fadePlayerArcs(): void {
+    if (!this.trajectoriesEnabled) return;
+    for (const [key, traj] of this.trajectories) {
+      if (!key.endsWith(`->${PLAYER}`)) continue;
+      const next = fadePlayerArc(traj);
+      if (next.phase === "steady") this.trajectories.delete(key); else this.trajectories.set(key, next);
+    }
+  }
+
+  private hasPlayerArcs(): boolean {
+    for (const key of this.trajectories.keys()) if (key.endsWith(`->${PLAYER}`)) return this.trajectoriesEnabled;
+    return false;
+  }
+
+  /** ORW-336: the signed momentum of this houseguest toward the player (+ warming, - cooling). Engine-only. */
+  private playerArcFor(npc: EntityId): number {
+    return playerArcSigned(this.trajectoryOf(npc, PLAYER));
+  }
+
+  /**
    * Decay every directed arc NOT fed this tick toward `steady` (0087) — mirrors 0026's edge neglect decay,
    * so an unfed arc reverts to a flat relationship at the same cadence. `touched` is the set of `a->b` keys
    * that folded a scene this tick (those keep their freshly-built momentum). Pure, no rng. No-op when the
@@ -16526,7 +16571,7 @@ export class GameSessionAdapter implements GameSession {
     if (!this.trajectoriesEnabled) return;
     for (const [key, traj] of this.trajectories) {
       if (touched.has(key)) continue;
-      const next = decayTrajectory(traj);
+      const next = key.endsWith(`->${PLAYER}`) ? fadePlayerArc(traj) : decayTrajectory(traj); // ORW-336: arcs toward the player fade faster
       if (next.momentum <= 0 || next.phase === "steady") {
         this.trajectories.delete(key);
         this.trajectoryFolds.delete(key);
@@ -23357,6 +23402,7 @@ export class GameSessionAdapter implements GameSession {
       // Fold the vulnerability bond bump (0023): opening up DEEPENS the bond toward the player.
       foldHiddenImpact(this.rel, rng, npcId, [npcId, PLAYER], CONFIDENCE.bondNature, [PLAYER]);
     }
+    if (decision.truthful && !catchingLie) this.recordPlayerArcMove(npcId, "intimate"); // ORW-336: opening up is an intimate moment
     if (!decision.truthful) { this.lieCount++; if (this.noHardCapsEnabled) this.confideLiesBy[npcId] = (this.confideLiesBy[npcId] ?? 0) + 1; }
     this.confideState[npcId] = { tier: decision.tier, truthful: decision.truthful };
     this.persist();
@@ -24462,7 +24508,9 @@ export class GameSessionAdapter implements GameSession {
    */
   /** Review lead 1: ONE bias provider for every place the NPCs' drive to seek the player is ranked (social initiatives, the hang-out approach, the desire clock's drive). Undefined when neither layer is on => byte-identical. */
   private approachBiasHook(player: EntityId): ((n: EntityId) => number) | undefined {
-    return this.approachMemoryEnabled || this.moodApproachEnabled ? (n) => (this.approachMemoryEnabled ? this.approachMemoryFor(n, player) : 0) + this.moodApproachFor(n) : undefined;
+    return this.approachMemoryEnabled || this.moodApproachEnabled || this.hasPlayerArcs()
+      ? (n) => (this.approachMemoryEnabled ? this.approachMemoryFor(n, player) : 0) + this.moodApproachFor(n) + (player === PLAYER ? this.playerArcFor(n) : 0) // ORW-336: momentum toward the player
+      : undefined;
   }
   /** ORW-638 (S-12): the stance hook for `rankApproaches` (rides the approach-memory flag; undefined when off => byte-identical). */
   private grudgeStanceHook(player: EntityId): ((n: EntityId) => number) | undefined {

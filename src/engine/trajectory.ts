@@ -19,10 +19,11 @@
  * stream's draw count/order is unchanged and the seeded competition/vote spine reading that same stream
  * stays in phase (the calibration-neutrality constraint; `tests/unit/trajectoryOutcomeNeutral.test.ts`).
  */
-import type { InteractionType } from "./relationshipConstants";
+import { RELATIONSHIP_CONSTANTS, CONSEQUENCE_DIRECTION_IMPACTS, type InteractionType, type ConsequenceDirection } from "./relationshipConstants";
 import { clamp01 } from "../domain/num";
 import {
   TRAJECTORY_CONSTANTS,
+  PLAYER_ARC,
   type TrajectoryConstants,
   type TrajectoryPhase,
 } from "./trajectoryConstants";
@@ -36,6 +37,8 @@ export type { TrajectoryPhase };
 export interface Trajectory {
   phase: TrajectoryPhase;
   momentum: number;
+  /** ORW-336 (arcs toward the player only): it has already built since the last off-screen tick. */
+  fed?: boolean;
 }
 
 /** A pair with no history yet — flat, no momentum (the pre-feature / pre-0087-save resume state). */
@@ -169,4 +172,56 @@ export function tiltNatureWeights(
     const out = w * factor;
     return out > 0 ? out : 0; // clamp ≥ 0 — never re-animate a gated-to-zero nature, never go negative
   });
+}
+
+// ─── ORW-336: momentum toward the PLAYER ───────────────────────────────────────────────────────────
+
+/** What one scene with the player does to a houseguest's arc toward them. `intimate` = a confidence, an apology, a showmance moment. */
+export type PlayerArcMove = "warm" | "cool" | "intimate" | "betrayal";
+
+/**
+ * The move a recorded scene makes, or `null` for none. DIRECTION ONLY (ADR 0005): the proposed consequence directions toward this houseguest
+ * when there are any, else the scene kind; no proposed emphasis is an input, so nothing the model says sets the amount.
+ */
+export function playerArcMove(scene: { kind?: InteractionType; directions?: readonly ConsequenceDirection[]; intimate?: boolean }): PlayerArcMove | null {
+  const impacts = scene.directions?.length
+    ? scene.directions.map((d) => CONSEQUENCE_DIRECTION_IMPACTS[d])
+    : scene.kind ? [RELATIONSHIP_CONSTANTS.IMPACT[scene.kind]] : [];
+  const bond = impacts.reduce((sum, i) => sum + (i?.affinity ?? 0) + (i?.trust ?? 0), 0);
+  if (bond < 0) return !scene.directions?.length && scene.kind === "betrayal" ? "betrayal" : "cool";
+  if (scene.intimate || (bond > 0 && !scene.directions?.length && scene.kind === "showmance")) return "intimate";
+  return bond > 0 ? "warm" : null;
+}
+
+/** The arc as one signed number: above zero warming, below zero cooling. Engine-only. */
+export function playerArcSigned(t: Trajectory): number {
+  return t.phase === "warming" ? t.momentum : t.phase === "steady" ? 0 : -t.momentum;
+}
+
+function arcFromSigned(x: number, floor: number): Trajectory {
+  const momentum = clamp01(Math.abs(x));
+  return momentum < floor ? STEADY : { phase: x > 0 ? "warming" : "cooling", momentum };
+}
+
+/**
+ * One scene's step (PURE, no rng). Bounded: a step in the arc's own direction closes part of the room left under `cap`, and an arc builds only
+ * once between two off-screen ticks, so one long conversation counts once. A scene the other way only shrinks the arc, so no single scene turns
+ * warm into cold or back. An intimate moment ends a cooling arc at once (flat), and a betrayal ends a warm one and starts one small step cold.
+ */
+export function stepPlayerArc(prior: Trajectory, move: PlayerArcMove, c: typeof PLAYER_ARC = PLAYER_ARC): Trajectory {
+  const x = playerArcSigned(prior);
+  const build = (from: number, d: 1 | -1): Trajectory => {
+    if (prior.fed && x * d > 0) return prior;
+    const next = arcFromSigned(from + d * c.step * Math.max(0, 1 - Math.abs(from) / c.cap), c.floor);
+    return next.phase === "steady" ? next : { ...next, fed: true };
+  };
+  if (move === "intimate") return x < 0 ? STEADY : build(x, 1);
+  if (move === "betrayal") return build(Math.min(x, 0), -1);
+  const d = move === "warm" ? 1 : -1;
+  return x * d >= 0 ? build(x, d) : arcFromSigned(x * c.opposeKeep, c.floor);
+}
+
+/** The per-tick fade (PURE). */
+export function fadePlayerArc(prior: Trajectory, c: typeof PLAYER_ARC = PLAYER_ARC): Trajectory {
+  return arcFromSigned(playerArcSigned(prior) * (1 - c.fade), c.floor);
 }
