@@ -455,7 +455,7 @@ import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, pickAskedC
 import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
-import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal, meetingPrice } from "../../engine/houseMeeting";
+import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, PLEA, pleaImpact, pleaOutcome, type HousePlea, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal, meetingPrice } from "../../engine/houseMeeting";
 import { decideTellToPlayer, newsWorthBringing, presentedBand, sayable, tellChance, toPlayerKey, type SayableBelief } from "../../engine/claimsToPlayer";
 import { COUPLE_TOLD, coupleContent, coupleFactId, couplePair, passableCouples, retold, writeCouple } from "../../engine/coupleTold"; // ORW-767
 import { HIDE, HIDDEN_TYPES, hideChance } from "../../engine/fakedDistance";
@@ -3407,7 +3407,7 @@ export class GameSessionAdapter implements GameSession {
     const who: MeetingCaller = caller === PLAYER ? "player" : "npc";
     if (!canCallMeeting(who) || accused === caller || claim.subject !== accused || !MEETING_CLAIM_KINDS.includes(claim.kind)) return "invalid";
     if (this.ceremonyBeat) return "ceremony";
-    if (meetingWeekSpent(live.houseMeetings ?? [], live.week)) return "spent";
+    if (meetingWeekSpent([...(live.houseMeetings ?? []), ...(live.housePleas ?? [])], live.week)) return "spent";
     const awake = this.awakeNow();
     const living = this.livingIds();
     const here = (id: EntityId): boolean => living.includes(id) && (!awake || awake.has(id));
@@ -3528,7 +3528,7 @@ export class GameSessionAdapter implements GameSession {
     const key = `${live.week}:${day}`;
     if (live.meetingCallsDecided?.includes(key)) return; // ORW-686: kept on the live season (persisted, append-only), so a restart never re-rolls the day's call
     (live.meetingCallsDecided ??= []).push(key);
-    const calledThisWeek = (live.houseMeetings ?? []).some((m) => m.week === live.week);
+    const calledThisWeek = [...(live.houseMeetings ?? []), ...(live.housePleas ?? [])].some((m) => m.week === live.week);
     if (calledThisWeek) return;
     const awake = this.awakeNow();
     const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:house-meeting-call:${key}`));
@@ -3538,6 +3538,67 @@ export class GameSessionAdapter implements GameSession {
       if (!npcWouldCall(g, false, rng.next(), this.cultureMult("meetings")) || !g) continue;
       if (this.holdHouseMeeting({ caller: n.id, accused: g.subject, claim: { kind: g.kind, subject: g.subject, object: g.object } })) return;
     }
+    this.nomineeMakesTheirCase(key);
+  }
+
+  /** ORW-57: why the house cannot be called together for a plea right now (the accusation's own reasons), or undefined. */
+  private pleaRefusal(caller: EntityId): MeetingRefusal | undefined {
+    const live = this.live!;
+    if (this.ceremonyBeat) return "ceremony";
+    if (meetingWeekSpent([...(live.houseMeetings ?? []), ...(live.housePleas ?? [])], live.week)) return "spent";
+    const awake = this.awakeNow();
+    const living = this.livingIds();
+    if (!living.includes(caller) || (awake && !awake.has(caller)) || (caller === PLAYER && this.napAsleep)) return "asleep";
+    return living.some((id) => id !== caller && id !== PLAYER && (!awake || awake.has(id))) ? undefined : "nobody";
+  }
+
+  /**
+   * ORW-57: a meeting that accuses nobody. Everyone awake gathers; each listener comes out won over, turned off or unmoved from how they already read the caller (their own keyed draw), and the move
+   * is hidden. No vote is decided here: the ballot reads the same relationships it always does.
+   */
+  holdHousePlea(caller: EntityId): HousePlea | undefined {
+    const live = this.live;
+    if (!live || !canCallMeeting(caller === PLAYER ? "player" : "npc") || this.pleaRefusal(caller) !== undefined) return undefined;
+    const awake = this.awakeNow();
+    const attendees = this.livingIds().filter((id) => !awake || awake.has(id));
+    const day = live.dayNumber ?? 1;
+    const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:house-plea:${live.week}:${day}:${caller}`));
+    for (const l of attendees) {
+      if (l === caller || l === PLAYER) continue;
+      const e = this.rel.edge(l, caller);
+      this.rel.applyImpactDirected(l, caller, pleaImpact(pleaOutcome(e.trust, e.affinity, rng.next()), this.agendaCharacterOf(l)?.archetype), { next: () => 0.5 } as RandomnessSource);
+    }
+    const plea: HousePlea = { week: live.week, day, caller, attendees, playerPresent: attendees.includes(PLAYER) && !this.napAsleep };
+    (live.housePleas ??= []).push(plea);
+    return plea;
+  }
+
+  /** ORW-57: a nominee the voters are colder on than the other one may call the house together to make their case, once the block is set. */
+  private nomineeMakesTheirCase(key: string): void {
+    const live = this.live!;
+    const nominees = live.nominees ?? [];
+    if (live.beat !== "eviction" || nominees.length !== 2) return;
+    const voters = this.livingIds().filter((id) => id !== live.hoh && !nominees.includes(id) && id !== PLAYER);
+    if (!voters.length) return;
+    const warmth = (n: EntityId): number => voters.reduce((s, v) => s + this.rel.edge(v, n).affinity, 0) / voters.length;
+    const [a, b] = nominees as [EntityId, EntityId];
+    const colder = warmth(a) <= warmth(b) ? a : b;
+    if (colder === PLAYER) return; // the player makes their own case, or does not
+    if (new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:house-plea-call:${key}`)).next() < PLEA.nomineeChance) this.holdHousePlea(colder);
+  }
+
+  /** ORW-57: the plea the player heard, handed to the narrator for the turn it is new (the same one-turn rule as a meeting): who spoke, by name, and nothing else. */
+  private housePleaForNarrator(): { caller: string; byPlayer?: true } | undefined {
+    const live = this.live;
+    if (!live || !this.house || this.napAsleep || (live.evictionOrder ?? []).includes(PLAYER)) return undefined;
+    const p = (live.housePleas ?? []).filter((x) => x.playerPresent).at(-1);
+    if (!p || p.week !== live.week) return undefined;
+    const id = `plea:${p.week}`;
+    const msg = this.lastNotedMessageId();
+    if (live.housePleaShown && live.housePleaShown.id === id && live.housePleaShown.msg !== msg) return undefined;
+    live.housePleaShown = { id, ...(msg !== undefined ? { msg } : {}) };
+    this.backgroundPersist();
+    return { caller: this.nameOf(p.caller), ...(p.caller === PLAYER ? { byPlayer: true as const } : {}) };
   }
   private candorOf(id: EntityId): number {
     const c = this.agendaCharacterOf(id);
@@ -11185,8 +11246,12 @@ export class GameSessionAdapter implements GameSession {
     const living = new Set(this.livingIds());
     const people = this.house.npcs.filter((n) => living.has(n.id)).map((n) => ({ id: n.id, names: [n.name, n.name.split(/\s+/)[0]!].filter((x) => x.length >= 2) }));
     const call = parsePlayerMeetingCall(text, people);
-    if (!call?.claim || !call.accused) return false;
-    if (!canCallMeeting("player")) return false;
+    if (!call || !canCallMeeting("player")) return false;
+    if (!call.claim || !call.accused) { // ORW-57: the house is called together and nobody is accused: the player speaks for themselves
+      const why = this.pleaRefusal(PLAYER);
+      if (why !== undefined) { this.playerMeetingRefusal = why; return false; }
+      return this.holdHousePlea(PLAYER) !== undefined;
+    }
     const refusal = this.meetingRefusal({ caller: PLAYER, accused: call.accused, claim: call.claim });
     if (refusal !== undefined) { if (refusal !== "invalid") this.playerMeetingRefusal = refusal; return false; } // ORW-593: a refused call is told to the narrator with its in-world reason, so no meeting is improvised
     return this.holdHouseMeeting({ caller: PLAYER, accused: call.accused, claim: call.claim }) !== undefined;
@@ -26248,7 +26313,8 @@ export class GameSessionAdapter implements GameSession {
     const view3b = longNightNow ? { ...view3, longNight: longNightNow } : view3;
     const view4 = this.claimSourceNote ? { ...view3b, sourceNote: this.claimSourceNote } : view3b; // 0152: the answer to "who told you that?", this turn only
     const meetingNow = this.houseMeetingForNarrator(); // 0156 slice 7b: a meeting the player was in the house and awake to hear (one turn; absent otherwise)
-    const view5 = meetingNow ? { ...view4, houseMeeting: meetingNow } : view4;
+    const pleaNow = this.housePleaForNarrator(); // ORW-57
+    const view5 = { ...(meetingNow ? { ...view4, houseMeeting: meetingNow } : view4), ...(pleaNow ? { housePlea: pleaNow } : {}) };
     const view6a = this.playerMeetingRefusal ? { ...view5, houseMeetingRefused: this.playerMeetingRefusal } : view5; // ORW-593: a refused call, with its in-world reason (this turn only)
     const bedHeld = this.bedtimeHeldForNarrator(); // ORW-920: a bed the engine held, told to the narrator (this turn and the next, only before the night)
     const view6a2 = this.talkedAboutPlayer() ? { ...view6a, talkedAboutYou: true as const } : view6a; // ORW-743: one bit
