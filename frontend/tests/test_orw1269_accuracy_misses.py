@@ -45,6 +45,15 @@ def test_a_measure_with_nothing_to_measure_is_not_a_miss():
     assert ar.missed_targets(r) == []
 
 
+def test_time_to_first_word_misses_above_seven_seconds_and_not_at_it():
+    """ORW-1252: the contract's speed measure, the season's median time to first word no worse than the pre-contract ~7 s."""
+    ok = _report([_row()])
+    assert ar.missed_targets(dict(ok, ttfwSeasonP50Ms=7000, ttfwSeasonN=40)) == []
+    names = ar.missed_targets(dict(ok, ttfwSeasonP50Ms=9400, ttfwSeasonN=40))
+    assert names == ["time to first word: 9.4s median over 40 turns (target 7s or less)"]
+    assert ar.missed_targets(dict(ok, ttfwSeasonP50Ms=None, ttfwSeasonN=0)) == [], "no timing lines is nothing to measure, not a miss"
+
+
 def test_mid_talk_departures_miss_below_one_hundred_percent():
     r = dict(_report([_row()]), midTalkVoicedRate=0.5)
     assert any(n.startswith("mid-talk departures voiced: 50%") for n in ar.missed_targets(r))
