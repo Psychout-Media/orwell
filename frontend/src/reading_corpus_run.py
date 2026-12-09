@@ -88,11 +88,11 @@ def _by_intent(rows: list, results: list, corpus) -> dict:
     return out
 
 
-def gate_pass(changing: list, wrong_commits: int, p95_ms: float) -> bool:
-    """The owner's bar (2026-12-06): at most 1 wrong commit and the game-changing kinds read right (98 percent of the rows labelled with one, taken together). The exact-match rate over every kind is
-    reported but no longer gates; the 2 s p95 latency limit stays."""
+def gate_pass(changing: list, wrong_commits: int, p95_ms: float, rows: int) -> bool:
+    """The owner's bar (2026-12-08): at most 2 percent of all rows commit something wrong and at least 95 percent of the rows labelled with a game-changing kind are read right (taken together). One run's
+    verdict; the bar itself is read as the AVERAGE of two runs. The exact-match rate over every kind is reported but does not gate; the 2 s p95 latency limit stays."""
     correct, total = changing
-    return bool(total and correct / total >= 0.98 and wrong_commits <= 1 and p95_ms <= 2000)
+    return bool(total and rows and correct / total >= 0.95 and wrong_commits / rows <= 0.02 and p95_ms <= 2000)
 
 
 async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False) -> dict:
@@ -178,7 +178,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
     return {"baseline": baseline, "movement": [sum(bool(corpus.first_matches(results[i][0]["proposals"], rows[i])) for i in moved), len(moved)],
             "movementWrongCommits": sum(1 for w in wrong_rows if w["act"] in reading_baseline.MOVEMENT_KINDS),
             "harm": {h: sum(1 for w in wrong_rows if w["harm"] == h) for h in ("high", "low")}, "model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
-            "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95)}
+            "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95, n)}
 
 
 REQUEST_FLAG = "reading-corpus-requested"

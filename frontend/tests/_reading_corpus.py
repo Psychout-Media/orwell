@@ -1,4 +1,4 @@
-"""ORW-1289: the labelled reading corpus and its scorer (TC-3.1 criterion 2: kind and target match the label on at least 98 percent, at most 1 wrong commit per 200)."""
+"""ORW-1289: the labelled reading corpus and its scorer (TC-3.1 criterion 2: the owner's bar of 2026-12-08: at least 95 percent recall and at most 2 percent wrong commits, averaged over two runs)."""
 import json
 import os
 

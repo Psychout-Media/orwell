@@ -43,11 +43,11 @@ def test_the_per_intent_view_counts_outcomes_never_text():
 
 
 def test_the_pass_flag_is_the_owners_bar():
-    assert rcr.gate_pass([49, 50], 1, 2000) is True  # a harmless mix-up elsewhere no longer fails it
-    assert rcr.gate_pass([48, 50], 0, 10) is False  # a game-changing kind read wrong
-    assert rcr.gate_pass([50, 50], 2, 10) is False  # a second wrong commit
-    assert rcr.gate_pass([50, 50], 0, 2001) is False
-    assert rcr.gate_pass([0, 0], 0, 10) is False  # nothing measured is not a pass
+    assert rcr.gate_pass([95, 100], 2, 2000, 100) is True  # exactly the owner's line: 95 percent recall, 2 percent wrong
+    assert rcr.gate_pass([94, 100], 0, 10, 100) is False  # recall below 95
+    assert rcr.gate_pass([100, 100], 3, 10, 100) is False  # wrong commits above 2 percent
+    assert rcr.gate_pass([100, 100], 0, 2001, 100) is False
+    assert rcr.gate_pass([0, 0], 0, 10, 100) is False  # nothing measured is not a pass
 
 
 def test_promises_and_pitches_are_gated_as_game_changing():
