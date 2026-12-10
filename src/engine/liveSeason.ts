@@ -1107,7 +1107,9 @@ export interface LiveSeasonState {
   discretionSlips?: Array<{ tie: string; by: string; learnedBy: string[]; day: number; beat: number }>;
   /** ORW-727b (engine-only, persisted, played games only): the houseguest who agreed to a private word or to come over: the room they wait in and the in-game hour the hold lapses. One at a time (a newer ask replaces it). `private` = the room is closed to everyone else while it holds. */
   /** ORW-1313 (TC-5.3 acceptance 4): the rooms houseguests invited the player to (open-ledger entry id, who, which room, the game hour it was said). Engine-only; a stand ends after `APPOINTMENT_HOURS` or once the player has been there with them. */
-  appointments?: Array<{ entry: string; npc: string; room: string; hour: number }>;
+  appointments?: Array<{ entry: string; npc: string; room: string; hour: number; /** set once the houseguest has reached the room */ there?: true }>;
+  /** ORW-1313: invitations that ended without the player coming, waiting to be handed to the narrator once (engine-only, played games only). */
+  invitationBroke?: Array<{ npc: string; why: "pulled-away" | "room-unavailable" | "lapsed" }>;
   talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the hold came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true; /** ORW-1523: the game hour the talk began. */ since?: number; /** ORW-1523: who has walked in on it: `left` / `listening` gave it room (since `at`), `stayed` did not; no answer = not asked. */ joined?: Record<string, { at: number; answer?: "left" | "stayed" | "listening" }> };
   /** ORW-727b (engine-only, persisted, played games only): a houseguest's OWN ask for a private word, standing until the hour it lapses; the player accepts it through the same lever (the room, when the houseguest has one in mind). */
   talkAsk?: { npc: string; until: number; /** ORW-1174: the room they have in mind (a new HOH's own room); the player's yes goes there unless they name another. */ room?: string };
