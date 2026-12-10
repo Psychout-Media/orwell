@@ -1199,7 +1199,7 @@ export interface LiveSeasonState {
   compSilentOut?: string[];
   compSilentSeen?: boolean;
   /** ORW-927: when that same press CROWNED the competition (so `competition` is already gone), the crowned winner and every houseguest the comp put out, kept so the next message can still be told the exits and the winner. Cleared with `compSilentOut`. */
-  compSilentCrown?: { winner: string; out: string[] };
+  compSilentCrown?: { winner: string; out: string[]; told?: string[] };
   dailyRecapEventCursor?: number;
   /** ORW-1165: per closed day, the [from, to) slice of the append-only record its recap read (so the day's digest can be rebuilt). Absent on a save from before this. */
   dailyRecapRangeCursor?: Record<number, [number, number]>;

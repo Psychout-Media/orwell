@@ -72,6 +72,28 @@ describe("a press that crowns the competition in the same step", () => {
   it("is Vault-free: only public ids and names cross", () => {
     const { s } = crownedInOnePress();
     s.noteMessage({ messageId: "m2" });
-    expect(Object.keys(s.getGameState().ceremony.competition).sort()).toEqual(["justOut", "out", "stillIn"]);
+    const f = s.getGameState().ceremony.competition;
+    expect(Object.keys(f).sort()).toEqual(["justOut", "out", "stillIn"]);
+    const keys = new Set<string>();
+    const walk = (v: unknown): void => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { keys.add(k); walk(x); } };
+    walk(f);
+    expect([...keys].sort(), "every nested key is a public id or name").toEqual(["id", "justOut", "name", "out", "stillIn"]);
+  });
+
+  it("a hidden decision-cue reply that tells the crown marks it told: the player's next message is not handed the same exits and winner again", () => {
+    const { s } = crownedInOnePress();
+    expect(s.live.compSilentCrown, "the crown record exists before the reply").toBeDefined();
+    s.markCompetitionVoiced(); // the end of the reply the hidden cue produced (no noteMessage ran for it)
+    s.noteMessage({ messageId: "m2" });
+    expect(s.getGameState().ceremony.competition, "nothing is owed to the next player message").toBeUndefined();
+    expect(s.live.compSilentOut).toBeUndefined();
+    expect(s.live.compSilentCrown).toBeUndefined();
+  });
+
+  it("exits an earlier reply already voiced are carried on the crown so they stay marked ALREADY VOICED", () => {
+    const { s } = crownedInOnePress();
+    const crown = s.live.compSilentCrown;
+    expect(Array.isArray(crown.told ?? [])).toBe(true);
+    for (const id of crown.told ?? []) expect(s.live.compSilentOut).not.toContain(id);
   });
 });
