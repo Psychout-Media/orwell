@@ -37,6 +37,33 @@ Feature: The bloc vote pact
     Given the pact flag off
     Then a seeded season is byte-identical to main
 
+  Scenario: Allies agree the pact in a house-life scene
+    Given a bloc of three houseguests with ballots, and the eviction vote live
+    When one member of the bloc counts the votes with the others in a scene
+    Then a pact row records that member as the proposer, a nominee as the target and only members of the bloc
+
+  Scenario: Only counting the votes together, in a played game, forms a scene pact
+    Given the same bloc and the same vote, with nothing yet agreed
+    When the same members talk about something other than votes, or the player is in the scene, or a houseguest without a ballot is
+    Then no pact is agreed
+
+  Scenario: The pact flag off forms no scene pact
+    Given the same bloc and the same vote, with nothing yet agreed
+    When the pact flag is off and the same members count the votes
+    Then no pact is agreed
+
+  Scenario: A member who means to break a pact aimed at the player may warn them
+    Given a pact among three houseguests aimed at the player, whose member means to break it, is in the player's room and is close to them
+    When the pact is agreed
+    Then the player is told, by the breaker and about the proposer, that the proposer's group means them
+    And what they were told is true
+    And no view, tool result or narrator prompt the player can read carries a verdict, a keep chance or the pact row
+
+  Scenario: Only a breaker who really talks to the player tells them
+    Given a pact aimed at the player in which the breaker is out of the room, or not close to them, or is not the one breaking, or the pact is aimed at someone else
+    When each of those pacts is agreed
+    Then the player is told nothing
+
   @pending
   Scenario: Calibration gates hold
     Given 200 seeds of the bloc scenario and 300 seeds per play style
