@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("player_voice_count_only")  # ORW-1253: this file tests another layer (or the counter alone); player-voice stays count-only here
+
 al = importlib.import_module("src.agent_loop")
 llm_core = importlib.import_module("src.llm_core")
 oe = importlib.import_module("src.orwell_engine")

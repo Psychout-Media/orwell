@@ -19,7 +19,7 @@ import os
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("readable_board")
+pytestmark = pytest.mark.usefixtures("readable_board", "player_voice_count_only")  # ORW-1253: the stub narration acts for the player
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
