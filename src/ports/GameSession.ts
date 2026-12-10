@@ -2159,6 +2159,8 @@ export interface HostView {
   questions?: string[];
   /** ORW-719: present only when the PLAYER is the evictee. Per houseguest saying goodbye, the player's real public record with them (facts to voice; the narrator adds no other history). */
   goodbyes?: Array<{ speaker: string; record: string[] }>;
+  /** ORW-735: present (true) only when an NPC evictee holds the belief that the player TOLD them they voted to evict them. A telling, never a ballot. */
+  playerToldVote?: true;
 }
 
 /** The Vault-free result of advancing the game or resolving a decision. */
