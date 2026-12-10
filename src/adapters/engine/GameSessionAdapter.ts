@@ -166,7 +166,7 @@ import { AUDIENCE, crowdFor, emptyStanding, evictionKey, fanThreatFor, favoriteO
 import type { EditMoment, EditMomentKind } from "../../engine/editWorthiness";
 import { questionLive, questionAnswered } from "../../engine/voteQuestions";
 import { agendaDumpRows } from "../../engine/agendaDump";
-import { hostRegister, registerWords, hostQuestionTexts, playerRoles, goodbyeRecordLines, type HostLine } from "../../engine/productionHost";
+import { hostRegister, registerWords, hostQuestionTexts, playerRoles, goodbyeRecordLines, playerToldEvictee, type HostLine } from "../../engine/productionHost";
 import { pushbackFacts, type PushbackView } from "../../engine/producerPushback";
 import type { PlayerSaid, PlayerDid } from "../../engine/production";
 import { DIARY_CALLS, decideDiaryCall, awayHours, seenOf, callEventText, backEventText, playerVisitText, producerRegisterWords, type DiaryCallsState, type DiaryCallView } from "../../engine/diaryCalls";
@@ -26174,9 +26174,13 @@ export class GameSessionAdapter implements GameSession {
       }));
       if (rows.length) goodbyes = rows;
     }
+    // ORW-735: an NPC evictee the player told "I voted you out": the narrator is handed that telling, so the goodbye does not thank the player for keeping them.
+    const toldVote = s.playedGame === true && !!e.evictee && e.evictee !== player && (e.stage === "goodbye" || e.stage === "exit-interview" || e.stage === "result")
+      && playerToldEvictee(s.beliefs?.[e.evictee] ?? [], e.evictee, player, s.week);
     return {
       register: registerWords(hostRegister(this.gameSeed ?? 0)),
       ...(goodbyes ? { goodbyes } : {}),
+      ...(toldVote ? { playerToldVote: true as const } : {}),
       ...(s.hoh ? { hoh: nm(s.hoh) } : {}),
       ...(s.vetoHolder ? { vetoHolder: nm(s.vetoHolder), vetoUsed: !!s.vetoUsed } : {}),
       ...(roles.length ? { playerRoles: roles } : {}),

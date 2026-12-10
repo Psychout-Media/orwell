@@ -1,6 +1,7 @@
 import type { EntityId } from "../domain/ids";
 import { agendaRoll } from "./agenda";
 import { hostQuestions, type HostFact } from "./production";
+import type { BeliefClaim } from "./beliefStore";
 
 /**
  * THEME C slice C1 (ORW-667, spec 0210) - THE HOST ON EVICTION NIGHT. Pure, no I/O, no rng draw, no Vault handle, no hidden state.
@@ -88,4 +89,14 @@ export function goodbyeRecordLines(f: { approach?: { week: number; answered: boo
   if (f.putOnBlockByPlayerWeeks.length) out.push(`the player, as Head of Household, put them on the block in week ${f.putOnBlockByPlayerWeeks.join(", ")}`);
   if (out.length === 0) out.push("no scene, question or act between the two is on record");
   return out;
+}
+
+/**
+ * ORW-735 (W2-12): did the PLAYER tell this evicted houseguest they voted to evict them? True only when the evictee's own beliefs hold, unrefuted, a "voted against" claim
+ * about the evictee's own ballot-target, sourced to the player's own telling, from this week or the week before (the week rolls as the result lands). What was TOLD, never a
+ * ballot (those stay sealed); the player may have lied, which is why the narrator is handed the telling and not a verdict. Pure; no rng.
+ */
+export function playerToldEvictee(held: readonly BeliefClaim[], evictee: EntityId, player: EntityId, week: number): boolean {
+  return held.some((b) => b.value && !b.refuted && b.subject === player && b.source === player && b.week >= week - 1 && b.week <= week
+    && ((b.kind === "voted-against-me") || (b.kind === "heard-rumor" && b.nature === "voted-against" && b.object === evictee))); // the direct "I voted you out" (the evictee's own ballot, no object) or the rumor form about the evictee
 }

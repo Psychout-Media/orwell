@@ -2147,6 +2147,7 @@ export function renderHostBlock(view: GameStateView): string[] {
   }
   if (h.playerRoles?.length) out.push(`      The player's own public seat this week: ${h.playerRoles.join(", ")}. The host may speak to that plainly, as a fact about what the player did in the open.`);
   if (h.questions?.length) out.push(`      Public record the host may raise with ${ev.evictee?.name ?? "the evictee"} in the exit interview (their own choices first; ask in the host's own words, never a hidden thing): ${h.questions.join("; ")}.`);
+  if (h.playerToldVote && ev.evictee) out.push(`      ${neutralizeForPrompt(ev.evictee.name)} was told by the player that the player voted to evict them (the player's own telling; the ballots stay sealed). Their goodbye and exit interview start from that: they do not thank the player for keeping them.`);
   // ORW-719: the evicted PLAYER's goodbyes are voiced from each speaker's real record with the player, never from invented history.
   if (h.goodbyes?.length) {
     out.push(`      The house's goodbyes to the player. What each speaker may say about the player's conduct toward them comes only from the record listed under their name, and nothing else:`);
