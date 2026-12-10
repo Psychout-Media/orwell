@@ -26105,6 +26105,7 @@ export class GameSessionAdapter implements GameSession {
       hoh: s.hoh ? ref(s.hoh) : null,
       nominees: (s.nominees ?? []).map(ref),
       ...(published ? { field: (s.vetoField ?? []).map(ref) } : {}),
+      ...(published && s.ceremony?.draw?.hc?.picked !== undefined ? { houseguestsChoice: { drewIt: ref(s.ceremony.draw.hc.holder), picked: ref(s.ceremony.draw.hc.picked) } } : {}), // ORW-927: told when it happens, not first in the bedtime recap
       gathered: s.active.length,
       ...(s.timeOfDay ? { timeOfDay: TIME_OF_DAY_LABEL[s.timeOfDay] ?? String(s.timeOfDay) } : {}),
     };

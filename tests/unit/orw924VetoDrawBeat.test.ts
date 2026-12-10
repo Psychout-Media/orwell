@@ -86,3 +86,26 @@ describe("ORW-924: the veto draw's Continue presses carry a beat fact", () => {
     expect(renderVetoDrawBeatBlock({ ceremony: { veto: {} } } as never)).toEqual([]);
   });
 });
+
+describe("ORW-927: the draw beat tells the Houseguest's Choice when it happens", () => {
+  it("real path: when the draw includes the chip, the field-step beat names who drew it and who they picked (matching the published six); never before the field step", () => {
+    let seen: Any | undefined;
+    for (let seed = 1; seed <= 40 && !seen; seed++) {
+      const r = driveToTheDraw(seed, true);
+      const b = r.views.map((v) => v.vetoDrawBeat).find((x) => x?.houseguestsChoice);
+      if (b) seen = b;
+      for (const v of r.views) { const x = v.vetoDrawBeat; if (x && x.step !== "field") expect(x.houseguestsChoice).toBeUndefined(); }
+    }
+    expect(seen, "a played season in 1..40 draws the Houseguest's Choice chip").toBeDefined();
+    expect(seen!.step).toBe("field");
+    expect(seen!.field.map((f: Any) => f.id)).toContain(seen!.houseguestsChoice.picked.id);
+    const text = renderVetoDrawBeatBlock({ ceremony: { veto: { drawBeat: seen } } } as never).join("\n");
+    expect(text).toContain(`drawn by ${seen!.houseguestsChoice.drewIt.name}`);
+    expect(text).toContain(`picked ${seen!.houseguestsChoice.picked.name}`);
+  }, 180000);
+
+  it("render: no chip fact, no Houseguest's Choice line", () => {
+    const base = { step: "field", stepNumber: 2, of: 2, closed: false, hoh: { id: "h", name: "Role Two" }, nominees: [], gathered: 15, field: [{ id: "p", name: "Role 11" }] };
+    expect(renderVetoDrawBeatBlock({ ceremony: { veto: { drawBeat: base } } } as never).join("\n")).not.toMatch(/Houseguest's Choice chip/);
+  });
+});
