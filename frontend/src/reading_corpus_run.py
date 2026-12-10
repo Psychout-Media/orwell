@@ -54,7 +54,7 @@ def _harm(read: list, why: list) -> str:
 
 
 def parse_flag(text: str) -> tuple:
-    """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges; or `confirm-narrow`: only a search that names nobody and a bare go-on) and `baseline`. Empty = the default model, the new reading, no second read."""
+    """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges; or `confirm-narrow`: only a search that names nobody) and `baseline`. Empty = the default model, the new reading, no second read."""
     tokens = (text or "").split()
     models = [t for t in tokens if t not in ("confirm", "confirm-records", "confirm-narrow", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
     return (models[0] if models else None), "narrow" if "confirm-narrow" in tokens else "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
