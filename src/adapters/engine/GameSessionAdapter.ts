@@ -2843,7 +2843,28 @@ export class GameSessionAdapter implements GameSession {
         self: s.hoh && s.hoh !== m ? pactSelfPreservation({ hohOnMember: this.rel.edge(s.hoh, m).threat, hohLean: targetLean(this.rel.edge(s.hoh, p.target).threat, this.rel.edge(s.hoh, other).threat), loyalty: this.pactLoyaltyOf(m) }) : 0 });
       verdicts[m] = pactVerdict({ pull, roll: new SeededRandom(hashSeed(pactRollKey(seed, id, m))).next(), defects: defectsFromPact(this.rel.bondStrength(m, other), weakestInside) });
     }
-    return l.add({ week: s.week, ...(s.dayNumber !== undefined ? { day: s.dayNumber } : {}), proposer: p.proposer, members, declined, target: p.target, other, source: p.source, verdicts });
+    const row = l.add({ week: s.week, ...(s.dayNumber !== undefined ? { day: s.dayNumber } : {}), proposer: p.proposer, members, declined, target: p.target, other, source: p.source, verdicts });
+    if (p.source === "npc") this.pactBreakerWarnsPlayer(row);
+    return row;
+  }
+  /**
+   * 0212 slice 4 (ORW-1340) - THE TELLING ROUTE. A pact aimed at the player is not a secret every member keeps: a member whose own read is to break it, and who really talks to the player (same room and awake, or on their way to them), may warn them
+   * the proposer's group means them, on a keyed roll at their bond to the player. It goes in through the 0172 told-claims route (`targets-you`, true because it matches the pact; the player's own read of it is theirs), never as a number or a verdict.
+   */
+  private pactBreakerWarnsPlayer(row: BlocPact): void {
+    const s = this.live;
+    if (!s || row.target !== PLAYER) return;
+    const awake = this.awakeNow();
+    if (awake && !awake.has(PLAYER)) return;
+    const seed = this.gameSeed ?? 0;
+    for (const m of row.members) {
+      if (m === PLAYER || m === row.proposer || row.verdicts[m] !== "broken") continue;
+      const here = this.presence?.get(m) !== undefined && this.presence.get(m) === this.presence.get(PLAYER);
+      if (!(here || s.goalApproaches?.[m] !== undefined) || (awake && !awake.has(m))) continue;
+      if (new SeededRandom(hashSeed(`${seed}:pact-warn:${row.id}:${m}`)).next() >= this.rel.bondStrength(m, PLAYER)) continue;
+      const claim = planClaim({ speaker: m, listener: PLAYER, planner: row.proposer, told: PLAYER, agreed: row.target, mislead: false });
+      if (claim) this.tellClaim(claim);
+    }
   }
   /** 0212: the houseguest groups a pact can form among: each detected bloc (0043) and each named alliance (0107, with its 0172 leader). */
   private pactGroups(): Array<{ members: EntityId[]; leader?: EntityId }> {
