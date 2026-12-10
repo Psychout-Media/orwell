@@ -64,8 +64,11 @@ Feature: The bloc vote pact
     When each of those pacts is agreed
     Then the player is told nothing
 
-  @pending
+  # The 200-seed and 300-seed measurements are a runner job (tests/calibration/blocLiftReport.test.ts, calibrationPoTarget.test.ts: about an hour of CPU), too slow for the BDD legs.
+  # This scenario reads the committed result, tests/calibration/blocPactMeasured.json (measured 2026-12-10, seeds 1-200 and 1-300, window unchanged), and asserts its recorded numbers against the spec bounds.
   Scenario: Calibration gates hold
-    Given 200 seeds of the bloc scenario and 300 seeds per play style
+    Given the recorded measurement of 200 seeds of the bloc scenario and 300 seeds per play style
     Then the bloc lift minus its noise is above zero
     And solid-play reach of the Final 2 stays within 12 to 20 percent
+    And passive and reckless play stay inside their own bands
+    And trio nomination shielding stays at zero violations
