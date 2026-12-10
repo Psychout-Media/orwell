@@ -2845,17 +2845,9 @@ export class GameSessionAdapter implements GameSession {
     }
     return l.add({ week: s.week, ...(s.dayNumber !== undefined ? { day: s.dayNumber } : {}), proposer: p.proposer, members, declined, target: p.target, other, source: p.source, verdicts });
   }
-  /**
-   * 0212 - the vote is live: the house's groups agree their pacts, once per week. A group is a detected bloc (0043) or a named alliance (0107), its NPC members with a ballot; the proposer is the group's 0172
-   * leader when they have a ballot, else the member most bonded to the rest; the target is the members' own vote reads (Borda, each read without the bloc or a pact), a member on the block shielded. A houseguest already in a pact this week is
-   * not asked again. Off / not a played game => nothing.
-   */
-  blocPactsAtTally(fn: readonly [EntityId, EntityId], voters: readonly EntityId[]): void {
-    const s = this.live;
-    if (!this.blocPactsOn() || !s) return;
-    const l = this.pactLedger();
-    if (l.formedIn(s.week)) return;
-    l.markFormed(s.week);
+  /** 0212: the houseguest groups a pact can form among: each detected bloc (0043) and each named alliance (0107, with its 0172 leader). */
+  private pactGroups(): Array<{ members: EntityId[]; leader?: EntityId }> {
+    const s = this.live!;
     const c = this.ctx();
     const groups: Array<{ members: EntityId[]; leader?: EntityId }> = [];
     const seen = new Set<string>();
@@ -2871,6 +2863,46 @@ export class GameSessionAdapter implements GameSession {
       const roles = s.groupLife?.[a.id]?.roles ?? {};
       push(a.members, a.members.find((m) => roles[m] === "leader"));
     }
+    return groups;
+  }
+  /**
+   * 0212 slice 3 / ORW-1340: a pact formed IN a house-life scene. When two or more houseguests of one bloc or named alliance count votes together while the eviction vote is live (the nominees are set), the
+   * one who started the scene puts the target and the others answer on their own read (`agreePact`). It forms at most one pact per member per week and none once the tally has agreed the week's pacts; the tally
+   * still agrees the rest for the groups no scene reached. Vault-class: nothing here is shown; the scene's own recorded line ("counted votes with") is all anyone sees. Played games only, no shared rng.
+   */
+  private pactFromScene(p: PlannedAction): void {
+    const s = this.live;
+    if (!this.blocPactsOn() || !s || p.kind !== "count-votes" || p.actor === PLAYER || p.with.includes(PLAYER)) return;
+    const fn = (s.finalNominees ?? s.nominees) as readonly EntityId[] | undefined;
+    if (!fn || fn.length !== 2 || s.finished) return;
+    const nominees: readonly [EntityId, EntityId] = [fn[0]!, fn[1]!];
+    const l = this.pactLedger();
+    if (l.formedIn(s.week)) return;
+    const voters = this.pactVoters(nominees);
+    const asked = [p.actor, ...p.with].filter((m) => voters.includes(m));
+    if (asked.length < 2) return;
+    const taken = new Set<EntityId>(l.openIn(s.week).flatMap((x) => x.members));
+    if (asked.some((m) => taken.has(m))) return;
+    const group = this.pactGroups().find((g) => asked.every((m) => g.members.includes(m)));
+    if (!group) return;
+    const c = this.ctx();
+    const target = pactTarget(nominees, group.members, asked, p.actor, (m) => voteChoice(m, [nominees[0], nominees[1]], c, [], s.hoh ?? undefined));
+    if (target === undefined) return;
+    if (this.agreePact(l, { proposer: p.actor, asked, target, fn: nominees, voters, source: "npc" })) s.blocPacts = l.toJSON();
+  }
+  /**
+   * 0212 - the vote is live: the house's groups agree their pacts, once per week. A group is a detected bloc (0043) or a named alliance (0107), its NPC members with a ballot; the proposer is the group's 0172
+   * leader when they have a ballot, else the member most bonded to the rest; the target is the members' own vote reads (Borda, each read without the bloc or a pact), a member on the block shielded. A houseguest already in a pact this week is
+   * not asked again. Off / not a played game => nothing.
+   */
+  blocPactsAtTally(fn: readonly [EntityId, EntityId], voters: readonly EntityId[]): void {
+    const s = this.live;
+    if (!this.blocPactsOn() || !s) return;
+    const l = this.pactLedger();
+    if (l.formedIn(s.week)) return;
+    l.markFormed(s.week);
+    const c = this.ctx();
+    const groups = this.pactGroups();
     const taken = new Set<EntityId>(l.openIn(s.week).flatMap((p) => p.members));
     for (const g of groups) {
       const eligible = g.members.filter((m) => m !== PLAYER && voters.includes(m) && !taken.has(m));
@@ -19619,6 +19651,7 @@ export class GameSessionAdapter implements GameSession {
         this.noteHeardCampaign(p, partner, presence, `${seed}:herd-voice:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}`); // ORW-692 (B1-8)
         this.noteCoupleTalk(p, partner, `${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}`); // ORW-767
         this.noteNomineeAssured(p, partner); // ORW-692 (B1-10)
+        this.pactFromScene(p); // 0212 slice 3 (ORW-1340): votes counted together in a scene can agree the week's pact
       }
     }
     return out;
