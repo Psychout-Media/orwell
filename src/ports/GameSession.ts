@@ -2494,7 +2494,7 @@ export type SummonOutcome = { outcome: "comes" | "on-the-way" | "not-coming"; cu
  */
 /** ORW-1313: see `recordHeldAssurance`. `from` is the houseguest who gave it; `withIds` the scene's named people (optional). */
 export type RecordHeldAssuranceReq = { from: string; kind: "safe" | "vote" | "loyal"; withIds?: string[] };
-export type RecordHeldAssuranceResult = { accepted: boolean; reason?: "off" | "no-game" | "bad-shape" | "not-here" };
+export type RecordHeldAssuranceResult = { accepted: boolean; reason?: "off" | "no-game" | "bad-shape" | "not-here" | "already-held" };
 
 export type TurnFactsView = {
   snapshotId: string;

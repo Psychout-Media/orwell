@@ -27532,6 +27532,9 @@ export class GameSessionAdapter implements GameSession {
     if (!wa) return { accepted: false, reason: "no-game" };
     const hearers = this.hearersOf(wa);
     if (!hearers.includes(from as string)) return { accepted: false, reason: "not-here" };
+    // ORW-1313 (review): the same houseguest's same assurance, still open this week, is never written twice (a repeat re-rolls sincerity, and the vote read needs every matching row to pass).
+    const standing = AssuranceLedger.fromJSON(this.live.assurances ?? { seq: 0, items: [] });
+    if (standing.all.some((x) => x.status === "open" && x.week === this.live!.week && x.from === from && x.to === PLAYER && x.kind === r.kind)) return { accepted: false, reason: "already-held" };
     const named = r.withIds ? new Set(r.withIds as string[]) : undefined;
     const heardBy = hearers.filter((w) => w !== (PLAYER as string) && w !== (from as string) && (!named || named.has(w))) as EntityId[];
     this.recordAssurance({ from, to: PLAYER, kind: r.kind, sincerity: 1, source: "npc", ...(heardBy.length ? { heardBy } : {}) });

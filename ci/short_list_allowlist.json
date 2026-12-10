@@ -2976,7 +2976,7 @@
    "name": "NARRATOR_READING_OWNED_TOOLS",
    "max": 1,
    "owner": "ORW-1313",
-   "reason": "internal tool-name set, not player text; the guard reaches it through an alias chain to _note_forced_choice(), which it reads as a deal",
+   "reason": "internal tool-name set the agent loop uses as its always-on model tool list; never shown to a player and never dealt as game text",
    "decision": "mechanics, not text a player reads"
   },
   {
@@ -2985,7 +2985,7 @@
    "name": "ALWAYS_AVAILABLE",
    "max": 1,
    "owner": "ORW-1313",
-   "reason": "internal tool-name set, not player text; the guard reaches it through an alias chain to _note_forced_choice(), which it reads as a deal",
+   "reason": "internal tool-name set the agent loop uses as its always-on model tool list; never shown to a player and never dealt as game text",
    "decision": "mechanics, not text a player reads"
   }
  ]

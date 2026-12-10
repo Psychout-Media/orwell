@@ -40,6 +40,15 @@ describe("ORW-1313: the held assurance is written once the reply passed", () => 
     expect(r[0]!.heardBy).not.toContain(elsewhere);
   });
 
+  it("never writes the same houseguest's same open assurance twice in a week (review)", () => {
+    const { g, p, giver } = scene();
+    const before = rows(p).length;
+    expect(g.recordHeldAssurance({ from: giver, kind: "safe" })).toEqual({ accepted: true });
+    expect(g.recordHeldAssurance({ from: giver, kind: "safe" })).toEqual({ accepted: false, reason: "already-held" });
+    expect(rows(p).length - before).toBe(1);
+    expect(g.recordHeldAssurance({ from: giver, kind: "vote" })).toEqual({ accepted: true });
+  });
+
   it("limits who heard it to the scene's named people when given", () => {
     const { g, p, giver } = scene();
     const before = rows(p).length;

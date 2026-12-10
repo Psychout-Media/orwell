@@ -3982,7 +3982,7 @@ def _promise_words_unfit(text, kind: str = "vote") -> str | None:
     if _PROMISE_HEDGE_RE.search(t):
         return "hedged"
     for c in _clauses(t):
-        if kind == "vote" and _PROMISE_VOTE_OUT_RE.search(c) and not _PROMISE_NEGATED_VOTE_RE.search(c):
+        if kind in ("vote", "safe") and _PROMISE_VOTE_OUT_RE.search(c) and not _PROMISE_NEGATED_VOTE_RE.search(c):  # a "safe" assurance covers the vote door too, so a vow to vote out is its opposite
             return "vote-out"
         if kind == "evict" and _PROMISE_NEGATED_VOTE_RE.search(c):
             return "vote-keep"  # ORW-1534: "I will not vote them out" is a vow to keep, the opposite
@@ -7200,8 +7200,13 @@ def _validate_voiced_promises(raw_items, roster_ids, standing, skip_by) -> list:
         if _unfit:
             _note_validator_drop("voiced-promise", _unfit)
             continue
-        if kind == _VOICED_SAFE or about in (None, "", "player"):
-            about = None  # a safe assurance is always to the player
+        if kind == _VOICED_SAFE:
+            if about not in (None, "", "player"):  # a safe assurance is to the player only; one that names another houseguest is a different promise, never broadened
+                _note_validator_drop("voiced-promise", "safe-about-other")
+                continue
+            about = None
+        elif about in (None, "", "player"):
+            about = None
         elif not (isinstance(about, str) and about in roster_ids and about != by):
             _note_validator_drop("voiced-promise", "about-not-on-roster")
             continue
