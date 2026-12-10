@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import os
 import time
 from typing import Any, Optional
 
@@ -33,6 +34,15 @@ def turn_reading_failed(user) -> bool:
 def turn_was_read(user) -> bool:
     """ORW-1553: did this turn's reading run? Only then does the storyteller go without the tools the reading owns; on a fallback or with no reading it keeps them, or the act is told and never done."""
     return (user or "default") in _READ_THIS_TURN
+
+
+def reading_decides_acts(user) -> bool:
+    """ORW-1300 (TC-3.12): this turn's reading read, so the pattern gates that guess what the player meant do not run. Rollback: ``ORWELL_READING_DECIDES_ACTS=0`` (read per call); ``ORWELL_FLAGS_OFF=1`` forces it off. A fallback turn or no reading keeps the old gates."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    if str(os.getenv("ORWELL_READING_DECIDES_ACTS", "")).strip().lower() in ("0", "false", "no", "off"):
+        return False
+    return turn_was_read(user)
 
 
 def _mark(user, result) -> None:

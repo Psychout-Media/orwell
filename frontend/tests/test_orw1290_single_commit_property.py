@@ -101,4 +101,26 @@ def test_the_turn_route_runs_no_old_move_slot_for_a_message_the_reading_owns():
     assert "_escort = None if _reading_owned else await escort_before_narrator(" in src
     chain = src[src.index("if _reading_owned:\n                pass"):]
     chain = chain[:chain.index("apply_escort(user, _escort, client_msg_id)")]
-    assert chain.count("elif") == 3 and "act_first_before_narrator" in chain  # follow, private talk, act-first: all behind the reading's own branch
+    assert chain.count("elif") == 4 and "act_first_before_narrator" in chain  # follow, private talk, the reading deciding (ORW-1300), act-first: all behind the reading's own branch
+
+
+def test_the_pattern_gates_stand_down_only_on_a_turn_the_reading_read(monkeypatch):
+    """ORW-1300 (TC-3.12): a read turn decides its own act; a fallback, no reading, or the rollback keeps the old gates."""
+    from src import reading_turn as rt
+    monkeypatch.delenv("ORWELL_READING_DECIDES_ACTS", raising=False)
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+    rt.start_turn("u-gates")
+    assert rt.reading_decides_acts("u-gates") is False  # no reading yet
+    rt._mark("u-gates", {"outcome": "fallback:error"})
+    assert rt.reading_decides_acts("u-gates") is False  # a failed call keeps the gates
+    rt._mark("u-gates", {"outcome": "read"})
+    assert rt.reading_decides_acts("u-gates") is True
+    monkeypatch.setenv("ORWELL_READING_DECIDES_ACTS", "0")
+    assert rt.reading_decides_acts("u-gates") is False  # the rollback
+    monkeypatch.delenv("ORWELL_READING_DECIDES_ACTS")
+    monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert rt.reading_decides_acts("u-gates") is False
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "routes" / "chat_helpers.py").read_text()
+    i = src.index("elif _reading_ran and reading_decides_acts(user):")
+    assert i < src.index("elif not await act_first_before_narrator(", i)  # the gate path is behind the reading's own branch
