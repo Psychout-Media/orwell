@@ -1,5 +1,7 @@
 import { Given, When, Then } from "@cucumber/cucumber";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { BbWorld } from "../support/world";
 import type { SessionSnapshot } from "../../src/engine/sessionSnapshot";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -215,6 +217,7 @@ When("the pact's votes are revealed", function (this: BbWorld) {
   const c = st(this);
   const off = branch(c.p!, false); count(off, c.p!.week); c.offLive = liveOf(off); c.offG = off;
   c.g = branch(c.p!, true);
+  (P(c.g) as unknown as { pactConfessions: () => unknown[] }).pactConfessions = () => []; // this scenario is the SEALED path; a breaker's own confession (ORW-1340 slice 4) is attributed by design and has its own scenario
   assert.ok(P(c.g).recordBlocPact({ proposer: PLAYER, present: [PLAYER, ...c.asked!], target: c.pact!.target }).accepted);
   c.rec = count(c.g, c.p!.week); c.onLive = liveOf(c.g);
 });
@@ -350,6 +353,44 @@ Then("a seeded season is byte-identical to main", function (this: BbWorld) {
 
 // --- Calibration gates hold (a runner gate: @pending here, measured by tests/calibration/blocPactReport.test.ts) ---------------------------------
 
-Given("200 seeds of the bloc scenario and 300 seeds per play style", function () { return "pending"; });
-Then("the bloc lift minus its noise is above zero", function () { return "pending"; });
-Then("solid-play reach of the Final 2 stays within 12 to 20 percent", function () { return "pending"; });
+type Measured = {
+  lift: { seeds: number; noise: number; minLift: number; pactOn: { cond: [number, number]; base: [number, number]; mateNomsCond: number; mateNomViolations: number }; control: { cond: [number, number]; base: [number, number] } };
+  arms: { seeds: number; pactOn: Record<"passive" | "solid" | "reckless", { reachedF2: number; wins: number }> };
+};
+let measured: Measured | undefined;
+const rate = (p: [number, number]): number => p[0] / p[1];
+
+Given("the recorded measurement of 200 seeds of the bloc scenario and 300 seeds per play style", function () {
+  measured = JSON.parse(readFileSync(join(process.cwd(), "tests", "calibration", "blocPactMeasured.json"), "utf8")) as Measured;
+  assert.equal(measured.lift.seeds, 200, "the bloc scenario was measured at 200 seeds");
+  assert.equal(measured.arms.seeds, 300, "each play style was measured at 300 seeds");
+});
+Then("the bloc lift minus its noise is above zero", function () {
+  const l = measured!.lift.pactOn;
+  const lift = rate(l.cond) - rate(l.base);
+  assert.ok(lift >= measured!.lift.minLift, `lift ${lift.toFixed(4)} is at least ${measured!.lift.minLift}`);
+  assert.ok(lift - measured!.lift.noise > 0, `lift ${lift.toFixed(4)} minus its noise ${measured!.lift.noise} is above zero`);
+  const c = measured!.lift.control;
+  assert.ok(Math.abs(rate(c.cond) - rate(l.cond)) < 0.005, "the pact flag moves this scenario's ballots by under half a point (pacts form only in played games)");
+});
+Then("solid-play reach of the Final 2 stays within 12 to 20 percent", function () {
+  const s = measured!.arms.pactOn.solid;
+  const r = (100 * s.reachedF2) / measured!.arms.seeds;
+  assert.ok(r >= 12 && r <= 20, `solid F2 reach ${r.toFixed(1)}% is inside 12-20%`);
+  const w = (100 * s.wins) / measured!.arms.seeds;
+  assert.ok(w >= 6 && w <= 10, `solid win ${w.toFixed(1)}% is inside 6-10%`);
+});
+Then("passive and reckless play stay inside their own bands", function () {
+  const { passive, reckless, solid } = measured!.arms.pactOn;
+  const n = measured!.arms.seeds;
+  const f2 = (a: { reachedF2: number }): number => (100 * a.reachedF2) / n;
+  assert.ok(f2(passive) >= 5 && f2(passive) <= 13, `passive F2 reach ${f2(passive).toFixed(1)}% is inside 5-13%`);
+  assert.ok((100 * passive.wins) / n < 5, "passive win is under 5%");
+  assert.ok(f2(reckless) < f2(solid), "reckless F2 reach is below solid");
+  assert.ok(reckless.wins < solid.wins, "reckless wins fewer than solid");
+});
+Then("trio nomination shielding stays at zero violations", function () {
+  const l = measured!.lift.pactOn;
+  assert.equal(l.mateNomViolations, 0, "no bloc HOH nominated a bloc-mate");
+  assert.ok(l.mateNomsCond <= 2, "bloc-mate nominations stay near zero against the unseeded baseline");
+});

@@ -1,0 +1,23 @@
+{
+  "measured": "2026-12-10, runner ubuntutest01, seed window unchanged (bloc scenario seeds 1-200 in four slices of 50; play styles seeds 1-300)",
+  "lift": {
+    "seeds": 200,
+    "noise": 0.012,
+    "minLift": 0.015,
+    "pactOn": { "cond": [2039, 2217], "base": [1465, 1634], "mateNomsCond": 1, "mateNomViolations": 0 },
+    "control": { "cond": [2039, 2217], "base": [1465, 1634] }
+  },
+  "arms": {
+    "seeds": 300,
+    "pactOn": {
+      "passive": { "reachedF2": 28, "wins": 14 },
+      "solid": { "reachedF2": 44, "wins": 27 },
+      "reckless": { "reachedF2": 15, "wins": 10 }
+    },
+    "control": {
+      "passive": { "reachedF2": 28, "wins": 14 },
+      "solid": { "reachedF2": 44, "wins": 27 },
+      "reckless": { "reachedF2": 15, "wins": 10 }
+    }
+  }
+}

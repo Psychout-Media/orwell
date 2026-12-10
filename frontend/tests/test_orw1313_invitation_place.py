@@ -32,3 +32,13 @@ def test_the_players_own_words_or_an_invitation_to_someone_else_carry_no_place()
 def test_the_extraction_prompt_lists_the_room_ids():
     p = ol._system_prompt()
     assert '"place"' in p and "hoh-room" in p and "diary-room" not in p
+
+
+def test_orw1313_change_of_plan_directive_hands_reason_without_script():
+    import importlib
+    ch = importlib.import_module("routes.chat_helpers")
+    d = ch._invitation_broke_directive([{"who": {"id": "npc:1", "name": "Role A"}, "why": "pulled-away"}, {"who": {"id": "npc:2", "name": "Role B"}, "why": "lapsed"}])
+    assert "Role A was pulled away" in d and "Role B waited" in d and "own manner" in d
+    for bad in (None, {}, [], [{"who": {"name": "Role A"}, "why": "x"}], [{"why": "lapsed"}]):
+        assert ch._invitation_broke_directive(bad) is None
+    assert "invitationBroke" in open(ch.__file__, encoding="utf-8").read()

@@ -341,3 +341,9 @@ def test_the_narrow_second_read_asks_only_about_a_nameless_search():
     out = asyncio.run(cf.confirm("t", props, call=call, roster={"a": "Role Alpha"}, changing=cf.NARROW_KINDS))
     assert "1. search" in seen["acts"] and "2." not in seen["acts"]
     assert [p["kind"] for p in out["proposals"]] == ["search", "talk", "advance", "move"] and out["proposals"][1]["unsure"] == "search"
+
+
+def test_the_second_read_does_not_call_looking_the_house_over_a_search():
+    """ORW-1300: 'I head off to look around the house. Where does everyone go?' was confirmed as a search in all four narrow runs."""
+    from src import reading_confirm as cf
+    assert "Looking a place over, looking around the house" in cf._SYSTEM and "is not a search" in cf._SYSTEM

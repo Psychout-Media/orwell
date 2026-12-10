@@ -324,7 +324,7 @@ import type { CompEffort } from "../../engine/liveSeason";
 import { ToldLedger } from "../../engine/heldFacts";
 import { buildShowBrief, openThreadsSection, upcomingLine, TURN_FACTS_MAX_CHARS } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock, type WorldBlockAnswer } from "../../engine/worldBlock";
-import { APPOINTMENT_HOURS } from "../../engine/invitations";
+import { APPOINTMENT_HOURS, type InvitationBrokeWhy } from "../../engine/invitations";
 import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
 import { isKnownRoom, roomCanonEntries, roomCanonProposal, canonBriefSection, saidByThose } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
@@ -2937,6 +2937,21 @@ export class GameSessionAdapter implements GameSession {
     }
     s.blocPacts = l.toJSON();
   }
+  /**
+   * 0212 slice 4 (ORW-1340) - THE CONFESSION ROUTE. After a visible break a member who broke owns up to the one kept member they are closest to, on a keyed roll at their honesty: that member alone now KNOWS who it was (an attributed break, the
+   * plain broken-promise cost, no witness fold); the rest of the pool stays sealed. Never to the player, never a number or a claim aloud. Returns who owned up to whom.
+   */
+  private pactConfessions(id: string, pool: readonly EntityId[], outcome: Readonly<Record<string, PactVerdict>>): Array<{ breaker: EntityId; wronged: EntityId }> {
+    const seed = this.gameSeed ?? 0;
+    const out: Array<{ breaker: EntityId; wronged: EntityId }> = [];
+    for (const b of pool) {
+      if (b === PLAYER || outcome[b] !== "broken") continue;
+      const kept = pool.filter((w) => w !== PLAYER && w !== b && outcome[w] === "kept").sort((x, y) => this.rel.bondStrength(b, y) - this.rel.bondStrength(b, x) || x.localeCompare(y));
+      if (!kept.length) continue;
+      if (new SeededRandom(hashSeed(`${seed}:pact-confess:${id}:${b}`)).next() < 1 - this.fakingCunningOf(b)) out.push({ breaker: b, wronged: kept[0]! });
+    }
+    return out;
+  }
   /** 0212 - the nominee `voter`'s ballot is bound to vote out (a kept verdict on an open pact of this week), or undefined. Legality is a veto (`pactBindsVote`). */
   blocPactBindFor(voter: EntityId, fn: readonly [EntityId, EntityId]): EntityId | undefined {
     const s = this.live;
@@ -2956,9 +2971,12 @@ export class GameSessionAdapter implements GameSession {
       if (!fn.includes(p.target)) continue;
       const at = pactAtCount(p, voteOf, votes);
       if (!l.resolve(p.id, at.outcome) || !at.visibleBreak) continue;
+      const owned = this.pactConfessions(p.id, at.pool, at.outcome); // 0212 slice 4: a breaker who owns up to a member they wronged is attributed to that member alone
       for (const w of at.pool) {
         if (w === PLAYER || at.outcome[w] !== "kept") continue;
-        const promisers = at.pool.filter((x) => x !== w);
+        const own = owned.filter((c) => c.wronged === w);
+        for (const c of own) this.applyBreakToWronged({ wronged: w, promisers: [c.breaker], sealed: false, witnesses: [] });
+        const promisers = at.pool.filter((x) => x !== w && !own.some((c) => c.breaker === x));
         if (promisers.length) this.applyBreakToWronged({ wronged: w, promisers, sealed: true, witnesses: [] });
       }
     }
@@ -9532,19 +9550,46 @@ export class GameSessionAdapter implements GameSession {
     s.appointments = [...list.filter((a) => a.npc !== speaker), { entry, npc: speaker, room: place, hour }]; // a newer invitation from the same houseguest replaces the older one
     return true;
   }
-  /** The invitations still standing: the entry is open, the window has not run out, and the player has not yet been there with them. A stand that ended is dropped here (the list only shrinks). */
+  /**
+   * The invitations still standing: the entry is open, the window has not run out, and the player has not yet been there with them. A stand that ended is dropped here (the list only shrinks).
+   * ORW-1313 (change of plan): a stand that ends with the player not having come is queued as a plain fact for the narrator (`invitationBrokeThisTurn`): `pulled-away` (they had reached the room and are no longer
+   * there, or are no longer in the house), `room-unavailable` (the room is closed to them at the end), else `lapsed`. A stand whose entry was closed by someone (kept, broken, withdrawn) or replaced by a newer one is not reported.
+   */
   private standingInvitations(): Array<{ entry: string; npc: EntityId; room: Room }> {
     const s = this.live;
     if (!s?.appointments?.length) return [];
     const now = this.absHour();
     const playerRoom = this.presence?.get(PLAYER);
+    const broke: Array<{ npc: string; why: InvitationBrokeWhy }> = [];
     const keep = s.appointments.filter((a) => {
       const e = this.openLedger.entries.find((x) => x.id === a.entry);
-      if (!e || e.status !== "open" || now - a.hour >= APPOINTMENT_HOURS) return false;
-      return !(playerRoom === a.room && this.presence?.get(a.npc as EntityId) === a.room); // met: they were there when the player came
+      if (!e || e.status !== "open") return false;
+      const npcRoom = this.presence?.get(a.npc as EntityId);
+      if (playerRoom === a.room && npcRoom === a.room) return false; // met: they were there when the player came
+      const gone = !this.livingIds().includes(a.npc as EntityId);
+      if (gone || (a.there === true && npcRoom !== a.room)) { broke.push({ npc: a.npc, why: "pulled-away" }); return false; }
+      if (now - a.hour >= APPOINTMENT_HOURS) { broke.push({ npc: a.npc, why: npcRoom !== a.room && this.roomAccessFor(a.room as Room, a.npc as EntityId) !== "open" ? "room-unavailable" : "lapsed" }); return false; }
+      return true;
     });
-    if (keep.length !== s.appointments.length) s.appointments = keep;
+    if (keep.length !== s.appointments.length) {
+      s.appointments = keep;
+      if (broke.length > 0) s.invitationBroke = [...(s.invitationBroke ?? []), ...broke];
+    }
     return keep.map((a) => ({ entry: a.entry, npc: a.npc as EntityId, room: a.room as Room }));
+  }
+  /** ORW-1313: the invitations that ended without the player coming, handed to the narrator once (on the next view it reads, and that message's re-reads), then gone. In memory: a restart mid-turn does not re-hand it. */
+  private invitationBrokeHanded: { msg: string | undefined; items: Array<{ who: NamedRef; why: InvitationBrokeWhy }> } | null = null;
+  private invitationBrokeThisTurn(): Array<{ who: NamedRef; why: InvitationBrokeWhy }> | null {
+    const s = this.live;
+    if (!s || s.playedGame !== true) return null;
+    const cur = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1] : undefined;
+    if (this.invitationBrokeHanded && this.invitationBrokeHanded.msg !== cur) this.invitationBrokeHanded = null; // handed on an earlier message: it is gone
+    if (s.invitationBroke?.length) {
+      const fresh = s.invitationBroke.map((b) => ({ who: { id: b.npc as EntityId, name: this.nameOf(b.npc as EntityId) }, why: b.why }));
+      delete s.invitationBroke;
+      this.invitationBrokeHanded = { msg: cur, items: [...(this.invitationBrokeHanded?.items ?? []), ...fresh] };
+    }
+    return this.invitationBrokeHanded && this.invitationBrokeHanded.items.length > 0 ? this.invitationBrokeHanded.items : null;
   }
   /** Walk each houseguest who invited the player somewhere to that room, once they are free (awake, in the house, not in a talk with the player). A move the engine refuses leaves them where they are; nothing is forced. */
   private invitationSweep(): void {
@@ -9555,9 +9600,11 @@ export class GameSessionAdapter implements GameSession {
     const away = this.notInHouseNow();
     const talking = this.tetheredBase();
     for (const st of stands) {
-      if (this.presence.get(st.npc) === st.room || talking.has(st.npc) || (awake && !awake.has(st.npc)) || away?.has(st.npc)) continue;
+      if (this.presence.get(st.npc) === st.room) { const ap = this.live?.appointments?.find((x) => x.entry === st.entry); if (ap) ap.there = true; continue; } // they are in the room: from here, leaving it before the player comes is being pulled away
+      if (talking.has(st.npc) || (awake && !awake.has(st.npc)) || away?.has(st.npc)) continue;
       if (this.roomAccessFor(st.room, st.npc) !== "open") continue;
       this.engineMoveNpc(st.npc, st.room, { category: "routine-personality", source: "invitation" });
+      if (this.presence.get(st.npc) === st.room) { const ap = this.live?.appointments?.find((x) => x.entry === st.entry); if (ap) ap.there = true; }
     }
   }
   /** Who is held where they are: the talk and approach holds (`tetheredBase`) plus a houseguest already waiting in the room they invited the player to. */
@@ -27983,6 +28030,7 @@ export class GameSessionAdapter implements GameSession {
       ...(this.playerMoveThisTurn() ? { playerMove: this.playerMoveThisTurn() as PlayerMoveView } : {}), // ORW-419: the engine-resolved move of the player's own, this turn (ORW-478: only on the message it was made for)
       ...(this.playerSearchThisTurn() ? { playerSearch: this.playerSearchThisTurn()! } : {}), // ORW-934: the search the engine walked for the player on this message
       ...(this.walkInThisTurn() ? { walkedIn: this.walkedInView(this.walkInThisTurn()!) } : {}), // ORW-473: walked in on a private talk this turn
+      ...((b) => (b ? { invitationBroke: b } : {}))(this.invitationBrokeThisTurn()), // ORW-1313: a houseguest's invitation ended without the player coming; the narrator voices why, once
       week: this.week,
       phase: this.phase,
       ...(this.timeOfDayEnabled && this.live?.timeOfDay ? { timeOfDay: this.live.timeOfDay, asleep: this.asleepNpcs() ?? [], ...(this.live?.ceremony ? {} : { awake: this.awakeNpcs() ?? [] }) } : {}), ...(this.timeOfDayEnabled && (this.live?.timeOfDay === "late-night" || this.live?.timeOfDay === "morning") && isEarlyMorning(this.live.nightDepth) ? { earlyMorning: true as const } : {}), // ORW-392 // ADR 0006: the public day-phase + who's turned in

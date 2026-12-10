@@ -2160,6 +2160,19 @@ def _walked_in_directive(walked_in) -> Optional[str]:
             + "\nVoice each reaction as written, in the houseguest's own manner. You are not told what they were saying: never invent the subject, a name they were plotting against, or a plan; the player learns only that a talk was happening and how each of them reacts.")
 
 
+def _invitation_broke_directive(broke) -> Optional[str]:
+    """ORW-1313: a houseguest asked the player to come find them in a room and could not keep to it (the engine's `invitationBroke`: who, and why as a plain word). The narrator voices the change of plan in the houseguest's own words;
+    nothing is scripted here. None when there is nothing to voice (fail-open)."""
+    if not isinstance(broke, list):
+        return None
+    how = {"pulled-away": "was pulled away before the player came", "room-unavailable": "could not stay because the room they named stopped being open to them", "lapsed": "waited as long as they could and then gave up on the player coming"}
+    lines = [f"- {b['who']['name']} {how[b['why']]}." for b in broke if isinstance(b, dict) and isinstance(b.get("who"), dict) and b["who"].get("name") and b.get("why") in how]
+    if not lines:
+        return None
+    return ("A HOUSEGUEST'S INVITATION TO THE PLAYER HAS ENDED WITHOUT THE PLAYER COMING (engine truth):\n" + "\n".join(lines)
+            + "\nLet the houseguest bring up the change of plan in their own manner when the player next sees or talks to them; do not invent a detail beyond the reason given, and do not narrate it as already settled between them.")
+
+
 # ORW-386 - "Look for Miguel. Where is he?" had no engine fact to answer it: whereabouts lists only the player's room and the rooms in sight, so two awake houseguests in a bedroom were in NO listed room and the
 # narrator invented closed doors ("the house isn't giving him up"). When the player asks where someone is or searches the house, the engine's house search (whereabouts with search=true) is handed in as facts:
 # each houseguest's ROOM and whether the player can walk in. A room and an access word only - never what anyone is doing or with whom.
@@ -11967,6 +11980,13 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _walk
         except Exception as e:
             logger.warning("[orwell] walk-in framing skipped for user=%s: %s", _gkey, e)
+        # ORW-1313: an invitation to a room that ended without the player coming - the engine hands the reason; the narrator voices it. Best-effort / fail-open.
+        try:
+            _ibk = _invitation_broke_directive(game_state.get("invitationBroke"))
+            if _ibk:
+                gm_prompt = gm_prompt + "\n\n" + _ibk
+        except Exception as e:
+            logger.warning("[orwell] invitation-broke framing skipped for user=%s: %s", _gkey, e)
         # ORW-386 - the player asks where someone is / searches the house: hand the narrator the engine's house search (each houseguest's room + whether the player can walk in) so it never invents closed doors.
         try:
             _TOLD_SPEAKERS.pop(_desync_key(user), None)  # ORW-1009: only this turn's house search can hand over a sighting

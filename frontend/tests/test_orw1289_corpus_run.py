@@ -86,3 +86,28 @@ def test_the_auth_is_resolved_as_the_endpoints_own_owner_and_id(monkeypatch):
         return [{"name": "readPlayerMessage", "arguments": {"proposals": [{"kind": "talk", "words": "hi"}]}}]
     asyncio.run(run_mod.run(2, call=ok))
     assert st._seen_resolver == {"owner": "role-owner", "sess_owner": "role-owner", "endpoint_id": "e"}
+
+
+def test_live_mode_runs_the_turns_own_nameless_search_check(monkeypatch):
+    """ORW-1300: plain runs never made the turn's second read, so they could not show what the live check does. `live` runs the same function the turn calls; plain still makes one call per row."""
+    _cfg(monkeypatch)
+    from tests import _reading_corpus as corpus
+    assert run_mod.parse_flag("live") == (None, "live", False) and run_mod.parse_flag("some-model live") == ("some-model", "live", False)
+
+    def stub():
+        seen = {"read": 0, "check": 0}
+
+        async def call(**kw):
+            if "verdicts" in str(kw.get("tools")):
+                seen["check"] += 1
+                return [{"arguments": {"verdicts": [{"number": 1, "does": False}]}}]
+            seen["read"] += 1
+            return [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "search", "words": "x", "sure": True, "targets": {"ids": []}}]}}]
+        return seen, call
+    row = corpus.rows()[:1]
+    seen, call = stub()
+    asyncio.run(run_mod.run(0, call=call, rows=row, confirm="live"))
+    assert seen["read"] >= 1 and seen["check"] == 1
+    seen, call = stub()
+    asyncio.run(run_mod.run(0, call=call, rows=row))
+    assert seen["read"] >= 1 and seen["check"] == 0

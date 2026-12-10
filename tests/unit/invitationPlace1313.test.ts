@@ -100,3 +100,62 @@ describe("ORW-1313 acceptance 4: an invitation with a place is kept", () => {
     expect(sess.live.appointments ?? []).toHaveLength(0);
   });
 });
+
+describe("ORW-1313 change of plan: an invitation that ends without the player coming is handed over once", () => {
+  const view = (sess: any) => sess.getGameState().invitationBroke as Array<{ who: { id: string; name: string }; why: string }> | undefined;
+  const nextMessage = (sess: any, id: string) => { sess.seenMessageIds.push(id); };
+
+  it("the wait lapses: the next view carries who and why, one key, then it is gone", async () => {
+    const { sess, there, speaker, say } = await scene(11, "u1313g");
+    say(there);
+    sess.invitationSweep();
+    sess.live.appointments[0].hour = sess.absHour() - APPOINTMENT_HOURS - 1;
+    sess.tetheredIds(); // the stand ends here
+    nextMessage(sess, "m-lapse");
+    const first = view(sess);
+    expect(first).toHaveLength(1);
+    expect(first![0]).toMatchObject({ who: { id: speaker }, why: "lapsed" });
+    expect(Object.keys(first![0]).sort()).toEqual(["who", "why"]);
+    expect(view(sess)).toHaveLength(1); // the same message's re-read
+    nextMessage(sess, "m-after");
+    expect(view(sess)).toBeUndefined();
+  });
+
+  it("pulled away: they reached the room and then were taken elsewhere", async () => {
+    const { sess, here, there, speaker, say } = await scene(11, "u1313h");
+    say(there);
+    sess.invitationSweep();
+    expect(sess.presence.get(speaker)).toBe(there);
+    sess.presence.set(speaker, here); // something else moved them
+    sess.tetheredIds();
+    nextMessage(sess, "m-pulled");
+    expect(view(sess)).toMatchObject([{ who: { id: speaker }, why: "pulled-away" }]);
+  });
+
+  it("the room closed to them: they never got there and it is reported as such", async () => {
+    const { sess, there, speaker, say } = await scene(11, "u1313i");
+    say(there);
+    sess.roomAccessFor = () => "closed";
+    sess.invitationSweep();
+    sess.live.appointments[0].hour = sess.absHour() - APPOINTMENT_HOURS - 1;
+    sess.tetheredIds();
+    nextMessage(sess, "m-closed");
+    expect(view(sess)).toMatchObject([{ who: { id: speaker }, why: "room-unavailable" }]);
+  });
+
+  it("met, replaced by a newer invitation, or a headless game report nothing", async () => {
+    const a = await scene(11, "u1313j");
+    a.say(a.there); a.sess.invitationSweep();
+    a.sess.presence.set(PLAYER, a.there); a.sess.tetheredIds();
+    nextMessage(a.sess, "m1");
+    expect(view(a.sess)).toBeUndefined();
+    const b = await scene(11, "u1313k");
+    b.say(b.there); b.say(b.here === "kitchen" ? "backyard" : "kitchen");
+    b.sess.tetheredIds(); nextMessage(b.sess, "m1");
+    expect(view(b.sess)).toBeUndefined();
+    const c = await scene(11, "u1313l");
+    c.sess.live.playedGame = false;
+    c.sess.live.invitationBroke = [{ npc: c.speaker, why: "lapsed" }];
+    expect(view(c.sess)).toBeUndefined();
+  });
+});

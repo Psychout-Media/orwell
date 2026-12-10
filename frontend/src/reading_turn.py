@@ -90,6 +90,19 @@ def model_call(sess: Any, user: Optional[str]) -> Optional[tuple]:
     return llm_tool_call_async, {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
 
 
+async def _check_nameless_search(text: str, res: dict, *, call, roster: dict, user, kw: dict) -> dict:
+    """ORW-1300: a search that names nobody (the player on their own, looking for company) is the one read the corpus shows going wrong without a name or a record to check. It is asked a second time, and only then; no other turn pays a second call. A failed check confirms nothing, so the search is plain talk."""
+    from src import reading_call as rc, reading_confirm as cf
+    if not any(p.get("kind") == "search" and not (p.get("targets") or {}).get("ids") for p in res.get("proposals") or []):
+        return res
+    t0 = time.monotonic()
+    c = await cf.confirm(text, res["proposals"], call=call, roster=roster, changing=cf.NARROW_KINDS, timeout_s=8.0, **kw)
+    rc._count(user, "reading-search-checks")
+    if c.get("failed"):
+        rc._count(user, "reading-search-check-failed")
+    return {**res, "proposals": c["proposals"], "latencyMs": res.get("latencyMs", 0.0) + (time.monotonic() - t0) * 1000.0}
+
+
 async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None, previous_reply: Optional[str] = None,
                                call: Any = None, engine: Any = None) -> Optional[dict]:
     """Make (or reuse) this message's reading. Returns the `reading_call.read` result, or None when nothing was read (flag off, no game started, a card decision open, nothing to read)."""
@@ -129,6 +142,8 @@ async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Op
         from routes.chat_helpers import room_names_of
         res = await rc.read(text, call=call, roster=roster, rooms=list(_HOUSE_ROOMS), history=history, here=str(here or ""), fence=_EXTRACTION_UNTRUSTED_FENCE, user=user,
                             room_names=room_names_of(wa), own_bed_room=str((wa or {}).get("playerBedRoom") or "") if isinstance(wa, dict) else "", **kw)  # ORW-1347: what a person in the house would know
+        if res.get("outcome") == "read":
+            res = await _check_nameless_search(text, res, call=call, roster=roster, user=user, kw=kw)  # ORW-1300
         logger.info("[reading] outcome=%s kinds=%s ms=%.0f user=%s", res["outcome"], [p["kind"] for p in res["proposals"]], res["latencyMs"], user)  # no content
         put(user, client_msg_id, res)
         return res
