@@ -2937,6 +2937,21 @@ export class GameSessionAdapter implements GameSession {
     }
     s.blocPacts = l.toJSON();
   }
+  /**
+   * 0212 slice 4 (ORW-1340) - THE CONFESSION ROUTE. After a visible break a member who broke owns up to the one kept member they are closest to, on a keyed roll at their honesty: that member alone now KNOWS who it was (an attributed break, the
+   * plain broken-promise cost, no witness fold); the rest of the pool stays sealed. Never to the player, never a number or a claim aloud. Returns who owned up to whom.
+   */
+  private pactConfessions(id: string, pool: readonly EntityId[], outcome: Readonly<Record<string, PactVerdict>>): Array<{ breaker: EntityId; wronged: EntityId }> {
+    const seed = this.gameSeed ?? 0;
+    const out: Array<{ breaker: EntityId; wronged: EntityId }> = [];
+    for (const b of pool) {
+      if (b === PLAYER || outcome[b] !== "broken") continue;
+      const kept = pool.filter((w) => w !== PLAYER && w !== b && outcome[w] === "kept").sort((x, y) => this.rel.bondStrength(b, y) - this.rel.bondStrength(b, x) || x.localeCompare(y));
+      if (!kept.length) continue;
+      if (new SeededRandom(hashSeed(`${seed}:pact-confess:${id}:${b}`)).next() < 1 - this.fakingCunningOf(b)) out.push({ breaker: b, wronged: kept[0]! });
+    }
+    return out;
+  }
   /** 0212 - the nominee `voter`'s ballot is bound to vote out (a kept verdict on an open pact of this week), or undefined. Legality is a veto (`pactBindsVote`). */
   blocPactBindFor(voter: EntityId, fn: readonly [EntityId, EntityId]): EntityId | undefined {
     const s = this.live;
@@ -2956,9 +2971,12 @@ export class GameSessionAdapter implements GameSession {
       if (!fn.includes(p.target)) continue;
       const at = pactAtCount(p, voteOf, votes);
       if (!l.resolve(p.id, at.outcome) || !at.visibleBreak) continue;
+      const owned = this.pactConfessions(p.id, at.pool, at.outcome); // 0212 slice 4: a breaker who owns up to a member they wronged is attributed to that member alone
       for (const w of at.pool) {
         if (w === PLAYER || at.outcome[w] !== "kept") continue;
-        const promisers = at.pool.filter((x) => x !== w);
+        const own = owned.filter((c) => c.wronged === w);
+        for (const c of own) this.applyBreakToWronged({ wronged: w, promisers: [c.breaker], sealed: false, witnesses: [] });
+        const promisers = at.pool.filter((x) => x !== w && !own.some((c) => c.breaker === x));
         if (promisers.length) this.applyBreakToWronged({ wronged: w, promisers, sealed: true, witnesses: [] });
       }
     }

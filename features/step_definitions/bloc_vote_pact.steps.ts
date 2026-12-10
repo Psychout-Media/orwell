@@ -215,6 +215,7 @@ When("the pact's votes are revealed", function (this: BbWorld) {
   const c = st(this);
   const off = branch(c.p!, false); count(off, c.p!.week); c.offLive = liveOf(off); c.offG = off;
   c.g = branch(c.p!, true);
+  (P(c.g) as unknown as { pactConfessions: () => unknown[] }).pactConfessions = () => []; // this scenario is the SEALED path; a breaker's own confession (ORW-1340 slice 4) is attributed by design and has its own scenario
   assert.ok(P(c.g).recordBlocPact({ proposer: PLAYER, present: [PLAYER, ...c.asked!], target: c.pact!.target }).accepted);
   c.rec = count(c.g, c.p!.week); c.onLive = liveOf(c.g);
 });
