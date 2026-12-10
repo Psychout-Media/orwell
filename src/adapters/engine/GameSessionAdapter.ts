@@ -2977,7 +2977,7 @@ export class GameSessionAdapter implements GameSession {
         const own = owned.filter((c) => c.wronged === w);
         for (const c of own) this.applyBreakToWronged({ wronged: w, promisers: [c.breaker], sealed: false, witnesses: [] });
         const promisers = at.pool.filter((x) => x !== w && !own.some((c) => c.breaker === x));
-        if (promisers.length && !own.length) this.applyBreakToWronged({ wronged: w, promisers, sealed: true, witnesses: [] });
+        if (promisers.length) this.applyBreakToWronged({ wronged: w, promisers, sealed: true, witnesses: [] });
       }
     }
     s.blocPacts = l.toJSON();
