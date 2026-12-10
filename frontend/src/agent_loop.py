@@ -7177,6 +7177,9 @@ _PROMISE_SIGNAL_RE = re.compile(
 
 # What the promise term means to the engine (the closed kinds `_PROMISE_WHATS` the engine judges from the board).
 _VOICED_PROMISE_WHAT = {"vote": "no-evict-vote", "loyal": "no-nominate", "evict": "evict-vote"}
+# ORW-1313: "you're safe with me" is a casual assurance to the player (both doors: not put up AND not voted out), not one of the typed terms above. A houseguest's draft assurance the one check dropped
+# is re-derived from the shown reply as the same kind it was written as, so a safe one is not lost (or narrowed to a single door) by the re-derivation.
+_VOICED_SAFE = "safe"
 
 
 def _validate_voiced_promises(raw_items, roster_ids, standing, skip_by) -> list:
@@ -7190,19 +7193,19 @@ def _validate_voiced_promises(raw_items, roster_ids, standing, skip_by) -> list:
             continue
         by, about, kind = it.get("by"), it.get("about"), it.get("kind")
         line = it.get("line") if isinstance(it.get("line"), str) else ""
-        if not (isinstance(by, str) and by in roster_ids) or kind not in _VOICED_PROMISE_WHAT or not line.strip():
+        if not (isinstance(by, str) and by in roster_ids) or (kind not in _VOICED_PROMISE_WHAT and kind != _VOICED_SAFE) or not line.strip():
             _note_validator_drop("voiced-promise", "malformed")
             continue
         _unfit = _promise_words_unfit(line, kind)  # ORW-1069: the promiser's own words decide polarity and firmness, never the extraction's label alone
         if _unfit:
             _note_validator_drop("voiced-promise", _unfit)
             continue
-        if about in (None, "", "player"):
-            about = None
+        if kind == _VOICED_SAFE or about in (None, "", "player"):
+            about = None  # a safe assurance is always to the player
         elif not (isinstance(about, str) and about in roster_ids and about != by):
             _note_validator_drop("voiced-promise", "about-not-on-roster")
             continue
-        key = (by, about or "")
+        key = (by, "safe:" if kind == _VOICED_SAFE else (about or ""))
         if key in seen or key in standing or by in (skip_by or ()):
             continue
         seen.add(key)
@@ -7267,8 +7270,8 @@ async def _auto_promise(narration, last_user, house, endpoint_url, model, header
                 "Find every promise a HOUSEGUEST (never the player) voiced in this Big Brother scene about how they will vote on who goes home, or "
                 "that they will not put someone on the block. Reply IMMEDIATELY with ONLY a JSON object, no prose, no code fence:\n"
                 '{"promises":[{"by":"<the promiser, an id from the ROSTER>","about":"<who the promise is about, an id from the ROSTER, or player when it is the player>",'
-                '"kind":"<vote|evict|loyal>","line":"<their promise in the words spoken>"}]}\n'
-                "vote = they promised to vote to KEEP someone; evict = they vowed their own vote to send someone OUT; loyal = they said they will not nominate someone. Include ONLY a clear, first-person "
+                '"kind":"<vote|evict|loyal|safe>","line":"<their promise in the words spoken>"}]}\n'
+                "vote = they promised to vote to KEEP someone; evict = they vowed their own vote to send someone OUT; loyal = they said they will not nominate someone; safe = they told the PLAYER, in general, that the player is safe with them (not going up or home) with no other target named. Include ONLY a clear, first-person "
                 "promise that was actually voiced and is firm and unconditional; a hope, a question, a threat, a hedge, an attempt ('I will try'), an 'if' promise or a promise by the player => leave it out. No promise voiced => "
                 '{"promises":[]}. NEVER invent an id not in the ROSTER.'},
             {"role": "user", "content":
@@ -7287,6 +7290,17 @@ async def _auto_promise(narration, last_user, house, endpoint_url, model, header
         from routes import chat_helpers as _ch_idem
         _any = False
         for it in items:
+            if it["kind"] == _VOICED_SAFE:
+                # ORW-1313: the casual assurance itself, as the dropped draft would have written it (the engine rolls the sincerity and takes who heard it from its own earshot read)
+                ra = await _oe.record_held_assurance(it["by"], "safe", None, user=owner)
+                if isinstance(ra, dict) and ra.get("accepted") is True:
+                    logger.info(f"[orwell] auto-promise recorded (safe) user={owner}")
+                    if isinstance(applied_out, list):
+                        applied_out.append(it["by"])
+                    _any = True
+                else:
+                    logger.info(f"[orwell] auto-promise (safe): the engine took nothing user={owner}")
+                continue
             # ORW-1534: a vow to vote someone out always names them (the player by id)
             subject = it["about"] or ("player" if it["kind"] == "evict" else None)
             promise = {"what": _VOICED_PROMISE_WHAT[it["kind"]], "from": it["by"], **({"subject": subject} if subject else {})}
