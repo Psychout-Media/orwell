@@ -2406,7 +2406,7 @@
    "path": "src/engine/momentPrompts.ts",
    "kind": "example",
    "name": "text",
-   "max": 5,
+   "max": 4,
    "owner": "ORW-510",
    "reason": "live narrator / moment prompt text"
   },

@@ -46,11 +46,11 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
   // 2026-07-16 re-baseline: the owner-mandated prompt-discipline batch (QUESTION DISCIPLINE — the
   // headline "hold for a direct player-facing question" hard stop — + its PACING cross-reference, the
   // NO OUTSIDE CONTACT world-texture line, and the SPEAKER TAGS MAY→ALWAYS upgrade) grew BASE to
-  // 46,056 chars. Consciously bumped, not widened to sneak past — this is exactly the class of addition
+  // 46,056 chars; ORW-1328 slice 2 then compressed it to 44,561 (budget 44,700). Consciously bumped, not widened to sneak past — this is exactly the class of addition
   // the gate exists to make visible.
   it("BASE_GAME_MASTER_PROMPT stays under its fixed-instruction budget", () => {
-    const BUDGET = 47_500; // +200 for ORW-1167: the one earshot line in the whereabouts guide (a shared room is never private); +100 for ORW-417: the nap lever's one manifest line (its instructions ride the per-turn NAP line instead); +200 for ORW-713: the one line telling the narrator ending the season is the player's own confirmed New Chat act, so it never offers a closed door
-    // ~11.75k tok — ≈2.0% over the 46,056-char post-2026-07-16 size
+    const BUDGET = 44_700; // ORW-1328 slice 2 ratchet down from 47,500 (44,561 now); // +200 for ORW-1167: the one earshot line in the whereabouts guide (a shared room is never private); +100 for ORW-417: the nap lever's one manifest line (its instructions ride the per-turn NAP line instead); +200 for ORW-713: the one line telling the narrator ending the season is the player's own confirmed New Chat act, so it never offers a closed door
+    // ≈0.3% over the 44,561-char post-ORW-1328-slice-2 size
     expect(BASE_GAME_MASTER_PROMPT.length).toBeLessThanOrEqual(BUDGET);
   });
 
