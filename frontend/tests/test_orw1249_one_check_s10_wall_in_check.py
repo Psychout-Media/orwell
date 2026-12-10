@@ -10,7 +10,7 @@ from test_one_check_wired import _on, _rw  # noqa: F401
 from test_one_check_wired_review import _drive2
 from test_orw408_sentence_rewrite import CLEAN_A
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("knowledge_rules_count_only")]  # ORW-1304: count mode vs promoted; the shipped default is in test_orw1304_secret_rules_live.py
 
 OWNER = "o-s10w"
 SEALED = "the lighthouse keeper debt"

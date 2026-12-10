@@ -128,10 +128,10 @@ def go_live_rules() -> "tuple[str, ...]":
     """ORW-1249: the rules that act (and the ones the C.2 verdict scores), from the setting `game_one_check_go_live_rules`."""
     try:
         from src.settings import get_setting
-        v = get_setting("game_one_check_go_live_rules", ["fact-judge", "scene-breaker"])
+        v = get_setting("game_one_check_go_live_rules", ["fact-judge", "scene-breaker", "knowledge-wall", "invented-confession", "tell-faithfulness"])
         return tuple(str(x) for x in (v or ()) if str(x))
     except Exception:  # failsoft-ok: the default set
-        return ("fact-judge", "scene-breaker")
+        return ("fact-judge", "scene-breaker", "knowledge-wall", "invented-confession", "tell-faithfulness")
 
 
 def reset_registry() -> None:

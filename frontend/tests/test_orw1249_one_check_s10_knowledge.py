@@ -5,6 +5,8 @@ import asyncio
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("knowledge_rules_count_only")  # ORW-1304: these pin the count-mode shapes; the rules are live by default (test_orw1304_secret_rules_live.py)
+
 import src.agent_tools  # noqa: F401  (import order: agent_tools before routes.chat_helpers)
 
 OWNER = "o-s10k"
@@ -43,7 +45,8 @@ def test_registers_in_count_mode_with_the_content_free_kind():
     from src import one_check
     from src.one_check_rules import knowledge, register_all
     register_all()
-    assert one_check.rule_mode(knowledge.RULE) == one_check.MODE_COUNT
+    assert one_check.rule_mode(knowledge.RULE) == one_check.MODE_COUNT  # this file's fixture: out of the go-live list
+    assert all(one_check.RULE_MODES[r] == one_check.MODE_COUNT for r in knowledge.RULES)  # the table; ORW-1304 makes them act through the go-live list
     assert one_check.WHITELIST["knowledge"] == ()
 
 

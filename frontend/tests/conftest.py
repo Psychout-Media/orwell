@@ -784,6 +784,16 @@ def readable_board(monkeypatch):
 
 
 @pytest.fixture
+def knowledge_rules_count_only(monkeypatch):
+    """ORW-1304: the knowledge wall, the invented-confession rule and the tell rule are live by default (a leak is rewritten). A test that models count mode against a promoted rule
+    starts from count mode, as before; its own `_promote()` (the rule table) still promotes."""
+    from src import one_check
+    real = one_check.go_live_rules
+    gone = ("knowledge-wall", "invented-confession", "tell-faithfulness")
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: tuple(r for r in real() if r not in gone))
+
+
+@pytest.fixture
 def no_rule_promoted(monkeypatch):
     """ORW-1249: nothing in the one check acts, so the streaming screens it would replace (the scene breaker among them) do."""
     from src import one_check

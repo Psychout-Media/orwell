@@ -36,7 +36,7 @@ def _settings(monkeypatch, **kv):
 
 
 def test_the_go_live_set_is_a_named_setting_with_the_judge_and_the_scene_breaker_by_default(monkeypatch):
-    assert one_check.go_live_rules() == ("fact-judge", "scene-breaker")
+    assert one_check.go_live_rules() == ("fact-judge", "scene-breaker", "knowledge-wall", "invented-confession", "tell-faithfulness")  # ORW-1304
     _settings(monkeypatch, game_one_check_go_live_rules=["scene-breaker"])
     assert one_check.go_live_rules() == ("scene-breaker",)
 

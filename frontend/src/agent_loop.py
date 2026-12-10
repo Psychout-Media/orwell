@@ -8500,15 +8500,18 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
     return "".join(out)
 
 
-async def _confession_guard(text: str, owner, player_msg=None) -> "tuple[str, list]":
+async def _confession_guard(text: str, owner, player_msg=None, oc_defer: bool = False) -> "tuple[str, list]":
     """N-17 - replace an INVENTED first-person confession line (no engine disclosure lever this turn) with a short in-voice deflection. Returns (text, [(old, new)]) so the caller mirrors the
-    replacement into the raw round buffer. Fail-open: any hiccup returns the text unchanged."""
+    replacement into the raw round buffer. Fail-open: any hiccup returns the text unchanged.
+    ORW-1304: with `oc_defer` (the one check judges this reply) a screen whose rule is promoted stands down: the check rewrites the whole reply instead of replacing a line."""
     if not text:
         return text, []
     try:
         from routes import chat_helpers
-        _t, _ops = chat_helpers.screen_invented_confession(owner, text, player_msg)  # ORW-1059: the player's own quoted words are never judged
-        _t2, _ops2 = chat_helpers.screen_tell_faithfulness(owner, _t)  # A50
+        _skip_cf = oc_defer and _oc_defers("invented-confession")
+        _skip_tf = oc_defer and _oc_defers("tell-faithfulness")
+        _t, _ops = (text, []) if _skip_cf else chat_helpers.screen_invented_confession(owner, text, player_msg)  # ORW-1059: the player's own quoted words are never judged
+        _t2, _ops2 = (_t, []) if _skip_tf else chat_helpers.screen_tell_faithfulness(owner, _t)  # A50
         for _cf_old, _cf_new in list(_ops):  # ORW-1259: a replaced confession and a replaced tell each leave a ledger line (characters of the old line)
             _guard_cuts.record_cut("invented-confession", _cf_old, owner)
         for _tf_old, _tf_new in list(_ops2):
@@ -11575,7 +11578,7 @@ async def _stream_agent_loop_impl(
         finally:
             _OC_REWRITE_PASS.reset(_oc_tok)
         guarded, _held_cut = _hold_generic_cutaway(guarded, False, _is_live_game)
-        cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg)
+        cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg, oc_defer=True)  # ORW-1304: the rewrite is re-checked
         from src.player_voice_guard import PlayerVoiceState as _PVS2
         pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False)  # a FRESH carry: the draft's open quote and recent words are not the rewrite's
         shown = await _knowledge_wall_guard(pv_text, owner, oc_defer=True)  # the rewrite is re-checked
@@ -12847,7 +12850,7 @@ async def _stream_agent_loop_impl(
                                     # presence wall runs right after it and is equally non-overridden: it
                                     # drops a phantom (off-scene/evicted) houseguest staged as present,
                                     # same-turn, before the player ever sees it.
-                                    _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
+                                    _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg, oc_defer=(_oc_on and not _oc_done))  # N-17; ORW-1304
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
                                     _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
@@ -13202,7 +13205,7 @@ async def _stream_agent_loop_impl(
                 # A0 knowledge wall: a Vault-Wall leak is never re-admitted by a fallback. A2 (#1726)
                 # presence wall runs right after it, equally non-overridden — drops a phantom
                 # (off-scene/evicted) houseguest staged as present, same-turn, before the player sees it.
-                _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
+                _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg, oc_defer=(_oc_on and not _oc_done))  # N-17; ORW-1304
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
                 _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
