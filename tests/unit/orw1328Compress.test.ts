@@ -20,7 +20,7 @@ describe("ORW-1328 compressed standing passages", () => {
     expect(base).toContain(rule);
   });
 
-  it("the standing rules are shorter than the 47,493-character size before this card", () => {
+  it("the standing rules are shorter than the 46,697-character size before this slice", () => {
     expect(base.length).toBeLessThan(45_000);
   });
 });
