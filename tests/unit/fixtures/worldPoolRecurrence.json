@@ -18,12 +18,13 @@
   "wipeout reel styles": { "maxWithin": 0.03, "minAcross": 500, "maxNext": 0.05, "before200": { "within": 0.612, "across": 8, "next": 0.971 } },
   "competition themes (worlds) WITH memory": { "maxWithin": 0.01, "minAcross": 80, "maxNext": 0.0, "before200": { "within": 0.278, "across": 24, "next": 0.842 } },
   "alliance names WITH memory": { "maxWithin": 0.0, "minAcross": 250, "maxNext": 0.0, "before200": { "within": 0, "across": 18, "next": 0.338 } },
+  "house room names": { "maxWithin": 0.0, "minAcross": 200, "maxNext": 0.30, "before200": { "within": 0, "across": 238, "next": 0.3098 } },
   "house theme WITH memory": { "maxWithin": 0.0, "minAcross": 20, "maxNext": 0.0, "before200": { "within": 0, "across": 24, "next": 0 } }
  },
  "open": {
   "competition mechanics": "30 mechanics (12 + 18); a season uses nearly all, so consecutive seasons share about 90 percent. Next PR: grow the library and let the writer author a mechanic variant per season.",
   "house theme (id)": "24 library themes; no season memory input is wired to a front-end ledger yet. With memory the next-season share is 0.",
-  "house room names": "13 names per library theme (24 themes). The writer-authored house (acceptHouseThemeDraft, this PR) replaces this once the front end authors one per season (next PR).",
+  "house room names": "Ratcheted at the measured floor, no code change: ids are stable room keys and names are already composed per theme (the plain word with one theme modifier, 14 rooms); 4 rooms (HOH room, landing, storage room, Diary Room) are the same plain word every season by the ORW-968 ruling, so the next-season share cannot fall below about 0.29 without reversing it. Names are fixed per theme id (houseTheme(id) takes no seed), so more variety needs the writer-authored house per season (acceptHouseThemeDraft is built; the front-end authoring is the open part) or a season-seeded name layer through every roomLabel call site.",
   "tie natures": "11 mechanic keys; next PR adds an authored tie story beside the key.",
   "gossip hedge / off-screen verbs": "cosmetic, stripped or rewritten before display; widened by composition only."
  }
