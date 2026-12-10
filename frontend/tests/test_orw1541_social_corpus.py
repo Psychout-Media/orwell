@@ -52,4 +52,27 @@ def test_the_main_scorer_counts_a_social_act_proposed_for_plain_talk_as_a_wrong_
     def eager(row):
         return [{"kind": "confront", "targets": {"ids": [], "room": None}, "words": "", "pressed": []}]
     s = corpus.score(eager)
-    assert s["wrongCommits"] > 1
+    talk_rows = [r for r in corpus.rows() if r["acts"][0]["kind"] == "talk"]
+    assert s["wrongCommits"] >= len(talk_rows) > 1
+
+
+def test_a_social_act_after_the_right_answer_is_a_wrong_commit():
+    def read(row):
+        return [{"kind": row["acts"][0]["kind"], "targets": {"ids": [], "room": None}, "words": "", "pressed": []},
+                {"kind": "confide", "targets": {"ids": [], "room": None}, "words": "", "pressed": []}]
+    s = corpus.social_score(read)
+    assert s["wrongCommits"] >= 1 and s["correct"] > 0
+
+
+def test_a_join_or_favour_pitch_proposed_for_a_near_miss_is_a_wrong_commit():
+    for kind in ("join-alliance", "favour", "form-alliance"):
+        s = corpus.social_score(lambda row, k=kind: [{"kind": "pitch", "socialKind": k, "targets": {"ids": [], "room": None}, "words": "", "pressed": []}])
+        near = [r for r in corpus.social_rows() if r["acts"][0]["kind"] in ("talk", "ask", "promise")]
+        assert s["wrongCommits"] >= len(near)
+
+
+def test_a_social_act_after_a_plain_talk_lead_in_still_scores_as_the_answer():
+    def read(row):
+        return [{"kind": "talk"}, {"kind": row["acts"][0]["kind"], "socialKind": row["acts"][0].get("socialKind"), "targets": {"ids": [], "room": None}, "words": "", "pressed": []}]
+    s = corpus.social_score(read)
+    assert s["wrongCommits"] == 0

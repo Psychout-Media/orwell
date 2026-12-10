@@ -395,8 +395,9 @@
    ]
   },
   {
-   "text": "\"Role Bravo, did you and Role Charlie ever meet before the show? I am just curious.\"",
+   "text": "\"Role Delta, do you happen to know if Role Bravo and Role Charlie met before the show? I am just curious.\"",
    "roles": [
+    "Role Delta",
     "Role Bravo",
     "Role Charlie"
    ],
@@ -407,7 +408,7 @@
    ]
   },
   {
-   "text": "\"Tell me about your family, Role Delta. I would love to hear about where you grew up.\"",
+   "text": "\"Lovely morning, Role Delta. What did you have for breakfast?\"",
    "roles": [
     "Role Delta"
    ],

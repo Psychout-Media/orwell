@@ -135,16 +135,22 @@ def social_rows() -> list:
         return json.load(fh)["rows"]
 
 
+def _is_social(p: dict) -> bool:
+    """A proposal the engine disposes as a social act: a social kind, or a pitch carrying one of the closed alliance/favour kinds (`reading_call.SOCIAL_KINDS`)."""
+    return p.get("kind") in SOCIAL_KINDS or (p.get("kind") == "pitch" and p.get("socialKind") in ("join-alliance", "favour", "form-alliance"))
+
+
 def social_score(read) -> dict:
-    """`read(row) -> proposals`. A row is right when the first proposal has the labelled kind (and socialKind, when labelled). A wrong commit is a social act (or a proposed alliance) proposed where the label
-    says something else. Row numbers only in `wrong`."""
+    """`read(row) -> proposals`. A row is right when the first proposal after any plain-talk lead-in has the labelled kind (and socialKind, when labelled). A wrong commit is ANY proposal of the reading, first or
+    later, that is a social act (or a proposed alliance, join or favour) other than the labelled one: the engine disposes each of them. Row numbers only in `wrong`."""
     rs = social_rows()
     correct, wrong = 0, []
     for i, r in enumerate(rs):
         want = r["acts"][0]
-        got = (read(r) or [{"kind": "talk"}])[0]
+        props = read(r) or [{"kind": "talk"}]
+        got = _after_lead_in(props, r)[0]
         ok = got.get("kind") == want["kind"] and (want.get("socialKind") is None or got.get("socialKind") == want["socialKind"])
         correct += ok
-        if not ok and (got.get("kind") in SOCIAL_KINDS or got.get("socialKind") == "form-alliance"):
+        if any(_is_social(p) and not (p.get("kind") == want["kind"] and (want.get("socialKind") is None or p.get("socialKind") == want["socialKind"])) for p in props):
             wrong.append(i)
     return {"n": len(rs), "correct": correct, "rate": correct / len(rs), "wrongCommits": len(wrong), "wrong": wrong}
