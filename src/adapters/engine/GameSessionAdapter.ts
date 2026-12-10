@@ -3871,7 +3871,7 @@ export class GameSessionAdapter implements GameSession {
     return declaredStance({ standing, pull: this.assurancePullOf(id, PLAYER), honesty: this.assuranceTraitsOf(id).honesty, keepRoll: new SeededRandom(hashSeed(key)).next(), lieRoll: new SeededRandom(hashSeed(`${key}:lie`)).next() });
   }
   /**
-   * ORW-737: who, of the houseguests here with the player, has made them NO promise about a decision that is still ahead and theirs to take: the HOH before nominations, and the HOH or veto holder while the
+   * ORW-737: who, of the deciders (in the room or not), has made them NO promise about a decision that is still ahead and theirs to take: the HOH before nominations, and the HOH or veto holder while the
    * player is on the block and the veto ceremony has not happened. A promise is one the engine holds: the declared stance (an assurance or an agreed plea), a deal, a typed ledger promise, or an offer of
    * their own still standing. The one check reads this so a handshake the narrator invents is rewritten before the player sees it. Names and which decision only.
    */
@@ -3882,8 +3882,9 @@ export class GameSessionAdapter implements GameSession {
     const beforeNominations = !block || block.length === 0;
     const vetoAhead = !!block && block.includes(PLAYER) && s.beat !== "eviction" && s.beat !== "final-eviction";
     if (!beforeNominations && !vetoAhead) return [];
-    const here = new Set<string>((this.whereabouts()?.present ?? []).map((p) => p.id as string));
-    const deciders = [...new Set([s.hoh, vetoAhead ? this.ceremony.vetoHolder : undefined])].filter((id): id is EntityId => !!id && id !== PLAYER && here.has(id));
+    // ORW-737: the decider need not be in the room. A narrator line that has the HOH promise the player something from the other side of the house is the same invented handshake, and a promise
+    // the engine does hold takes them off the list below wherever they are.
+    const deciders = [...new Set([s.hoh, vetoAhead ? this.ceremony.vetoHolder : undefined])].filter((id): id is EntityId => !!id && id !== PLAYER && this.livingIds().includes(id));
     const about = beforeNominations ? "nomination" as const : "veto" as const;
     const dealKinds: readonly string[] = beforeNominations ? ["safety", "final-two"] : ["veto-save"];
     const terms: readonly string[] = beforeNominations ? ["no-nominate", "final-two"] : ["use-veto-on"];
