@@ -35,8 +35,8 @@ def _settings(monkeypatch, **kv):
     monkeypatch.setattr(st, "get_setting", lambda k, d=None: kv[k] if k in kv else real(k, d))
 
 
-def test_the_go_live_set_is_a_named_setting_with_the_judge_the_scene_breaker_and_the_player_voice_by_default(monkeypatch):
-    assert one_check.go_live_rules() == ("fact-judge", "scene-breaker", "player-voice")  # ORW-1253: player-voice joined
+def test_the_go_live_set_is_a_named_setting_with_the_judge_the_scene_breaker_and_the_turn_rules_by_default(monkeypatch):
+    assert one_check.go_live_rules() == ("fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness")  # ORW-1253: player-voice; ORW-1304: the secret rules
     _settings(monkeypatch, game_one_check_go_live_rules=["scene-breaker"])
     assert one_check.go_live_rules() == ("scene-breaker",)
 
