@@ -3407,7 +3407,7 @@ export type GoodbyeTone = "warm" | "respectful" | "cold";
 /** The legal goodbye tones the PLAYER may choose for their own message (E34). */
 export const GOODBYE_TONES: readonly GoodbyeTone[] = ["warm", "respectful", "cold"];
 
-function goodbyeTone(sender: EntityId, evictee: EntityId, ctx: SeasonCtx): GoodbyeTone {
+export function goodbyeTone(sender: EntityId, evictee: EntityId, ctx: SeasonCtx): GoodbyeTone {
   const e = ctx.rel.edge(sender, evictee);
   if (e.affinity >= 0.6) return "warm";
   if (e.affinity <= 0.35) return "cold";
