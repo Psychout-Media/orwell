@@ -97,5 +97,6 @@ export function goodbyeRecordLines(f: { approach?: { week: number; answered: boo
  * ballot (those stay sealed); the player may have lied, which is why the narrator is handed the telling and not a verdict. Pure; no rng.
  */
 export function playerToldEvictee(held: readonly BeliefClaim[], evictee: EntityId, player: EntityId, week: number): boolean {
-  return held.some((b) => b.value && !b.refuted && b.kind === "heard-rumor" && b.nature === "voted-against" && b.subject === player && b.source === player && b.object === evictee && b.week >= week - 1 && b.week <= week);
+  return held.some((b) => b.value && !b.refuted && b.subject === player && b.source === player && b.week >= week - 1 && b.week <= week
+    && ((b.kind === "voted-against-me") || (b.kind === "heard-rumor" && b.nature === "voted-against" && b.object === evictee))); // the direct "I voted you out" (the evictee's own ballot, no object) or the rumor form about the evictee
 }

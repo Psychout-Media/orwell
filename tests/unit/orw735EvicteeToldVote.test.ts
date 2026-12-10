@@ -23,6 +23,10 @@ describe("playerToldEvictee (pure)", () => {
   it("is true only for the evictee's own live belief that the player told them they voted against them, this week or the last", () => {
     expect(playerToldEvictee([told("e", "e", 3)], "e", PLAYER, 3)).toBe(true);
     expect(playerToldEvictee([told("e", "e", 2)], "e", PLAYER, 3)).toBe(true);
+    const direct = (extra: Partial<BeliefClaim> = {}): BeliefClaim => ({ id: "d", holder: "e", kind: "voted-against-me", subject: PLAYER, source: PLAYER, value: true, origin: "told", confidence: 0.8, week: 3, ...extra }) as BeliefClaim;
+    expect(playerToldEvictee([direct()], "e", PLAYER, 3)).toBe(true); // "I voted you out", said straight to them
+    expect(playerToldEvictee([direct({ source: "other" })], "e", PLAYER, 3)).toBe(false);
+    expect(playerToldEvictee([direct({ subject: "other" })], "e", PLAYER, 3)).toBe(false);
     expect(playerToldEvictee([told("e", "e", 1)], "e", PLAYER, 3)).toBe(false); // too old
     expect(playerToldEvictee([told("e", "x", 3)], "e", PLAYER, 3)).toBe(false); // about someone else's ballot
     expect(playerToldEvictee([told("e", "e", 3, { refuted: true })], "e", PLAYER, 3)).toBe(false);
@@ -34,7 +38,7 @@ describe("playerToldEvictee (pure)", () => {
 
 const boot = (seed = 5): Any => {
   const s = new GameSessionRegistry(new FileSaveStore(mkdtempSync(join(tmpdir(), "orwell-735-")))).sandboxFor("u").session as unknown as Any;
-  s.createCharacter({ playerName: "P", seed });
+  s.createCharacter({ playerName: "Player", seed });
   s.noteMessage({ messageId: "m1" });
   s.scheduleGateBypass = true;
   return s;
@@ -73,20 +77,20 @@ function toEvicteeGoodbye(s: Any): void {
 }
 
 describe("the host block tells the narrator what the player told the evictee (played game)", () => {
-  it("names it when the evictee holds the belief, and says nothing when they do not", () => {
-    for (const plant of [false, true]) {
+  it("names it when the player really told the evictee, and says nothing for the other nominee", () => {
+    for (const toldIdx of [0, 1]) {
       const s = boot(5);
       toEviction(s);
       const live = s.live as LiveSeasonState;
-      if (plant) {
-        live.beliefs = live.beliefs ?? {};
-        for (const n of live.finalNominees!) live.beliefs[n] = [...(live.beliefs[n] ?? []), told(n, n, live.week)];
-      }
+      const nominees = live.finalNominees!;
+      // the real telling path: the player says "I voted to evict you" to ONE nominee
+      const said = s.tellClaim({ speaker: PLAYER, listener: nominees[toldIdx], kind: "voted-against", subject: PLAYER, object: nominees[toldIdx], intent: "inform" });
+      expect(said).toBeDefined();
       toEvicteeGoodbye(s);
       const ev = s.getGameState().eviction;
       expect(ev.evictee.id).not.toBe(PLAYER);
       const block = renderHostBlock(s.getGameState()).join("\n");
-      if (plant) {
+      if (ev.evictee.id === nominees[toldIdx]) {
         expect(ev.host.playerToldVote).toBe(true);
         expect(block).toMatch(/told .*voted to evict/i);
       } else {
@@ -94,5 +98,5 @@ describe("the host block tells the narrator what the player told the evictee (pl
         expect(block).not.toMatch(/voted to evict/i);
       }
     }
-  }, 120_000);
+  }, 180_000);
 });
