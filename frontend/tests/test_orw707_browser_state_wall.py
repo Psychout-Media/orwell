@@ -22,7 +22,7 @@ ALLOWED_TOP = {"started", "beatSeq", "pending", "eviction", "finished", "ceremon
                "unarrivedCount", "timeOfDay", "asleep", "awake", "earlyMorning", "dayNumber", "daySchedule", "watching", "casting", "castingHouse", "enterHouse"}
 # Engine state keys that are the NARRATOR's (the public showmances the house knows, legends, returners, producer cues, open offers, the jury house, ...).
 NARRATOR_TOP = ("whereabouts", "showmances", "notorietyLegend", "returningHouseguests", "diaryRoomInvite", "diaryCall", "producerPushback", "playerDiaryRoom", "playerDossier", "alliances", "openDealOffer",
-                "openVotePitch", "owedFavors", "playerMove", "walkedIn", "clockLabel", "weekDigests", "juryHouse", "requiredLever", "surfacedToPlayer", "interruption", "approachHeld")
+                "openVotePitch", "owedFavors", "playerMove", "walkedIn", "invitationBroke", "clockLabel", "weekDigests", "juryHouse", "requiredLever", "surfacedToPlayer", "interruption", "approachHeld")
 # The card facets that belong to the narrator and must never ride to the browser.
 NARRATOR_ONLY = ("biography", "archetype", "strategyStyle", "identityConcept", "voice", "outOrientation", "demeanor",
                  "physicalCharacteristics", "castingType", "ethnicity", "genderPresentation", "background", "vocation", "hometown", "age", "presentation")

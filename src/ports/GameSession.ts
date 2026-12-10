@@ -622,6 +622,8 @@ export interface GameStateView {
   playerSearch?: HouseSearchWalk;
   /** ORW-473: the player walked in on a private talk this turn (only on the message it happened on). */
   walkedIn?: WalkedInView;
+  /** ORW-1313: a houseguest's invitation to a room ended without the player coming, and why (`pulled-away`: they left the room or the house; `room-unavailable`; `lapsed`: the wait ran out). Present for one player message; the narrator voices the reason in its own words. Names and one key only. */
+  invitationBroke?: Array<{ who: NamedRef; why: "pulled-away" | "room-unavailable" | "lapsed" }>;
   /** ORW-737: the houseguests here with the player who have made them no promise about a decision still theirs to take (the HOH before nominations; the HOH or veto holder before the veto ceremony while the player is on the block). The one check rewrites a reply that has one of them promise. Absent when none. */
   unpromised?: Array<{ name: string; about: "nomination" | "veto" }>;
   player: PlayerCard | null;
