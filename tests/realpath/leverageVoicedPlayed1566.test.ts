@@ -16,7 +16,7 @@ describe("ORW-959 REAL PATH: a demand is voiced, then answered", () => {
     const tried: string[] = [];
     let done: { seed: number; voicedBefore: boolean; prompt: string; play: Play } | undefined;
     for (const seed of [2, 3, 4, 5, 6]) {
-      let stage: "look" | "refuse" | "end" = "look";
+      let stage: string = "look";
       let play: Play | undefined, voicedBefore = true, prompt = "";
       await playSeason({
         user: `orw1566-lev-${seed}`, seed, maxMessages: 400,
