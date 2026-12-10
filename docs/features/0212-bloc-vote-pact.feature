@@ -1,5 +1,5 @@
 # Feature 0212 - the bloc vote pact (ORW-1340). WIRED into the BDD gate (steps: features/step_definitions/bloc_vote_pact.steps.ts); on by default since 2026-12-09 (ORWELL_BLOC_PACT=0 turns it off). The calibration
-# gates are a runner measurement (tests/calibration/blocPactReport.test.ts), so that scenario is @pending here. Roles only, never names.
+# gates are a runner measurement (tests/calibration/blocPactReport.test.ts), so that scenario reads the recorded result. Roles only, never names.
 Feature: The bloc vote pact
   Allies agree a vote target in a scene and vote it together, bound by personality and stakes.
 
@@ -84,8 +84,11 @@ Feature: The bloc vote pact
     When the votes are counted and the break shows
     Then no view, tool result or narrator prompt the player can read carries a confession or a verdict
 
-  @pending
+  # The 200-seed and 300-seed measurements are a runner job (tests/calibration/blocLiftReport.test.ts, calibrationPoTarget.test.ts: about an hour of CPU), too slow for the BDD legs.
+  # This scenario reads the committed result, tests/calibration/blocPactMeasured.json (measured 2026-12-10, seeds 1-200 and 1-300, window unchanged), and asserts its recorded numbers against the spec bounds.
   Scenario: Calibration gates hold
-    Given 200 seeds of the bloc scenario and 300 seeds per play style
+    Given the recorded measurement of 200 seeds of the bloc scenario and 300 seeds per play style
     Then the bloc lift minus its noise is above zero
     And solid-play reach of the Final 2 stays within 12 to 20 percent
+    And passive and reckless play stay inside their own bands
+    And trio nomination shielding stays at zero violations
