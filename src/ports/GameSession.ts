@@ -1957,6 +1957,8 @@ export interface VetoDrawBeatView {
   nominees: NamedRef[];
   /** The six drawn to play, present only once the field step has published them. */
   field?: NamedRef[];
+  /** ORW-927: present only at the published field step, when the draw included a Houseguest's Choice chip: who drew it and who they picked to play. Public ceremony fact (already in the draw's own event). */
+  houseguestsChoice?: { drewIt: NamedRef; picked: NamedRef };
   gathered: number;
   timeOfDay?: string;
 }
