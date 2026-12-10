@@ -140,17 +140,23 @@ def _is_social(p: dict) -> bool:
     return p.get("kind") in SOCIAL_KINDS or (p.get("kind") == "pitch" and p.get("socialKind") in ("join-alliance", "favour", "form-alliance"))
 
 
-def social_score(read) -> dict:
-    """`read(row) -> proposals`. A row is right when the first proposal after any plain-talk lead-in has the labelled kind (and socialKind, when labelled). A wrong commit is ANY proposal of the reading, first or
-    later, that is a social act (or a proposed alliance, join or favour) other than the labelled one: the engine disposes each of them. Row numbers only in `wrong`."""
-    rs = social_rows()
+def social_score_rows(rs: list, proposals: list) -> dict:
+    """The social scoring over given rows and their proposals (a run's results, or a stub's): a row is right when the first proposal after any plain-talk lead-in has the labelled kind (and socialKind, when
+    labelled). A wrong commit is ANY proposal of the reading, first or later, that is a social act (or a proposed alliance, join or favour) other than the labelled one: the engine disposes each of them.
+    Row numbers only in `wrong`."""
     correct, wrong = 0, []
-    for i, r in enumerate(rs):
+    for i, (r, props) in enumerate(zip(rs, proposals)):
         want = r["acts"][0]
-        props = read(r) or [{"kind": "talk"}]
+        props = props or [{"kind": "talk"}]
         got = _after_lead_in(props, r)[0]
         ok = got.get("kind") == want["kind"] and (want.get("socialKind") is None or got.get("socialKind") == want["socialKind"])
         correct += ok
         if any(_is_social(p) and not (p.get("kind") == want["kind"] and (want.get("socialKind") is None or p.get("socialKind") == want["socialKind"])) for p in props):
             wrong.append(i)
-    return {"n": len(rs), "correct": correct, "rate": correct / len(rs), "wrongCommits": len(wrong), "wrong": wrong}
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong}
+
+
+def social_score(read) -> dict:
+    """`read(row) -> proposals`. See `social_score_rows`."""
+    rs = social_rows()
+    return social_score_rows(rs, [read(r) for r in rs])
