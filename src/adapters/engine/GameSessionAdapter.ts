@@ -302,7 +302,7 @@ import type { PhysicalCharacteristics } from "../../domain/physicalCharacteristi
 import { cleanWardrobe, cleanOnCamera, cleanPhotoHair, cleanLookSignature, cleanStyleLine, clipCodePoints } from "../../domain/physicalCharacteristics";
 import { buildPortraitPrompt, buildCastPortraitPrompts, physicalFacetToAppearance } from "../../engine/portraitPrompts";
 import { STYLE_ANCHOR_VARIANTS } from "../../engine/imageConstants";
-import { planEntrances, toastSpeakers, toastDone, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, PREMIERE_ARRIVAL_EVERY_MINUTES, PREMIERE_CIRCLE_AFTER_LAST_MINUTES, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
+import { planEntrances, toastSpeakers, toastDone, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, PREMIERE_ARRIVAL_EVERY_MINUTES, PREMIERE_CIRCLE_AFTER_LAST_MINUTES, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf, meetAttention, profileFit, playerGaveFor } from "../../engine/premiereEntrances";
 import type { Houseguest } from "../../engine/characterFactory";
 import { dealBornAbroad } from "../../engine/bornAbroad";
 import { drawBirthCountryName } from "../../engine/data/birthCountryNames";
@@ -12869,16 +12869,19 @@ export class GameSessionAdapter implements GameSession {
     const me = this.house!.player.id;
     const arrivedIds = pe.order.slice(0, pe.arrived);
     const lastId = pe.arrived > 0 ? pe.order[pe.arrived - 1] : undefined;
-    const speakerOf = (x: string): { id?: string; name: string; host?: true; isPlayer?: true; metPlayer?: true; manner?: "drawn-to" | "even" | "guarded" } => {
+    let batchHasPlayer = false; // ORW-1567: set below, before the batch is mapped
+    const speakerOf = (x: string): { id?: string; name: string; host?: true; isPlayer?: true; metPlayer?: true; manner?: "drawn-to" | "even" | "guarded"; playerGave?: Array<{ kind: "hometown" | "job"; value: string }> } => {
       if (x === "host") return { name: "The host", host: true };
       if (x === me) return { id: x, name: this.nameOf(x), isPlayer: true };
       const lean = pe.introduced ? this.meetLean(x) : undefined; // ORW-653 / 0205: the visible manner of an introduced houseguest toward the player, a plain word
-      return { id: x, name: this.nameOf(x), ...(pe.spokeWithPlayer?.includes(x) ? { metPlayer: true as const } : {}), ...(lean !== undefined ? { manner: meetMannerOf(lean) } : {}) }; // ORW-1130: metPlayer = already spoke with the player before the circle
+      const gave = pe.introduced && pe.spoke.indexOf(me) >= 0 && pe.spoke.indexOf(me) < pe.spoke.indexOf(x) && !batchHasPlayer ? this.meetPlayerGave(x) : undefined; // ORW-1567: answers the player's own introduction
+      return { id: x, name: this.nameOf(x), ...(pe.spokeWithPlayer?.includes(x) ? { metPlayer: true as const } : {}), ...(lean !== undefined ? { manner: meetMannerOf(lean) } : {}), ...(gave ? { playerGave: gave } : {}) }; // ORW-1130: metPlayer = already spoke with the player before the circle
     };
-    let speakers: Array<{ id?: string; name: string; host?: true; isPlayer?: true; metPlayer?: true; manner?: "drawn-to" | "even" | "guarded" }> | undefined;
+    let speakers: Array<{ id?: string; name: string; host?: true; isPlayer?: true; metPlayer?: true; manner?: "drawn-to" | "even" | "guarded"; playerGave?: Array<{ kind: "hometown" | "job"; value: string }> }> | undefined;
     if (pe.stage !== "entrances" && pe.spoke.length > 0) {
       const len = pe.spoke.length;
       const from = pe.lastRelease !== undefined && pe.lastRelease > 0 && pe.lastRelease <= len ? len - pe.lastRelease : (len % TOAST_BATCH === 0 ? len - TOAST_BATCH : len - (len % TOAST_BATCH));
+      batchHasPlayer = pe.spoke.slice(from).includes(me);
       speakers = pe.spoke.slice(from).map(speakerOf);
     }
     return {
@@ -13152,7 +13155,17 @@ export class GameSessionAdapter implements GameSession {
   private meetLean(id: EntityId): number | undefined {
     const npc = this.house?.npcs.find((n) => n.id === id);
     if (!npc || !this.house) return undefined;
-    return firstImpressionLean(this.gameSeed ?? 0, id, npc.character.age, this.house.player.character.age, npc.character.stats?.social);
+    const me = this.house.player.character;
+    const att = meetAttention(this.gameSeed ?? 0, id, npc.character.stats?.social);
+    return firstImpressionLean(this.gameSeed ?? 0, id, npc.character.age, me.age, npc.character.stats?.social, profileFit(npc.character, me), att);
+  }
+
+  /** ORW-1567 / 0205: the public things the player gave (hometown, job) that this houseguest picks up on in their own introduction; only once the player's own slot has passed (the player has introduced themselves). */
+  private meetPlayerGave(id: EntityId): Array<{ kind: "hometown" | "job"; value: string }> | undefined {
+    const npc = this.house?.npcs.find((n) => n.id === id);
+    if (!npc || !this.house) return undefined;
+    const g = playerGaveFor(this.gameSeed ?? 0, id, meetAttention(this.gameSeed ?? 0, id, npc.character.stats?.social), this.house.player.character);
+    return g.length ? g : undefined;
   }
 
   /**

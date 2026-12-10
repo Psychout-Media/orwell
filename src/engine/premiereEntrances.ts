@@ -45,13 +45,43 @@ export const PREMIERE_FIRST_READ: { affinity: number; trust: number } = { affini
  */
 export const MEET_FIRST_IMPRESSION: { affinity: number; trust: number } = { affinity: 0.03, trust: 0.015 };
 
-/** How one houseguest takes to the player on meeting, in [-1, 1]. Deterministic per (seed, houseguest). */
-export function firstImpressionLean(seed: number | string, npcId: string, npcAge: number | undefined, playerAge: number | undefined, npcSocial: number | undefined): number {
+/** The public facts of one houseguest the first read may use (all public card facets; never a stat). */
+export interface MeetPublic { hometown?: string; vocation?: string }
+
+/** ORW-1567 / 0205: how much of the player's public profile this houseguest takes in on meeting, in [0, 1]. A socially gifted houseguest (and a lucky draw on a keyed side stream) is warm and curious; a guarded or self-absorbed one takes in little. Pure; no shared rng. */
+export function meetAttention(seed: number | string, npcId: string, npcSocial: number | undefined): number {
+  const u = new SeededRandom(hashSeed(`${seed}:meet-attention:${npcId}`)).next();
+  const social = npcSocial !== undefined ? Math.max(0, Math.min(1, npcSocial / 100)) : 0.5;
+  return Math.max(0, Math.min(1, 0.6 * u + 0.4 * social));
+}
+
+const stateOf = (hometown: string | undefined): string => String(hometown ?? "").split(",").slice(1).join(",").trim().toLowerCase();
+const same = (a: string | undefined, b: string | undefined): boolean => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** ORW-1567: what the houseguest finds in common with (or apart from) the player's public profile, in [0, 1]: the same home state, the same line of work. Zero when nothing public matches. */
+export function profileFit(npc: MeetPublic, player: MeetPublic): number {
+  const st = stateOf(npc.hometown);
+  return Math.min(1, (st && st === stateOf(player.hometown) ? 0.6 : 0) + (same(npc.vocation, player.vocation) ? 0.4 : 0));
+}
+
+/** The public things the player gave that this houseguest picks up on (hometown, job): how many and which is a keyed pick scaled by their attention. Names/facts only, from the player's PUBLIC card. */
+export function playerGaveFor(seed: number | string, npcId: string, attention: number, player: MeetPublic): Array<{ kind: "hometown" | "job"; value: string }> {
+  const have: Array<{ kind: "hometown" | "job"; value: string }> = [];
+  if (player.hometown) have.push({ kind: "hometown", value: player.hometown });
+  if (player.vocation) have.push({ kind: "job", value: player.vocation });
+  const rng = new SeededRandom(hashSeed(`${seed}:meet-gave:${npcId}`));
+  for (let i = have.length - 1; i > 0; i--) { const j = rng.int(i + 1); [have[i], have[j]] = [have[j]!, have[i]!]; }
+  const n = attention < 0.3 ? 0 : attention < 0.55 ? 1 : 2;
+  return have.slice(0, n);
+}
+
+/** How one houseguest takes to the player on meeting, in [-1, 1]. Deterministic per (seed, houseguest). `fit` (ORW-1567, 0 to 1) and `attention` let an attentive houseguest read more of the player's public profile. */
+export function firstImpressionLean(seed: number | string, npcId: string, npcAge: number | undefined, playerAge: number | undefined, npcSocial: number | undefined, fit = 0, attention = 0): number {
   const u = new SeededRandom(hashSeed(`${seed}:meet-impression:${npcId}`)).next();
   const stream = u * 2 - 1;
   const ageFit = npcAge !== undefined && playerAge !== undefined ? 1 - Math.min(1, Math.abs(npcAge - playerAge) / 30) * 2 : 0;
   const social = npcSocial !== undefined ? Math.max(-1, Math.min(1, (npcSocial - 50) / 50)) : 0; // a socially gifted houseguest reads people kindly more often
-  return Math.max(-1, Math.min(1, 0.6 * stream + 0.25 * ageFit + 0.15 * social));
+  return Math.max(-1, Math.min(1, 0.6 * stream + 0.25 * ageFit + 0.15 * social + 0.3 * fit * attention));
 }
 
 /** The visible manner a lean shows, as a plain engine key the narrator renders as conduct. */

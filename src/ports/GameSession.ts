@@ -2345,7 +2345,7 @@ export interface PremiereIntrosView {
     arrivedNames: string[];
     justArrived?: NamedRef;
     playerJustEntered?: boolean;
-    speakers?: Array<{ id?: string; name: string; host?: true; isPlayer?: true; /** ORW-1130: this houseguest already spoke with the player before the circle, so their toast is not a first introduction. */ metPlayer?: true; /** ORW-653 / 0205: how this introduced houseguest comes across to the player on meeting (a plain word; never a number). */ manner?: "drawn-to" | "even" | "guarded" }>;
+    speakers?: Array<{ id?: string; name: string; host?: true; isPlayer?: true; /** ORW-1130: this houseguest already spoke with the player before the circle, so their toast is not a first introduction. */ metPlayer?: true; /** ORW-653 / 0205: how this introduced houseguest comes across to the player on meeting (a plain word; never a number). */ manner?: "drawn-to" | "even" | "guarded"; /** ORW-1567 / 0205: public things the player gave about themselves (hometown, job) that this houseguest picks up on in their own introduction; only after the player's own slot. */ playerGave?: Array<{ kind: "hometown" | "job"; value: string }> }>;
     /** ORW-653 / 0205: this circle is the meet-the-cast moment (official introductions, first impressions). */
     meetTheCast?: true;
     /**
