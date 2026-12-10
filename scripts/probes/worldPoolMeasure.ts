@@ -14,7 +14,7 @@ import { RelationshipModel } from "../../src/engine/relationships";
 import { goodbyeTone, npcExitStance } from "../../src/engine/liveSeason";
 import { bestAppeal } from "../../src/engine/jury";
 import { decideDodge } from "../../src/engine/dodging";
-import { TIE_NATURES } from "../../src/engine/seededRelationships";
+import { TIE_NATURES, loadSeededRelationships, DEFAULT_TIE_BUDGET } from "../../src/engine/seededRelationships";
 import { InMemoryEventStore } from "../../src/adapters/inmemory/InMemoryEventStore";
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import { PLAYER, npc } from "../../src/domain/ids";
@@ -140,8 +140,11 @@ export function buildRows(seasons = 200): Row[] {
     return out;
   }));
 
-  // O12: pre-game tie natures (3 a season).
-  rows.push(measure("tie natures", String(TIE_NATURES.length), (s) => { const r = new SeededRandom(s); return Array.from({ length: 3 }, () => TIE_NATURES[r.int(TIE_NATURES.length)]!); }));
+  // O12: pre-game tie natures, through the real seeder (default budget, 15 houseguests). Most seasons load 0-2 ties, so this is the true in-play draw count.
+  const cast = Array.from({ length: 15 }, (_, i) => ({ id: npc(i + 1) })) as unknown as Parameters<typeof loadSeededRelationships>[0];
+  rows.push(measure("tie natures", String(TIE_NATURES.length), (s) => loadSeededRelationships(cast, DEFAULT_TIE_BUDGET, 0, new SeededRandom(s)).ties.map((t) => t.nature)));
+  // The same list at the budget ceiling (3 forced draws a season, the older probe's shape), for the within-season figure the real seeder rarely reaches.
+  rows.push(measure("tie natures (3 draws)", String(TIE_NATURES.length), (s) => { const r = new SeededRandom(s); return Array.from({ length: 3 }, () => TIE_NATURES[r.int(TIE_NATURES.length)]!); }));
 
   // ORW-509 closed-set stock keys. Each is a rules key DERIVED from state (no rng), so a repeat is the rules working, not a short list: measured only.
   // Goodbye tones (3): 14 NPC senders a season, tone read from the sender's affinity for the evictee.
