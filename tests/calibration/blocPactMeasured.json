@@ -1,20 +1,17 @@
 {
-  "measured": "2026-12-10, runner ubuntutest01, seed window unchanged (bloc scenario seeds 1-200 in four slices of 50; play styles seeds 1-300)",
-  "lift": {
-    "seeds": 200,
-    "noise": 0.012,
+  "measured": "2026-12-10, runner. Played seasons (tests/calibration/blocPactPlayedReport.test.ts: playSeason survive:true, trio bonds seeded, seeds 1-40, pact flag on against off, same seeds); the autoplay and PO-arm numbers are kept for the bands",
+  "played": {
+    "seeds": 40,
+    "noise": 0.05,
     "minLift": 0.015,
-    "pactOn": { "cond": [2039, 2217], "base": [1465, 1634], "mateNomsCond": 1, "mateNomViolations": 0 },
-    "control": { "cond": [2039, 2217], "base": [1465, 1634] }
+    "pactOn": { "seasons": 40, "pacts": 889, "members": 2007, "kept": 1354, "broken": 653, "agree": 414, "pairs": 515, "f2": 1, "wins": 0 },
+    "control": { "seasons": 40, "pacts": 0, "members": 0, "kept": 0, "broken": 0, "agree": 366, "pairs": 524, "f2": 0, "wins": 0 }
   },
-  "arms": {
+  "pactBlindBands": {
+    "note": "The F2-reach and win bands below come from the autoplay PO arms (calibrationPoTarget), which never announce player messages: live.playedGame is false, so no pact forms there and pact on equals control exactly. The played driver reaches the Final 2 in only 1 of 40 seasons, so it cannot measure these bands. They are pact-blind, not pact-checked.",
     "seeds": 300,
-    "pactOn": {
-      "passive": { "reachedF2": 28, "wins": 14 },
-      "solid": { "reachedF2": 44, "wins": 27 },
-      "reckless": { "reachedF2": 15, "wins": 10 }
-    },
-    "control": {
+    "autoplayBloc": { "seeds": 200, "noise": 0.012, "cond": [2039, 2217], "base": [1465, 1634], "mateNomsCond": 1, "mateNomViolations": 0 },
+    "arms": {
       "passive": { "reachedF2": 28, "wins": 14 },
       "solid": { "reachedF2": 44, "wins": 27 },
       "reckless": { "reachedF2": 15, "wins": 10 }

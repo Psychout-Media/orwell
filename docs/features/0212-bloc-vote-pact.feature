@@ -84,11 +84,14 @@ Feature: The bloc vote pact
     When the votes are counted and the break shows
     Then no view, tool result or narrator prompt the player can read carries a confession or a verdict
 
-  # The 200-seed and 300-seed measurements are a runner job (tests/calibration/blocLiftReport.test.ts, calibrationPoTarget.test.ts: about an hour of CPU), too slow for the BDD legs.
-  # This scenario reads the committed result, tests/calibration/blocPactMeasured.json (measured 2026-12-10, seeds 1-200 and 1-300, window unchanged), and asserts its recorded numbers against the spec bounds.
+  # The heavy measurements are runner jobs, too slow for the BDD legs: tests/calibration/blocPactPlayedReport.test.ts (40 played seasons, pact on against off; about 2 CPU-minutes a season),
+  # blocLiftReport.test.ts (200 autoplay seeds) and calibrationPoTarget.test.ts (300 seeds per play style). This scenario reads the committed result, tests/calibration/blocPactMeasured.json (2026-12-10).
+  # The F2-reach and win bands stay PACT-BLIND: the PO arms never announce player messages, so no pact forms there, and the played driver reaches the Final 2 in only 1 of 40 seasons.
   Scenario: Calibration gates hold
-    Given the recorded measurement of 200 seeds of the bloc scenario and 300 seeds per play style
-    Then the bloc lift minus its noise is above zero
+    Given the recorded measurement of 40 played seasons with the pact on and off, and 300 autoplay seeds per play style
+    Then the pact forms pacts in played games and the control forms none
+    And every pact member row has a kept or broken verdict
+    And the bloc lift of the pact on over the control minus its noise is above the bar
     And solid-play reach of the Final 2 stays within 12 to 20 percent
     And passive and reckless play stay inside their own bands
     And trio nomination shielding stays at zero violations
