@@ -99,6 +99,7 @@ describe("ORW-927: the draw beat tells the Houseguest's Choice when it happens",
     expect(seen, "a played season in 1..40 draws the Houseguest's Choice chip").toBeDefined();
     expect(seen!.step).toBe("field");
     expect(seen!.field.map((f: Any) => f.id)).toContain(seen!.houseguestsChoice.picked.id);
+    expect(seen!.field.map((f: Any) => f.id), "the holder who drew the chip is in the six too").toContain(seen!.houseguestsChoice.drewIt.id);
     const text = renderVetoDrawBeatBlock({ ceremony: { veto: { drawBeat: seen } } } as never).join("\n");
     expect(text).toContain(`drawn by ${seen!.houseguestsChoice.drewIt.name}`);
     expect(text).toContain(`picked ${seen!.houseguestsChoice.picked.name}`);
@@ -106,6 +107,19 @@ describe("ORW-927: the draw beat tells the Houseguest's Choice when it happens",
 
   it("render: no chip fact, no Houseguest's Choice line", () => {
     const base = { step: "field", stepNumber: 2, of: 2, closed: false, hoh: { id: "h", name: "Role Two" }, nominees: [], gathered: 15, field: [{ id: "p", name: "Role 11" }] };
-    expect(renderVetoDrawBeatBlock({ ceremony: { veto: { drawBeat: base } } } as never).join("\n")).not.toMatch(/Houseguest's Choice chip/);
+    const text = renderVetoDrawBeatBlock({ ceremony: { veto: { drawBeat: base } } } as never).join("\n");
+    expect(text).not.toMatch(/Houseguest's Choice chip/);
+    expect(text, "a published six never also says the six are not yet shown").not.toMatch(/not yet shown/);
+    expect(text).toMatch(/the draw has set its six/);
+    const withChip = renderVetoDrawBeatBlock({ ceremony: { veto: { drawBeat: { ...base, houseguestsChoice: { drewIt: { id: "a", name: "Role 12" }, picked: { id: "p", name: "Role 11" } } } } } } as never).join("\n");
+    expect(withChip).not.toMatch(/not yet shown/);
+    expect(withChip).toMatch(/chip was drawn by Role 12, who picked Role 11/);
   });
+
+  it("real path, the player holds the chip: the pending pick is submitted and the field beat still names the drawer and the pick", () => {
+    const r = driveToTheDraw(504, true);
+    const b = r.views.map((v) => v.vetoDrawBeat).find((x) => x?.houseguestsChoice);
+    expect(b, "seed 504 hands the chip to the player in week 1 (the staged-draw suite's player seed)").toBeDefined();
+    expect(b.field.map((f: Any) => f.id)).toEqual(expect.arrayContaining([b.houseguestsChoice.drewIt.id, b.houseguestsChoice.picked.id]));
+  }, 180000);
 });
