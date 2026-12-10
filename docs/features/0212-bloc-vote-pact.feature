@@ -64,6 +64,26 @@ Feature: The bloc vote pact
     When each of those pacts is agreed
     Then the player is told nothing
 
+  Scenario: A breaker who is honest may own up only to a kept member
+    Given a pact of three houseguests in which one broke it and the other two kept it, the breaker honest
+    Then the breaker owns up to the kept member they are closest to and to no one else
+    And nobody owns up when nobody kept the pact, when nobody broke it, or to the player
+
+  Scenario: The member owned up to holds the plain broken-promise cost, the rest of the pool the divided share
+    Given a pact of three houseguests in which one broke it and the other two kept it, the breaker honest
+    When the votes are counted and the break shows
+    Then the member owned up to remembers the breaker at the full severity and trusts them less by the full drop
+    And the other kept member carries only the divided sealed share of the pool
+
+  Scenario: The same seed gives the same confession
+    Given the same pact of three houseguests in two sessions of the same seed
+    Then both sessions give the same confession, however often it is asked, and a draw elsewhere does not move it
+
+  Scenario: Nothing the player can read carries a confession
+    Given a pact of three houseguests in which one broke it and the other two kept it, the breaker honest
+    When the votes are counted and the break shows
+    Then no view, tool result or narrator prompt the player can read carries a confession or a verdict
+
   @pending
   Scenario: Calibration gates hold
     Given 200 seeds of the bloc scenario and 300 seeds per play style
