@@ -39,8 +39,8 @@ def _listed(proposals: list, changing, roster: dict) -> list:
 
 #: the two modes the test-set run can ask for: every game-changing act and wait, or only the ones that write a record (a deal or a pledge)
 RECORD_KINDS = frozenset({"pitch", "promise"})
-#: ORW-1300: only the two reads the corpus shows going wrong without a name or a record to check: a search that names nobody, and a bare "go on"
-NARROW_KINDS = frozenset({"search-nameless", "advance"})
+#: ORW-1300: only a search that names nobody (a bare "go on" was tried too: it turned real advances into unsure talk and recall fell to 86-88%)
+NARROW_KINDS = frozenset({"search-nameless"})
 
 
 async def confirm(text: str, proposals: list, *, call: Callable[..., Awaitable[list]], roster: dict, changing, timeout_s: float = 20.0, **call_kwargs) -> dict:

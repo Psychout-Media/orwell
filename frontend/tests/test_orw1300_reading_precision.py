@@ -326,7 +326,7 @@ def test_a_search_naming_nobody_beside_another_act_commits_nothing_but_alone_it_
     assert [p["kind"] for p in named] == ["talk", "search"]
 
 
-def test_the_narrow_second_read_asks_only_about_a_nameless_search_and_a_bare_go_on():
+def test_the_narrow_second_read_asks_only_about_a_nameless_search():
     import asyncio
 
     from src import reading_confirm as cf
@@ -337,7 +337,7 @@ def test_the_narrow_second_read_asks_only_about_a_nameless_search_and_a_bare_go_
 
     async def call(**kw):
         seen["acts"] = kw["messages"][1]["content"]
-        return [{"arguments": {"verdicts": [{"number": 1, "does": False}, {"number": 2, "does": True}]}}]
+        return [{"arguments": {"verdicts": [{"number": 1, "does": False}]}}]
     out = asyncio.run(cf.confirm("t", props, call=call, roster={"a": "Role Alpha"}, changing=cf.NARROW_KINDS))
-    assert seen["acts"].count("\n1. ") + seen["acts"].count("\n2. ") == 2 and "3." not in seen["acts"]
+    assert "1. search" in seen["acts"] and "2." not in seen["acts"]
     assert [p["kind"] for p in out["proposals"]] == ["search", "talk", "advance", "move"] and out["proposals"][1]["unsure"] == "search"
