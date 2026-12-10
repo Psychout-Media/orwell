@@ -65,10 +65,10 @@ def test_a_social_act_after_the_right_answer_is_a_wrong_commit():
 
 
 def test_a_join_or_favour_pitch_proposed_for_a_near_miss_is_a_wrong_commit():
+    near = [i for i, r in enumerate(corpus.social_rows()) if r["acts"][0]["kind"] in ("talk", "ask", "promise")]
     for kind in ("join-alliance", "favour", "form-alliance"):
         s = corpus.social_score(lambda row, k=kind: [{"kind": "pitch", "socialKind": k, "targets": {"ids": [], "room": None}, "words": "", "pressed": []}])
-        near = [r for r in corpus.social_rows() if r["acts"][0]["kind"] in ("talk", "ask", "promise")]
-        assert s["wrongCommits"] >= len(near)
+        assert set(near) <= set(s["wrong"])
 
 
 def test_a_social_act_after_a_plain_talk_lead_in_still_scores_as_the_answer():
