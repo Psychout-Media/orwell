@@ -351,38 +351,55 @@ Then("a seeded season is byte-identical to main", function (this: BbWorld) {
   assert.ok(!unset!.includes("blocPacts") && !unset!.includes("bloc-pact"), "no pact row, no pact why: the season state has nothing main lacks");
 });
 
-// --- Calibration gates hold (a runner gate: @pending here, measured by tests/calibration/blocPactReport.test.ts) ---------------------------------
+// --- Calibration gates hold (runner measurements, committed as tests/calibration/blocPactMeasured.json; the F2-reach and win bands are pact-blind: the PO arms never form a pact and the played driver reaches the Final 2 in 1 of 80 played seasons) ---
 
+type Arm = { seasons: number; pacts: number; members: number; kept: number; broken: number; malformedRows: number; agree: number; pairs: number; f2: number; wins: number };
 type Measured = {
-  lift: { seeds: number; noise: number; minLift: number; pactOn: { cond: [number, number]; base: [number, number]; mateNomsCond: number; mateNomViolations: number }; control: { cond: [number, number]; base: [number, number] } };
-  arms: { seeds: number; pactOn: Record<"passive" | "solid" | "reckless", { reachedF2: number; wins: number }> };
+  played: { seeds: number; noise: number; minLift: number; pactOn: Arm; control: Arm };
+  pactBlindBands: {
+    seeds: number;
+    autoplayBloc: { seeds: number; mateNomsCond: number; mateNomViolations: number };
+    arms: Record<"passive" | "solid" | "reckless", { reachedF2: number; wins: number }>;
+  };
 };
 let measured: Measured | undefined;
-const rate = (p: [number, number]): number => p[0] / p[1];
 
-Given("the recorded measurement of 200 seeds of the bloc scenario and 300 seeds per play style", function () {
+Given("the recorded measurement of 40 played seasons with the pact on and off, and 300 autoplay seeds per play style", function () {
   measured = JSON.parse(readFileSync(join(process.cwd(), "tests", "calibration", "blocPactMeasured.json"), "utf8")) as Measured;
-  assert.equal(measured.lift.seeds, 200, "the bloc scenario was measured at 200 seeds");
-  assert.equal(measured.arms.seeds, 300, "each play style was measured at 300 seeds");
+  assert.equal(measured.played.seeds, 40, "the played seasons were measured at 40 seeds");
+  assert.equal(measured.played.pactOn.seasons, 40);
+  assert.equal(measured.played.control.seasons, 40);
+  assert.equal(measured.pactBlindBands.seeds, 300, "each play style was measured at 300 seeds");
 });
-Then("the bloc lift minus its noise is above zero", function () {
-  const l = measured!.lift.pactOn;
-  const lift = rate(l.cond) - rate(l.base);
-  assert.ok(lift >= measured!.lift.minLift, `lift ${lift.toFixed(4)} is at least ${measured!.lift.minLift}`);
-  assert.ok(lift - measured!.lift.noise > 0, `lift ${lift.toFixed(4)} minus its noise ${measured!.lift.noise} is above zero`);
-  const c = measured!.lift.control;
-  assert.ok(Math.abs(rate(c.cond) - rate(l.cond)) < 0.005, "the pact flag moves this scenario's ballots by under half a point (pacts form only in played games)");
+Then("the pact forms pacts in played games and the control forms none", function () {
+  const { pactOn, control } = measured!.played;
+  assert.ok(pactOn.pacts > 0, "pacts form in played games with the flag on");
+  assert.ok(pactOn.pacts / pactOn.seasons >= 5, "about a score of pacts a season, not a stray one");
+  assert.equal(control.pacts, 0, "the control (flag off) forms no pact: the switch is live");
+  assert.equal(control.members + control.kept + control.broken, 0);
+});
+Then("every pact member row has a kept or broken verdict", function () {
+  const { pactOn } = measured!.played;
+  assert.equal(pactOn.kept + pactOn.broken, pactOn.members, "kept plus broken equals the member rows");
+  assert.equal(pactOn.malformedRows, 0, "every pact's verdict keys are exactly its members and every value is kept or broken");
+  assert.equal(measured!.played.control.malformedRows, 0, "the control has no pact rows to be malformed");
+});
+Then("the bloc lift of the pact on over the control minus its noise is above the bar", function () {
+  const { pactOn, control, minLift, noise } = measured!.played;
+  const lift = pactOn.agree / pactOn.pairs - control.agree / control.pairs;
+  assert.ok(lift >= minLift, `lift ${lift.toFixed(4)} (on minus control) is at least ${minLift}`);
+  assert.ok(lift - noise > 0, `lift ${lift.toFixed(4)} minus its noise ${noise} is above zero`);
 });
 Then("solid-play reach of the Final 2 stays within 12 to 20 percent", function () {
-  const s = measured!.arms.pactOn.solid;
-  const r = (100 * s.reachedF2) / measured!.arms.seeds;
+  const s = measured!.pactBlindBands.arms.solid;
+  const r = (100 * s.reachedF2) / measured!.pactBlindBands.seeds;
   assert.ok(r >= 12 && r <= 20, `solid F2 reach ${r.toFixed(1)}% is inside 12-20%`);
-  const w = (100 * s.wins) / measured!.arms.seeds;
+  const w = (100 * s.wins) / measured!.pactBlindBands.seeds;
   assert.ok(w >= 6 && w <= 10, `solid win ${w.toFixed(1)}% is inside 6-10%`);
 });
 Then("passive and reckless play stay inside their own bands", function () {
-  const { passive, reckless, solid } = measured!.arms.pactOn;
-  const n = measured!.arms.seeds;
+  const { passive, reckless, solid } = measured!.pactBlindBands.arms;
+  const n = measured!.pactBlindBands.seeds;
   const f2 = (a: { reachedF2: number }): number => (100 * a.reachedF2) / n;
   assert.ok(f2(passive) >= 5 && f2(passive) <= 13, `passive F2 reach ${f2(passive).toFixed(1)}% is inside 5-13%`);
   assert.ok((100 * passive.wins) / n < 5, "passive win is under 5%");
@@ -390,7 +407,8 @@ Then("passive and reckless play stay inside their own bands", function () {
   assert.ok(reckless.wins < solid.wins, "reckless wins fewer than solid");
 });
 Then("trio nomination shielding stays at zero violations", function () {
-  const l = measured!.lift.pactOn;
+  const l = measured!.pactBlindBands.autoplayBloc;
+  assert.equal(l.seeds, 200, "the shielding numbers were measured at 200 seeds");
   assert.equal(l.mateNomViolations, 0, "no bloc HOH nominated a bloc-mate");
   assert.ok(l.mateNomsCond <= 2, "bloc-mate nominations stay near zero against the unseeded baseline");
 });
