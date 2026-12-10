@@ -3,7 +3,7 @@ import pytest
 
 from tests.test_orw408_sentence_rewrite import _drive
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing", "engine_contradicts_zero_clock")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing", "engine_contradicts_zero_clock", "player_voice_count_only")]  # ORW-1253: "You nod." is the stub
 
 T3 = "Rain taps the glass. A cup is set down. The kettle ticks. "
 T3S = T3.strip()

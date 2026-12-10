@@ -9,7 +9,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(__file__))
 _drive = importlib.import_module("test_orw408_sentence_rewrite")._drive
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("player_voice_count_only")]  # ORW-1253: the streaming cut, alone
 
 LIVE = {"started": True, "asleep": [], "daySchedule": {}}
 FP = "I lean back against the counter and give Houseguest A the honest answer. "

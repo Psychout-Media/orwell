@@ -20,7 +20,7 @@ MEASURED = {
     "predisplay-presence": ((1, 0), (1, 0)), "predisplay-knowledge": ((3, 0), (8, 0)), "must-voice": ((10, 10), (10, 10)), "headcount-wall": ((4, 0), (3, 0)),
     "aside-board-claim": ((4, 0), (6, 0)), "outcome-claim": ((4, 3), (2, 3)), "overclaim-absent": ((0, 0), (1, 0)), "nominee-status": ((4, 0), (4, 2)),
     "role-claim": ((0, 2), (1, 2)), "overclaim-met": ((2, 1), (1, 2)), "comp-repeat-fact": ((7, 2), (7, 2)), "knowledge-wall": ((1, 0), (0, 0)),
-    "invented-confession": ((0, 0), (0, 0)), "tell-faithfulness": ((1, 0), (4, 0)), "player-voice": ((7, 0), (7, 0)), "fourth-wall": ((0, 0), (0, 0)),
+    "invented-confession": ((0, 0), (0, 0)), "tell-faithfulness": ((1, 0), (4, 0)), "player-voice": ((10, 0), (8, 0)), "fourth-wall": ((0, 0), (0, 0)),
     "refusal": ((1, 0), (1, 0)), "seam": ((8, 0), (10, 0)), "planning-note": ((4, 0), (1, 0)),
 }
 

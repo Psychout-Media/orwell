@@ -7,6 +7,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("player_voice_count_only")  # ORW-1253: this file tests another layer (or the counter alone); player-voice stays count-only here
+
 sys.path.insert(0, os.path.dirname(__file__))
 
 from src import player_voice_guard as pvg

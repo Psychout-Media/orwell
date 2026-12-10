@@ -68,6 +68,8 @@ def test_counter_fires_in_the_real_stream_even_with_the_cut_off_and_is_silent_on
     live = {"started": True, "asleep": [], "daySchedule": {}}
     seen = []
     monkeypatch.setattr(al, "_note_belt", lambda owner, belt, n=1: seen.append((belt, n)))
+    from src import one_check
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: ("fact-judge", "scene-breaker"))  # the counter alone: with player-voice live the check rewrites the reply (test_orw1253_player_voice_rewrite.py)
     _drive(monkeypatch, rounds_scripts=[{"deltas": ["The kettle ticks. You hear a door close. "]}], state=live, flag="0", owner="sf-clean")
     assert not [b for b, _ in seen if b == "player-spoken-for"]
     monkeypatch.setenv("ORWELL_PLAYER_VOICE_GUARD", "0")

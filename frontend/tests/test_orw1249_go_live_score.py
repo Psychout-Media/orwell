@@ -1,5 +1,5 @@
 """ORW-1249 C.2 (the Coordinator 2026-12-04): with the fact judge on, the C.2 verdict scores only the rules that would act at go-live (setting
-`game_one_check_go_live_rules`, default fact-judge and scene-breaker); every other rule is reported beside the score. `role-claim` is
+`game_one_check_go_live_rules`, default fact-judge, scene-breaker and, since ORW-1253, player-voice); every other rule is reported beside the score. `role-claim` is
 count-only while the judge is on: the judge owns role and outcome claims. Fixtures are the labelled tuning set (set 1); ids only."""
 import asyncio
 import importlib.util
@@ -35,8 +35,8 @@ def _settings(monkeypatch, **kv):
     monkeypatch.setattr(st, "get_setting", lambda k, d=None: kv[k] if k in kv else real(k, d))
 
 
-def test_the_go_live_set_is_a_named_setting_with_the_judge_and_the_scene_breaker_by_default(monkeypatch):
-    assert one_check.go_live_rules() == ("fact-judge", "scene-breaker")
+def test_the_go_live_set_is_a_named_setting_with_the_judge_the_scene_breaker_and_the_player_voice_by_default(monkeypatch):
+    assert one_check.go_live_rules() == ("fact-judge", "scene-breaker", "player-voice")  # ORW-1253: player-voice joined
     _settings(monkeypatch, game_one_check_go_live_rules=["scene-breaker"])
     assert one_check.go_live_rules() == ("scene-breaker",)
 
