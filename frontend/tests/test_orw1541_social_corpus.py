@@ -76,3 +76,16 @@ def test_a_social_act_after_a_plain_talk_lead_in_still_scores_as_the_answer():
         return [{"kind": "talk"}, {"kind": row["acts"][0]["kind"], "socialKind": row["acts"][0].get("socialKind"), "targets": {"ids": [], "room": None}, "words": "", "pressed": []}]
     s = corpus.social_score(read)
     assert s["wrongCommits"] == 0
+
+
+def test_the_row_scorer_a_run_uses_enforces_the_alliance_subtype_and_later_social_acts():
+    rs = corpus.social_rows()
+    form = [i for i, r in enumerate(rs) if r["acts"][0].get("socialKind") == "form-alliance"]
+    reads = [[{"kind": "talk"}] for _ in rs]
+    for i in form:
+        reads[i] = [{"kind": "pitch", "socialKind": "join-alliance", "targets": {"ids": [], "room": None}, "words": "", "pressed": []}]
+    talk = next(i for i, r in enumerate(rs) if r["acts"][0]["kind"] == "talk")
+    reads[talk] = [{"kind": "talk"}, {"kind": "confide", "targets": {"ids": [], "room": None}, "words": "", "pressed": []}]
+    s = corpus.social_score_rows(rs, reads)
+    assert set(form) <= set(s["wrong"]) and talk in s["wrong"]
+    assert all(i not in s["wrong"] or i in form or i == talk for i in range(len(rs)))
