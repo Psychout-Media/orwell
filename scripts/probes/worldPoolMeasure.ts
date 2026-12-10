@@ -11,6 +11,9 @@ import { deriveFailureFact } from "../../src/engine/wipeoutReel";
 import { simulateOffscreenStretch } from "../../src/engine/offscreen";
 import { confessionalFor } from "../../src/engine/confessionals";
 import { RelationshipModel } from "../../src/engine/relationships";
+import { goodbyeTone, npcExitStance } from "../../src/engine/liveSeason";
+import { bestAppeal } from "../../src/engine/jury";
+import { decideDodge } from "../../src/engine/dodging";
 import { TIE_NATURES } from "../../src/engine/seededRelationships";
 import { InMemoryEventStore } from "../../src/adapters/inmemory/InMemoryEventStore";
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
@@ -140,6 +143,27 @@ export function buildRows(seasons = 200): Row[] {
   // O12: pre-game tie natures (3 a season).
   rows.push(measure("tie natures", String(TIE_NATURES.length), (s) => { const r = new SeededRandom(s); return Array.from({ length: 3 }, () => TIE_NATURES[r.int(TIE_NATURES.length)]!); }));
 
+  // ORW-509 closed-set stock keys. Each is a rules key DERIVED from state (no rng), so a repeat is the rules working, not a short list: measured only.
+  // Goodbye tones (3): 14 NPC senders a season, tone read from the sender's affinity for the evictee.
+  rows.push(measure("goodbye tones", "3", (s) => {
+    const r = new SeededRandom(s);
+    return Array.from({ length: 14 }, () => goodbyeTone(npc(1), npc(2), { rel: { edge: () => ({ affinity: r.next() }) } } as never));
+  }));
+  // Exit stances (3): 11 NPC evictions a season, stance derived from the recorded manner of the eviction.
+  rows.push(measure("exit stances", "3", (s) => {
+    const r = new SeededRandom(s);
+    return Array.from({ length: 11 }, () => npcExitStance(npc(1), { mannerByEvictee: { [npc(1)]: { [npc(2)]: { betrayed: r.next() < 0.1, disrespected: r.next() < 0.1, blindsided: r.next() < 0.3 } } } } as never));
+  }));
+  // Finale appeals (4): the NPC finalist's best appeal to each of 9 jurors, from the juror's read of them.
+  rows.push(measure("finale appeals", "4", (s) => {
+    const r = new SeededRandom(s);
+    return Array.from({ length: 9 }, () => bestAppeal({ trust: r.next(), affinity: r.next(), threat: r.next() }, { betrayed: r.next() < 0.1, blindsided: r.next() < 0.2 }));
+  }));
+  // Confession deflections: how a pressed houseguest turns a question aside (the model voices the words; the engine picks the approach), 20 presses a season.
+  rows.push(measure("confession deflection approaches", "6", (s) => {
+    const r = new SeededRandom(s);
+    return Array.from({ length: 20 }, () => decideDodge({ cunning: r.next(), leakiness: r.next(), rattled: r.next(), trustInAsker: r.next(), stakes: r.next() }, [r.next(), r.next(), r.next()]).approach);
+  }));
 
   return rows;
 }
