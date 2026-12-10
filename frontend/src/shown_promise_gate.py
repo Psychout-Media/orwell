@@ -5,9 +5,12 @@ and its houseguest was stood down from the voiced-promise back-fill. When the ch
 rewrite DID voice was never re-derived. A same-turn ceremony (advanceGame) could also read the row before the check finished.
 
 With the one check on, such an assurance is HELD here instead of sent (`hold`). When the check gives its verdict (`settle`, from one_check_turn.check_turn):
-- pass: the held assurance is written (`recordHeldAssurance`: the same row, the engine's own sincerity and earshot);
+- pass: the held assurance is written (`recordHeldAssurance`: the same row, the engine's own sincerity and earshot), unless a streaming screen cut text out of this very reply (see below);
 - rewritten, plain line, pause, or the check failing: it is dropped (counted), and its houseguest is no longer stood down from the voiced-promise back-fill (`skip_by`), which reads
   the shown reply and records what that says.
+A streaming screen that is not yet promoted into the check still cuts sentences from the reply the player sees, and the narrator's tool call was made on the text BEFORE that cut: the promise it
+carried may have been voiced only in the sentence that was cut. The gate cannot tell which sentence held it (no phrase reading), so a turn the guards cut from writes nothing from the tool
+call: the houseguest is freed for the back-fill, which reads the text actually shown and records only what that says.
 With the check off nothing is held: byte-identical. The player's own assurances are never held (what the player typed does not change with the narration).
 """
 from __future__ import annotations
@@ -21,7 +24,7 @@ logger = logging.getLogger(__name__)
 HOLD_MAX_AGE_S = 300.0  # a hold no verdict claimed within this (a turn that ended before its check) is dropped, never applied to a later turn
 _HELD: dict[str, list[dict]] = {}
 _DROPPED: dict[str, set[str]] = {}
-_COUNTS: dict[str, int] = {"held": 0, "applied": 0, "refused": 0, "dropped": 0, "stale": 0, "unsettled": 0}
+_COUNTS: dict[str, int] = {"held": 0, "applied": 0, "refused": 0, "dropped": 0, "stale": 0, "unsettled": 0, "cut": 0}
 
 
 def _key(owner: Any) -> str:
@@ -34,6 +37,15 @@ def _check_on() -> bool:
         from src.agent_loop import one_check_active
         return bool(one_check_active("game"))
     except Exception:  # failsoft-ok: no switch read, nothing held
+        return False
+
+
+def _turn_was_cut(owner: Any) -> bool:
+    """True when a guard cut characters out of this turn's reply (the cut ledger's own read-only count). Fail-open to False: no read, today's behaviour."""
+    try:
+        from src import guard_cuts
+        return guard_cuts.turn_cut_chars(owner) > 0
+    except Exception:  # failsoft-ok: no cut read, the held assurance is written as before
         return False
 
 
@@ -68,6 +80,11 @@ async def settle(owner: Any, result: str) -> None:
         _COUNTS["dropped"] += len(live)
         _DROPPED.setdefault(k, set()).update(h["from"] for h in live)
         logger.info(f"[orwell] shown-promise gate: dropped {len(live)} draft assurance(s), the check result was {result} user={owner}")
+        return
+    if _turn_was_cut(owner):
+        _COUNTS["cut"] += len(live)
+        _DROPPED.setdefault(k, set()).update(h["from"] for h in live)
+        logger.info(f"[orwell] shown-promise gate: dropped {len(live)} draft assurance(s), a screen cut text from the shown reply user={owner}")
         return
     from src import orwell_engine as _oe
     for h in live:
