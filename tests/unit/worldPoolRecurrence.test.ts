@@ -33,8 +33,8 @@ describe("ORW-509 recurrence ratchet (world lists)", () => {
   });
 
   it("every list the probe measures is either ratcheted or named in `open` with a reason", () => {
-    const named = new Set([...Object.keys(ratchet.lists), "competition mechanics", "house theme (id)", "house room names", "tie natures"]);
+    const named = new Set([...Object.keys(ratchet.lists), "house theme (id)", "house room names", "tie natures"]);
     for (const r of rows) expect(named.has(r.list), `${r.list} needs a ratchet entry or an "open" reason`).toBe(true);
-    for (const k of ["competition mechanics", "house theme (id)", "house room names", "tie natures"]) expect(Object.keys(ratchet.open)).toContain(k);
+    for (const k of ["house theme (id)", "house room names", "tie natures"]) expect(Object.keys(ratchet.open)).toContain(k);
   });
 });
