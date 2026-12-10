@@ -2969,6 +2969,24 @@
    "owner": "ORW-511",
    "reason": "ORW-1531: fixed inputs of an ops-triggered measurement probe on a placeholder board; never shown to a player and never dealt in a game",
    "decision": "kept as a fixed list on purpose: a measurement needs the same inputs every run, and no writer should author them"
+  },
+  {
+   "path": "frontend/src/agent_tools.py",
+   "kind": "list",
+   "name": "NARRATOR_READING_OWNED_TOOLS",
+   "max": 1,
+   "owner": "ORW-1313",
+   "reason": "internal tool-name set, not player text; the guard reaches it through an alias chain to _note_forced_choice(), which it reads as a deal",
+   "decision": "mechanics, not text a player reads"
+  },
+  {
+   "path": "frontend/src/tool_index.py",
+   "kind": "list",
+   "name": "ALWAYS_AVAILABLE",
+   "max": 1,
+   "owner": "ORW-1313",
+   "reason": "internal tool-name set, not player text; the guard reaches it through an alias chain to _note_forced_choice(), which it reads as a deal",
+   "decision": "mechanics, not text a player reads"
   }
  ]
 }
