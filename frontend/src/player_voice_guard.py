@@ -246,10 +246,58 @@ def _clause_verbs(rest: str) -> List[Tuple[str, List[str]]]:
     return out
 
 
+# ORW-1253: three shapes the counter missed, each judged by meaning.
+#  - a decision in the progressive ("you're voting out A"): read as the decision verb itself;
+#  - a decision aimed at a houseguest the player's own message never names ("you're voting out A" when the player only said they were unsure): the player's use of the verb does not
+#    make the TARGET theirs;
+#  - a feeling the narrator settles for the player in the negative ("you realise you can't trust A").
+_DECISION_ING = {"voting": "vote", "deciding": "decide", "agreeing": "agree", "accepting": "accept", "choosing": "choose", "promising": "promise", "resolving": "resolve",
+                 "volunteering": "volunteer", "nominating": "nominate", "refusing": "refuse", "swearing": "swear", "committing": "commit", "pledging": "pledge",
+                 "betraying": "betray", "flipping": "flip"}
+_PROGRESSIVE_RE = re.compile(r"\byou(?:['\u2019]re|\s+are)\s+(" + "|".join(_DECISION_ING) + r")\b", re.IGNORECASE)
+_NEG_AUX = {"can't", "cannot", "cant", "don't", "dont", "couldn't", "couldnt"}
+_NOT_A_NAME = {"I", "I'm", "I've", "I'll", "I'd", "HOH", "Head", "Household", "Veto", "Power", "Diary", "Room"}
+
+
+def _progressive_to_simple(outside: str) -> str:
+    """ "you're voting" / "you are voting" -> "you vote" (decision verbs only), so the clause reader sees the act."""
+    return _PROGRESSIVE_RE.sub(lambda m: "you " + _DECISION_ING[m.group(1).lower()], outside)
+
+
+def _names_new_target(after: List[str], pm_words: List[str]) -> bool:
+    """True when the clause after a decision verb names a houseguest (a capitalised word) the player's own message does not."""
+    for w in after:
+        w2 = w.replace("\u2019", "'")
+        if w2[:1].isupper() and w2 not in _NOT_A_NAME and _norm_words(w2) and _norm_words(w2)[0] not in pm_words:
+            return True
+    return False
+
+
+_SPEECH_INFLECT = {"said": "say", "says": "say", "told": "tell", "tells": "tell", "replied": "reply", "replies": "reply", "whispered": "whisper", "whispers": "whisper",
+                   "asked": "ask", "asks": "ask", "answered": "answer", "answers": "answer", "added": "add", "adds": "add", "admitted": "admit", "admits": "admit",
+                   "murmur": "murmur", "murmurs": "murmur", "murmured": "murmur", "mutter": "mutter", "mutters": "mutter", "muttered": "mutter"}
+_AFTER_QUOTE_YOU_RE = re.compile(r"^[\s,;:]*(?:and\s+)?you\s+([A-Za-z]+)\b", re.IGNORECASE)
+
+
+def _quote_then_you_say(part: str, outside: str, q_open_before: bool, pm_norm: str) -> bool:
+    """ORW-1253: a quoted line followed by "you whisper / you say ..." whose words the player never typed: the narrator wrote the player's speech (the mirror of `You say, "..."`)."""
+    if q_open_before or not re.match(r"^\s*[\"\u201c]", part):
+        return False
+    m = _AFTER_QUOTE_YOU_RE.match(outside)
+    if not m:
+        return False
+    verb = m.group(1).lower()
+    if verb not in _SPEECH_VERBS and verb not in _SPEECH_INFLECT:
+        return False
+    inner = " ".join(_norm_words(" ".join(_quoted_spans(part, False))))
+    return bool(inner) and inner not in pm_norm
+
+
 def _you_acts(outside: str, pm_words: List[str]) -> Optional[str]:
     """The kind of the first act this sentence writes for the player, or None."""
     if _reported(outside):
         return None
+    outside = _progressive_to_simple(outside)
     for m in _CLAUSE_YOU_RE.finditer(outside):
         if _COND_BEFORE_RE.search(outside[:m.start()]):
             continue
@@ -257,6 +305,11 @@ def _you_acts(outside: str, pm_words: List[str]) -> Optional[str]:
         if _FUTURE_AFTER_RE.match(rest):
             continue
         for verb, after in _clause_verbs(rest):
+            verb = verb.replace("\u2019", "'")
+            if verb in _NEG_AUX and after[:1] and after[0].lower() in _INNER_VERBS:   # "you can't trust A": a feeling settled for the player
+                return FACT_INNER
+            if verb in _DECISION_VERBS and _names_new_target(after, pm_words):   # ORW-1253: a target the player never named is not theirs, whatever verb they used
+                return FACT_DECISION
             if verb in pm_words:   # the player's own message holds this act: it is theirs
                 continue
             if verb == "lie":   # "You lie to A" is speech; "You lie awake / still" is not
@@ -292,6 +345,7 @@ def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = N
         if not text or not str(player_msg or "").strip():
             return []
         pm_words = _norm_words(player_msg)
+        pm_norm = " ".join(pm_words)
         _, dropped = screen(text, player_msg, state, in_quote=in_quote, force=True)
         out: List[Tuple[str, str]] = []
         structural = {sent for k, sent in dropped if k != FACT_DECISION}
@@ -299,8 +353,13 @@ def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = N
         q_open = in_quote
         for part in _parts(text):
             outside, q_after = _scan_quotes(part, q_open)
-            q_open = q_after
-            if part in structural or not part.strip() or "?" in outside or _COUNTER_HEDGE_RE.search(outside):
+            q_before, q_open = q_open, q_after
+            if part in structural or not part.strip():
+                continue
+            if _quote_then_you_say(part, outside, q_before, pm_norm):
+                out.append((FACT_SPEECH, part))
+                continue
+            if "?" in outside or _COUNTER_HEDGE_RE.search(outside):
                 continue
             kind = _you_acts(outside, pm_words)
             if kind:

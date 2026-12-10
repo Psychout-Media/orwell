@@ -1,10 +1,15 @@
-"""ORW-1249 one check S11: the player-voice net is a rule of the one check, in COUNT mode with a content-free correction. It judges the whole draft with the player's own message the
+"""ORW-1249 one check S11: the player-voice net is a rule of the one check with a content-free correction (live since ORW-1253: a go-live rule; the shape tests below run it count-only). It judges the whole draft with the player's own message the
 turn carries into the check, and reads no state. Roles only."""
 import asyncio
 
 import pytest
 
 MSG = "How was your morning?"
+
+
+@pytest.fixture(autouse=True)
+def _count_only(player_voice_count_only):
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -26,11 +31,14 @@ def _check(text, msg=MSG):
     return [(c.rule, c.sentence) for c in res.counted]
 
 
-def test_registers_in_count_mode_with_the_content_free_kind():
+def test_registers_count_mode_in_its_table_with_the_content_free_kind_and_acts_only_through_the_go_live_list(monkeypatch):
     from src import one_check
     from src.one_check_rules import player_voice, register_all
     register_all()
-    assert one_check.rule_mode(player_voice.RULE) == one_check.MODE_COUNT and one_check.WHITELIST["player-voice"] == ()
+    assert one_check.RULE_MODES[player_voice.RULE] == one_check.MODE_COUNT and one_check.WHITELIST["player-voice"] == ()
+    assert one_check.rule_mode(player_voice.RULE) == one_check.MODE_COUNT  # this file's fixture: not in the go-live list
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: ("player-voice",))
+    assert one_check.rule_mode(player_voice.RULE) == one_check.MODE_FINDING  # ORW-1253: in the list (the shipped default), it asks for the rewrite
 
 
 def test_an_act_written_for_the_player_is_counted_and_ordinary_prose_is_not():

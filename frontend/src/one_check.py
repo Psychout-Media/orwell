@@ -128,10 +128,10 @@ def go_live_rules() -> "tuple[str, ...]":
     """ORW-1249: the rules that act (and the ones the C.2 verdict scores), from the setting `game_one_check_go_live_rules`."""
     try:
         from src.settings import get_setting
-        v = get_setting("game_one_check_go_live_rules", ["fact-judge", "scene-breaker", "knowledge-wall", "invented-confession", "tell-faithfulness"])
+        v = get_setting("game_one_check_go_live_rules", ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness"])
         return tuple(str(x) for x in (v or ()) if str(x))
     except Exception:  # failsoft-ok: the default set
-        return ("fact-judge", "scene-breaker", "knowledge-wall", "invented-confession", "tell-faithfulness")
+        return ("fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness")
 
 
 def reset_registry() -> None:
@@ -396,7 +396,10 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
     gets a content-free line; so does a result class whose value is not there (not announced)."""
     f = public_fact(fact_kind, engine_fact)
     n = int(sentence_no)
-    if fact_kind in ("knowledge", "player-voice", "out-of-character"):
+    if fact_kind == "player-voice":  # ORW-1253: Ryne's rule, the game never speaks for the player. Content-free: it names no words, only what to leave to the player
+        return ("this sentence speaks, acts, feels or decides for the player; leave it out. The player's words, moves, feelings and choices are only what they typed: "
+                "end where they would next speak or choose.")
+    if fact_kind in ("knowledge", "out-of-character"):
         return _content_free(n)
     if fact_kind == "canon" and subject:
         return f"this contradicts what is already established ({subject.rstrip('.')}). Keep to that; new detail that fits it is welcome."

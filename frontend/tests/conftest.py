@@ -784,6 +784,15 @@ def readable_board(monkeypatch):
 
 
 @pytest.fixture
+def player_voice_count_only(monkeypatch):
+    """ORW-1253: player-voice is live by default (a reply that speaks for the player is rewritten). A test of ANOTHER layer whose stub narration acts for the player ("You nod.")
+    keeps it count-only, as before, so that layer is what the test sees."""
+    from src import one_check
+    real = one_check.go_live_rules
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: tuple(r for r in real() if r != "player-voice"))
+
+
+@pytest.fixture
 def knowledge_rules_count_only(monkeypatch):
     """ORW-1304: the knowledge wall, the invented-confession rule and the tell rule are live by default (a leak is rewritten). A test that models count mode against a promoted rule
     starts from count mode, as before; its own `_promote()` (the rule table) still promotes."""

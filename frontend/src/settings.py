@@ -66,7 +66,7 @@ DEFAULT_SETTINGS = {
     # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
     # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
     # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
-    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "knowledge-wall", "invented-confession", "tell-faithfulness"],  # ORW-1304: a houseguest saying a secret they do not know is rewritten
+    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness"],  # ORW-1253: a reply that speaks for the player is rewritten; ORW-1304: so is one where a houseguest says a secret they do not know
 
     # ORW-1306 (TC-4.7, one check S13, DARK): with the one check active, switch OFF the stitching and continuation machinery (orphan-continuation cut, replay guard, announcement tail, the
     # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when

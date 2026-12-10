@@ -193,7 +193,7 @@ def test_shipped_defaults_the_check_and_the_judge_are_on_and_only_the_go_live_ru
     assert DEFAULT_SETTINGS["game_one_check_no_stitch"] is False
     register_all()
     acting = {r for r in one_check.registered_rules() if one_check.rule_mode(r) != one_check.MODE_COUNT}
-    assert acting == {"fact-judge", "scene-breaker", "canon-judge", "knowledge-wall", "invented-confession", "tell-faithfulness"}  # ORW-1304: the secret rules  # ORW-1315: the texture judge asks for one rewrite, outside the go-live list
+    assert acting == {"fact-judge", "scene-breaker", "player-voice", "canon-judge", "knowledge-wall", "invented-confession", "tell-faithfulness"}  # ORW-1315: the texture judge asks for one rewrite, outside the go-live list; ORW-1253: player-voice; ORW-1304: the secret rules
 
 
 @pytest.mark.parametrize("saved,want", [
