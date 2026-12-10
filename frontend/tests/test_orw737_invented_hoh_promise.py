@@ -35,7 +35,7 @@ def _reset(monkeypatch):
     fj.reset_stats()
 
 
-def _drive(monkeypatch, unpromised, judge_down=None):
+def _drive(monkeypatch, unpromised, judge_down=None, reply=PROMISE, judge_words=("my word", "name doesn")):
     from src import agent_loop as al, engine_read_cache
     import src.llm_core as lc
     import src.orwell_engine as oe
@@ -80,7 +80,7 @@ def _drive(monkeypatch, unpromised, judge_down=None):
         keys = tools[0]["function"]["parameters"]["properties"]["contradictions"]["items"]["properties"]["key"]["enum"]
         owes = "NO PROMISE GIVEN: Contestant Alpha has not promised to keep the player off the block" in messages[-1]["content"] and "promise" in keys
         lines = re.findall(r"^\((\d+)\) (.*)$", messages[-1]["content"], re.M)
-        return [{"name": fj.TOOL_NAME, "arguments": {"contradictions": [{"sentence": int(n), "key": "promise"} for n, line in lines if owes and ("my word" in line or "name doesn" in line)]}}]
+        return [{"name": fj.TOOL_NAME, "arguments": {"contradictions": [{"sentence": int(n), "key": "promise"} for n, line in lines if owes and any(w in line for w in judge_words)]}}]
 
     monkeypatch.setattr(fj, "_endpoint", lambda owner: ("http://judge.invalid/v1", "probe-utility", {}))
     monkeypatch.setattr(lc, "llm_tool_call_async", judge)
@@ -107,7 +107,7 @@ def _drive(monkeypatch, unpromised, judge_down=None):
         monkeypatch.setattr(al, n, _no)
 
     async def stream(candidates, messages, **kwargs):
-        yield "data: " + json.dumps({"delta": PROMISE}) + "\n\n"
+        yield "data: " + json.dumps({"delta": reply}) + "\n\n"
         yield "data: " + json.dumps({"type": "finish", "reason": "stop"}) + "\n\n"
         yield "data: [DONE]\n\n"
 
@@ -151,3 +151,15 @@ def test_when_the_judge_is_off_or_times_out_the_promise_is_shown_and_the_engine_
     assert seen["records"] == [{"what": "no-nominate", "from": "npc:1"}], "what was shown is what the engine holds"
     if down == "off":
         assert seen["judged"] == [], "an off judge is never called"
+
+
+TWO = ('"Your name doesn\'t go up. You have my word," Contestant Alpha says.\n\n'
+       'Then Contestant Alpha leans in. "And if I hold the veto, I will use the veto on you. I swear it," they say, and they shake your hand on it.')
+
+
+def test_two_invented_promises_in_one_reply_are_both_taken_out(monkeypatch):
+    """ORW-1576: two invented promises (the block and the veto) in one reply. The judge reports a sentence per promise; both must reach the rewrite note, so neither is shown."""
+    shown, seen = _drive(monkeypatch, OWED, reply=TWO, judge_words=("my word", "name doesn", "use the veto", "I swear"))
+    assert shown.strip() == HEDGED, shown
+    assert seen["records"] == [] and seen["ledger"] == []
+    assert len(seen["notes"]) == 1 and seen["notes"][0].count("has not promised") >= 2, seen["notes"]

@@ -70,8 +70,10 @@ PROMISE_LINE = "NO PROMISE GIVEN: "
 PROMISE_PROMPT = (
     " One more kind, key \"promise\", and for it words inside quotation marks DO count: the NO PROMISE GIVEN line names houseguests who have "
     "not promised the player something. Report a sentence in which one of them gives exactly that promise, in speech or by a handshake or "
-    "nod the narrator describes as sealing it. Do not report a refusal, a dodge, a hedge, a condition, a question, the player's own words, "
-    "or another houseguest's.")
+    "nod the narrator describes as sealing it. A promise is any vow of what they will do or will never do for the player, however it is put: "
+    "a flat \"never\" or \"I would never\" about the act, or a plain statement of what they would do if they hold the power (\"I win it, I use it "
+    "on you\") said as a pledge to the player, counts. Do not report a refusal, a dodge, a hedge (maybe, we'll see), an open condition, a question, "
+    "the player's own words, or another houseguest's.")
 PROMISE_TOOL = {"type": "function", "function": {
     "name": TOOL_NAME,
     "description": TOOL["function"]["description"],
