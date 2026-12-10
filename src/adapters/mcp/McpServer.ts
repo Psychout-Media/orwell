@@ -1,6 +1,6 @@
 import { toolsFor, DEBUG_VAULT_TOOL_NAMES } from "../../surfaces/tools/registry";
 import { EngineRefusal } from "../../domain/errors";
-import { runInToolCall } from "../../ports/BeatCause";
+import { runInToolCallCounted } from "../../ports/BeatCause";
 import type { OutwardChannel, ToolDescriptor } from "../../surfaces/tools/registry";
 import type { PlayerSurface } from "../../surfaces/player/PlayerSurface";
 import type { AdminPort } from "../../surfaces/admin/AdminPort";
@@ -708,10 +708,20 @@ export class McpServer {
     const seq = this.deps.beatSeqNow;
     const before = seq ? seq() : undefined;
     // ORW-439 - the commit funnel reads this to name the tool behind each beat bump (diagnostic only; it changes no behaviour).
-    const result = await runInToolCall(name, () => this.dispatchTool(name, args));
-    if (seq && before !== undefined && result !== null && typeof result === "object" && !Array.isArray(result) && Object.getPrototypeOf(result) === Object.prototype && !("beatSeq" in (result as Record<string, unknown>))) {
-      const after = seq();
-      if (after !== before) return { ...(result as Record<string, unknown>), beatSeq: after };
+    const counted = runInToolCallCounted(name, () => this.dispatchTool(name, args));
+    const result = await counted.value;
+    if (seq && before !== undefined && result !== null && typeof result === "object" && !Array.isArray(result) && Object.getPrototypeOf(result) === Object.prototype) {
+      const out = result as Record<string, unknown>;
+      // ORW-1017: how many beats THIS call committed (counted at the funnel, so a call in flight beside it is never mixed in). Only on
+      // a commit, so a read / no-op stays byte-identical. The front end's ledger compares exact counts instead of assuming a cap.
+      const beats = counted.beats();
+      const extra: Record<string, unknown> = {};
+      if (beats !== undefined && beats > 0) extra["beatsCommitted"] = beats;
+      if (!("beatSeq" in out)) {
+        const after = seq();
+        if (after !== before) extra["beatSeq"] = after;
+      }
+      if (Object.keys(extra).length > 0) return { ...out, ...extra };
     }
     return result;
   }

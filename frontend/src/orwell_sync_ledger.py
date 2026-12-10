@@ -256,6 +256,10 @@ _WINDOW_DISPATCHED: dict[str, dict[str, int]] = {}
 #: A tool may legitimately commit twice in ONE call (e.g. a write plus its follow-up commit); more bumps than this per dispatch this
 #: FE made are not explained by this FE's own calls, so the gap stays a red alarm.
 MAX_BUMPS_PER_DISPATCH = 2
+#: ORW-1017: the engine reports, in each committing result, how many beats that call committed (`beatsCommitted`). The ledger sums them per
+#: tool in the same window record, under the key `<tool>@beats`, so every reset / restore of `_WINDOW_DISPATCHED` carries them. When a tool
+#: has such a total, `classify_gap` compares exact counts for it; with none (an older engine) it falls back to MAX_BUMPS_PER_DISPATCH.
+_BEATS_KEY = "@beats"
 _OUTSIDE_A_TOOL_CALL = "outside-a-tool-call"  # the engine's cause label for a commit made with no tool call running
 _MAX_GAP_BUMPS = 16
 
@@ -606,6 +610,19 @@ def _note_window_dispatch(user_key: str, name: str) -> None:
             bucket[nm[0]] = bucket.get(nm[0], 0) + 1
 
 
+def _note_window_beats(user_key: str, name: str, result: Any) -> None:
+    """ORW-1017: add the beats the engine says this call committed to the window record (a number only; absent or invalid = not reported)."""
+    n = result.get("beatsCommitted") if isinstance(result, dict) else None
+    nm = _clean_names([name])
+    if not nm or isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+        return
+    with _LOCK:
+        bucket = _WINDOW_DISPATCHED.setdefault(user_key, {})
+        key = nm[0] + _BEATS_KEY
+        if key in bucket or len(bucket) < 2 * _MAX_NAMES:
+            bucket[key] = bucket.get(key, 0) + n
+
+
 def note_engine_write(user: str | None, name: str, result: Any = None) -> None:
     """ORW-435 - called from the ONE engine dispatch seam after a non-read engine call LANDED. Counts it as an FE-owned beatSeq
     write unless it is known not to bump (NON_BUMPING_WRITES), the engine reported it a no-op/refusal, or it ran inside a
@@ -617,6 +634,7 @@ def note_engine_write(user: str | None, name: str, result: Any = None) -> None:
                 return
         _note_unclassified(str(name))
         _note_window_dispatch(k, str(name))
+        _note_window_beats(k, str(name), result)
         if _wrote(str(name), result):
             note_fe_write(user)
     except Exception:  # pragma: no cover - defence in depth
@@ -1101,6 +1119,9 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
     for b in bumps:
         tools[b["tool"]] = tools.get(b["tool"], 0) + 1
     dispatched = info.get("dispatched") if isinstance(info.get("dispatched"), dict) else {}
+    # ORW-1017: per tool, how many beats the engine said its calls committed (absent = not reported: the per-call cap applies).
+    reported = {t[:-len(_BEATS_KEY)]: _clean_int(v) for t, v in dispatched.items() if str(t).endswith(_BEATS_KEY)}
+    dispatched = {t: v for t, v in dispatched.items() if not str(t).endswith(_BEATS_KEY)}
     complete = beat_log.get("truncated") is False and len(bumps) == before - since
     # The rule (deliberately conservative). Every tool T in the gap must be (a) NOT one the ledger already counts, (b) dispatched by
     # this FE in the window at least once, (c) within MAX_BUMPS_PER_DISPATCH bumps per dispatch. Bumps of counted tools are only
@@ -1117,10 +1138,18 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
             # a different counted tool that someone else sent (e.g. one noteMessage counted, a foreign moveTo in the gap).
             # ORW-1009: one dispatch may commit twice - the commit it earns, then the in-game-clock society tick that same commit
             # fires (the engine attributes both to the dispatching tool). So a counted tool may bump up to MAX_BUMPS_PER_DISPATCH per call.
-            if n > calls * MAX_BUMPS_PER_DISPATCH:
+            if t in reported:
+                if n > reported[t] or calls <= 0:
+                    problems.append(f"{t} x{n}, the engine reported {reported[t]} committed by this FE's {calls} call(s) in the window")
+            elif n > calls * MAX_BUMPS_PER_DISPATCH:
                 problems.append(f"{t} x{n}, this FE called it {calls} time(s) in the window (more than {MAX_BUMPS_PER_DISPATCH} per call)")
         elif t == _OUTSIDE_A_TOOL_CALL or calls <= 0:
             problems.append(f"{t} x{n} (not dispatched by this FE in the window)")
+        elif t in reported:
+            if n > reported[t]:
+                problems.append(f"{t} x{n}, the engine reported {reported[t]} committed by this FE's {calls} call(s) in the window")
+            else:
+                explained += n
         elif n > calls * MAX_BUMPS_PER_DISPATCH:
             problems.append(f"{t} x{n} from {calls} call(s) (more than {MAX_BUMPS_PER_DISPATCH} per call)")
         else:
@@ -1128,7 +1157,12 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
     # ORW-1009: the bumps beyond what the ledger counted, from tools this FE dispatched, are the same-call tick commits: explained.
     same_call_extra = max(0, counted_bumps - _clean_int(info.get("counted_writes")))
     # An allowance that already covers the gap (a stale count) cannot also vouch for an extra bump: counted + extra must fit in the gap.
-    if same_call_extra > _clean_int(info.get("counted_writes")) * (MAX_BUMPS_PER_DISPATCH - 1) or (same_call_extra and _clean_int(info.get("counted")) + same_call_extra > before - since):
+    # ORW-1017: where the engine reported the counted tools' commits, the allowance is the reported total, not a fixed cap per call.
+    counted_in_gap = [t for t in tools if t in BUMPING_WRITES]
+    extra_cap = _clean_int(info.get("counted_writes")) * (MAX_BUMPS_PER_DISPATCH - 1)
+    if counted_in_gap and all(t in reported for t in counted_in_gap):
+        extra_cap = max(0, sum(reported[t] for t in counted_in_gap) - _clean_int(info.get("counted_writes")))
+    if same_call_extra > extra_cap or (same_call_extra and _clean_int(info.get("counted")) + same_call_extra > before - since):
         problems.append(f"counted tool(s) bumped {counted_bumps}, the ledger counted {_clean_int(info.get('counted_writes'))}")
     else:
         explained += same_call_extra

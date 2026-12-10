@@ -64,7 +64,11 @@ describe("0065 — turnIn is an at-most-once mutating progression (the erased-re
     // The retry — dispatched through the SAME McpServer boundary the narration model calls.
     const replay = (await mcp.callTool("turnIn", { idempotencyKey: "sleep-1" })) as AdvanceView;
     // Verbatim cached replay (its beatSeq, its dailyRecap, everything).
-    expect(replay).toEqual(first);
+    // ORW-1017: only `beatsCommitted` differs, and it must: the first call committed beats, the replay committed none.
+    const { beatsCommitted: firstBeats, ...firstRest } = first as AdvanceView & { beatsCommitted?: number };
+    expect(firstBeats).toBeGreaterThan(0);
+    expect((replay as AdvanceView & { beatsCommitted?: number }).beatsCommitted).toBeUndefined();
+    expect(replay).toEqual(firstRest);
     // …and the night ended EXACTLY once: no second commit ⇒ `playerTurnIn` did NOT re-run ⇒ `lastSleepDepth`
     // was NOT re-stamped from the reset wake hour (the earned rest penalty stands). Without the guard this
     // second call re-executes: a fresh commit (beatSeq moves) and a different, re-stamped result.

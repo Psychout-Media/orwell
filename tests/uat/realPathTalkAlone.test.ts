@@ -217,7 +217,9 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
     await at.call("moveTo", { room: "kitchen" });
     const where = roomOf(at, PLAYER);
     const again = await ask(at, { npcId: npc, idempotencyKey: key });
-    expect(again).toEqual(r); expect(roomOf(at, PLAYER)).toBe(where);
+    // ORW-1017: a replay commits nothing, so only the first call carries `beatsCommitted`.
+    const { beatsCommitted: _first, ...firstRest } = (r ?? {}) as unknown as Record<string, unknown>;
+    expect(again).toEqual(r === null ? null : firstRest); expect(roomOf(at, PLAYER)).toBe(where);
   }, 120_000);
 
   it("an unknown or absent houseguest is null; the player cannot ask themselves", async () => {
