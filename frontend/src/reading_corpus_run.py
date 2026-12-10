@@ -54,10 +54,10 @@ def _harm(read: list, why: list) -> str:
 
 
 def parse_flag(text: str) -> tuple:
-    """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges; or `confirm-narrow`: only a search that names nobody) and `baseline`. Empty = the default model, the new reading, no second read."""
+    """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges; or `confirm-narrow`: only a search that names nobody; or `live`: the turn's own check, the same function the live turn calls) and `baseline`. Empty = the default model, the new reading, no second read."""
     tokens = (text or "").split()
-    models = [t for t in tokens if t not in ("confirm", "confirm-records", "confirm-narrow", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
-    return (models[0] if models else None), "narrow" if "confirm-narrow" in tokens else "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
+    models = [t for t in tokens if t not in ("confirm", "confirm-records", "confirm-narrow", "live", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
+    return (models[0] if models else None), "live" if "live" in tokens else "narrow" if "confirm-narrow" in tokens else "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
 
 
 def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
@@ -131,7 +131,10 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
                 r = await reading_baseline.read(row["text"], call=call, names=GREEK, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, fence=_EXTRACTION_UNTRUSTED_FENCE, url=url, model=model, headers=headers)
             else:
                 r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
-            if confirm and not baseline and r["outcome"] == "read":
+            if confirm == "live" and not baseline and r["outcome"] == "read":  # ORW-1300: the turn's own check (reading_turn._check_nameless_search), so a run measures what a turn does
+                from src import reading_turn
+                r = await reading_turn._check_nameless_search(row["text"], r, call=call, roster=roster, user=None, kw={"url": url, "model": model, "headers": headers})
+            elif confirm and not baseline and r["outcome"] == "read":
                 c = await reading_confirm.confirm(row["text"], r["proposals"], call=call, roster=roster, changing=reading_confirm.NARROW_KINDS if confirm == "narrow" else reading_confirm.RECORD_KINDS if confirm == "records" else rc.GAME_CHANGING | {"wait"}, url=url, model=model, headers=headers)
                 r = {**r, "proposals": c["proposals"]}
                 confirms[0] += c["asked"]

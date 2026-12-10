@@ -1,0 +1,52 @@
+import { describe, it, expect } from "vitest";
+import { playSeason } from "../support/whatFired/player";
+import { PLAYER } from "../../src/domain/ids";
+
+/**
+ * ORW-1566: ORW-963 (an unanswered deal offer or vote pitch stands as long as that houseguest's patience, not a fixed week) reached through a PLAYED season: the scripted talking
+ * player of the nightly report plays on (no model, seeded); the offers are the houseguests' own; nothing is written to the live state. Each offer is followed from the day it was made to the
+ * day it left, and what the player was told at the end (a witnessed line) is read from the event record. Roles only.
+ */
+interface Offer { id: string; from: string; kind: string; madeWeek: number; madeDay?: number }
+interface Closed { slot: string; line: "withdrawn" | "lapsed" | "other"; daysOpen: number; patience: number; sameWeek: boolean }
+
+describe("ORW-963 REAL PATH: how long an unanswered offer stands", () => {
+  it("an offer the player never answered is taken as a no once its offerer's patience runs out, and a lapse only comes with the week", async () => {
+    const closed: Closed[] = [];
+    const seen: string[] = [];
+    for (const seed of [1, 2, 3, 4]) {
+      const tracked = new Map<string, { slot: string; o: Offer; last: number; week: number; n0: number }>();
+      const lines = (engine: any, name: string, from: number): string[] => engine.events.queryAll().slice(from).filter((e: any) => e.witnessSet.includes(PLAYER) && !e.hidden && e.content.includes(name)).map((e: any) => String(e.content));
+      await playSeason({
+        user: `orw1566-offer-${seed}`, seed, maxMessages: 900,
+        watch: ({ sess, engine }) => {
+          const L = sess.live;
+          const day = L.dayNumber ?? L.week;
+          for (const slot of ["dealOffer", "votePitch"] as const) {
+            const o = L[slot] as Offer | undefined;
+            if (o && !tracked.has(o.id)) tracked.set(o.id, { slot, o: { ...o }, last: day, week: L.week, n0: engine.events.queryAll().length });
+            if (o && tracked.has(o.id)) { const t = tracked.get(o.id)!; t.last = day; t.week = L.week; if (o.madeDay !== undefined) t.o.madeDay = o.madeDay; }
+          }
+          const live = new Set([L.dealOffer?.id, L.votePitch?.id]);
+          for (const [id, t] of [...tracked]) {
+            if (live.has(id)) continue;
+            tracked.delete(id);
+            const mine = lines(engine, sess.nameOf(t.o.from), t.n0).filter((c) => /offer/.test(c));
+            const withdrawn = mine.some((c) => /silence about the .* offer as a no/.test(c));
+            const lapsed = mine.some((c) => /offer to .* lapsed unanswered/.test(c));
+            closed.push({ slot: t.slot, line: withdrawn ? "withdrawn" : lapsed ? "lapsed" : "other", daysOpen: day - (t.o.madeDay ?? t.last), patience: sess.pitchPatienceOf(t.o.from), sameWeek: L.week === t.o.madeWeek });
+          }
+          return closed.filter((c) => c.line === "withdrawn").length >= 2;
+        },
+      });
+      seen.push(`${seed}:${closed.length}`);
+      if (closed.filter((c) => c.line === "withdrawn").length >= 2) break;
+    }
+    const ctx = `${JSON.stringify(closed)} (seeds ${seen.join(" ")})`;
+    const withdrawn = closed.filter((c) => c.line === "withdrawn");
+    expect(withdrawn.length, `offers were taken as a no in play ${ctx}`).toBeGreaterThanOrEqual(2);
+    for (const c of withdrawn) expect(c.daysOpen, `no offerer gave up before their own patience ${ctx}`).toBeGreaterThanOrEqual(c.patience);
+    expect(withdrawn.some((c) => c.sameWeek), `an impatient offerer gave up inside the week the offer was made ${ctx}`).toBe(true);
+    for (const c of closed.filter((x) => x.line === "lapsed")) expect(c.sameWeek, `a lapse comes with the week ${ctx}`).toBe(false);
+  }, 1_200_000);
+});

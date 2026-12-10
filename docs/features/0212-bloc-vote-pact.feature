@@ -1,5 +1,5 @@
 # Feature 0212 - the bloc vote pact (ORW-1340). WIRED into the BDD gate (steps: features/step_definitions/bloc_vote_pact.steps.ts); on by default since 2026-12-09 (ORWELL_BLOC_PACT=0 turns it off). The calibration
-# gates are a runner measurement (tests/calibration/blocPactReport.test.ts), so that scenario is @pending here. Roles only, never names.
+# gates are a runner measurement (tests/calibration/blocPactReport.test.ts), so that scenario reads the recorded result. Roles only, never names.
 Feature: The bloc vote pact
   Allies agree a vote target in a scene and vote it together, bound by personality and stakes.
 
@@ -63,6 +63,26 @@ Feature: The bloc vote pact
     Given a pact aimed at the player in which the breaker is out of the room, or not close to them, or is not the one breaking, or the pact is aimed at someone else
     When each of those pacts is agreed
     Then the player is told nothing
+
+  Scenario: A breaker who is honest may own up only to a kept member
+    Given a pact of three houseguests in which one broke it and the other two kept it, the breaker honest
+    Then the breaker owns up to the kept member they are closest to and to no one else
+    And nobody owns up when nobody kept the pact, when nobody broke it, or to the player
+
+  Scenario: The member owned up to holds the plain broken-promise cost, the rest of the pool the divided share
+    Given a pact of three houseguests in which one broke it and the other two kept it, the breaker honest
+    When the votes are counted and the break shows
+    Then the member owned up to remembers the breaker at the full severity and trusts them less by the full drop
+    And the other kept member carries only the divided sealed share of the pool
+
+  Scenario: The same seed gives the same confession
+    Given the same pact of three houseguests in two sessions of the same seed
+    Then both sessions give the same confession, however often it is asked, and a draw elsewhere does not move it
+
+  Scenario: Nothing the player can read carries a confession
+    Given a pact of three houseguests in which one broke it and the other two kept it, the breaker honest
+    When the votes are counted and the break shows
+    Then no view, tool result or narrator prompt the player can read carries a confession or a verdict
 
   # The 200-seed and 300-seed measurements are a runner job (tests/calibration/blocLiftReport.test.ts, calibrationPoTarget.test.ts: about an hour of CPU), too slow for the BDD legs.
   # This scenario reads the committed result, tests/calibration/blocPactMeasured.json (measured 2026-12-10, seeds 1-200 and 1-300, window unchanged), and asserts its recorded numbers against the spec bounds.

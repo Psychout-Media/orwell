@@ -7,7 +7,7 @@ import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { PLAYER } from "../../src/domain/ids";
 
 // Feature 0212 - the scene formation and telling routes (ORW-1340 slices 3 and 4). Roles only. A real seeded session through the live adapter; the bloc and the pact row are stubbed so the scene / the verdict is the only variable
-// (the same set-up as tests/unit/blocPactScene1340.test.ts and blocPactTell1340.test.ts). The confession route (slice 5) is not here: it is not on main yet.
+// (the same set-up as tests/unit/blocPactScene1340.test.ts and blocPactTell1340.test.ts).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 interface Ctx {
   sess?: any; mcp?: any; hoh?: string; n1?: string; n2?: string; a?: string; b?: string; c?: string; proposer?: string; breaker?: string; keeper?: string; other?: string;
