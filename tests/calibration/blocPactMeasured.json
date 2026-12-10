@@ -1,14 +1,14 @@
 {
-  "measured": "2026-12-10, runner. Played seasons (tests/calibration/blocPactPlayedReport.test.ts: playSeason survive:true, trio bonds seeded, seeds 1-40, pact flag on against off, same seeds); the autoplay and PO-arm numbers are kept for the bands",
+  "measured": "2026-12-10, a CI-class runner. Played seasons (tests/calibration/blocPactPlayedReport.test.ts: playSeason survive:true, trio bonds seeded, seeds 1-40, pact flag on against off, same seeds AND the same sandbox user per seed); the autoplay and PO-arm numbers are kept for the bands",
   "played": {
     "seeds": 40,
     "noise": 0.05,
     "minLift": 0.015,
-    "pactOn": { "seasons": 40, "pacts": 889, "members": 2007, "kept": 1354, "broken": 653, "agree": 414, "pairs": 515, "f2": 1, "wins": 0 },
-    "control": { "seasons": 40, "pacts": 0, "members": 0, "kept": 0, "broken": 0, "agree": 366, "pairs": 524, "f2": 0, "wins": 0 }
+    "pactOn": { "seasons": 40, "pacts": 953, "members": 2111, "kept": 1393, "broken": 718, "malformedRows": 0, "agree": 380, "pairs": 503, "f2": 0, "wins": 0 },
+    "control": { "seasons": 40, "pacts": 0, "members": 0, "kept": 0, "broken": 0, "malformedRows": 0, "agree": 343, "pairs": 516, "f2": 1, "wins": 0 }
   },
   "pactBlindBands": {
-    "note": "The F2-reach and win bands below come from the autoplay PO arms (calibrationPoTarget), which never announce player messages: live.playedGame is false, so no pact forms there and pact on equals control exactly. The played driver reaches the Final 2 in only 1 of 40 seasons, so it cannot measure these bands. They are pact-blind, not pact-checked.",
+    "note": "The F2-reach and win bands below come from the autoplay PO arms (calibrationPoTarget), which never announce player messages: live.playedGame is false, so no pact forms there and pact on equals control exactly. The played driver reaches the Final 2 in only 1 of 80 played seasons (0 on, 1 control), so it cannot measure these bands. They are pact-blind, not pact-checked.",
     "seeds": 300,
     "autoplayBloc": { "seeds": 200, "noise": 0.012, "cond": [2039, 2217], "base": [1465, 1634], "mateNomsCond": 1, "mateNomViolations": 0 },
     "arms": {

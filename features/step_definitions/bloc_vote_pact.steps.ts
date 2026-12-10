@@ -351,14 +351,14 @@ Then("a seeded season is byte-identical to main", function (this: BbWorld) {
   assert.ok(!unset!.includes("blocPacts") && !unset!.includes("bloc-pact"), "no pact row, no pact why: the season state has nothing main lacks");
 });
 
-// --- Calibration gates hold (runner measurements, committed as tests/calibration/blocPactMeasured.json; the F2-reach and win bands are pact-blind: the PO arms never form a pact and the played driver reaches the Final 2 in 1 of 40) ---
+// --- Calibration gates hold (runner measurements, committed as tests/calibration/blocPactMeasured.json; the F2-reach and win bands are pact-blind: the PO arms never form a pact and the played driver reaches the Final 2 in 1 of 80 played seasons) ---
 
-type Arm = { seasons: number; pacts: number; members: number; kept: number; broken: number; agree: number; pairs: number; f2: number; wins: number };
+type Arm = { seasons: number; pacts: number; members: number; kept: number; broken: number; malformedRows: number; agree: number; pairs: number; f2: number; wins: number };
 type Measured = {
   played: { seeds: number; noise: number; minLift: number; pactOn: Arm; control: Arm };
   pactBlindBands: {
     seeds: number;
-    autoplayBloc: { mateNomsCond: number; mateNomViolations: number };
+    autoplayBloc: { seeds: number; mateNomsCond: number; mateNomViolations: number };
     arms: Record<"passive" | "solid" | "reckless", { reachedF2: number; wins: number }>;
   };
 };
@@ -381,6 +381,8 @@ Then("the pact forms pacts in played games and the control forms none", function
 Then("every pact member row has a kept or broken verdict", function () {
   const { pactOn } = measured!.played;
   assert.equal(pactOn.kept + pactOn.broken, pactOn.members, "kept plus broken equals the member rows");
+  assert.equal(pactOn.malformedRows, 0, "every pact's verdict keys are exactly its members and every value is kept or broken");
+  assert.equal(measured!.played.control.malformedRows, 0, "the control has no pact rows to be malformed");
 });
 Then("the bloc lift of the pact on over the control minus its noise is above the bar", function () {
   const { pactOn, control, minLift, noise } = measured!.played;
@@ -406,6 +408,7 @@ Then("passive and reckless play stay inside their own bands", function () {
 });
 Then("trio nomination shielding stays at zero violations", function () {
   const l = measured!.pactBlindBands.autoplayBloc;
+  assert.equal(l.seeds, 200, "the shielding numbers were measured at 200 seeds");
   assert.equal(l.mateNomViolations, 0, "no bloc HOH nominated a bloc-mate");
   assert.ok(l.mateNomsCond <= 2, "bloc-mate nominations stay near zero against the unseeded baseline");
 });

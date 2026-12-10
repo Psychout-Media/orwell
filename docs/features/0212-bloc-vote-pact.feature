@@ -86,7 +86,7 @@ Feature: The bloc vote pact
 
   # The heavy measurements are runner jobs, too slow for the BDD legs: tests/calibration/blocPactPlayedReport.test.ts (40 played seasons, pact on against off; about 2 CPU-minutes a season),
   # blocLiftReport.test.ts (200 autoplay seeds) and calibrationPoTarget.test.ts (300 seeds per play style). This scenario reads the committed result, tests/calibration/blocPactMeasured.json (2026-12-10).
-  # The F2-reach and win bands stay PACT-BLIND: the PO arms never announce player messages, so no pact forms there, and the played driver reaches the Final 2 in only 1 of 40 seasons.
+  # The F2-reach and win bands stay PACT-BLIND: the PO arms never announce player messages, so no pact forms there, and the played driver reaches the Final 2 in only 1 of 80 played seasons.
   Scenario: Calibration gates hold
     Given the recorded measurement of 40 played seasons with the pact on and off, and 300 autoplay seeds per play style
     Then the pact forms pacts in played games and the control forms none
