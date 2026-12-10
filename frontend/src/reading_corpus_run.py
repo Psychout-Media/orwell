@@ -197,10 +197,11 @@ async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
 
 
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
-    """ORW-1300: one trigger, both answers (340 paid calls): the labelled corpus (the bar) and the 140 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
+    """ORW-1300: one trigger, three answers (376 paid calls): the labelled corpus (the bar), the 140 paraphrases (does wording matter) and the 36 social-act rows (ORW-1541, reported separately). Writes `reading-paraphrase-result.json`."""
     async def both(model, conf, base) -> dict:
         corpus_ev = await run(0, call=call, model_override=model, confirm=conf, baseline=base)
-        return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf, baseline=base)}  # `pass` is the bar, read from the corpus alone
+        return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf, baseline=base),
+                "social": await run(0, call=call, rows=_corpus().social_rows(), model_override=model, confirm=conf, baseline=base)}  # `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts
     return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
 
 

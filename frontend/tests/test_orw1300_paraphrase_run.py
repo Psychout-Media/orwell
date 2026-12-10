@@ -26,10 +26,10 @@ def test_one_trigger_gives_both_answers_with_no_message_text(tmp_path, monkeypat
     assert seen == []
     (tmp_path / rcr.PARAPHRASE_FLAG).write_text("")
     assert asyncio.run(rcr.serve_paraphrase_flag(str(tmp_path))) is True
-    assert seen == [None, 140]
+    assert seen == [None, 140, 36]  # the labelled corpus, the paraphrases, the ORW-1541 social rows
     assert not (tmp_path / rcr.PARAPHRASE_FLAG).exists()  # one request, one run
     out = json.loads((tmp_path / rcr.PARAPHRASE_RESULT).read_text())
-    assert set(out) >= {"pass", "corpus", "paraphrases", "finishedAt"} and out["pass"] is False
+    assert set(out) >= {"pass", "corpus", "paraphrases", "social", "finishedAt"} and out["pass"] is False
 
 
 def test_the_per_intent_view_counts_outcomes_never_text():
