@@ -103,3 +103,37 @@ def test_wired_after_the_move_slots_and_the_summon_and_before_the_framing():
     i_frame = src.index("_fe_src = front_end_context_sources(incognito=incognito)")
     assert i_summon < i_read < i_frame
     assert src.count("read_before_narrator(") == 1
+
+
+class _SearchCall:
+    """The reading proposes a search that names nobody; the second read answers `yes`."""
+    def __init__(self, yes, ids=None, fail=False):
+        self.n, self.yes, self.ids, self.fail = 0, yes, ids or [], fail
+
+    async def __call__(self, **kw):
+        self.n += 1
+        if kw.get("tools") and kw["tools"][0]["function"]["name"] == "confirm_acts":
+            if self.fail:
+                raise RuntimeError("down")
+            return [{"arguments": {"verdicts": [{"number": 1, "does": self.yes}]}}]
+        return [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "search", "words": "look around", "sure": True, "targets": {"ids": self.ids}}]}}]
+
+
+def test_a_search_naming_nobody_is_checked_once_and_a_no_makes_it_plain_talk():
+    """ORW-1300: 'look around the house' read as a search is asked a second time; a no is talk and nothing moves."""
+    c = _SearchCall(yes=False)
+    r = _go(c, text="I look around the house.")
+    assert c.n == 2 and [p["kind"] for p in r["proposals"]] == ["talk"] and r["proposals"][0]["unsure"] == "search"
+
+
+def test_a_yes_keeps_the_search_and_a_failed_check_commits_nothing():
+    assert [p["kind"] for p in _go(_SearchCall(yes=True), text="I look for someone to talk to.")["proposals"]] == ["search"]
+    r = _go(_SearchCall(yes=True, fail=True), msg="m3", text="I look for someone to talk to.")
+    assert [p["kind"] for p in r["proposals"]] == ["talk"]
+
+
+def test_a_named_search_and_any_other_turn_make_no_second_call():
+    c = _SearchCall(yes=False, ids=["npc:1"])
+    assert c.n == 0 and [p["kind"] for p in _go(c, text="I look for Role Alpha.")["proposals"]] == ["search"] and c.n == 1
+    m = Call(); _go(m, msg="m4")
+    assert m.n == 1
