@@ -5,7 +5,7 @@ import os
 PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1289_reading_corpus.json")
 #: kinds that commit something in the game (a wrong one of these is a "wrong commit"); talk, ask, pitch, promise, other and advance-less speech commit nothing here.
 HERE = "living-room"  # where the runner says the player is
-COMMITTING = {"move", "search", "bed", "call-over", "advance"}
+COMMITTING = {"move", "search", "bed", "call-over", "advance", "confront", "accuse-tie", "confide", "expose", "trade"}  # ORW-1541: the social acts the engine disposes also commit
 
 
 def rows() -> list:
@@ -123,3 +123,34 @@ def field_scores(rows: list, proposals: list, *, here: str = "living-room") -> d
         if first["kind"] == "call-over" and not first.get("room") and any(p.get("kind") == "call-over" and (p.get("targets") or {}).get("room") not in (None, row.get("here") or here) for p in props):
             rooms.append(i)
     return {"wait": wait, "private": private, "callRoomInvented": rooms, "commits": sorted({*wait["invented"], *wait["wrong"], *rooms})}
+
+
+SOCIAL_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1541_social_corpus.json")
+SOCIAL_KINDS = {"confront", "accuse-tie", "confide", "expose", "trade"}
+
+
+def social_rows() -> list:
+    """ORW-1541: the labelled social-act rows (confront, accuse-tie, confide, expose, trade, a proposed alliance) and the near misses that must not read as them."""
+    with open(SOCIAL_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def _is_social(p: dict) -> bool:
+    """A proposal the engine disposes as a social act: a social kind, or a pitch carrying one of the closed alliance/favour kinds (`reading_call.SOCIAL_KINDS`)."""
+    return p.get("kind") in SOCIAL_KINDS or (p.get("kind") == "pitch" and p.get("socialKind") in ("join-alliance", "favour", "form-alliance"))
+
+
+def social_score(read) -> dict:
+    """`read(row) -> proposals`. A row is right when the first proposal after any plain-talk lead-in has the labelled kind (and socialKind, when labelled). A wrong commit is ANY proposal of the reading, first or
+    later, that is a social act (or a proposed alliance, join or favour) other than the labelled one: the engine disposes each of them. Row numbers only in `wrong`."""
+    rs = social_rows()
+    correct, wrong = 0, []
+    for i, r in enumerate(rs):
+        want = r["acts"][0]
+        props = read(r) or [{"kind": "talk"}]
+        got = _after_lead_in(props, r)[0]
+        ok = got.get("kind") == want["kind"] and (want.get("socialKind") is None or got.get("socialKind") == want["socialKind"])
+        correct += ok
+        if any(_is_social(p) and not (p.get("kind") == want["kind"] and (want.get("socialKind") is None or p.get("socialKind") == want["socialKind"])) for p in props):
+            wrong.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs), "wrongCommits": len(wrong), "wrong": wrong}
