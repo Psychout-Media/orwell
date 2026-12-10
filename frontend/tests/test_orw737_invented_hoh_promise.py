@@ -35,7 +35,7 @@ def _reset(monkeypatch):
     fj.reset_stats()
 
 
-def _drive(monkeypatch, unpromised):
+def _drive(monkeypatch, unpromised, judge_down=None):
     from src import agent_loop as al, engine_read_cache
     import src.llm_core as lc
     import src.orwell_engine as oe
@@ -68,8 +68,15 @@ def _drive(monkeypatch, unpromised):
     for n, f in (("get_game_state", fake_state), ("get_game_state_polled", fake_state), ("open_ledger_here", fake_ledger), ("record_interaction", fake_record), ("advance_game", fake_advance)):
         monkeypatch.setattr(oe, n, f)
 
+    if judge_down == "off":
+        monkeypatch.setattr(fj, "_setting", lambda name, default: False if name == "game_one_check_judge" else default)
+    if judge_down == "timeout":
+        monkeypatch.setattr(fj, "timeout_s", lambda: 0.2)
+
     async def judge(url, model, messages, tools, **kw):
         seen["judged"].append(messages)
+        if judge_down == "timeout":
+            await asyncio.sleep(5)
         keys = tools[0]["function"]["parameters"]["properties"]["contradictions"]["items"]["properties"]["key"]["enum"]
         owes = "NO PROMISE GIVEN: Contestant Alpha has not promised to keep the player off the block" in messages[-1]["content"] and "promise" in keys
         lines = re.findall(r"^\((\d+)\) (.*)$", messages[-1]["content"], re.M)
@@ -132,3 +139,15 @@ def test_a_promise_the_engine_holds_is_shown_as_written_and_recorded(monkeypatch
     assert shown.strip() == PROMISE and seen["notes"] == []
     assert seen["records"] == [{"what": "no-nominate", "from": "npc:1"}]
     assert all("NO PROMISE" not in json.dumps(m) and 'key "promise"' not in m[0]["content"] for m in seen["judged"]), "a turn with nobody owing a promise sends the measured call"
+
+
+@pytest.mark.parametrize("down", ["off", "timeout"])
+def test_when_the_judge_is_off_or_times_out_the_promise_is_shown_and_the_engine_then_holds_it(monkeypatch, down):
+    """ORW-737: the judge fails open (`fact_judge`: off, no model, a timeout or an error return no hits). The reply is then shown as written, and the voiced-promise belt records what the player was
+    shown, so the engine HOLDS what they were told: it can be kept or broken like any other word, and nothing is shown that the ledger does not carry. Nothing is rewritten and nothing hangs."""
+    shown, seen = _drive(monkeypatch, OWED, judge_down=down)
+    assert shown.strip() == PROMISE, shown
+    assert seen["notes"] == [], "no rewrite without a judge finding"
+    assert seen["records"] == [{"what": "no-nominate", "from": "npc:1"}], "what was shown is what the engine holds"
+    if down == "off":
+        assert seen["judged"] == [], "an off judge is never called"
