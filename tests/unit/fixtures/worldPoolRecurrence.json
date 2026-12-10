@@ -1,5 +1,5 @@
 {
- "_about": "ORW-509 ratchet for the non-character world lists. Measured over 60 seeded seasons by scripts/probes/worldPoolMeasure.ts (the full 200-season table is in the PR). `maxWithin`: share of a season's draws that repeat an earlier draw of the same season. `minAcross`: distinct values over all seasons. `maxNext`: share of a season's values that the next season also has. A list that gets worse than its ceiling fails; a fix lowers the ceiling in the same PR. `before200` is the base commit's value over 200 seasons, kept for the record. Lists left out are closed mechanic ids (tie natures, finale appeals, goodbye tones, exit stances) or next-PR lists (see `open`).",
+ "_about": "ORW-509 ratchet for the non-character world lists. Measured over 60 seeded seasons by scripts/probes/worldPoolMeasure.ts (the full 200-season table is in the PR). `maxWithin`: share of a season's draws that repeat an earlier draw of the same season. `minAcross`: distinct values over all seasons. `maxNext`: share of a season's values that the next season also has. A list that gets worse than its ceiling fails; a fix lowers the ceiling in the same PR. `before200` is the base commit's value over 200 seasons, kept for the record. Lists left out are closed mechanic ids (finale appeals, goodbye tones, exit stances) or next-PR lists (see `open`).",
  "seasons": 60,
  "lists": {
   "competition mechanics": { "maxWithin": 0.0, "minAcross": 30, "maxNext": 0.91, "before200": { "within": 0, "across": 30, "next": 0.9015 } },
@@ -24,7 +24,9 @@
   "competition themes (worlds) WITH memory": { "maxWithin": 0.01, "minAcross": 80, "maxNext": 0.0, "before200": { "within": 0.278, "across": 24, "next": 0.842 } },
   "alliance names WITH memory": { "maxWithin": 0.0, "minAcross": 250, "maxNext": 0.0, "before200": { "within": 0, "across": 18, "next": 0.338 } },
   "house room names": { "maxWithin": 0.0, "minAcross": 200, "maxNext": 0.30, "before200": { "within": 0, "across": 238, "next": 0.3098 } },
-  "house theme WITH memory": { "maxWithin": 0.0, "minAcross": 20, "maxNext": 0.0, "before200": { "within": 0, "across": 24, "next": 0 } }
+  "house theme WITH memory": { "maxWithin": 0.0, "minAcross": 20, "maxNext": 0.0, "before200": { "within": 0, "across": 24, "next": 0 } },
+  "tie natures": { "maxWithin": 0.1, "minAcross": 11, "maxNext": 0.2, "before200": { "within": 0, "across": 11, "next": 0.099 } },
+  "tie natures (3 draws)": { "maxWithin": 0.2, "minAcross": 11, "maxNext": 0.4, "before200": { "within": 0.083, "across": 11, "next": 0.252 } }
  },
  "open": {
   "competition mechanics (rules)": "Measurement-only ratchet (the ratchet entry above). The 30 mechanics (12 + 18; the opt-in 'more' library is not in the probe) are closed-set rules: stat weighting, eligibility and the staged trajectory (tests/unit/stagedTrajectoryNeutral.test.ts is a byte-identity guard). The picker is a rolling shuffle (no repeat inside a season), so a season uses 27 of 30 and consecutive seasons share about 90 percent by design; the flavour (names, worlds, premise, beats) is varied by the themed rows. Widening the rule set is a game-design call, ORW-509 follow-up.",
@@ -32,7 +34,7 @@
   "confession deflection approaches": "6 approach keys the engine picks by character; the model voices the actual deflection words, so there is no stock line list to widen. Floor pins the six.",
   "house theme (id)": "24 library themes; no season memory input is wired to a front-end ledger yet. With memory the next-season share is 0.",
   "house room names": "Ratcheted at the measured floor, no code change: ids are stable room keys and names are already composed per theme (the plain word with one theme modifier, 14 rooms); 4 rooms (HOH room, landing, storage room, Diary Room) are the same plain word every season by the ORW-968 ruling, so the next-season share cannot fall below about 0.29 without reversing it. Names are fixed per theme id (houseTheme(id) takes no seed), so more variety needs the writer-authored house per season (acceptHouseThemeDraft is built; the front-end authoring is the open part) or a season-seeded name layer through every roomLabel call site.",
-  "tie natures": "11 mechanic keys; next PR adds an authored tie story beside the key.",
+  "tie natures": "11 closed-set keys that carry rules (hostile natures flip the starting bias in tieDirectedBias, PUBLIC_TIE_CHANCE and the agenda read the key), so the list is measured and ratcheted but deliberately not widened or composed; variety lives in the model-authored tie story (castGenesis), not the key. Only 0-2 ties load a season (25 percent a slot), so within-season repeats are near zero and the next-season share is 0.099 over 200 seasons.",
   "gossip hedge / off-screen verbs": "cosmetic, stripped or rewritten before display; widened by composition only."
  }
 }
