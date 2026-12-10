@@ -407,3 +407,48 @@ def test_a_same_call_tick_is_recorded_on_the_entry_with_no_red_event(_led, monke
     assert expl["kind"] == "same-call-tick"
     assert _reds() == []
     assert entry["gapExplanation"]["kind"] == "same-call-tick"
+
+
+# ---- ORW-1017: the engine reports the beats each call committed; the ledger compares exact counts, not a fixed 2 ----
+
+def _engine_reporting(monkeypatch, beat_log, committed):
+    """Stub the HTTP transport only. `committed`: tool -> the `beatsCommitted` its result carries (absent tool = an older engine)."""
+    async def transport(name, args=None, user=None, timeout=None, **_kw):
+        if name == "beatLog":
+            return beat_log
+        return {"ok": True, **({"beatsCommitted": committed[name]} if name in committed else {})}
+    monkeypatch.setattr(oe, "_call_inner", transport)
+
+
+def test_a_call_that_committed_three_beats_is_explained_by_the_engines_own_count(_led, monkeypatch):
+    # prod 11-28: a move that takes companions committed three beats behind ONE call; the old fixed-2 rule read it as a dropped fold
+    _engine_reporting(monkeypatch, _bumps("moveHouseguest", "moveHouseguest", "moveHouseguest", "noteMessage"),
+                      {"moveHouseguest": 3, "noteMessage": 1})
+    _dispatch("moveHouseguest", "noteMessage")
+    expl, _ = _finish_turn(before=14, last_after=10)
+    assert expl["kind"] == "same-call-tick", expl
+    assert _reds() == []
+
+
+def test_a_call_that_committed_three_beats_without_a_report_still_reads_red(_led, monkeypatch):
+    # an older engine reports nothing: the cap of two per call stays the fallback
+    _engine_reporting(monkeypatch, _bumps("moveHouseguest", "moveHouseguest", "moveHouseguest", "noteMessage"), {})
+    _dispatch("moveHouseguest", "noteMessage")
+    expl, _ = _finish_turn(before=14, last_after=10)
+    assert expl["kind"] == "unexplained"
+    assert len(_reds()) == 1
+
+
+def test_more_bumps_than_the_engine_reported_for_a_call_stays_red(_led, monkeypatch):
+    # the engine said the one call committed two; the log shows three: a foreign writer's bump is hiding in there
+    _engine_reporting(monkeypatch, _bumps("moveHouseguest", "moveHouseguest", "moveHouseguest", "noteMessage"),
+                      {"moveHouseguest": 2, "noteMessage": 1})
+    _dispatch("moveHouseguest", "noteMessage")
+    expl, _ = _finish_turn(before=14, last_after=10)
+    assert expl["kind"] == "unexplained"
+    assert len(_reds()) == 1
+
+
+def test_a_reported_count_of_an_uncounted_tool_explains_more_than_two_bumps(_led):
+    info = {"since": 10, "before": 13, "dispatched": {"recordRoomCanon": 1, "recordRoomCanon@beats": 3}, "counted": 0, "counted_writes": 0}
+    assert ledger.classify_gap(info, _bumps("recordRoomCanon", "recordRoomCanon", "recordRoomCanon", start=11))["kind"] == "counting-miss"

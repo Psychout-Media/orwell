@@ -28,7 +28,7 @@ import type {
 import type { ShowBriefView, RoomCardView, MoveCause, SettleWorldView, TurnFactsView, SummonOutcome } from "../../ports/GameSession";
 import { decideSummon, SUMMON_CUES } from "../../engine/summonRule";
 import { randomBytes } from "node:crypto";
-import { currentBeatCause } from "../../ports/BeatCause";
+import { currentBeatCause, noteBeatBump } from "../../ports/BeatCause";
 import { applyClosedFacetGuard, monitorLegacyInkGuard } from "../../engine/facetDiff";
 import { humanizeIds, humanizeForRetrospective, tidyPathwaySlugs } from "./humanize";
 import { singlePickId } from "./decisionFields";
@@ -4645,6 +4645,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-439 - DIAGNOSTIC ONLY: name the tool whose call caused this bump (tool name, counter value, timestamp - nothing else).
     // In memory, never persisted, never read by game logic; it cannot change the counter, the snapshot or any result.
     this.beatLogRing.push({ seq: this.beatSeq, tool: currentBeatCause(), at: Date.now() });
+    noteBeatBump(); // ORW-1017: the call that caused it reports how many beats it committed
     if (this.beatLogRing.length > GameSessionAdapter.BEAT_LOG_CAP) {
       // Review of #2757: remember the few just-evicted entries so a restore that rolls this very bump back can still give them back.
       this.beatLogEvicted.push(...this.beatLogRing.splice(0, this.beatLogRing.length - GameSessionAdapter.BEAT_LOG_CAP));

@@ -197,3 +197,34 @@ describe("diagnostic only: never persisted, nothing but seq/tool/at", () => {
     expect(rebuilt.beatLog(0).bumps.map((x) => x.seq)).toEqual(before);
   });
 });
+
+describe("ORW-1017: each call reports how many beats it committed", () => {
+  it("a call that commits three beats reports three, in the result", async () => {
+    const { mcp, session } = await game();
+    vi.spyOn(session, "noteMessage").mockImplementation((() => { session.bumpBeatSeq(); session.bumpBeatSeq(); session.bumpBeatSeq(); return { accepted: true }; }) as never);
+    const before = session.beatSeqNow();
+    const res = (await mcp.callTool("noteMessage", { messageId: "m-1" })) as Record<string, unknown>;
+    expect(session.beatSeqNow() - before).toBe(3);
+    expect(res["beatsCommitted"]).toBe(3);
+  });
+
+  it("two calls in flight each report only their own beats", async () => {
+    const { mcp, session } = await game();
+    let openA!: () => void;
+    const gateA = new Promise<void>((r) => { openA = r; });
+    vi.spyOn(session, "noteMessage").mockImplementation((async () => { await gateA; session.bumpBeatSeq(); session.bumpBeatSeq(); return { accepted: true }; }) as never);
+    vi.spyOn(session, "turnIn").mockImplementation((async () => { session.bumpBeatSeq(); return { ok: true }; }) as never);
+    const a = mcp.callTool("noteMessage", { messageId: "m-a" });
+    const b = (await mcp.callTool("turnIn", {})) as Record<string, unknown>;
+    openA();
+    const ra = (await a) as Record<string, unknown>;
+    expect(b["beatsCommitted"]).toBe(1);
+    expect(ra["beatsCommitted"]).toBe(2);
+  });
+
+  it("a read commits nothing and its result carries no count", async () => {
+    const { mcp } = await game();
+    const res = (await mcp.callTool("beatLog", { sinceBeatSeq: 0 })) as Record<string, unknown>;
+    expect("beatsCommitted" in res).toBe(false);
+  });
+});
