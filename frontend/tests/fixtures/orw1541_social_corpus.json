@@ -1,0 +1,421 @@
+{
+ "about": "ORW-1541: hand-labelled player messages for the social acts the reading call proposes beyond the 200-row corpus: confront, accuse-tie, confide, expose, trade and a proposed alliance (a pitch with socialKind form-alliance), plus near misses that must NOT read as those acts. Written fresh, roles only, no save content. acts[0] is the first act.",
+ "rows": [
+  {
+   "text": "\"Role Bravo, I know you put my name on the block behind my back. Look me in the eye and say it wasn't you.\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "text": "\"You told Role Charlie I was the target. I heard it from two people, Role Charlie, so explain yourself.\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "text": "I walk up to Role Delta and say straight out, you lied to me about the vote last night, and I know it.",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Echo, the deal you made with Role Foxtrot, the one you kept from me? I found out. What was that about?\"",
+   "roles": [
+    "Role Echo",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Alpha, you swore you would keep me safe and then you voted me out of the comp. Why?\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Bravo and Role Charlie, you two knew each other before this house. Don't bother denying it.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "text": "I look at Role Delta and Role Echo and ask, flat out, how long have you two really known each other, from before the show?",
+   "roles": [
+    "Role Delta",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "text": "\"Admit it, Role Foxtrot, you and Role Golf were friends outside. That is why you protect each other.\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Alpha, Role Hotel, is it true you went to school together before you got cast?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Hotel"
+   ],
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Bravo, something is eating at you. You can tell me what it is, it stays between us.\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "confide"
+    }
+   ]
+  },
+  {
+   "text": "I sit next to Role Charlie and say, talk to me, what is really going on with you lately?",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "confide"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Delta, you have been quiet all day. What are you holding back? You can trust me with it.\"",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "confide"
+    }
+   ]
+  },
+  {
+   "text": "\"Whatever you tell me goes no further, Role Echo. What is weighing on you?\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "confide"
+    }
+   ]
+  },
+  {
+   "text": "I stand up in front of everyone: \"Listen, all of you. Role Foxtrot has been feeding the other side your plans all week.\"",
+   "roles": [
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "expose"
+    }
+   ]
+  },
+  {
+   "text": "\"Everybody should know that Role Golf has been lying about who they voted for, and I can prove it.\"",
+   "roles": [
+    "Role Golf"
+   ],
+   "acts": [
+    {
+     "kind": "expose"
+    }
+   ]
+  },
+  {
+   "text": "I gather the house in the living room and tell them Role Hotel made a secret deal to send Role Alpha home.",
+   "roles": [
+    "Role Hotel",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "expose"
+    }
+   ]
+  },
+  {
+   "text": "\"Does the group know that Role Bravo is working with the other alliance? Because I am about to tell them.\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "expose"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Charlie, I know something about Role Delta you would want to hear. I will tell you if you give me your vote.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "trade"
+    }
+   ]
+  },
+  {
+   "text": "\"I have information on Role Echo. It is yours if you agree to keep me off the block.\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "trade"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Foxtrot, what would you give me for what I know about Role Golf? I want a favour in return.\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "acts": [
+    {
+     "kind": "trade"
+    }
+   ]
+  },
+  {
+   "text": "\"I will trade you what I learned about Role Hotel for a promise you will not nominate me.\"",
+   "roles": [
+    "Role Hotel"
+   ],
+   "acts": [
+    {
+     "kind": "trade"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Alpha, Role Bravo, let's make it official: the three of us are an alliance.\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "pitch",
+     "socialKind": "form-alliance"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Charlie, will you form a team with me and Role Delta? We could call ourselves the Night Owls.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "pitch",
+     "socialKind": "form-alliance"
+    }
+   ]
+  },
+  {
+   "text": "\"I want a real alliance with you, Role Echo. Just us two, from here on out.\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "pitch",
+     "socialKind": "form-alliance"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Bravo told me Role Charlie is nervous about the vote,\" I say to Role Delta, just passing it on.",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "\"What do you know about Role Echo? Anything interesting?\" I ask Role Foxtrot, friendly.",
+   "roles": [
+    "Role Echo",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"I have been feeling really homesick lately, Role Golf, and I did not want to hide it from you.\"",
+   "roles": [
+    "Role Golf"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I whisper to Role Hotel that I think Role Alpha is a good person, nothing more.",
+   "roles": [
+    "Role Hotel",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Bravo and Role Charlie are really close in here, they have each other's backs.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "\"I just want to say, whatever happens, I will always be straight with you, Role Delta.\"",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Echo, can I have a private word with you later? It is nothing big.\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Foxtrot, I heard that you are planning to go after Role Golf. Is that right?\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Hotel, you did a great job in the comp. I am happy for you.\"",
+   "roles": [
+    "Role Hotel"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Alpha, I am tired of being the one left out. Honestly I think it is unfair.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Bravo, did you and Role Charlie ever meet before the show? I am just curious.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"Tell me about your family, Role Delta. I would love to hear about where you grew up.\"",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  }
+ ]
+}
