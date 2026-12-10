@@ -2726,7 +2726,8 @@ function premiereEntranceLines(
         const id = (x as { id?: string }).id;
         const card = id ? (met as ReadonlyArray<{ houseguest: { id: string; name: string } }>).find((m) => m.houseguest.id === id) : undefined;
         const manner = (x as { manner?: string }).manner;
-        return card && !(x as { isPlayer?: boolean }).isPlayer ? [`- THE TOAST \u2014 ${x.name}'s facts (voice their toast from these only, woven into the scene, never read out as a list):${(observable as (fi: unknown) => string)(card)}${ent.meetTheCast && manner && !(x as { metPlayer?: boolean }).metPlayer ? ` On meeting the player they come across as ${manner}.` : ""}`] : [];
+        const gave = (x as { playerGave?: Array<{ kind: string; value: string }> }).playerGave;
+        return card && !(x as { isPlayer?: boolean }).isPlayer ? [`- THE TOAST \u2014 ${x.name}'s facts (voice their toast from these only, woven into the scene, never read out as a list):${(observable as (fi: unknown) => string)(card)}${ent.meetTheCast && manner && !(x as { metPlayer?: boolean }).metPlayer ? ` On meeting the player they come across as ${manner}.` : ""}${ent.meetTheCast && gave?.length && !(x as { metPlayer?: boolean }).metPlayer ? ` The player has introduced themselves, and ${x.name} picked up on: ${gave.map((g) => `their ${g.kind} (${g.value})`).join("; ")}. Let their own introduction answer that in their own voice, briefly and only as far as their manner allows; never quote the player's words, never say what the player feels.` : ""}`] : [];
       })),
       // ORW-653 / 0205: the circle is the meet-the-cast moment. A rule, never a sample line.
       ...(ent.meetTheCast ? [meetTheCastLineFor(ent)] : []),

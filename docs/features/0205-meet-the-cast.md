@@ -13,8 +13,6 @@ Ryne's ruling (2026-11-18): the champagne circle is the meet-the-cast moment - o
 `ORWELL_MEET_THE_CAST`, default ON, a played game with the staged premiere and the tour only. Off or headless: no record, no manner, no fold; the circle is byte-identical to before.
 
 ## Left for later
-- An NPC introduction beat that speaks to the player's own introduction when they give one (reads from the recorded scene).
-- Letting the first impression see more of the player's public profile than the age.
 
 ## Amendment 2026-11-19 (ORW-704 / ORW-710): who the narrator and the strip may name, and no introduction twice
 
@@ -35,3 +33,8 @@ Ryne's ruling (2026-11-18): the champagne circle is the meet-the-cast moment - o
 - **The player's slot waits (ORW-1129).** A release never runs past the player's slot. The slot is released alone; that reply ends on the invitation, and the next release comes on the player's next message (their toast or a pass). That release carries `playerJustToasted`, so the room answers the toast first.
 - **Nobody toasts twice (ORW-1130).** Who toasted is the engine's own record: the one speaker a release hands over (or the player's slot) is written to the persisted done list at the release, and nothing a reply says can add anyone to it (a houseguest who only raises a glass to the speaker is not marked, and still gets their own release). The front end keeps no record of its own; a narrator that runs ahead and voices someone early is steered by the prompt, not repaired by bookkeeping.
 - **The close is a moment (ORW-1132).** When the release closes the circle, the reply carries the host's call that ends the circle and opens the bedrooms, before the house breaks up.
+
+## Amendment 2026-12-10 (ORW-1567): the introduction answers the player's, and the first read takes more of the profile
+- After the player's own slot has passed, each later speaker's facts carry `playerGave`: up to two of the player's PUBLIC card facts (hometown, job), a keyed pick (`${seed}:meet-gave:${id}`) scaled by that houseguest's attention (`meetAttention`: a keyed draw plus their social aptitude; a guarded or self-absorbed one picks up none). The narrator is told to let their introduction answer it briefly in their own voice; names and facts only, never the player's words or feelings.
+- The first impression lean adds a shared-public-fact term (`profileFit`: same home state, same job) times the same attention. No fit or no attention is byte-identical to before. Played games with the circle armed only; no shared rng, no flag.
+- Proof: `tests/unit/meetTheCastAnswer1567.test.ts`.
