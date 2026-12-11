@@ -115,7 +115,8 @@ def test_orw1289_crit3_one_reading_request_per_turn_and_it_comes_before_the_stor
         tc = q.get("tool_choice")
         return isinstance(tc, dict) and (tc.get("function") or {}).get("name") == rc.TOOL_NAME
 
-    new = list(STUB.requests[req_before:])
+    said = "Good to be here, everyone."
+    new = [q for q in STUB.requests[req_before:] if said in json.dumps(q)]  # only the requests that carry THIS turn's message: a background request from the new game's opening is not this turn's
     reads = [i for i, q in enumerate(new) if is_reading(q)]
     prose = [i for i, q in enumerate(new) if q.get("stream") and not is_reading(q)]
     assert len(reads) == 1, f"one reading request per turn, saw {len(reads)}"
