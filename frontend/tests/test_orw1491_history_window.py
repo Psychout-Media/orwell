@@ -33,10 +33,13 @@ def test_the_sent_size_is_flat_past_the_window_but_grows_without_it():
 
 
 def test_system_rows_the_story_and_the_current_message_always_stay_and_the_run_opens_on_a_player_row():
-    out = hw.cap_sent_rows(_history(100), 60)
+    h = _history(100)
+    h.insert(5, {"role": "user", "content": "PINNED active document", "_protected": True})
+    out = hw.cap_sent_rows(h, 60)
     assert [m["content"][:10] for m in out if m["role"] == "system"] == ["GM prompt ", "[Story so "]
+    assert any(m.get("_protected") and m["content"] == "PINNED active document" for m in out), "a protected row far outside the window stays"
     assert out[-1]["content"] == "the current message"
-    convo = [m for m in out if m["role"] != "system"]
+    convo = [m for m in out if m["role"] != "system" and not m.get("_protected")]
     assert convo[0]["role"] == "user" and len(convo) <= 60
     assert convo[-2]["content"].startswith("narration 99")
 
@@ -44,25 +47,45 @@ def test_system_rows_the_story_and_the_current_message_always_stay_and_the_run_o
 def test_a_history_inside_the_window_and_the_off_switch_return_the_same_list():
     h = _history(10)
     assert hw.cap_sent_rows(h, 60) is h
-    assert hw.cap_sent_rows(_history(100), 0) is not None and len(hw.cap_sent_rows(_history(100), 0)) == len(_history(100))
+    big = _history(100)
+    assert hw.cap_sent_rows(big, 0) is big, "0 turns the window off: the very same list comes back"
 
 
-def test_the_stored_list_is_not_mutated_and_a_tool_pair_is_never_split():
-    h = _history(100)
-    h.insert(-1, {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "f", "arguments": "{}"}}]})
-    h.insert(-1, {"role": "tool", "tool_call_id": "c1", "content": "done"})
+def _call_row(cid):
+    return {"role": "assistant", "content": "", "tool_calls": [{"id": cid, "type": "function", "function": {"name": "f", "arguments": "{}"}}]}
+
+
+def _every_kept_reply_has_its_call(out):
+    convo = [m for m in out if m["role"] != "system"]
+    for i, m in enumerate(convo):
+        if m["role"] == "tool":
+            assert i > 0 and any(c["id"] == m["tool_call_id"] for c in (convo[i - 1].get("tool_calls") or [])) or convo[i - 1]["role"] == "tool", f"reply {m['tool_call_id']} lost its call"
+
+
+def test_the_stored_list_is_not_mutated_and_a_tool_pair_cut_by_the_window_is_not_left_half():
+    # the window opens exactly on the reply: 58 rows after the pair + the current message + the reply = 60, so the call row falls outside
+    h = _history(40)[:-1]
+    h += [_call_row("c1"), {"role": "tool", "tool_call_id": "c1", "content": "done"}]
+    for i in range(29):
+        h += [{"role": "user", "content": f"later {i}"}, {"role": "assistant", "content": f"told {i}"}]
+    h.append({"role": "user", "content": "the current message"})
     before = copy.deepcopy(h)
     out = hw.cap_sent_rows(h, 60)
     assert h == before, "the caller's list is untouched"
-    roles = [m["role"] for m in out if m["role"] != "system"]
-    for i, r in enumerate(roles):
-        if r == "tool":
-            assert roles[i - 1] in ("assistant", "tool")
+    assert len(out) < len(h)
+    assert not any(m["role"] == "tool" and m["tool_call_id"] == "c1" for m in out), "the reply whose call was cut is not sent alone"
+    _every_kept_reply_has_its_call(out)
+    # and a pair wholly inside the window is kept whole
+    h2 = _history(40)[:-1] + [_call_row("c2"), {"role": "tool", "tool_call_id": "c2", "content": "done"}, {"role": "user", "content": "the current message"}]
+    out2 = hw.cap_sent_rows(h2, 60)
+    assert any(m["role"] == "tool" and m["tool_call_id"] == "c2" for m in out2) and any(m.get("tool_calls") for m in out2)
+    _every_kept_reply_has_its_call(out2)
 
 
 def test_an_error_returns_the_list_unchanged():
     assert hw.cap_sent_rows(None, 60) is None
-    bad = [{"role": "user"}, 5]
+    # longer than the window, with a non-dict row that reaches the sanitiser and makes it raise: the original list comes back
+    bad = [{"role": "user", "content": str(i)} for i in range(100)] + [5]
     assert hw.cap_sent_rows(bad, 60) is bad
 
 
