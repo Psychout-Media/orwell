@@ -139,17 +139,25 @@ def test_a_themed_bedroom_said_in_full_moves_on_noAction():
     assert run("Let's check out the mirage bedroom.", NOACT, names=full)["acts"] == [("moveTo", {"room": "bedroom-c"})]
 
 
-def test_orw1300_a_turn_the_reading_read_skips_the_guessing_checks_but_the_model_round_still_runs():
-    """ORW-1300: gates=False (a turn the reading read) - a message the cue check would skip still gets the model round, so a sleep riding it is committed; gates on, with nothing offered, keeps the skip."""
+def test_orw1300_gates_off_reaches_the_model_on_a_message_the_cue_check_skips():
+    """ORW-1300: gates=False (a turn the reading read) - the SAME context and message the cue check skips with gates on still reaches the model round; the gates flag is the only variable."""
     seen = []
 
     async def call(**k):
         seen.append(1)
-        return [{"name": "turnIn", "arguments": {}}]
+        return NOACT
 
-    text = "I am going to bed now, goodnight"
+    text = "right then, time I got some rest"
     skipped = asyncio.run(af.decide(text, ROOMS, ctx=ctx(), fence="", call=call))
     assert skipped["outcome"].startswith("skipped") and not seen, skipped
-    open_ = asyncio.run(af.decide(text, ROOMS, ctx=dict(ctx(), sleep_ok=True), fence="", call=call, gates=False))
-    assert seen, "the model round ran"
-    assert open_["acts"] and open_["acts"][0][0] == "turnIn", open_
+    open_ = asyncio.run(af.decide(text, ROOMS, ctx=ctx(), fence="", call=call, gates=False))
+    assert seen and not open_["outcome"].startswith("skipped"), open_
+
+
+def test_orw1300_a_sleep_offered_is_committed_from_the_model_round_with_the_gates_off():
+    """ORW-1300: with the sleep offered, the model round's turnIn is committed on a read turn (gates off)."""
+    async def call(**k):
+        return [{"name": "turnIn", "arguments": {}}]
+
+    d = asyncio.run(af.decide("I am going to bed now, goodnight", ROOMS, ctx=dict(ctx(), sleep_ok=True), fence="", call=call, gates=False))
+    assert d["acts"] and d["acts"][0][0] == "turnIn", d
