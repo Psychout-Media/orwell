@@ -397,3 +397,11 @@ def test_a_retry_of_a_committed_message_passes_no_second_wait(monkeypatch):
     af.mark_turn_failed("u")
     assert dispose("t", read(P("other", wait={"minutes": 60})), Eng()) is True
     assert asyncio.run(ch.maybe_hang_out("u", BOARD, "t")) is False and seen == []
+
+
+def test_orw1300_a_toast_in_the_players_own_words_is_talk_not_advance():
+    """ORW-1300 (corpus row 131, talk read as advance in both valid dev runs): the advance meaning keeps a cheer, gesture or word in passing while the player sits through the others' turns, and says a toast in the player's own words is talk. The gesture-and-listen rows stay advance."""
+    from src import reading_call as rc
+    text = rc.build_messages("x", roster=ROSTER, rooms=["kitchen"])[0]["content"]  # the instructions as they are sent to the model
+    assert "a toast the player gives in words of their own is talk" in text
+    assert "A toast, cheer, gesture or word in passing" not in text
