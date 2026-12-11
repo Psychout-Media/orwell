@@ -1025,10 +1025,10 @@ def take_retry_memo(user, text, client_msg_id=None) -> Optional[dict]:
 
 # ── the round ─────────────────────────────────────────────────────────────────────────────────
 async def decide(text: str, rooms, *, ctx: dict, fence: str, room_note: str = "",
-                 call: Callable[..., Awaitable[list]], **call_kwargs) -> dict:
+                 call: Callable[..., Awaitable[list]], gates: bool = True, **call_kwargs) -> dict:
     """Run the act-first decision. ``call`` is ``llm_core.llm_tool_call_async`` (or a stub). Returns {"acts", "outcome", "latencyMs"}; never raises.
     outcome: acted | noAction | skipped:<reason> | error | timeout. """
-    why = prefilter(text)
+    why = prefilter(text) if gates else None  # ORW-1300: gates=False (a turn the reading read) - the model round decides; the guessing checks stand down, a card decision still holds
     if why is None and ctx.get("pending_kind") and ctx.get("pending_kind") not in (WATCH_STEP, *COMP_KINDS, "deal-offer"):
         why = "pending"  # a binding card decision is open: the player's card owns it (never forced)
     o = offered(ctx)
@@ -1038,9 +1038,9 @@ async def decide(text: str, rooms, *, ctx: dict, fence: str, room_note: str = ""
         if ai:
             bump("acted")
             return {"acts": [("followInvite", {"id": ai["id"], "room": ai.get("room"), "source": ai.get("source")})], "outcome": "acted", "latencyMs": 0.0}
-    if why is None and base_only and not has_cue(text, ctx.get("room_names")) and not plain_acts(text, rooms, ctx) and not (o["follow"] and _CUE.search(strip_quotes(text))):  # with a step open or sleep offered, every message is asked
+    if gates and why is None and base_only and not has_cue(text, ctx.get("room_names")) and not plain_acts(text, rooms, ctx) and not (o["follow"] and _CUE.search(strip_quotes(text))):  # with a step open or sleep offered, every message is asked
         why = "no-cue"
-    if why is None and can_commit_nothing(clean_text(text), rooms, ctx):
+    if gates and why is None and can_commit_nothing(clean_text(text), rooms, ctx):
         why = "ungrounded"
     if why is not None:
         bump("skipped")

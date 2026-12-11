@@ -137,3 +137,18 @@ def test_a_themed_bedroom_said_in_full_moves_on_noAction():
     # ORW-1081: the engine's names read "the mirage bedroom"; the word "bedroom" in it is not a plain name of bedroom C
     full = dict(NAMES, **{"bedroom-c": "the mirage bedroom"})
     assert run("Let's check out the mirage bedroom.", NOACT, names=full)["acts"] == [("moveTo", {"room": "bedroom-c"})]
+
+
+def test_orw1300_a_turn_the_reading_read_skips_the_guessing_checks_but_the_model_round_still_runs():
+    """ORW-1300: gates=False (a turn the reading read) - a message the cue check would skip still gets the model round, so a sleep or step answer riding it is not lost; gates on keeps the skip."""
+    seen = []
+
+    async def call(**k):
+        seen.append(1)
+        return [{"name": "turnIn", "arguments": {}}]
+
+    text = "right then, time I got some rest"
+    skipped = asyncio.run(af.decide(text, ROOMS, ctx=ctx(), fence="", call=call))
+    assert skipped["outcome"].startswith("skipped") and not seen, skipped
+    open_ = asyncio.run(af.decide(text, ROOMS, ctx=ctx(), fence="", call=call, gates=False))
+    assert seen and not open_["outcome"].startswith("skipped"), open_

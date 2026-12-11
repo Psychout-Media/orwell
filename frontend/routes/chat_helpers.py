@@ -13385,6 +13385,7 @@ async def build_chat_context(
             # ORW-1290 (TC-3.2, world first + the reading call only): the ONE reading of this message comes first; when it holds a plain move / search / bed the engine commits it here and the old move slots below stand down (one path).
             _reading_ran = False
             _reading_owned = False
+            from src.reading_turn import reading_decides_acts
             if _wf_on():
                 from src.reading_dispose import dispose_before_narrator
                 from src import reading_call as _rc_own
@@ -13404,6 +13405,11 @@ async def build_chat_context(
             # ORW-1201: a plain request for a private talk ("start my one on one with Kai") commits askToTalkAlone (private) before the narrator; the houseguest may decline.
             elif _escort is None and await private_talk_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user):
                 pass
+            # ORW-1300 (TC-3.12): a turn the reading read decides its own act; the pattern gates that guess intent (act-first's prefilter, cue and vetoes, the move-words parse) stand down. A fallback or no reading keeps them.
+            elif _reading_ran and reading_decides_acts(user):
+                # The reading answered, so act-first's guessing checks (prefilter, cue, vetoes) stand down: its model round decides, with the plain-words floor under it. Sleep, advance and step answers still ride that round; a plainly stated move never goes unmade.
+                if not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply, gates=False):
+                    await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
