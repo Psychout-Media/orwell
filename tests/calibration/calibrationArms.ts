@@ -69,7 +69,7 @@ export interface SeasonMetrics {
 // ---- The two player policies (mirror juryReach / calibrationGradient exactly) ----
 
 /** PASSIVE: first legal option everywhere; compete; veto only ever used on self. */
-function passiveAnswer(p: PendingView): Record<string, unknown> {
+export function passiveAnswer(p: PendingView): Record<string, unknown> {
   switch (p.kind) {
     case "nominations":
       return { kind: "nominations", choice: [p.options[0]!.id, p.options[1]!.id] };
@@ -157,7 +157,7 @@ async function recklessWeek(mcp: Mcp, st: { friend: string | undefined }, week: 
 }
 
 /** RECKLESS decisions: as HOH, nominate the newest friend (a betrayal); otherwise the passive defaults. */
-function recklessAnswer(p: PendingView, st: { friend: string | undefined }): Record<string, unknown> {
+export function recklessAnswer(p: PendingView, st: { friend: string | undefined }): Record<string, unknown> {
   if (p.kind === "nominations" && st.friend && p.options.some((o) => o.id === st.friend)) {
     const other = p.options.find((o) => o.id !== st.friend)!;
     return { kind: "nominations", choice: [st.friend, other.id] };
@@ -170,7 +170,7 @@ function recklessAnswer(p: PendingView, st: { friend: string | undefined }): Rec
  * and at the finale make the STRONGEST generic appeal available (own-game) rather than the first
  * option. The bonding scenes that build the allies are recorded out-of-band in `recordEarlyScenes`.
  */
-function solidAnswer(p: PendingView, allies: ReadonlySet<string>): Record<string, unknown> {
+export function solidAnswer(p: PendingView, allies: ReadonlySet<string>): Record<string, unknown> {
   const notAlly = (o: NamedRef) => !allies.has(o.id) && o.id !== PLAYER;
   switch (p.kind) {
     case "nominations": {
