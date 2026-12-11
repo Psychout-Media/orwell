@@ -140,15 +140,16 @@ def test_a_themed_bedroom_said_in_full_moves_on_noAction():
 
 
 def test_orw1300_a_turn_the_reading_read_skips_the_guessing_checks_but_the_model_round_still_runs():
-    """ORW-1300: gates=False (a turn the reading read) - a message the cue check would skip still gets the model round, so a sleep or step answer riding it is not lost; gates on keeps the skip."""
+    """ORW-1300: gates=False (a turn the reading read) - a message the cue check would skip still gets the model round, so a sleep riding it is committed; gates on, with nothing offered, keeps the skip."""
     seen = []
 
     async def call(**k):
         seen.append(1)
         return [{"name": "turnIn", "arguments": {}}]
 
-    text = "right then, time I got some rest"
+    text = "I am going to bed now, goodnight"
     skipped = asyncio.run(af.decide(text, ROOMS, ctx=ctx(), fence="", call=call))
     assert skipped["outcome"].startswith("skipped") and not seen, skipped
-    open_ = asyncio.run(af.decide(text, ROOMS, ctx=ctx(), fence="", call=call, gates=False))
-    assert seen and not open_["outcome"].startswith("skipped"), open_
+    open_ = asyncio.run(af.decide(text, ROOMS, ctx=dict(ctx(), sleep_ok=True), fence="", call=call, gates=False))
+    assert seen, "the model round ran"
+    assert open_["acts"] and open_["acts"][0][0] == "turnIn", open_
