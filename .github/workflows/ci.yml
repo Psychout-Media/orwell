@@ -642,7 +642,7 @@ jobs:
     # 2.5/2.5, and the 3.3 is one file alone (test_a58_golden_render_live_vs_reload, 200 s), so a sixth leg would add a setup and save nothing.
     # ORW-413: ten legs. With the table re-measured (the unbalanced 5-leg runs were 593 and 558 s for the two longest legs) the browser files total about 2,200 s and the heaviest
     # single file (test_a64_week1_clock_real_loop, 338 s) now sits alone in a leg, so that file, not the shard count, sets this lane's length.
-    # ORW-414: fourteen legs (the coordinator's ruling, 2026-12-11: the bar is the SLOWEST leg's wall time, and each leg's setup runs in parallel on its own gh-hosted runner, so more legs add runners, not wall time). Spreading cases over workers inside a leg was tried and rejected: three stacks booting at once starved each other (page-load timeouts).
+    # ORW-414: fourteen legs (the coordinator's ruling, 2026-12-11: the bar is the SLOWEST leg's wall time, and each leg's setup runs in parallel on its own gh-hosted runner, so more legs add runners, not wall time). Spreading the three fit-guard files' size cases over workers was tried and rejected: three heavy stacks booting at once starved each other (page-load timeouts); the a58 spread stays.
     strategy:
       fail-fast: false
       matrix:

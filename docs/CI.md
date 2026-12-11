@@ -16,7 +16,7 @@ npm run ci:fast
 
 It is `ci/fast-checks.sh`. Not every check in it is repeated in a slower lane: the typecheck, the py_compile of the front end and the ES-module syntax check were moved out of the slower lanes and run only here (the guard tests and word scans also still run in their full lanes). Nothing lost coverage, because the full suite still includes the `fast-checks` job and `ci-gate` requires it.
 
-**Shard counts** (the lane is as long as its longest leg): `test-unit` 10 legs (it collects the coverage too, see below; balanced by `ci/test-durations.json`, refresh it with `npm run ci:refresh-durations` or from `test-unit` logs), `bdd` 3 legs (`ci/bdd-shard.mjs`, balanced by `ci/bdd-durations.json`; each leg prints `[bdd-shard] <feature> <seconds>` for the refresh), `fe-browser-tests` 10 legs (`frontend/tests/_ci_durations.json`). Every test file or feature still runs in exactly one leg; a unit test per table proves it.
+**Shard counts** (the lane is as long as its longest leg): `test-unit` 10 legs (it collects the coverage too, see below; balanced by `ci/test-durations.json`, refresh it with `npm run ci:refresh-durations` or from `test-unit` logs), `bdd` 3 legs (`ci/bdd-shard.mjs`, balanced by `ci/bdd-durations.json`; each leg prints `[bdd-shard] <feature> <seconds>` for the refresh), `fe-browser-tests` 14 legs (`frontend/tests/_ci_durations.json`; ORW-414: 10 to 14 once `-n 3` landed, the slowest leg's pytest time went from 386 to 418 s to 358 s on the first run). Every test file or feature still runs in exactly one leg; a unit test per table proves it.
 
 ## Merge time (ORW-410): why a merge waits twice, and what was and was not changed
 
