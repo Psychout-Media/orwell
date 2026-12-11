@@ -208,3 +208,12 @@ def test_a_task_an_earlier_test_left_pending_is_cancelled_before_the_next_test_c
     _drain_stray_tasks()
     assert stray.done()
     assert _CapturingClient.last_json is None or _CapturingClient.last_json.get("name") != "getGameState"
+
+
+def test_the_autouse_fixture_runs_that_drain_before_every_test():
+    """ORW-414: a task left pending by the PREVIOUS test can only be set up across two tests, and xdist (-n 4, load) may put the two on different workers, so the fixture's wiring is pinned here instead: the autouse fixture calls the drain, first."""
+    import inspect
+    fn = getattr(_patch_client, "__wrapped__", None) or getattr(getattr(_patch_client, "_get_wrapped_function", None), "__call__", None) and _patch_client._get_wrapped_function()
+    src = inspect.getsource(fn)
+    assert "_drain_stray_tasks()" in src
+    assert src.index("_drain_stray_tasks()") < src.index("monkeypatch.setattr"), "the drain comes before anything is patched"
