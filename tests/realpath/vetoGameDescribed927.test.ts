@@ -4,7 +4,7 @@ import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter
 import { answerPending } from "../../features/support/answerPending";
 
 /**
- * ORW-927 (Fable's week-2 run): the veto game was never described, so the player could not follow it. Played through the player channel (nothing set by hand): when the veto competition's first
+ * ORW-927 (Fable's week-2 run): the veto game was never described, so the player could not follow it. This pins the engine half for the first veto comp that reaches its approach card in a played season (any week); the week-2 replay itself is the owed measured check. Played through the player channel (nothing set by hand): when the veto competition's first
  * round is asked of the player, the narrator's context for that moment carries the drawn game's own name and its premise, so the first scene can say what the game is. Roles only.
  */
 describe("the veto game is described on its first round (played)", () => {
@@ -24,7 +24,8 @@ describe("the veto game is described on its first round (played)", () => {
         const premise = comp?.premise;
         expect(name, "the drawn game has a name").toBeTruthy();
         expect(text, "the context names the game").toContain(name);
-        if (premise) expect(text, "and gives its premise").toContain(premise);
+        expect(premise, "the drawn game has a premise").toBeTruthy();
+        expect(text, "and gives its premise").toContain(premise);
         done = true;
         continue;
       }
