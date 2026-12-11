@@ -673,7 +673,7 @@ jobs:
         # said the lane "needs -n 2 in ci.yml"; ORW-413 never added it, so the lane stayed serial. `loadgroup` plus the xdist_group mark that frontend/tests/conftest.py puts on every browser file keeps a file's tests on ONE worker, so a module-scoped stack boots once
         # per file, not once per worker. The runner has 4 cores: two Chromium + two stacks.
         # ORW-414 (this slice): `-n 3`. A test turn is ~3 s of real stack time (mostly waiting on the engine and the stub), so a third worker overlaps more of it; the shard table balances by measured seconds,
-        # not by workers, so it is unchanged. Measured on the PR's own run against main's (shards 5.5 to 8.7 min); rollback is `-n 2`. (flake-check run 2)
+        # not by workers, so it is unchanged. Measured on the PR's own run against main's (shards 5.5 to 8.7 min); rollback is `-n 2`. (flake-check run 3)
         run: cd frontend && python3 -m pytest tests/ -m browser -n 3 --dist loadgroup --reruns 1 -q -rsR --rerun-show-tracebacks --durations=0
 
   fe-browser:
