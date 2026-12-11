@@ -55,7 +55,7 @@ coverage==7.18.0
     # via pytest-cov
 croniter==7.0.0
     # via -r requirements.txt
-cryptography==51.0.0
+cryptography==51.0.1
     # via
     #   -r requirements.txt
     #   pyjwt
@@ -69,11 +69,11 @@ execnet==2.1.2
     # via pytest-xdist
 fake-useragent==2.2.0
     # via ddgs
-fastapi==0.136.3
+fastapi==0.165.2
     # via -r requirements.txt
 fastembed==0.9.1
     # via -r requirements.txt
-filelock==4.3.2
+filelock==4.3.3
     # via huggingface-hub
 flatbuffers==25.12.19
     # via onnxruntime
@@ -92,24 +92,24 @@ h11==0.16.0
     #   httpcore
     #   urllib3-future
     #   uvicorn
-hf-xet==1.8.0
+hf-xet==1.8.2
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
-httpcore2==2.18.0
+httpcore2==2.18.1
     # via httpx2
 httpx==0.29.0
     # via
     #   -r requirements.txt
     #   chromadb-client
     #   huggingface-hub
-httpx2==2.18.0
+httpx2==2.18.1
     # via mcp
 huggingface-hub==1.33.0
     # via
     #   fastembed
     #   tokenizers
-icalendar==7.3.2
+icalendar==7.3.3
     # via
     #   -r requirements.txt
     #   caldav
@@ -118,7 +118,7 @@ icalendar==7.3.2
     #   x-wr-timezone
 icalendar-searcher==1.3.0
     # via caldav
-idna==3.20
+idna==3.21
     # via
     #   anyio
     #   httpx
@@ -147,7 +147,7 @@ mcp-types==2.3.0
     # via mcp
 mdurl==0.1.2
     # via markdown-it-py
-mmh3==5.3.1
+mmh3==5.3.2
     # via fastembed
 nh3==0.3.8
     # via -r requirements.txt
@@ -161,26 +161,26 @@ numpy==2.5.5
     #   onnxruntime
 onnxruntime==1.32.0
     # via fastembed
-opentelemetry-api==1.45.3
+opentelemetry-api==1.46.1
     # via
     #   chromadb-client
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-opentelemetry-exporter-otlp-proto-common==1.45.3
+opentelemetry-exporter-otlp-proto-common==1.46.1
     # via opentelemetry-exporter-otlp-proto-grpc
-opentelemetry-exporter-otlp-proto-grpc==1.45.3
+opentelemetry-exporter-otlp-proto-grpc==1.46.1
     # via chromadb-client
-opentelemetry-proto==1.45.3
+opentelemetry-proto==1.46.1
     # via
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
-opentelemetry-sdk==1.45.3
+opentelemetry-sdk==1.46.1
     # via
     #   chromadb-client
     #   opentelemetry-exporter-otlp-proto-grpc
-opentelemetry-semantic-conventions==0.66b3
-opentelemetry-exporter-otlp-common==0.66b3
+opentelemetry-semantic-conventions==0.67b1
+opentelemetry-exporter-otlp-common==0.67b1
     # via opentelemetry-exporter-otlp-proto-grpc
     # via opentelemetry-sdk
 orjson==3.13.0
@@ -200,7 +200,7 @@ playwright==1.65.3
     # via -r requirements.txt
 pluggy==1.7.0
     # via pytest
-primp==2.0.1
+primp==2.0.2
     # via ddgs
 protobuf==7.36.2
     # via
@@ -222,7 +222,7 @@ pydantic==2.14.4
     #   pydantic-settings
 pydantic-core==2.50.5
     # via pydantic
-pydantic-settings==2.16.3
+pydantic-settings==2.16.4
     # via
     #   -r requirements.txt
     #   chromadb-client
@@ -235,9 +235,9 @@ pygments==2.21.0
     #   rich
 pyjwt[crypto]==2.15.1
     # via mcp
-pyotp==2.12.2
+pyotp==2.12.4
     # via -r requirements.txt
-pypdf==7.2.0
+pypdf==7.3.1
     # via -r requirements.txt
 pytest==9.2.0
     # via
@@ -277,7 +277,7 @@ qh3==2.1.0
     # via urllib3-future
 qrcode[pil]==8.2
     # via -r requirements.txt
-recurring-ical-events==3.8.2
+recurring-ical-events==3.10.0
     # via
     #   caldav
     #   icalendar-searcher
@@ -304,11 +304,11 @@ soupsieve==4.1.4 ; python_full_version >= "3.11.5"
     # the newest 2.x it can install (3 soupsieve alerts apply to such a box)
 soupsieve==2.10 ; python_full_version < "3.11.5"
     # via beautifulsoup4
-sqlalchemy==2.1.9
+sqlalchemy==2.1.10
     # via -r requirements.txt
 sse-starlette==3.7.1
     # via mcp
-starlette==1.3.1
+starlette==1.10.0
     # via
     #   fastapi
     #   mcp
@@ -361,7 +361,7 @@ urllib3==2.8.0
     # via requests
 urllib3-future==2.25.909
     # via niquests
-uvicorn==0.55.0
+uvicorn==0.56.0
     # via
     #   -r requirements.txt
     #   mcp
@@ -371,5 +371,5 @@ websockets==16.1.1
     # via -r requirements.txt
 x-wr-timezone==2.0.1
     # via recurring-ical-events
-youtube-transcript-api==1.2.5
+youtube-transcript-api==1.2.6
     # via -r requirements.txt
