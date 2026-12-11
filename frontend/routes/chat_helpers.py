@@ -13407,7 +13407,9 @@ async def build_chat_context(
                 pass
             # ORW-1300 (TC-3.12): a turn the reading read decides its own act; the pattern gates that guess intent (act-first's prefilter, cue and vetoes, the move-words parse) stand down. A fallback or no reading keeps them.
             elif _reading_ran and reading_decides_acts(user):
-                pass
+                # The reading answered, so act-first's guessing checks (prefilter, cue, vetoes) stand down: its model round decides, with the plain-words floor under it. Sleep, advance and step answers still ride that round; a plainly stated move never goes unmade.
+                if not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply, gates=False):
+                    await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
