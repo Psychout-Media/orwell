@@ -1,5 +1,5 @@
-"""ORW-414: the CI browser lane runs `-n 2 --dist loadgroup`. Every browser file must carry an xdist_group named by the file (so its module-scoped stack boots once), except the
-files deliberately spread over both workers (conftest._BROWSER_SPREAD_FILES). Collection only: no browser is started."""
+"""ORW-414: the CI browser lane runs `-n 3 --dist loadgroup`. Every browser file must carry an xdist_group named by the file (so its module-scoped stack boots once), except the
+files deliberately spread over the workers (conftest._BROWSER_SPREAD_FILES). Collection only: no browser is started."""
 import os
 import subprocess
 import sys

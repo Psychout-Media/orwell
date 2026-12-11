@@ -152,7 +152,7 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if _module_launches_browser(str(item.fspath)):
             item.add_marker("browser")
-        # ORW-414: the CI browser lane runs `-n 2 --dist loadgroup`. A file's tests share ONE worker (an xdist_group named by the file) so its module-scoped stack boots once,
+        # ORW-414: the CI browser lane runs `-n 3 --dist loadgroup` (was 2; ORW-414). A file's tests share ONE worker (an xdist_group named by the file) so its module-scoped stack boots once,
         # except the files in _BROWSER_SPREAD_FILES, whose tests are independent and slow: those carry no group, so xdist spreads them over the workers (each worker boots
         # its own stack on its own free ports and data dir; nothing is shared). The marker only matters under `--dist loadgroup`; every other run ignores it.
         # Every browser file is grouped, including the real-stack files marked `browser` by their own `pytestmark` that never name sync_playwright (review of #2785).
@@ -188,7 +188,7 @@ def pytest_collection_modifyitems(config, items):
 # The real-stack browser tests boot `uvicorn app:app` subprocesses. The app keeps settings.json, the game-session binding, the layout file and
 # sessions under one data dir, which used to be the shared <checkout>/frontend/data, so two stacks at once overwrote each other's settings
 # (the reason the browser lane had to be serial). `src/constants.py` honours the opt-in ORWELL_DATA_DIR_FE; this hook points it at a fresh
-# temp dir per browser module (per xdist worker, so `-n 2` shares nothing) BEFORE any fixture boots a stack, and removes it for every
+# temp dir per browser module (per xdist worker, so `-n 3` shares nothing) BEFORE any fixture boots a stack, and removes it for every
 # other test so an in-process test never sees it. A stack that sets its own ORWELL_DATA_DIR_FE in the env it builds (m0_3, f3, h2b, h2h3) wins.
 _FE_DATA_DIRS: dict[str, str] = {}
 

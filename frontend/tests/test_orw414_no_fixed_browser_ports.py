@@ -1,6 +1,6 @@
 """ORW-414: no browser test (nor a helper one imports, nor the responsive-matrix script they drive) may bind a hard-coded listen port.
 
-A fixed port means two browser tests cannot run at once (CI runs the browser lane with `-n 2`), and a stray local server on that port makes a
+A fixed port means two browser tests cannot run at once (CI runs the browser lane with `-n 3`), and a stray local server on that port makes a
 test flaky. Every stack takes its port from `tests/_ports.free_port()` (bind port 0). This is a source test, so it fails the day someone adds
 `ORWELL_FOO_PORT` defaulting to "8801" or `("127.0.0.1", 8801)` to a browser test.
 """
