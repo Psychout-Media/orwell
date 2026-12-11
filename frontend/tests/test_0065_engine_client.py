@@ -33,8 +33,27 @@ class _CapturingClient:
         return httpx.Response(200, json={"ok": True}, request=req)
 
 
+def _drain_stray_tasks():
+    """ORW-414: this file runs its coroutines on the process's shared event loop, and `_CapturingClient.last_json` is class-level, so a task an EARLIER test left pending on that loop (a background
+    read it scheduled and never awaited) would post through this file's patched client at the next await and overwrite the capture: the test then sees that read, not its own call. Cancel and
+    drain every pending task before each test, so what is captured is only what the test sent."""
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        return
+    if loop.is_closed() or loop.is_running():
+        return
+    pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+    for t in pending:
+        t.cancel()
+    if pending:
+        loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+
+
 @pytest.fixture(autouse=True)
 def _patch_client(monkeypatch):
+    _drain_stray_tasks()
     _CapturingClient.last_json = None
     monkeypatch.setattr(orwell_engine.httpx, "AsyncClient", lambda *a, **k: _CapturingClient())
     orwell_engine._clear_error()
@@ -179,3 +198,13 @@ def test_trade_secret_threads_idempotency_key():
 def test_trade_secret_without_sync_fields_is_unchanged():
     _run(orwell_engine.trade_secret("npc:3", fact_id="fact:2", user="u"))
     assert _args() == {"toNpcId": "npc:3", "factId": "fact:2"}
+
+
+def test_a_task_an_earlier_test_left_pending_is_cancelled_before_the_next_test_captures():
+    """ORW-414: the drain that keeps `_CapturingClient.last_json` to what the test itself sent."""
+    import asyncio
+    loop = asyncio.get_event_loop()
+    stray = loop.create_task(_CapturingClient().post(json={"name": "getGameState", "args": {"id": "npc:1"}}))
+    _drain_stray_tasks()
+    assert stray.done()
+    assert _CapturingClient.last_json is None or _CapturingClient.last_json.get("name") != "getGameState"
