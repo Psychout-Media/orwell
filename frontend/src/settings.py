@@ -382,6 +382,8 @@ DEFAULT_SETTINGS = {
     # away, so history is kept (mandate #4) instead of lost to lossy compaction. Costs more on long
     # games (watch the token-economy meter); only helps on large-context models.
     "context_tiering_enabled": True,
+    # ORW-1491 - the newest N raw transcript rows (not counting system rows) sent to the narrator on a live-game turn; stored history is never touched. 0 = off (the 90-row ceiling alone).
+    "history_window_rows": 60,
     # ADR 0010 / feature 0069 slice C — an OpenRouter `provider` routing object sent on live-game
     # calls (https://openrouter.ai/docs/guides/routing/provider-selection). A free-form dict of the
     # documented fields — e.g. {"sort": "throughput"}, {"order": ["deepinfra/turbo"],

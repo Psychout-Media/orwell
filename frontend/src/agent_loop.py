@@ -11406,6 +11406,11 @@ async def _stream_agent_loop_impl(
         except Exception as _e_dc:
             logger.debug("[day-condense] prompt view skipped: %s", _e_dc)
 
+    if game_mode in (True, "game"):
+        # ORW-1491: the raw rows of the current in-game day are what the prompt grew by; send only the newest window of them (stored history untouched)
+        from src.orwell_history_window import cap_sent_rows
+        messages = cap_sent_rows(messages, get_setting("history_window_rows", 60))
+
     _t3 = time.time()
     try:
         from src.context_compactor import trim_for_context
