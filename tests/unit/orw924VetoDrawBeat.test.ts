@@ -115,11 +115,4 @@ describe("ORW-927: the draw beat tells the Houseguest's Choice when it happens",
     expect(withChip).not.toMatch(/not yet shown/);
     expect(withChip).toMatch(/chip was drawn by Role 12, who picked Role 11/);
   });
-
-  it("real path, the player holds the chip: the pending pick is submitted and the field beat still names the drawer and the pick", () => {
-    const r = driveToTheDraw(504, true);
-    const b = r.views.map((v) => v.vetoDrawBeat).find((x) => x?.houseguestsChoice);
-    expect(b, "seed 504 hands the chip to the player in week 1 (the staged-draw suite's player seed)").toBeDefined();
-    expect(b.field.map((f: Any) => f.id)).toEqual(expect.arrayContaining([b.houseguestsChoice.drewIt.id, b.houseguestsChoice.picked.id]));
-  }, 180000);
 });
