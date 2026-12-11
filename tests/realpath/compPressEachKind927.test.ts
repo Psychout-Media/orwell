@@ -29,8 +29,9 @@ describe("a comp-round press tells its drops on the next message, for the HOH co
           expect(told.length, `${kind}: the drops the press resolved are the not-yet-told ones`).toBe(outNow().length - before);
           s.noteMessage({ messageId: `m${m++}` });
           const text = String(s.getMomentPrompt({ moment: kind }).systemPrompt);
-          expect(text, `${kind}: the context says they have not been voiced`).toMatch(/NOT YET TOLD/);
-          for (const n of told) expect(text, `${kind}: ${n} is named`).toContain(n);
+          const line = text.split("\n").find((l) => l.includes("NOT YET TOLD:"));
+          expect(line, `${kind}: the context says they have not been voiced`).toBeDefined();
+          for (const n of told) expect(line, `${kind}: ${n} is named in that line`).toContain(n);
           s.noteMessage({ messageId: `m${m++}` });
           expect(s.getGameState().ceremony.competition?.justOut, `${kind}: not repeated`).toBeUndefined();
           expect(String(s.getMomentPrompt({ moment: kind }).systemPrompt), `${kind}: the line is gone`).not.toMatch(/NOT YET TOLD/);
