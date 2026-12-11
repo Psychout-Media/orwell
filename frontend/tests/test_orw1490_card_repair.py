@@ -45,6 +45,10 @@ def world(tmp_path, monkeypatch):
         w["calls"].append((hid, repairs))
         return w["answer"] or {"accepted": True, "fields": [r["field"] for r in repairs], "refused": [], "traitCodes": []}
     monkeypatch.setattr(A, "full_cast_for", cast)
+
+    async def no_model(user=None):
+        return None  # no authoring model: the fit audit looks again on a later tick. Pinned here so a model left configured by an earlier test on the same worker cannot change what a tick does.
+    monkeypatch.setattr(A, "resolve_authoring_llm_fn", no_model)
     for name in ("day_ledger", "season_recap", "get_visible_state"):
         monkeypatch.setattr(orwell_engine, name, empty)
     monkeypatch.setattr(orwell_engine, "record_card_repair", write)
