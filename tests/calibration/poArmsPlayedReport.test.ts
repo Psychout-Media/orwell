@@ -12,7 +12,13 @@ import { passiveAnswer, solidAnswer, recklessAnswer, type Arm } from "./calibrat
 const RUN = process.env.ORWELL_PO_PLAYED_REPORT === "1";
 const FROM = Number.parseInt(process.env.ORWELL_PO_PLAYED_FROM ?? "1", 10);
 const TO = Number.parseInt(process.env.ORWELL_PO_PLAYED_TO ?? "4", 10);
-const ARMS = (process.env.ORWELL_PO_PLAYED_ARMS ?? "passive,solid,reckless").split(",") as Array<Exclude<Arm, "managed">>;
+type Style = Exclude<Arm, "managed">;
+const STYLES: readonly Style[] = ["passive", "solid", "reckless"];
+// a typo must not run another style's decisions under the wrong label: unknown names stop the run before any season is played
+const ARMS: Style[] = (process.env.ORWELL_PO_PLAYED_ARMS ?? STYLES.join(",")).split(",").map((a) => a.trim()).map((a) => {
+  if (!(STYLES as readonly string[]).includes(a)) throw new Error(`ORWELL_PO_PLAYED_ARMS: unknown style "${a}" (use ${STYLES.join(", ")})`);
+  return a as Style;
+});
 type L = { finalTwo?: string[]; winner?: string; finished?: boolean; playedGame?: boolean; blocPacts?: { items?: unknown[] } };
 type Pending = { kind: string; options: Array<{ id: string; name: string }>; appeals?: string[]; juror?: { id: string; name: string }; finalist?: { id: string; name: string }; evictee?: { id: string; name: string } };
 
