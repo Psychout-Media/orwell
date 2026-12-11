@@ -94,3 +94,32 @@ def test_a_wait_in_words_no_gate_knows_reaches_the_engines_hang_out_through_the_
     assert narrator and any(("WAIT NOT TAKEN" in q) or ("HANG OUT (engine-decided" in q) for q in narrator), (
         f"the narrator was told nothing about the wait; unread reading script={len(STUB.reading_script)} narrator requests={len(narrator)} "
         f"pending={(status or {}).get('pending')} phase={(status or {}).get('phase')}\n" + "\n".join(why))
+
+
+def test_orw1289_crit3_one_reading_request_per_turn_and_it_comes_before_the_story(stack_rd):
+    """ORW-1289 (TC-3.1) criterion 3, the real loop: one turn makes exactly ONE reading request (the forced proposal tool, temperature 0), and it is sent before the narrator's streamed prose request."""
+    from src import reading_call as rc
+    _new_game(stack_rd)
+    sid = _post_form(stack_rd["fe"], "/api/session", {"name": "rd1289c3", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": stack_rd["endpoint_id"]}, headers=stack_rd["auth"]).get("id")
+    assert sid
+    STUB.script.clear()
+    STUB.forced_script.clear()
+    STUB.reading_script.clear()
+    STUB.reading_script.append({"proposals": [{"kind": "talk", "targets": {"ids": [], "room": None}, "words": "good to be here", "pressed": []}]})
+    STUB.script.append({"deltas": ["The room hums along."], "delay": 0})
+    req_before = len(STUB.requests)
+    res = ws_turn(stack_rd["fe"], sid, "Good to be here, everyone.", timeout=120, client_msg_id="rd1289c3-0", headers=stack_rd["auth"])
+    assert res["done"] and res["saved"], res
+
+    def is_reading(q):
+        tc = q.get("tool_choice")
+        return isinstance(tc, dict) and (tc.get("function") or {}).get("name") == rc.TOOL_NAME
+
+    said = "Good to be here, everyone."
+    new = [q for q in STUB.requests[req_before:] if said in json.dumps(q)]  # only the requests that carry THIS turn's message: a background request from the new game's opening is not this turn's
+    reads = [i for i, q in enumerate(new) if is_reading(q)]
+    prose = [i for i, q in enumerate(new) if q.get("stream") and not is_reading(q)]
+    assert len(reads) == 1, f"one reading request per turn, saw {len(reads)}"
+    assert prose, "the narrator's prose request was made"
+    assert reads[0] < prose[0], "the reading request is sent before the prose request"
+    assert new[reads[0]].get("temperature") == 0.0

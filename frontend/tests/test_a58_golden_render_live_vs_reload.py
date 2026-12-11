@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from _settle import app_ready, frames
+from _settle import _INSTALL as _SETTLE_INSTALL, app_ready, frames, settle
 
 from test_m0_3_midgen_join import STUB, _stack  # noqa: F401  (the shared real-stack fixture)
 from test_p0h_day1_clock_e2e import _session
@@ -78,12 +78,13 @@ def _send_and_snapshot(stack, entries, text, hold=False):
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"chromium unavailable: {e}")
         page = browser.new_context().new_page()
+        page.add_init_script(f"({_SETTLE_INSTALL})()")  # ORW-414: count fetches from the first script of every load (the reload too), so the quiet check below sees the boot requests
         # ORW-251j: record every WebSocket frame the page receives (type, channel, event type), so a turn that paints its whole reply but never settles can say whether the `done` frame ever arrived.
         page.add_init_script("""(() => { const W = window.WebSocket; if (!W) return; window.__wsLog = [];
           window.WebSocket = function (...a) { const ws = new W(...a); ws.addEventListener('message', (e) => { try { const f = JSON.parse(e.data); window.__wsLog.push([f.t, f.ch || '', (f.d && (f.d.type || f.d.done && 'done' || f.d.reason)) || ''].join('/')); if (window.__wsLog.length > 60) window.__wsLog.shift(); } catch (_) {} }); return ws; };
           window.WebSocket.prototype = W.prototype; ['CONNECTING','OPEN','CLOSING','CLOSED'].forEach((k) => { window.WebSocket[k] = W[k]; }); })();""")
         page.goto(stack["fe"] + "/", wait_until="load")
-        app_ready(page)
+        app_ready(page, settle_frames=6)
         before = page.evaluate(SNAP)
         base_n = before["n"] if before else 0
         # ORW-251f: only the plain-reply case holds - it paints text DURING the stream. A producer aside is held behind the spinner until the stream FINISHES and paints whole then, so holding it just burned ~20s of the loop (and
@@ -151,10 +152,10 @@ def _send_and_snapshot(stack, entries, text, hold=False):
         assert live and live["footer"], f"the live turn never settled (no footer): wsLog={page.evaluate('() => (window.__wsLog || []).slice(-14)')} ws={page.evaluate('() => window.OrwellWs ? [window.OrwellWs.mode(), window.OrwellWs.isChatSubscribed()] : null')} active={page.evaluate('() => window.chatModule && window.chatModule.hasActiveStream ? window.chatModule.hasActiveStream() : null')} last={json.dumps({k: (live or {}).get(k) for k in ('n', 'cls', 'body', 'footer')})[:300]} base_n={base_n} users={page.evaluate(_users)}/{users_before} stub_left={len(STUB.script)} attempts={attempts} diag={diag[-6:]}"
         mid = page.evaluate("window.__mid") or mid  # ORW-507: the in-page rAF snapshot is the true first paint; the Python-side sample is only a fallback
         page.reload(wait_until="load")
-        app_ready(page)
+        app_ready(page, settle_frames=6)
         # the reloaded history paints the assistant bubble from a fetch: wait for it (and for the page to go quiet), not a fixed 3.5 s
         page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some((e) => e.style.display !== 'none' && ((e.querySelector('.body') || {}).textContent || '').trim())", timeout=30000)
-        frames(page, 45)
+        settle(page, quiet_frames=8)  # ORW-414: the page is quiet (no fetch in flight or started for 8 frames), not 45 frames of a software-rendered welcome animation
         reloaded = page.evaluate(SNAP)
         browser.close()
     return live, reloaded, mid
