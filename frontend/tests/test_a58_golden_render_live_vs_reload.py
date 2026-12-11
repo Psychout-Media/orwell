@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from _settle import app_ready, frames, settle
+from _settle import _INSTALL as _SETTLE_INSTALL, app_ready, frames, settle
 
 from test_m0_3_midgen_join import STUB, _stack  # noqa: F401  (the shared real-stack fixture)
 from test_p0h_day1_clock_e2e import _session
@@ -78,6 +78,7 @@ def _send_and_snapshot(stack, entries, text, hold=False):
         except Exception as e:  # noqa: BLE001
             pytest.skip(f"chromium unavailable: {e}")
         page = browser.new_context().new_page()
+        page.add_init_script(f"({_SETTLE_INSTALL})()")  # ORW-414: count fetches from the first script of every load (the reload too), so the quiet check below sees the boot requests
         # ORW-251j: record every WebSocket frame the page receives (type, channel, event type), so a turn that paints its whole reply but never settles can say whether the `done` frame ever arrived.
         page.add_init_script("""(() => { const W = window.WebSocket; if (!W) return; window.__wsLog = [];
           window.WebSocket = function (...a) { const ws = new W(...a); ws.addEventListener('message', (e) => { try { const f = JSON.parse(e.data); window.__wsLog.push([f.t, f.ch || '', (f.d && (f.d.type || f.d.done && 'done' || f.d.reason)) || ''].join('/')); if (window.__wsLog.length > 60) window.__wsLog.shift(); } catch (_) {} }); return ws; };
