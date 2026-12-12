@@ -27,10 +27,17 @@ async function start(seed: number, user: string) {
   return { mcp, sess, moves };
 }
 const OUTSIDE_THE_BOUND = new Set(["show-pacing", "summoned"]);
-/** moves this message that enter or leave the player's room, by a mover the bound covers */
-function roomMoves(moves: Array<{ from: string; to: string; category: string }>, mark: number, me: string, sess: any): number {
-  const room = sess.presence.get(me) as string;
-  return moves.slice(mark).filter((m) => !OUTSIDE_THE_BOUND.has(m.category) && (m.from === room || m.to === room)).length;
+/** entrances and exits of the player's room this message, from the ACTUAL room changes (whatever path moved them), leaving out houseguests the engine moved by a production or summons mover */
+function roomMoves(moves: Array<{ id: string; category: string }>, mark: number, before: Map<string, string>, me: string, sess: any): number {
+  const room = before.get(me);
+  const outside = new Set(moves.slice(mark).filter((m) => OUTSIDE_THE_BOUND.has(m.category)).map((m) => m.id));
+  let n = 0;
+  for (const [who, r] of sess.presence as Map<string, string>) {
+    if (who === me || outside.has(who)) continue;
+    const was = before.get(who);
+    if (was !== undefined && ((was === room) !== (r === sess.presence.get(me)))) n++;
+  }
+  return n;
 }
 const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
 /** per message, the entrances and exits of the player's room by movers the bound covers, over `n` plain world-first messages */
@@ -41,9 +48,10 @@ async function perMessage(seed: number, n: number, user: string, minuteMap = tru
   const out: number[] = [];
   for (let i = 0; i < n; i++) {
     const mark = moves.length;
+    const before = new Map<string, string>(sess.presence);
     await mcp.callTool("noteMessage", { messageId: `plain-${i}`, worldFirst: true });
     await mcp.callTool("settleWorld", { messageId: `plain-${i}`, worldFirst: true });
-    out.push(roomMoves(moves, mark, me, sess));
+    out.push(roomMoves(moves, mark, before, me, sess));
   }
   return out;
 }
