@@ -73,4 +73,19 @@ describe("ORW-1243: a houseguest who spoke with the player this turn is not move
     }
     expect(entered).toBeGreaterThan(0);
   });
+  it("the hold is for the turn right after the reply only: two messages later the same named houseguest walks in on some seed", () => {
+    let entered = 0;
+    for (const seed of SEEDS) {
+      const { sb, s, npcs, put } = setup(seed);
+      const a = npcs[2]!;
+      put(a, "kitchen");
+      sb.session.noteMessage({ messageId: "m2" });
+      (sb.session as unknown as { noteReplyDelivered(r: { text: string }): unknown }).noteReplyDelivered({ text: `${s.nameOf(a)} calls out from the kitchen.` });
+      sb.session.noteMessage({ messageId: "m3" }); // the turn right after: held
+      sb.session.noteMessage({ messageId: "m4" }); // the turn after that: the mark has lapsed
+      put(a, "kitchen");
+      if (tickOnce(s, a, seed) === "living-room") entered++;
+    }
+    expect(entered).toBeGreaterThan(0);
+  });
 });

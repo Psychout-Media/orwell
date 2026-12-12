@@ -1970,6 +1970,7 @@ export class GameSessionAdapter implements GameSession {
       for (const id of partners) if (next.has(id)) next.set(id, playerRoom);
       for (const [id, to] of pulls) next.set(id, to);
     } else this.enforceConversationTether(prev, next);
+    this.holdSpokeOutside(prev, next); // ORW-1243
     const hold = this.talkHoldNow();
     const before = new Map(prev) as Occupancy;
     this.frozen = null; // the minute step is part of the settle: it lands before the picture is frozen
@@ -9468,7 +9469,7 @@ export class GameSessionAdapter implements GameSession {
       const tethered = this.tetheredIds();
       for (const id of others) {
         const from = this.presence.get(id) as Room;
-        if (joined[id] || tethered.has(id) || !(areAdjacent(from, h.room) || areVisible(from, h.room)) || this.roomAccessFor(h.room, id) !== "open") continue;
+        if (joined[id] || tethered.has(id) || this.spokeOutside(id) || !(areAdjacent(from, h.room) || areVisible(from, h.room)) || this.roomAccessFor(h.room, id) !== "open") continue;
         const chance = talkDriftChance(this.talkSheetOf(id).nosiness, Math.max(this.rel.edge(id, PLAYER).threat, this.rel.edge(id, h.npc).threat));
         if (hashSeed(`${this.gameSeed ?? ""}:talk-drift:${id}:${h.npc}:${slot}`) % 1000 >= chance * 1000) continue;
         if (this.engineMoveNpc(id, h.room, { category: "scheme", source: "nosy" })) out.push({ id, from, to: h.room });
@@ -9528,7 +9529,7 @@ export class GameSessionAdapter implements GameSession {
    */
   private convoTether = new Map<EntityId, TetherMark>();
   /** ORW-1243: the room each houseguest the latest delivered reply named was in. Memory-only: a restart forgets it and the next reply sets it again. */
-  private spokeRooms = new Map<EntityId, Room>();
+  private spokeRooms = new Map<EntityId, { room: Room; turn: number }>();
   /**
    * ORW-1160: houseguest moves into or out of the player's room that the narration made and the engine adopted since this turn's framing. PENDING (memory-only): a restart drops it, which is the safe side (announced once more).
    * A pending move becomes SHOWN (`live.shownMoves`, in the saved state) only when a reply that names the houseguest is delivered (`noteReplyDelivered`). Moves by a companion or a plan step land here too and count only if the delivered reply names them.
@@ -9662,11 +9663,22 @@ export class GameSessionAdapter implements GameSession {
    * ORW-1159: on the player-facing map `next` the movement tick just drew, keep each tethered houseguest who was in the player's room where they were. A production call (a ceremony gather, the Diary Room) runs after
    * this and still wins; a sleeper is not held; a no-op with nobody tethered.
    */
+  /**
+   * ORW-1243: a houseguest the last delivered reply named, standing outside the player's room, is not walked in by the tick that the NEXT player message steps (the turn right after the reply, never later: the mark
+   * lapses by turn). Called on every path that moves the house (the plain tick, the minute step with or without a conversation partner); the walk-in sweep skips them too (`spokeOutside`).
+   */
+  private holdSpokeOutside(prev: Occupancy | null, next: Map<EntityId, Room>): void {
+    const meRoom = next.get(PLAYER);
+    if (!prev || !meRoom) return;
+    for (const [id, m] of this.spokeRooms) if (this.spokeOutside(id) && prev.get(id) === m.room && next.get(id) === meRoom) next.set(id, m.room);
+  }
+  private spokeOutside(id: EntityId): boolean {
+    const m = this.spokeRooms.get(id);
+    return !!m && this.playerTurnNo - m.turn <= 1 && m.room !== this.presence?.get(this.house?.player.id as EntityId);
+  }
   private enforceConversationTether(prev: Occupancy | null, next: Map<EntityId, Room>): void {
     const meRoom = next.get(PLAYER);
     if (!prev || !meRoom || prev.get(PLAYER) !== meRoom) return;
-    // ORW-1243: a houseguest the last reply named, standing outside the player's room, is not walked in on the tick after it either
-    for (const [id, room] of this.spokeRooms) if (room !== meRoom && prev.get(id) === room && next.get(id) === meRoom) next.set(id, room);
     const held = this.tetheredIds();
     if (held.size === 0) return;
     const awake = this.awakeNow();
@@ -9738,6 +9750,7 @@ export class GameSessionAdapter implements GameSession {
     const next = minuteMode ? this.keepSeats(prev!, nextBase, me, playerRoom) : assign(prev, true); // personality-weighted — the player's positions
     if (this.live?.playedGame === true) for (const [id, room] of next) if (id !== me && prev?.get(id) !== room && this.bedroomLocked(room)) next.set(id, prev?.get(id) && !this.bedroomLocked(prev.get(id)!) ? prev.get(id)! : "living-room"); // ORW-1524: no walk goes through a locked bedroom door (player-facing map only)
     this.enforceTalkHold(next);                 // ORW-727b: a houseguest who agreed to a private word stays
+    this.holdSpokeOutside(prev, next); // ORW-1243
     this.enforceConversationTether(prev, next); // ORW-1159: a houseguest in a live talk with the player is not walked out of the room by the engine's own movement
     this.holdConversationZones(prev, next, nextZone); // ORW-1357 rule E: and not drifted to another zone of it
     if (reasons && prev) this.recordWeightedMoves(prev, next, reasons, nextZone, me); // S3: every move of the player-facing map gets a category and a public cue (a move with none stays put)
@@ -10610,7 +10623,7 @@ export class GameSessionAdapter implements GameSession {
       const here: EntityId[] = [];
       for (const id of this.livingIds()) {
         if (id === PLAYER || !named(id) || !this.presence.has(id)) continue;
-        this.spokeRooms.set(id, this.presence.get(id) as Room);
+        this.spokeRooms.set(id, { room: this.presence.get(id) as Room, turn: this.playerTurnNo });
         if (this.presence.get(id) === meRoom) here.push(id);
       }
       if (here.length > 0) this.tetherMark(here);
