@@ -9664,6 +9664,30 @@ export class GameSessionAdapter implements GameSession {
    * this and still wins; a sleeper is not held; a no-op with nobody tethered.
    */
   /**
+   * ORW-1243 slice 2 (TC-2.3: "off-screen moves are batched to scene breaks"): between two scene breaks, a houseguest the player cannot see (outside the player's room before AND after the tick) keeps their seat,
+   * so the house does not rearrange itself behind the player on every message. A scene break is a change of day, part of the day, the player's room, the week, a house event, or the kind of decision the game is
+   * waiting on; the tick that finds a new break key lets every move through and records it. Moves into or out of the player's room are the player-perceivable ones and are never held here (slice 1 and the tether
+   * govern those). The seats were already drawn (same draws as before): only the result is held, as the other holds do. Played games only; memory-only (a restart treats the next tick as a break); the calibration
+   * base map is untouched.
+   */
+  private sceneBreakKey: string | null = null;
+  private holdOffScreenBetweenBreaks(prev: Occupancy | null, next: Map<EntityId, Room>, nextZone: Map<EntityId, Zone>): void {
+    const live = this.live;
+    if (!prev || live?.playedGame !== true) return;
+    const meRoom = next.get(PLAYER);
+    const key = [live.dayNumber ?? 0, live.timeOfDay ?? "", meRoom ?? "", live.week ?? 0, live.pending?.kind ?? "", this.houseEventInSession()?.kind ?? ""].join("|");
+    const isBreak = this.sceneBreakKey !== key;
+    this.sceneBreakKey = key;
+    if (isBreak || !meRoom) return;
+    for (const [id, room] of next) {
+      const from = prev.get(id);
+      if (id === PLAYER || from === undefined || from === room || from === meRoom || room === meRoom) continue;
+      next.set(id, from);
+      const z = this.presenceZone?.get(id);
+      if (z !== undefined) nextZone.set(id, z); else nextZone.delete(id);
+    }
+  }
+  /**
    * ORW-1243: a houseguest the last delivered reply named, standing outside the player's room, is not walked in by the tick that the NEXT player message steps (the turn right after the reply, never later: the mark
    * lapses by turn). Called on every path that moves the house (the plain tick, the minute step with or without a conversation partner); the walk-in sweep skips them too (`spokeOutside`).
    */
@@ -9753,6 +9777,7 @@ export class GameSessionAdapter implements GameSession {
     this.holdSpokeOutside(prev, next); // ORW-1243
     this.enforceConversationTether(prev, next); // ORW-1159: a houseguest in a live talk with the player is not walked out of the room by the engine's own movement
     this.holdConversationZones(prev, next, nextZone); // ORW-1357 rule E: and not drifted to another zone of it
+    if (!minuteMode) this.holdOffScreenBetweenBreaks(prev, next, nextZone); // ORW-1243 slice 2
     if (reasons && prev) this.recordWeightedMoves(prev, next, reasons, nextZone, me); // S3: every move of the player-facing map gets a category and a public cue (a move with none stays put)
     // The player's position is authoritative and identical in both views (never personality-weighted) —
     // force the base to agree with the weighted player room so a player overhear of an off-screen scene
