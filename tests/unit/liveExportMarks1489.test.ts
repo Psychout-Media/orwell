@@ -40,7 +40,7 @@ describe("ORW-1489: the export is byte-identical to a fresh clone and the self-c
     for (let i = 0; i < 60; i++) {
       s.advanceGame();
       const snap = s.snapshot(); // strict: throws LiveExportMissError if a key changed without a mark
-      expect(JSON.stringify(snap.live)).toBe(JSON.stringify(fastClone(s.live)));
+      expect(JSON.stringify(snap.live)).toBe(JSON.stringify(fastClone(s.liveRaw)));
       if (prev) for (const k of Object.keys(snap.live)) if (typeof snap.live[k] === "object" && snap.live[k] !== null && snap.live[k] === prev.live[k]) shared++;
       prev = snap;
     }

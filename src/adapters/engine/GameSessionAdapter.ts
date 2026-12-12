@@ -7790,7 +7790,8 @@ export class GameSessionAdapter implements GameSession {
     }
     dirty.clear();
     if (missed.length) {
-      this.liveExportFaults.push(...missed);
+      for (const k of missed) if (this.liveExportFaults.length < 32) this.liveExportFaults.push(k); // capped: it is a diagnostic, not a log
+      console.warn(`[orwell] live-export-miss keys=${missed.length}`); // a counted signal only (no key names or values): a writer bypassed the tracked live object and the export healed it
       if (strict) throw new LiveExportMissError(missed);
     }
     return out as T;
