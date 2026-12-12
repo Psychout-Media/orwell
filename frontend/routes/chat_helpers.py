@@ -8905,6 +8905,30 @@ def _cast_names_masked(sentence: str, status: dict) -> str:
     return sentence
 
 
+def _note_awake_head_speaker(sentence: str, status: dict) -> None:
+    """ORW-1564 (the 12-08 premiere rehearsal: 12 speaker-turn-seam cuts, all behind house-awake cuts): the house-awake screen cuts a CLAIM (a morning greeting, light, "the house is up") before the wake. When the head
+    sentence it holds is tagged with a houseguest the engine's status lists as AWAKE (the tag is a roster name exactly, or the bare first name only one houseguest has) and the sentence names nobody it lists as asleep, the
+    speaker is right and only the claim is wrong, so the seam keeps the rest of that turn under a re-issued tag. Every hold writes its decision (True or False), so an old one is never carried over. A sleeper, a name not on
+    the status, an untagged head or an absent status write False: the whole turn still goes. Fail-open."""
+    ok = False
+    try:
+        m = re.match(r"\s*@\[([^\]]+)\]", sentence or "")
+        if m and isinstance(status, dict) and isinstance(status.get("awake"), list):
+            who = m.group(1).strip()
+            awake, asleep = _status_names(status.get("awake")), _status_names(status.get("asleep"))
+            word = lambda w, t: re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", t) is not None
+            if not any(word(n, sentence) or word(n.split()[0], sentence) for n in asleep):
+                firsts = [n.split()[0] for n in awake + asleep]
+                ok = who in awake or (len(who.split()) == 1 and who in [n.split()[0] for n in awake] and firsts.count(who) == 1)
+    except Exception:  # failsoft-ok: no True keeps the whole-turn rule
+        ok = False
+    try:
+        from src import guard_cuts
+        guard_cuts.note_awake_speaker(sentence, ok)
+    except Exception:  # failsoft-ok: no note keeps the whole-turn rule
+        return
+
+
 async def screen_streamed_house_awake(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
     """ORW-422: HOLD (False) a sentence asserting the house is up / greeting the player while the engine clock is before the 8am wake (houseguests asleep); else EMIT. Same hold + next-turn re-ground as the
     unbacked-morning screen. Fail-open: any hiccup, absent clock, 8am or later, or an explicitly empty asleep list returns True."""
@@ -8929,12 +8953,14 @@ async def screen_streamed_house_awake(user, sentence: str, status_in: Optional[d
             if _greeted_by_an_awake_houseguest(sentence, status):
                 return True  # ORW-454: a named houseguest the engine says is awake may greet the player
         if light:
+            _note_awake_head_speaker(sentence, status)
             _stash_overclaim_reground(
                 user,
                 "RE-GROUND ON THE CLOCK - you narrated morning light / daylight, but the engine says it is still the small hours (" + (_zc_narrator_clock(lab) if lab else "early morning")
                 + "), before the house's 8am wake-up. It is dark and quiet and the houseguests are asleep; no morning light, dawn or sun until the wake-up call.")
             report is None and logger.warning("[orwell] pre-emission guard HELD a morning-light claim for user=%s - engine clock is before the house wake", user)
             return False
+        _note_awake_head_speaker(sentence, status)  # ORW-1564: an awake houseguest's turn keeps its other sentences when only this claim is cut
         _hold_or_report(
             user, report,
             "RE-GROUND ON THE CLOCK - you narrated the house awake / people greeting the player, but the engine says it is still the early-morning dark (" + (_zc_narrator_clock(lab) if lab else "early morning")
