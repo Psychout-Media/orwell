@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { vi, describe, expect, it } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { fastClone } from "../../src/engine/sessionSnapshot";
 import { LiveExportMissError, trackLive } from "../../src/engine/liveTracker";
@@ -68,6 +68,8 @@ describe("ORW-1489: a writer that forgets to mark a key is caught by the self-ch
   });
   it("outside strict mode the periodic check records the fault and heals the export (the saved bytes are right)", () => {
     const { s, held } = stale();
+    const warns: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((m: unknown) => { warns.push(String(m)); });
     held.push("npc:missed-writer");
     let healed = false;
     for (let i = 0; i < 130 && !healed; i++) {
@@ -76,6 +78,8 @@ describe("ORW-1489: a writer that forgets to mark a key is caught by the self-ch
       if (healed) expect(snap.live.evictionOrder).toContain("npc:missed-writer");
     }
     expect(healed, "the every-64th self-check must catch the missed write").toBe(true);
+    expect(warns.some((w) => /^\[orwell\] soft-fail live-export-miss: keys=\d+$/.test(w)), "a named soft-fail line, counts only, for the daily logscan").toBe(true);
+    spy.mockRestore();
     expect(s.liveExportFaults).toContain("evictionOrder");
   });
   it("a write through the tracked object is never missed (control)", () => {
