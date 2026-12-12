@@ -7758,6 +7758,9 @@ export class GameSessionAdapter implements GameSession {
    */
   private liveCloneCache = new Map<string, unknown>();
   private liveExports = 0;
+  /** ORW-1489: a test seam (never an env flag): when on, every export runs the self-check and a miss throws a typed `LiveExportMissError`. */
+  private liveExportStrict = false;
+  setLiveExportStrict(on: boolean): void { this.liveExportStrict = on; }
   /** ORW-1489: keys the periodic self-check found changed-but-unmarked (healed by re-cloning); empty when every writer is tracked. */
   readonly liveExportFaults: string[] = [];
   private cloneLiveShared<T extends object>(live: T): T {
@@ -7765,7 +7768,7 @@ export class GameSessionAdapter implements GameSession {
     const out: Record<string, unknown> = {};
     const cache = this.liveCloneCache;
     const dirty = this.liveDirty;
-    const strict = process.env.ORWELL_LIVE_EXPORT_CHECK === "1";
+    const strict = this.liveExportStrict;
     const check = strict || this.liveExports++ % LIVE_EXPORT_CHECK_EVERY === 0;
     const missed: string[] = [];
     for (const k of Object.keys(src)) {

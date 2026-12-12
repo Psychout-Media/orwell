@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { fastClone } from "../../src/engine/sessionSnapshot";
 import { LiveExportMissError, trackLive } from "../../src/engine/liveTracker";
@@ -13,7 +13,6 @@ function played(seed: number, turns: number): Any {
   return s;
 }
 
-afterEach(() => { delete process.env.ORWELL_LIVE_EXPORT_CHECK; });
 
 describe("ORW-1489: the tracked live object marks what a writer touched", () => {
   it("marks an object read, a write and a delete; leaves a primitive read and an untouched key alone", () => {
@@ -33,8 +32,8 @@ describe("ORW-1489: the tracked live object marks what a writer touched", () => 
 
 describe("ORW-1489: the export is byte-identical to a fresh clone and the self-check passes over a played stretch", () => {
   it("every export equals fastClone(live) under the every-export self-check (no unmarked change), and unchanged keys are shared", () => {
-    process.env.ORWELL_LIVE_EXPORT_CHECK = "1";
     const s = new GameSessionRegistry().sandboxFor("lm-1489-a").session as Any;
+    s.setLiveExportStrict(true);
     s.createCharacter({ playerName: "P", seed: 1489 });
     let prev: Any = null;
     let shared = 0;
@@ -59,8 +58,8 @@ describe("ORW-1489: a writer that forgets to mark a key is caught by the self-ch
     return { s, held };
   }
   it("strict mode throws a typed LiveExportMissError naming the key", () => {
-    process.env.ORWELL_LIVE_EXPORT_CHECK = "1";
     const { s, held } = stale();
+    s.setLiveExportStrict(true);
     held.push("npc:missed-writer");
     let err: unknown;
     try { s.snapshot(); } catch (e) { err = e; }
@@ -80,7 +79,6 @@ describe("ORW-1489: a writer that forgets to mark a key is caught by the self-ch
     expect(s.liveExportFaults).toContain("evictionOrder");
   });
   it("a write through the tracked object is never missed (control)", () => {
-    process.env.ORWELL_LIVE_EXPORT_CHECK = "1";
     const s = played(7, 12);
     s.snapshot();
     s.live.evictionOrder.push("npc:tracked-writer");
