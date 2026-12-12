@@ -277,6 +277,30 @@ def heavy_cut(owner, shown_chars: int, *, min_cut: int = 200, ratio: float = 3.0
     return cut >= min_cut and cut >= ratio * max(0, int(shown_chars))
 
 
+_awake_speaker: Dict[str, bool] = {}   # sentence hash -> True: the head sentence a guard cut was spoken by a houseguest the engine lists as AWAKE (so only the claim was wrong, not the speaker)
+
+
+def note_awake_speaker(text: str) -> None:
+    """ORW-1564: the cut head sentence `text` carried the tag of a houseguest the engine's own status lists as awake (and none it lists as asleep). The speaker-turn seam reads this, for the
+    guards whose cut is a CLAIM about the house (a morning greeting before the wake), to keep the rest of that houseguest's turn under a re-issued tag instead of dropping it whole. Fail-open: never raises."""
+    try:
+        with _lock:
+            if len(_awake_speaker) >= _MAX_HASHES:
+                _awake_speaker.clear()
+            _t = str(text or "")
+            _awake_speaker[sentence_hash(_t)] = True
+            for _u in re.split(r"(?<=[.!?\n])", _t)[:16]:
+                if _u.strip():
+                    _awake_speaker[sentence_hash(_u)] = True
+    except Exception:  # failsoft-ok: a missed note keeps the old whole-turn rule
+        pass
+
+
+def awake_speaker(text: str) -> bool:
+    with _lock:
+        return bool(_awake_speaker.get(sentence_hash(text)))
+
+
 def cut_by(text: str) -> Optional[str]:
     """The id of the guard that last cut exactly this sentence, or None (not recorded: a structural cut such as the presence wall)."""
     with _lock:
@@ -297,6 +321,7 @@ def reset_for_tests() -> None:
         _turn_cuts.clear()
         _turn_chars.clear()
         _last_guard.clear()
+        _awake_speaker.clear()
         _would.clear()
         _turn_ctx.clear()
         _ledger_pending.clear()

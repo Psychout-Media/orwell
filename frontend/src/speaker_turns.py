@@ -39,6 +39,14 @@ def _cut_by(sentence: str) -> Optional[str]:
         return None
 
 
+def _awake_speaker(sentence: str) -> bool:
+    try:
+        from src import guard_cuts
+        return guard_cuts.awake_speaker(sentence)
+    except Exception:  # failsoft-ok: unknown => the old whole-turn rule
+        return False
+
+
 def split_parts(text: str) -> List[str]:
     """The sentence split every guard uses (a newline ends a part)."""
     return [p for p in _SENT_SPLIT.split(text or "") if p != ""]
@@ -157,7 +165,8 @@ class TurnSeam:
                 kept = None  # ORW-1028: a guard rewrote the head and the tag went with it: same as a cut head, the whole turn goes
             if kept is None:
                 if TAG_RE.search(body):
-                    if _cut_by(body) in REHEAD_GUARDS:
+                    _by = _cut_by(body)
+                    if _by in REHEAD_GUARDS or (_by == "house-awake" and _awake_speaker(body)):  # ORW-1564: a claim cut from an AWAKE houseguest's head: the speaker is right
                         self.rehead_tag = TAG_RE.search(body).group(0)  # ORW-1208: an idiom-level guard cut the head; the speaker is unchanged, so the rest keeps its speaker
                         self.cut_head = True
                     else:
