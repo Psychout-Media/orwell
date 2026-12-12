@@ -1,4 +1,4 @@
-import { vi, describe, expect, it } from "vitest";
+import { afterEach, vi, describe, expect, it } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { fastClone } from "../../src/engine/sessionSnapshot";
 import { LiveExportMissError, trackLive } from "../../src/engine/liveTracker";
@@ -13,6 +13,8 @@ function played(seed: number, turns: number): Any {
   return s;
 }
 
+
+afterEach(() => { vi.restoreAllMocks(); }); // a failed expect must not leave the console.warn spy in place
 
 describe("ORW-1489: the tracked live object marks what a writer touched", () => {
   it("marks an object read, a write and a delete; leaves a primitive read and an untouched key alone", () => {
@@ -78,7 +80,7 @@ describe("ORW-1489: a writer that forgets to mark a key is caught by the self-ch
       if (healed) expect(snap.live.evictionOrder).toContain("npc:missed-writer");
     }
     expect(healed, "the every-64th self-check must catch the missed write").toBe(true);
-    expect(warns.some((w) => /^\[orwell\] soft-fail live-export-miss: keys=\d+$/.test(w)), "a named soft-fail line, counts only, for the daily logscan").toBe(true);
+    expect(warns.some((w) => /^\[orwell\] soft-fail live-export-miss keys=\d+$/.test(w)), "a named soft-fail line, counts only, for the daily logscan").toBe(true);
     spy.mockRestore();
     expect(s.liveExportFaults).toContain("evictionOrder");
   });
