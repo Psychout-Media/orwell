@@ -264,6 +264,8 @@ export interface SessionCore {
    * the deterministic sequence). The counter advances ONCE per `presenceTick`.
    */
   presenceTickCount?: number;
+  /** ORW-1243 slice 2: the key of the scene the off-screen hold last saw, so a restarted game holds the same scene as the uninterrupted one (absent ⇒ the next tick is a break). */
+  sceneBreakKey?: string;
   /** B28: the monotonic count of tell ONSETS (a new tell kind beginning on any houseguest) - persists even after a tell fades, so the checkpoint can prove the tells layer never loses history. */
   tellOnsetCount?: number;
   /** B29 (ORWELL_TELL_REACTIONS): the observer-reaction state - decaying exploit tilts, the per-pair last-reacted week, monotonic counts by kind. Absent when nothing has reacted (byte-identical). */

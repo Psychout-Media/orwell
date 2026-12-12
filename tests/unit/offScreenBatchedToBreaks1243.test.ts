@@ -33,12 +33,12 @@ function tickAndCountOffScreen(s: Internals, seed: number, t: number): number {
 }
 
 describe("ORW-1243 slice 2: off-screen movement waits for a scene break", () => {
-  it("after the first tick (which finds the break), 30 more ticks in the same scene move nobody outside the player's room, on every seed", () => {
+  it("after the first tick (which finds the break), the next 6 ticks in the same scene move nobody outside the player's room, on every seed", () => {
     for (const seed of SEEDS) {
       const { s } = setup(seed);
       tickAndCountOffScreen(s, seed, 0);
       let moved = 0;
-      for (let t = 1; t <= 30; t++) moved += tickAndCountOffScreen(s, seed, t);
+      for (let t = 1; t <= 6; t++) moved += tickAndCountOffScreen(s, seed, t);
       expect(moved, `seed ${seed}`).toBe(0);
     }
   });
@@ -63,6 +63,16 @@ describe("ORW-1243 slice 2: off-screen movement waits for a scene break", () => 
         s.presenceTick(new SeededRandom(seed * 7919 + t));
         for (const [id, r] of s.presence) { const from = before.get(id); if (id !== PLAYER && from && from !== room && r !== room && from !== r) moved++; }
       }
+    }
+    expect(moved).toBeGreaterThan(0);
+  });
+  it("control: a scene is held for six ticks only; past that the house moves again on some seed (it never goes still)", () => {
+    let moved = 0;
+    for (const seed of SEEDS) {
+      const { s } = setup(seed);
+      tickAndCountOffScreen(s, seed, 0);
+      for (let t = 1; t <= 6; t++) tickAndCountOffScreen(s, seed, t);
+      for (let t = 7; t <= 60; t++) moved += tickAndCountOffScreen(s, seed, t);
     }
     expect(moved).toBeGreaterThan(0);
   });

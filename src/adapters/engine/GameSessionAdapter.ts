@@ -1187,6 +1187,9 @@ function napSpanWords(hours: number): string {
 /** ORW-1076: how warm the HOH's own read of the player (trust and affinity, averaged) must be to open the door to an uninvited knock. An ordinary stranger-neutral read clears it; a soured one does not. */
 const HOH_DOOR_WELCOME = 0.4;
 
+/** ORW-1243 slice 2: the most ticks one scene holds the off-screen houseguests before the next tick counts as a break anyway (the game-time tick is a later slice). */
+const SCENE_HOLD_TICKS = 6;
+
 export class GameSessionAdapter implements GameSession {
   private house: GameHouse | null = null;
   /**
@@ -7538,6 +7541,7 @@ export class GameSessionAdapter implements GameSession {
       // L21/L24: the dedicated movement stream's tick counter — persisted so the personality-weighted
       // movement trajectory stays reproducible across a restart (absent ⇒ 0).
       ...(this.presenceTickCount > 0 ? { presenceTickCount: this.presenceTickCount } : {}),
+      ...(this.sceneBreakKey !== null ? { sceneBreakKey: this.sceneBreakKey } : {}), // ORW-1243 slice 2
       ...(this.tellOnsetCount > 0 ? { tellOnsetCount: this.tellOnsetCount } : {}),
       ...(this.tellReactionTicks > 0 ? { tellReactions: { exploit: { ...this.tellExploit }, reactedWeek: { ...this.tellReactedWeek }, counts: { ...this.tellReactionCounts }, ticks: this.tellReactionTicks, ...(Object.keys(this.tellAvoidUntil).length ? { avoidUntil: { ...this.tellAvoidUntil } } : {}) } } : {}),
       // issue #792: the SEATED sub-zones (player-facing view) — persisted tenure-style so drift/cluster
@@ -7944,6 +7948,7 @@ export class GameSessionAdapter implements GameSession {
     this.playerMove = core.playerMove ? ({ ...core.playerMove } as PlayerMoveView) : null; // ORW-419
     // L21/L24: restore the dedicated movement stream's tick counter (absent on older saves ⇒ 0).
     this.presenceTickCount = core.presenceTickCount ?? 0;
+    this.sceneBreakKey = core.sceneBreakKey ?? null; // ORW-1243 slice 2
     this.tellOnsetCount = core.tellOnsetCount ?? 0;
     this.tellExploit = { ...(core.tellReactions?.exploit ?? {}) };
     this.tellReactedWeek = { ...(core.tellReactions?.reactedWeek ?? {}) };
@@ -8186,7 +8191,7 @@ export class GameSessionAdapter implements GameSession {
         this.roomEvents = list<RoomEvent>(wf.roomEvents); this.roomEventsRefused = num(wf.roomEventsRefused) ?? 0;
       } else { this.roomEvents = []; this.roomEventsRefused = 0; }
       if (!wf && usedWorldFirst) { // S5 (review M5): a save with no world-first key gives fresh partner memory, also on an adapter that was already used
-        this.lastPartnerPullMinute = null; this.diaryAwayPartners = new Set(); this.convoTether = new Map(); this.convoPartners = null; this.playerTurnNo = 0;
+        this.lastPartnerPullMinute = null; this.diaryAwayPartners = new Set(); this.convoTether = new Map(); this.convoPartners = null; this.playerTurnNo = 0; this.sceneBreakKey = null;
       }
       if (wf) { // S5: who the player was talking to, and the pull bound (a save without them gives none)
         const pt = wf.partner;
@@ -9667,17 +9672,20 @@ export class GameSessionAdapter implements GameSession {
    * ORW-1243 slice 2 (TC-2.3: "off-screen moves are batched to scene breaks"): between two scene breaks, a houseguest the player cannot see (outside the player's room before AND after the tick) keeps their seat,
    * so the house does not rearrange itself behind the player on every message. A scene break is a change of day, part of the day, the player's room, the week, a house event, or the kind of decision the game is
    * waiting on; the tick that finds a new break key lets every move through and records it. Moves into or out of the player's room are the player-perceivable ones and are never held here (slice 1 and the tether
-   * govern those). The seats were already drawn (same draws as before): only the result is held, as the other holds do. Played games only; memory-only (a restart treats the next tick as a break); the calibration
+   * govern those). The seats were already drawn (same draws as before): only the result is held, as the other holds do. Played games only; the key is saved with the session, so a restart holds the same scene (an old save with none treats the next tick as a break); the calibration
    * base map is untouched.
    */
-  private sceneBreakKey: string | null = null;
+  private sceneBreakKey: string | null = null; // `key#n`: the scene key and how many ticks it has been held
   private holdOffScreenBetweenBreaks(prev: Occupancy | null, next: Map<EntityId, Room>, nextZone: Map<EntityId, Zone>): void {
     const live = this.live;
     if (!prev || live?.playedGame !== true) return;
     const meRoom = next.get(PLAYER);
     const key = [live.dayNumber ?? 0, live.timeOfDay ?? "", meRoom ?? "", live.week ?? 0, live.pending?.kind ?? "", this.houseEventInSession()?.kind ?? ""].join("|");
-    const isBreak = this.sceneBreakKey !== key;
-    this.sceneBreakKey = key;
+    // a scene never holds more than SCENE_HOLD_TICKS ticks, so a house with no clock running (or a player who stays put) does not go still: the count rides in the saved key (`key#n`)
+    const at = this.sceneBreakKey?.lastIndexOf("#") ?? -1;
+    const held = this.sceneBreakKey !== null && at > 0 && this.sceneBreakKey.slice(0, at) === key ? Number(this.sceneBreakKey.slice(at + 1)) || 0 : -1;
+    const isBreak = held < 0 || held >= SCENE_HOLD_TICKS;
+    this.sceneBreakKey = `${key}#${isBreak ? 0 : held + 1}`;
     if (isBreak || !meRoom) return;
     for (const [id, room] of next) {
       const from = prev.get(id);
