@@ -1038,36 +1038,38 @@ def _log_trim(path: Path) -> None:
 
 
 def _log_drain() -> None:
-    """Append every pending line to its file, then drop them from the pending list. A failed write leaves its lines pending for the next wake or the exit flush."""
+    """Append every pending line to its file, then drop exactly those lines from the pending list (by identity: the list can lose its oldest lines to the cap, or gain new ones, meanwhile).
+    A line leaves the list the moment it is in the file, whatever the trim then does; a failed append leaves its lines pending for the next wake or the exit flush."""
     with _LOG_WRITE_LOCK:
         with _LOG_PEND_LOCK:
             batch = list(_LOG_PENDING)
         if not batch:
             return
-        done = 0
-        try:
-            by_path: dict = {}
-            for path, line in batch:
-                by_path.setdefault(path, []).append(line)
-            for path, lines in by_path.items():
+        by_path: dict = {}
+        for item in batch:
+            by_path.setdefault(item[0], []).append(item)
+        for path, items in by_path.items():
+            try:
                 pth = Path(path)
                 pth.parent.mkdir(parents=True, exist_ok=True)
                 with open(pth, "a", encoding="utf-8") as f:
-                    f.write("\n".join(lines) + "\n")
-                with _LOG_PEND_LOCK:
-                    n = _LOG_SINCE_TRIM.get(path)
-                    n = (PORTRAIT_LOG_MAX_ENTRIES if n is None else n) + len(lines)
-                if n >= PORTRAIT_LOG_MAX_ENTRIES:
-                    _log_trim(pth)
-                    n = 0
-                with _LOG_PEND_LOCK:
-                    _LOG_SINCE_TRIM[path] = n
-            done = len(batch)
-        except Exception as e:  # failsoft-ok: the attempt log is best-effort; the lines stay pending for the next wake
-            logger.info("[portraits] attempt-log write failed: %s", e)
-        finally:
+                    f.write("\n".join(ln for _p, ln in items) + "\n")
+            except Exception as e:  # failsoft-ok: the attempt log is best-effort; these lines stay pending for the next wake
+                logger.info("[portraits] attempt-log write failed: %s", e)
+                continue
+            gone = {id(i) for i in items}
             with _LOG_PEND_LOCK:
-                del _LOG_PENDING[:done]
+                _LOG_PENDING[:] = [i for i in _LOG_PENDING if id(i) not in gone]
+                n = _LOG_SINCE_TRIM.get(path)
+                n = (PORTRAIT_LOG_MAX_ENTRIES if n is None else n) + len(items)
+                _LOG_SINCE_TRIM[path] = n
+            if n >= PORTRAIT_LOG_MAX_ENTRIES:
+                try:
+                    _log_trim(pth)
+                    with _LOG_PEND_LOCK:
+                        _LOG_SINCE_TRIM[path] = 0
+                except Exception as e:  # failsoft-ok: the file stays long; the counter stays high so the next write trims it again
+                    logger.info("[portraits] attempt-log trim failed: %s", e)
 
 
 def _log_writer_loop() -> None:
@@ -1079,7 +1081,7 @@ def _log_writer_loop() -> None:
 
 def _log_enqueue(path: str, line: str) -> None:
     with _LOG_PEND_LOCK:
-        _LOG_PENDING.append((path, line))
+        _LOG_PENDING.append((path, line))   # a fresh tuple per line: the drain removes by identity
         if len(_LOG_PENDING) > 10 * PORTRAIT_LOG_MAX_ENTRIES:   # a dead disk must not grow memory without bound: the oldest lines go
             del _LOG_PENDING[: len(_LOG_PENDING) - 10 * PORTRAIT_LOG_MAX_ENTRIES]
     if _log_on_loop_thread():
