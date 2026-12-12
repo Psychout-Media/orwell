@@ -45,7 +45,9 @@ import json
 import logging
 import os
 import re
+import atexit
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -999,22 +1001,118 @@ def log_attempt(houseguest_id: str, ok: bool, error_class: Optional[str] = None,
         entry["checkUnverified"] = True
     elif isinstance(check, dict):  # ORW-384: the photo-check verdict (codes only, never a prompt or image)
         entry["check"] = {k: v for k, v in check.items() if k in ("ok", "problems", "reshot", "first")}
+    _log_enqueue(str(PORTRAIT_LOG_PATH), json.dumps(entry))
+
+
+# ORW-1598: the attempt log used to be read whole, appended to, rewritten to a tmp file and renamed on EVERY attempt, all on the event loop (295-347 ms
+# held, and every houseguest of a cold cast logs at once). Now an attempt is one line appended to the file by a writer thread (an entry made off the loop,
+# a script or a test, is written at once); the file is trimmed to the last PORTRAIT_LOG_MAX_ENTRIES only when it has grown by that many lines (so it holds
+# up to twice the cap, and the first write of a process trims it too). A line still waiting for the writer is read back by `read_attempt_log`.
+_LOG_WRITE_LOCK = threading.Lock()   # one file write at a time (the writer thread or an off-loop entry)
+_LOG_PEND_LOCK = threading.Lock()    # guards _LOG_PENDING and _LOG_SINCE_TRIM
+_LOG_PENDING: list = []              # [(path, line)] not yet on disk, oldest first
+_LOG_SINCE_TRIM: dict = {}           # path -> lines appended since the last trim (absent: this process has not trimmed it yet)
+_LOG_WAKE = threading.Event()
+_LOG_WRITER: dict = {"thread": None}
+
+
+def _log_on_loop_thread() -> bool:
     try:
-        lines = []
-        try:
-            with open(PORTRAIT_LOG_PATH, "r", encoding="utf-8") as f:
-                lines = [ln for ln in f.read().splitlines() if ln.strip()]
-        except (FileNotFoundError, OSError):
-            lines = []
-        lines.append(json.dumps(entry))
-        lines = lines[-PORTRAIT_LOG_MAX_ENTRIES:]
-        PORTRAIT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = PORTRAIT_LOG_PATH.with_suffix(".jsonl.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
-        os.replace(tmp, PORTRAIT_LOG_PATH)
-    except Exception as e:  # pragma: no cover - defensive
-        logger.info("[portraits] attempt-log write failed: %s", e)
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _log_trim(path: Path) -> None:
+    """Keep the last PORTRAIT_LOG_MAX_ENTRIES lines of the file (tmp file + rename). Called with _LOG_WRITE_LOCK held."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = [ln for ln in f.read().splitlines() if ln.strip()]
+    except (FileNotFoundError, OSError):
+        return
+    tmp = path.with_suffix(".jsonl.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines[-PORTRAIT_LOG_MAX_ENTRIES:]) + "\n")
+    os.replace(tmp, path)
+
+
+def _log_drain() -> None:
+    """Append every pending line to its file, then drop exactly those lines from the pending list (by identity: the list can lose its oldest lines to the cap, or gain new ones, meanwhile).
+    A line leaves the list the moment it is in the file, whatever the trim then does; a failed append leaves its lines pending for the next wake or the exit flush."""
+    with _LOG_WRITE_LOCK:
+        with _LOG_PEND_LOCK:
+            batch = list(_LOG_PENDING)
+        if not batch:
+            return
+        by_path: dict = {}
+        for item in batch:
+            by_path.setdefault(item[0], []).append(item)
+        for path, items in by_path.items():
+            try:
+                pth = Path(path)
+                pth.parent.mkdir(parents=True, exist_ok=True)
+                with open(pth, "a", encoding="utf-8") as f:
+                    f.write("\n".join(ln for _p, ln in items) + "\n")
+            except Exception as e:  # failsoft-ok: the attempt log is best-effort; these lines stay pending for the next wake
+                logger.info("[portraits] attempt-log write failed: %s", e)
+                continue
+            gone = {id(i) for i in items}
+            with _LOG_PEND_LOCK:
+                _LOG_PENDING[:] = [i for i in _LOG_PENDING if id(i) not in gone]
+                n = _LOG_SINCE_TRIM.get(path)
+                n = (PORTRAIT_LOG_MAX_ENTRIES if n is None else n) + len(items)
+                _LOG_SINCE_TRIM[path] = n
+            if n >= PORTRAIT_LOG_MAX_ENTRIES:
+                try:
+                    _log_trim(pth)
+                    with _LOG_PEND_LOCK:
+                        _LOG_SINCE_TRIM[path] = 0
+                except Exception as e:  # failsoft-ok: the file stays long; the counter stays high so the next write trims it again
+                    logger.info("[portraits] attempt-log trim failed: %s", e)
+
+
+def _log_writer_loop() -> None:
+    while True:
+        _LOG_WAKE.wait()
+        _LOG_WAKE.clear()
+        _log_drain()
+
+
+def _log_enqueue(path: str, line: str) -> None:
+    with _LOG_PEND_LOCK:
+        _LOG_PENDING.append((path, line))   # a fresh tuple per line: the drain removes by identity
+        if len(_LOG_PENDING) > 10 * PORTRAIT_LOG_MAX_ENTRIES:   # a dead disk must not grow memory without bound: the oldest lines go
+            del _LOG_PENDING[: len(_LOG_PENDING) - 10 * PORTRAIT_LOG_MAX_ENTRIES]
+    if _log_on_loop_thread():
+        with _LOG_PEND_LOCK:
+            t = _LOG_WRITER["thread"]
+            if t is None or not t.is_alive():
+                t = threading.Thread(target=_log_writer_loop, name="portrait-log-writer", daemon=True)
+                _LOG_WRITER["thread"] = t
+                t.start()
+        _LOG_WAKE.set()
+    else:
+        _log_drain()
+
+
+def flush_attempt_log() -> None:
+    """Write any pending attempt lines now (exit, shutdown, tests). Never raises."""
+    try:
+        _log_drain()
+    except Exception:  # failsoft-ok: bookkeeping
+        pass
+
+
+def _discard_pending_log() -> None:
+    """Drop every unwritten line and the trim counters (tests reset the log between tests); waits out a write in flight."""
+    with _LOG_WRITE_LOCK:
+        with _LOG_PEND_LOCK:
+            _LOG_PENDING.clear()
+            _LOG_SINCE_TRIM.clear()
+
+
+atexit.register(flush_attempt_log)
 
 
 def read_attempt_log(limit: int = PORTRAIT_LOG_MAX_ENTRIES) -> list:
@@ -1025,11 +1123,20 @@ def read_attempt_log(limit: int = PORTRAIT_LOG_MAX_ENTRIES) -> list:
         limit = PORTRAIT_LOG_MAX_ENTRIES
     if limit <= 0:
         return []
+    with _LOG_PEND_LOCK:   # ORW-1598: lines still waiting for the writer thread (read first: a line that lands meanwhile is in both, and is dropped below)
+        waiting = [ln for pth, ln in _LOG_PENDING if pth == str(PORTRAIT_LOG_PATH)]
     try:
         with open(PORTRAIT_LOG_PATH, "r", encoding="utf-8") as f:
             lines = [ln for ln in f.read().splitlines() if ln.strip()]
     except (FileNotFoundError, OSError):
-        return []
+        lines = []
+    if waiting:
+        k = 0   # the longest run of the waiting lines that is already the file's tail
+        for n in range(min(len(waiting), len(lines)), 0, -1):
+            if lines[-n:] == waiting[:n]:
+                k = n
+                break
+        lines = lines + waiting[k:]
     out = []
     for ln in lines[-limit:]:
         try:

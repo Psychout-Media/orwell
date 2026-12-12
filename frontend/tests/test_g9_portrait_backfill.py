@@ -360,9 +360,11 @@ def test_attempt_log_ring_caps_at_max_entries(tmp_portraits):
     assert len(log) == orwell_portraits.PORTRAIT_LOG_MAX_ENTRIES
     # The ring keeps the NEWEST entries (oldest first in the read).
     assert log[-1]["houseguestId"] == f"npc:{orwell_portraits.PORTRAIT_LOG_MAX_ENTRIES + 49}"
-    # The file itself is capped too (the on-disk ring, not just the read view).
-    raw = orwell_portraits.PORTRAIT_LOG_PATH.read_text().splitlines()
-    assert len([ln for ln in raw if ln.strip()]) == orwell_portraits.PORTRAIT_LOG_MAX_ENTRIES
+    # The file itself is capped too (the on-disk ring, not just the read view). ORW-1598: it is appended to and trimmed only when it has grown by a whole cap, so it
+    # holds the newest entries and never more than twice the cap; the last PORTRAIT_LOG_MAX_ENTRIES lines are the read view.
+    raw = [ln for ln in orwell_portraits.PORTRAIT_LOG_PATH.read_text().splitlines() if ln.strip()]
+    assert orwell_portraits.PORTRAIT_LOG_MAX_ENTRIES <= len(raw) <= 2 * orwell_portraits.PORTRAIT_LOG_MAX_ENTRIES
+    assert [json.loads(ln) for ln in raw[-orwell_portraits.PORTRAIT_LOG_MAX_ENTRIES:]] == log
     # Every line is well-formed JSON with the pinned shape.
     entry = json.loads(raw[0])
     assert set(entry.keys()) == {"ts", "houseguestId", "ok", "errorClass", "durationMs"}

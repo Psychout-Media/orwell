@@ -173,6 +173,7 @@ def test_an_image_cost_is_logged_when_the_provider_returns_it_and_absent_otherwi
         async def no_cast(pngs, user):
             return None
         monkeypatch.setattr(C, "check_cast", no_cast)
+        P.flush_attempt_log()   # ORW-1598: the first pass logged on the loop: its line is written by the writer thread, so land it before the file is emptied
         P.PORTRAIT_LOG_PATH.write_text("")
         _run(P.generate_and_store([{"houseguestId": "npc:1", "name": "G", "prompt": NEW_PROMPT}], "u", record_beats=False))
         assert [x["costUsd"] for x in P.read_attempt_log() if "costUsd" in x] == expect

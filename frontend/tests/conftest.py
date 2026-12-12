@@ -491,6 +491,9 @@ def _retry_policy_waits_cost_nothing(request):
     with contextlib.suppress(Exception):
         rp._discard_pending()
     with contextlib.suppress(Exception):
+        from src import orwell_portraits as _pt   # ORW-1598: the attempt log's writer thread: drop unwritten lines between tests
+        _pt._discard_pending_log()
+    with contextlib.suppress(Exception):
         rp.RETRY_LIST_PATH.unlink()
     try:
         yield

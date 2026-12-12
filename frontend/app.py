@@ -1660,6 +1660,11 @@ async def _shutdown_event():
         await asyncio.to_thread(_rp_shutdown.flush)
     except Exception:  # failsoft-ok: best-effort durability
         pass
+    try:  # ORW-1598: and the portrait attempt lines still waiting for their writer thread
+        from src import orwell_portraits as _pt_shutdown
+        await asyncio.to_thread(_pt_shutdown.flush_attempt_log)
+    except Exception:  # failsoft-ok: best-effort durability
+        pass
     if upload_cleanup_task:
         upload_cleanup_task.cancel()
         try:
