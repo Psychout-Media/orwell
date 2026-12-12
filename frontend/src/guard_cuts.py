@@ -210,6 +210,8 @@ def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str]
                 if len(_last_guard) >= _MAX_HASHES:
                     _last_guard.clear()
                 _last_guard[sentence_hash(text)] = gid
+                if gid != "house-awake":
+                    _awake_speaker.pop(sentence_hash(text), None)  # ORW-1564: only a house-awake hold's own decision may keep a turn
                 # ORW-1277: the speaker-turn seam reads a cut by the hash of the SENTENCE it sees (split at . ! ? and newlines, a closing quote riding with the next part), which can differ from the text a guard
                 # recorded (a whole unit, or a sentence with its closing quote). Register the pieces under both splits so the cause of a cut is known to the seam.
                 _t = str(text or "")
@@ -277,21 +279,22 @@ def heavy_cut(owner, shown_chars: int, *, min_cut: int = 200, ratio: float = 3.0
     return cut >= min_cut and cut >= ratio * max(0, int(shown_chars))
 
 
-_awake_speaker: Dict[str, bool] = {}   # sentence hash -> True: the head sentence a guard cut was spoken by a houseguest the engine lists as AWAKE (so only the claim was wrong, not the speaker)
+_awake_speaker: Dict[str, bool] = {}   # sentence hash -> whether the head sentence a house-awake hold cut was spoken by a houseguest the engine lists as AWAKE at that hold (True) or not (False)
 
 
-def note_awake_speaker(text: str) -> None:
-    """ORW-1564: the cut head sentence `text` carried the tag of a houseguest the engine's own status lists as awake (and none it lists as asleep). The speaker-turn seam reads this, for the
-    guards whose cut is a CLAIM about the house (a morning greeting before the wake), to keep the rest of that houseguest's turn under a re-issued tag instead of dropping it whole. Fail-open: never raises."""
+def note_awake_speaker(text: str, awake: bool = True) -> None:
+    """ORW-1564: the decision of the house-awake hold on `text`: True when the cut head sentence carried the tag of a houseguest the engine's own status lists as awake (and none it lists as asleep), False
+    otherwise. EVERY hold writes one, so a later hold of the same sentence overwrites an earlier one (a houseguest who was awake then and is asleep now is not carried over). The speaker-turn seam reads it for the
+    house-awake guard only, to keep the rest of an awake speaker's turn under a re-issued tag instead of dropping it whole. Fail-open: never raises."""
     try:
         with _lock:
             if len(_awake_speaker) >= _MAX_HASHES:
                 _awake_speaker.clear()
             _t = str(text or "")
-            _awake_speaker[sentence_hash(_t)] = True
+            _awake_speaker[sentence_hash(_t)] = bool(awake)
             for _u in re.split(r"(?<=[.!?\n])", _t)[:16]:
                 if _u.strip():
-                    _awake_speaker[sentence_hash(_u)] = True
+                    _awake_speaker[sentence_hash(_u)] = bool(awake)
     except Exception:  # failsoft-ok: a missed note keeps the old whole-turn rule
         pass
 

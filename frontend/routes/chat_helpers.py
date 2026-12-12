@@ -8907,20 +8907,24 @@ def _cast_names_masked(sentence: str, status: dict) -> str:
 
 def _note_awake_head_speaker(sentence: str, status: dict) -> None:
     """ORW-1564 (the 12-08 premiere rehearsal: 12 speaker-turn-seam cuts, all behind house-awake cuts): the house-awake screen cuts a CLAIM (a morning greeting, light, "the house is up") before the wake. When the head
-    sentence it cuts is tagged with a houseguest the engine's status lists as AWAKE (and the sentence names nobody it lists as asleep), the speaker is right and only the claim is wrong, so the seam keeps the rest of that turn
-    under a re-issued tag. A sleeper, an unknown name, an untagged head or an absent status note nothing: the whole turn still goes. Fail-open."""
+    sentence it holds is tagged with a houseguest the engine's status lists as AWAKE (the tag is a roster name exactly, or the bare first name only one houseguest has) and the sentence names nobody it lists as asleep, the
+    speaker is right and only the claim is wrong, so the seam keeps the rest of that turn under a re-issued tag. Every hold writes its decision (True or False), so an old one is never carried over. A sleeper, a name not on
+    the status, an untagged head or an absent status write False: the whole turn still goes. Fail-open."""
+    ok = False
     try:
         m = re.match(r"\s*@\[([^\]]+)\]", sentence or "")
-        if not m or not isinstance(status, dict) or not isinstance(status.get("awake"), list):
-            return
-        who = m.group(1).strip()
-        awake, asleep = _status_names(status.get("awake")), _status_names(status.get("asleep"))
-        word = lambda w, t: re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", t) is not None
-        if any(word(n, sentence) or word(n.split()[0], sentence) for n in asleep):
-            return
-        if who in awake or (who.split()[0] in [n.split()[0] for n in awake] and [n.split()[0] for n in awake + asleep].count(who.split()[0]) == 1):
-            from src import guard_cuts
-            guard_cuts.note_awake_speaker(sentence)
+        if m and isinstance(status, dict) and isinstance(status.get("awake"), list):
+            who = m.group(1).strip()
+            awake, asleep = _status_names(status.get("awake")), _status_names(status.get("asleep"))
+            word = lambda w, t: re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", t) is not None
+            if not any(word(n, sentence) or word(n.split()[0], sentence) for n in asleep):
+                firsts = [n.split()[0] for n in awake + asleep]
+                ok = who in awake or (len(who.split()) == 1 and who in [n.split()[0] for n in awake] and firsts.count(who) == 1)
+    except Exception:  # failsoft-ok: no True keeps the whole-turn rule
+        ok = False
+    try:
+        from src import guard_cuts
+        guard_cuts.note_awake_speaker(sentence, ok)
     except Exception:  # failsoft-ok: no note keeps the whole-turn rule
         return
 
