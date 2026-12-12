@@ -9527,6 +9527,8 @@ export class GameSessionAdapter implements GameSession {
    * (`approachAsked`) holds too. Memory-only, bounded (see `conversationTether.ts`): a restart forgets it and the talk is simply no longer held.
    */
   private convoTether = new Map<EntityId, TetherMark>();
+  /** ORW-1243: the room each houseguest the latest delivered reply named was in. Memory-only: a restart forgets it and the next reply sets it again. */
+  private spokeRooms = new Map<EntityId, Room>();
   /**
    * ORW-1160: houseguest moves into or out of the player's room that the narration made and the engine adopted since this turn's framing. PENDING (memory-only): a restart drops it, which is the safe side (announced once more).
    * A pending move becomes SHOWN (`live.shownMoves`, in the saved state) only when a reply that names the houseguest is delivered (`noteReplyDelivered`). Moves by a companion or a plan step land here too and count only if the delivered reply names them.
@@ -9663,6 +9665,8 @@ export class GameSessionAdapter implements GameSession {
   private enforceConversationTether(prev: Occupancy | null, next: Map<EntityId, Room>): void {
     const meRoom = next.get(PLAYER);
     if (!prev || !meRoom || prev.get(PLAYER) !== meRoom) return;
+    // ORW-1243: a houseguest the last reply named, standing outside the player's room, is not walked in on the tick after it either
+    for (const [id, room] of this.spokeRooms) if (room !== meRoom && prev.get(id) === room && next.get(id) === meRoom) next.set(id, room);
     const held = this.tetheredIds();
     if (held.size === 0) return;
     const awake = this.awakeNow();
@@ -10598,6 +10602,19 @@ export class GameSessionAdapter implements GameSession {
       const has = (w: string) => w.length >= 3 && new RegExp(`(?<![\\p{L}\\p{N}'-])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}-])`, "u").test(text);
       return has(full) || has(full.split(/\s+/)[0]!);
     };
+    // ORW-1243 (slice 1): a houseguest the delivered reply names and who is in the player's room spoke with the player this turn: the engine does not walk them out on the tick after it (the conversation hold, bounded as
+    // ever), and one named from OUTSIDE the room is not walked in. Memory-only (`spokeRooms`); played games only; the reply's text only NAMES them, nothing is read into it.
+    this.spokeRooms = new Map();
+    if (text && this.live?.playedGame === true && this.presence && this.house) {
+      const meRoom = this.presence.get(this.house.player.id);
+      const here: EntityId[] = [];
+      for (const id of this.livingIds()) {
+        if (id === PLAYER || !named(id) || !this.presence.has(id)) continue;
+        this.spokeRooms.set(id, this.presence.get(id) as Room);
+        if (this.presence.get(id) === meRoom) here.push(id);
+      }
+      if (here.length > 0) this.tetherMark(here);
+    }
     if (this.live) delete this.live.shownMoves; // the previous turn's shown moves were handed to this turn's brief(s); reading them never clears them, so a second build in one turn sees the same map
     let shown = 0;
     for (const [id, m] of pending) {
