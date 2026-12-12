@@ -6,7 +6,7 @@ import { passiveAnswer, solidAnswer, recklessAnswer, type Arm } from "./calibrat
  * REPORT, NOT A GATE (ORW-1596, child of ORW-1340). The three PO play styles (passive / solid / reckless: their decisions are the ones `calibrationArms.ts` makes) played through the PLAYED driver
  * (`playSeason`: the scripted talking player announces messages, so `live.playedGame` is true and the 0212 bloc pact forms), with the bloc pact ON against OFF, each seed played from the same sandbox user
  * for both pact settings (the user keys the off-screen and relationship draws, so the two settings differ only by the flag). The autoplay arms are pact-blind (no played game); this is the measure of the
- * player's Final 2 reach and wins with pacts, per style. Prints one line per style and pact setting: `[1596 played] arm=<style> pact=on|off seeds=[F,T) {json}`.
+ * player's Final 2 reach and wins with pacts, per style. Prints one line per style and pact setting: `[1596 played] survive=0|1 arm=<style> pact=on|off seeds=[F,T) {json}`.
  * Skipped unless ORWELL_PO_PLAYED_REPORT=1. ORWELL_PO_PLAYED_FROM (default 1) / ORWELL_PO_PLAYED_TO (default 4, exclusive) / ORWELL_PO_PLAYED_ARMS (default passive,solid,reckless) / ORWELL_PO_PLAYED_SURVIVE=1 (the played driver's survival script: the plain scripted player is voted out before the Final 2 in every season measured, 0 of 1200).
  */
 const RUN = process.env.ORWELL_PO_PLAYED_REPORT === "1";
