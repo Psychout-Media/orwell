@@ -18,11 +18,11 @@ function job(name: string): string {
 }
 
 describe("re-shard wiring", () => {
-  it("fe-browser-tests runs ten duration-balanced legs (ORW-413)", () => {
+  it("fe-browser-tests runs fourteen duration-balanced legs (ORW-413, ORW-414)", () => {
     const j = job("fe-browser-tests");
-    expect(j).toContain("shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]");
-    expect(j).toContain("ORWELL_CI_SHARD: ${{ matrix.shard }}/10");
-    expect(j).toContain("name: fe-browser-tests (${{ matrix.shard }}/10)");
+    expect(j).toContain("shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]");
+    expect(j).toContain("ORWELL_CI_SHARD: ${{ matrix.shard }}/14");
+    expect(j).toContain("name: fe-browser-tests (${{ matrix.shard }}/14)");
   });
   it("mirror-parity runs three WebSocket-only jobs (ORW-44 S4d), and each of the three gate steps belongs to exactly one of them", () => {
     const j = job("mirror-parity");

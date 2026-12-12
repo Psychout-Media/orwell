@@ -624,7 +624,7 @@ jobs:
           { echo '### Front-end coverage'; echo '```'; cat ../fe-coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
         shell: bash
 
-  # The headless-Chromium pytest tests (the `browser` marker). Two workers WITHIN a job (`-n 2 --dist loadgroup`; each stack has its own free port and data dir since ORW-414) with `--reruns 1` so the known environmental onboarding-scrim flake (#925/#1148/#930)
+  # The headless-Chromium pytest tests (the `browser` marker). Three workers WITHIN a job (`-n 3 --dist loadgroup`, was `-n 2` until #4283; each stack has its own free port and data dir since ORW-414) with `--reruns 1` so the known environmental onboarding-scrim flake (#925/#1148/#930)
   # self-recovers within the job instead of reddening the whole run. Needs the chromium binary, installed
   # by the shared `setup-playwright` composite action (cache + bounded `--with-deps` + fallback).
   fe-browser-tests:
@@ -635,18 +635,19 @@ jobs:
     # cancelled at the limit twice and #2659 once (its tests had passed in 856 s). A job is ~1-2 min of setup (checkout, python, playwright, npm ci, build) PLUS the tests.
     # The root cause (21 browser files missing from _ci_durations.json) is fixed too, and test_ci_shard.py now fails on a missing entry; this is the headroom.
     timeout-minutes: 20
-    # ORW-193: parallel shards by test file (ORWELL_CI_SHARD); the serial lane was 13 of ~15 min on every FE PR. Since ORW-414 a shard runs TWO workers
-    # (`-n 2 --dist loadgroup`: free port and data dir per stack, one stack boot per file) with the same `--reruns 1`. The A41 guard still demands 0 skips in every shard.
+    # ORW-193: parallel shards by test file (ORWELL_CI_SHARD); the serial lane was 13 of ~15 min on every FE PR. Since ORW-414 a shard runs THREE workers
+    # (`-n 3 --dist loadgroup`: free port and data dir per stack, one stack boot per file) with the same `--reruns 1`. The A41 guard still demands 0 skips in every shard.
     # ORW-229 re-shard: five legs, files balanced by MEASURED seconds (frontend/tests/_ci_durations.json). Simulated on the 49 browser files:
     # 3 count-balanced legs were 6.8/3.1/3.4 min of tests (the real 3/3 run: 8.4/4.6/6.0 min jobs); 5 duration-balanced legs are 3.3/2.5/2.5/
-    # 2.5/2.5, and the 3.3 is one file alone (test_a58_golden_render_live_vs_reload, 200 s), so a sixth leg would add a setup and save nothing.
+    # 2.5/2.5, and the 3.3 is one file alone (test_a58_golden_render_live_vs_reload, 200 s), so a sixth leg would add a setup and save nothing (true at five legs and a serial worker; no longer, see below).
     # ORW-413: ten legs. With the table re-measured (the unbalanced 5-leg runs were 593 and 558 s for the two longest legs) the browser files total about 2,200 s and the heaviest
-    # single file (test_a64_week1_clock_real_loop, 338 s) now sits alone in a leg, so that file, not the shard count, sets this lane's length.
+    # single file (test_a64_week1_clock_real_loop, 338 s) now sits alone in a leg, so that file, not the shard count, sets this lane's length. (Superseded by the next note: the table was re-measured and the lane moved to fourteen legs; the figures above are history.)
+    # ORW-414: fourteen legs (the coordinator's ruling, 2026-12-11: the bar is the SLOWEST leg's wall time, and each leg's setup runs in parallel on its own gh-hosted runner, so more legs add runners, not wall time). Spreading the three fit-guard files' size cases over workers was tried and rejected: three heavy stacks booting at once starved each other (page-load timeouts); the a58 spread stays.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    name: fe-browser-tests (${{ matrix.shard }}/10)
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    name: fe-browser-tests (${{ matrix.shard }}/14)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -667,13 +668,13 @@ jobs:
         env:
           ORWELL_SKIP_GUARD: "1"   # A41: in this lane NO browser test may skip (a missing chromium must be red, not green)
           ORWELL_SKIP_LANE: browser
-          ORWELL_CI_SHARD: ${{ matrix.shard }}/10
+          ORWELL_CI_SHARD: ${{ matrix.shard }}/14
         # --durations=0 (was 8): every test's time is in the log, so the shard table can be refreshed from any green run (_ci_refresh_durations.py)
-        # ORW-414 (finished by the ORW-437 review round): `-n 2 --dist loadgroup`. ORW-414 (#2714) made every browser stack take a kernel-assigned free port and its own data dir, and
+        # ORW-414 (finished by the ORW-437 review round): `-n 2 --dist loadgroup` (history: it is now `-n 3`, see #4283). ORW-414 (#2714) made every browser stack take a kernel-assigned free port and its own data dir, and
         # said the lane "needs -n 2 in ci.yml"; ORW-413 never added it, so the lane stayed serial. `loadgroup` plus the xdist_group mark that frontend/tests/conftest.py puts on every browser file keeps a file's tests on ONE worker, so a module-scoped stack boots once
         # per file, not once per worker. The runner has 4 cores: two Chromium + two stacks.
         # ORW-414 (this slice): `-n 3`. A test turn is ~3 s of real stack time (mostly waiting on the engine and the stub), so a third worker overlaps more of it; the shard table balances by measured seconds,
-        # not by workers, so it is unchanged. Measured on the PR's own run against main's (shards 5.5 to 8.7 min); rollback is `-n 2`. (flake-check run 3)
+        # not by workers, so it is unchanged. Measured on the PR's own run against main's (shards 5.5 to 8.7 min); rollback is `-n 2`.
         run: cd frontend && python3 -m pytest tests/ -m browser -n 3 --dist loadgroup --reruns 1 -q -rsR --rerun-show-tracebacks --durations=0
 
   fe-browser:
