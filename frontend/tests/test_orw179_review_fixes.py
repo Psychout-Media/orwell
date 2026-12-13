@@ -131,12 +131,12 @@ def test_a_route_that_crashes_comes_back_as_a_500_not_an_exception(monkeypatch):
     assert asyncio.run(go()) == 500
 
 
-def test_a_caller_that_stops_waiting_does_not_cancel_the_route(monkeypatch):
+def test_a_state_changing_call_that_the_caller_stops_waiting_for_still_finishes(monkeypatch):
     monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
     app = FastAPI()
     state = {"started": False, "finished": False}
 
-    @app.get("/slow")
+    @app.post("/slow")
     async def slow():
         state["started"] = True
         await asyncio.sleep(0.4)
@@ -148,10 +148,90 @@ def test_a_caller_that_stops_waiting_does_not_cancel_the_route(monkeypatch):
     async def go():
         async with internal_call.in_process_client(timeout=0.1) as c:
             with pytest.raises(Exception):
-                await c.get("/slow")
+                await c.post("/slow")
         await asyncio.sleep(0.8)   # the caller is gone; the route keeps running
     asyncio.run(go())
     assert state == {"started": True, "finished": True}
+
+
+def test_a_state_changing_call_is_cancelled_after_the_grace_if_it_never_ends(monkeypatch):
+    monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
+    monkeypatch.setattr(internal_call, "SHIELD_GRACE_S", 0.2)
+    app = FastAPI()
+    state = {"cancelled": False}
+
+    @app.post("/forever")
+    async def forever():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            state["cancelled"] = True
+            raise
+
+    monkeypatch.setattr(internal_call, "_app", app)
+
+    async def go():
+        async with internal_call.in_process_client(timeout=0.1) as c:
+            with pytest.raises(Exception):
+                await c.post("/forever")
+        await asyncio.sleep(0.8)
+    asyncio.run(go())
+    assert state["cancelled"] is True
+
+
+def test_a_streaming_get_is_cancelled_when_its_caller_times_out(monkeypatch):
+    monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
+    app = FastAPI()
+    state = {"cancelled": False, "chunks": 0}
+
+    from fastapi.responses import StreamingResponse
+
+    @app.get("/events")
+    async def events():
+        async def gen():
+            try:
+                while True:
+                    state["chunks"] += 1
+                    yield b"data: tick\n\n"
+                    await asyncio.sleep(0.05)
+            except asyncio.CancelledError:
+                state["cancelled"] = True
+                raise
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    monkeypatch.setattr(internal_call, "_app", app)
+
+    async def go():
+        async with internal_call.in_process_client(timeout=0.2) as c:
+            with pytest.raises(Exception):
+                await c.get("/events")
+        await asyncio.sleep(0.5)
+        seen = state["chunks"]
+        await asyncio.sleep(0.3)
+        return seen, state["chunks"]
+    seen, later = asyncio.run(go())
+    assert state["cancelled"] is True
+    assert later == seen   # the stream stopped producing when its caller left
+
+
+def test_a_route_crash_is_logged_with_its_type_and_route_but_no_query(monkeypatch, caplog):
+    monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
+    app = FastAPI()
+
+    @app.get("/boom")
+    async def boom():
+        raise ValueError("role-secret-detail")
+
+    monkeypatch.setattr(internal_call, "_app", app)
+
+    async def go():
+        async with internal_call.in_process_client(owner="probe-owner", timeout=5) as c:
+            return (await c.get("/boom?token=role-secret")).status_code
+    with caplog.at_level("ERROR", logger="core.internal_call"):
+        assert asyncio.run(go()) == 500
+    text = " ".join(r.getMessage() for r in caplog.records)
+    assert "ValueError" in text and "GET /boom" in text
+    assert "role-secret" not in text and "probe-owner" not in text
 
 
 # -- 5. the source guards cover every module ----------------------------------------------------------------------------
