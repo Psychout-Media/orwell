@@ -29,7 +29,9 @@ permissions:
   actions: read   # to fetch the last report's artifact for the diff
 
 concurrency:
-  group: what-fired-nightly
+  # ORW-1602: keyed on event + ref so a dispatch on any branch (or a second dispatch on main) never shares a group with the scheduled nightly.
+  # cancel-in-progress still applies, but only to a rerun of the same event on the same ref.
+  group: what-fired-nightly-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:

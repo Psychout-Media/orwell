@@ -193,6 +193,11 @@ describe("the nightly wiring", () => {
     for (const j of jobs) expect(j).toMatch(/continue-on-error: true/);
     expect(ci).not.toMatch(/what-fired/);
   });
+  it("ORW-1602: the concurrency group is keyed on event and ref, so a branch dispatch cannot cancel the scheduled nightly", () => {
+    const group = /\nconcurrency:\n\s+(?:#.*\n\s+)*group: (.+)\n/.exec(wf)![1]!;
+    expect(group).toContain("github.event_name");
+    expect(group).toContain("github.ref");
+  });
   it("ORW-1575: plays every social-player seed", () => {
     const seeds = /\n {8}seed: \[([\d, ]+)\]/.exec(wf)![1]!.split(",").map(Number);
     for (const s of ACTIVE_SEEDS) expect(seeds).toContain(s);
