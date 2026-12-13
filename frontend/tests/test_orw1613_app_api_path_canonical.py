@@ -49,6 +49,8 @@ class _RecordingClient:
 def recorder(monkeypatch):
     _RecordingClient.calls = []
     monkeypatch.setattr(httpx, "AsyncClient", _RecordingClient)
+    # ORW-179 moves these calls onto an in-process client; record either seam.
+    monkeypatch.setattr(ti, "in_process_client", _RecordingClient, raising=False)
     return _RecordingClient.calls
 
 
@@ -144,6 +146,7 @@ def test_orw1613_edit_image_action_must_be_a_known_action(monkeypatch):
             return _FakeResponse()
 
     monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(ti, "in_process_client", _Client, raising=False)
     result = asyncio.run(ti.do_edit_image(json.dumps({"image_id": "img-1", "action": "../admin/users"})))
     assert result.get("exit_code") == 1, result
     assert sent == []
