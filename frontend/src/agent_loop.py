@@ -8,7 +8,6 @@ The LLM decides when to use tools by writing fenced code blocks.
 
 from src import gate_log as _gate_log  # ORW-1156 part 3
 import asyncio
-import weakref
 import contextvars
 import collections
 import collections.abc
@@ -4253,48 +4252,90 @@ async def _record_scene_event_at_display(owner, content, ids, actor, key) -> Opt
         return None
 
 
-class _DisplaySettle:
-    """ORW-1240: runtime handles, not game state (so not in `_SEASON_PACING_STORES`: a season reset must never drop a held lock or a
-    running task). `locks`: (owner, session) -> asyncio.Lock, so the display settle and the next turn's settle never interleave; weak values, so
-    an idle chat's lock goes away. `tasks`: strong refs to the scheduled display settles until they finish."""
-    locks: "weakref.WeakValueDictionary" = weakref.WeakValueDictionary()
-    tasks: set = set()
+# ORW-1240: per-owner settle state, keyed by `_belt_key(owner)` then by chat session, and reset with the season (both are in
+# `_SEASON_PACING_STORES`; `_forget_season_pacing` cancels the owner's pending timers first, see `_cancel_display_settles`).
+# `_SETTLE_LOCKS`: one asyncio.Lock per chat, so a display settle and the next turn's settle never interleave (FIFO order holds).
+# `_SETTLE_TIMERS`: the chat's scheduled display settle, {"task", "settling"}; a newer schedule replaces a timer still waiting.
+_SETTLE_LOCKS: dict = {}
+_SETTLE_TIMERS: dict = {}
 
 
-def schedule_settle_at_display(owner, session_id):
-    """ORW-1240 (TC-5.7): settle the folds this reply staged a short window after it was saved (shown), instead of waiting for a next message that may not
-    come. A front-end timer (`settings.settle_at_display_delay_s`) calling the same idempotent settle the next turn would; the engine reads no clock. Only
-    ANCHORED entries settle (a draft whose row is not saved was never shown). Returns the task, or None when off or nothing is staged. Never raises."""
+def _cancel_display_settles(keys) -> int:
+    """Season reset: cancel this owner's display-settle timers (the fold ledger drops the folds they would settle). Never raises."""
+    n = 0
+    for key in keys:
+        for rec in list((_SETTLE_TIMERS.get(key) or {}).values()):
+            task = rec.get("task")
+            if task is not None and not task.done():
+                try:
+                    task.cancel()
+                    n += 1
+                except RuntimeError:  # a task of a closed loop
+                    pass
+    return n
+
+
+def schedule_settle_at_display(owner, session_id, *, delay=None):
+    """ORW-1240 (TC-5.7): settle the folds this reply staged once it has stood for the window (`settings.settle_at_display_delay_s`) with no
+    "Try again", instead of waiting for a next message that may not come. A front-end timer calling the same idempotent settle the next turn
+    would; the engine reads no clock. `delay=0` settles at once (the player left: `settle_at_display_now`). Only ANCHORED entries settle (a draft
+    whose row is not saved was never shown). A timer still waiting for this chat is replaced. Returns the task, or None when off or nothing is
+    staged. Never raises."""
     try:
         from src import fold_ledger as _fl
         from src.settings import settle_at_display_delay_s
-        delay = settle_at_display_delay_s()
-        if delay is None or not session_id or not _fl.has_pending_fold(owner, session_id):
+        window = settle_at_display_delay_s()
+        if window is None or not session_id or not _fl.has_pending_fold(owner, session_id):
             return None
+        wait = window if delay is None else max(float(delay), 0.0)
+        timers = _SETTLE_TIMERS.setdefault(_belt_key(owner), {})
+        old = timers.get(session_id)
+        if old and not old["settling"] and not old["task"].done():
+            old["task"].cancel()  # still waiting: the new timer settles everything anchored, in order
+        rec = {"task": None, "settling": False}
 
         async def _run():
-            await asyncio.sleep(delay)
+            if wait:
+                await asyncio.sleep(wait)
+            rec["settling"] = True
             try:
                 if await _settle_pending_fold(owner, session_id, at_display=True):
                     from src import belt_state_persist as _bsp
-                    _bsp.save_soon()  # the persisted copy follows the drained queue
+                    # The "already settled" mark is on disk before anything else can happen, so a restart cannot fold this turn twice.
+                    await asyncio.to_thread(_bsp.save_now, _bsp.prepare_save())
             except Exception as _e:  # failsoft-ok: the next message's settle still commits what is left
                 logger.warning("[orwell] ORW-1240: settle at display failed: %s", type(_e).__name__)
+            finally:
+                if timers.get(session_id) is rec:
+                    timers.pop(session_id, None)
 
-        task = asyncio.get_running_loop().create_task(_run())
-        _DisplaySettle.tasks.add(task)
-        task.add_done_callback(_DisplaySettle.tasks.discard)
-        return task
+        rec["task"] = asyncio.get_running_loop().create_task(_run())
+        timers[session_id] = rec
+        return rec["task"]
     except Exception as _e:  # failsoft-ok: no timer means the next message settles, as before
         logger.warning("[orwell] ORW-1240: settle at display not scheduled: %s", type(_e).__name__)
         return None
 
 
+async def settle_at_display_now(owner, session_id) -> bool:
+    """ORW-1240: the player left (the socket closed, the chat is being deleted): settle the shown reply's folds at once rather than at the end of
+    the window. Idempotent: nothing staged is a no-op, and a timer already settling is simply waited for (the per-chat lock). Never raises."""
+    try:
+        task = schedule_settle_at_display(owner, session_id, delay=0)
+        if task is not None:
+            await asyncio.shield(task)
+            return True
+    except Exception as _e:  # failsoft-ok: the next message's settle still commits what is left
+        logger.warning("[orwell] ORW-1240: settle on leave failed: %s", type(_e).__name__)
+    return False
+
+
 async def _settle_pending_fold(owner, session_id, *, at_display: bool = False) -> bool:
-    """ORW-1240: serialized per (owner, session) so a display settle and the next turn's settle never interleave (FIFO order holds)."""
-    lock = _DisplaySettle.locks.get((owner, session_id))
+    """ORW-1240: serialized per chat so a display settle and the next turn's settle never interleave (FIFO order holds)."""
+    locks = _SETTLE_LOCKS.setdefault(_belt_key(owner), {})
+    lock = locks.get(session_id)
     if lock is None:
-        lock = _DisplaySettle.locks[(owner, session_id)] = asyncio.Lock()
+        lock = locks[session_id] = asyncio.Lock()
     async with lock:
         return await _settle_pending_fold_locked(owner, session_id, at_display=at_display)
 
@@ -10070,6 +10111,7 @@ _SEASON_PACING_STORES = (
     _DEFERRED_FAITH, _ADVANCE_STALL_LEVEL, _ADVANCE_STALL_FLAGS, _TURNS_SINCE_PROGRESS, _ESC_INELIGIBLE_ROUNDS,
     _SILENT_FORCE_ADVANCE_STREAK, _ANTI_STALE_CAP_HOLDS, _LOOP_LAST_FRAMED_KEY, _LOOP_STREAK,
     _LOOP_BREAK_PENDING_NOTE, _POSTSEASON_OFFTOPIC_TURNS, _REAPPROACH_LEVEL, _OUTAGE_ALERTED, _GENDER_HEAL_DONE, _ANN_HELD, _RECAP_VOICED_DAY, _BED_ASKS,
+    _SETTLE_LOCKS, _SETTLE_TIMERS,  # ORW-1240: the owner's timers are cancelled first (`_cancel_display_settles`)
 )
 
 
@@ -10131,6 +10173,10 @@ def _forget_season_pacing(user, _bump: bool = True) -> None:
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_forget_season_pacing:1", _fs_exc)
         pass
+    try:  # ORW-1240: a waiting display settle must not fire into the new season (its lock goes with the store below; a holder keeps its own ref)
+        _cancel_display_settles(keys)
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_forget_season_pacing:settle", _fs_exc)
     for store in _SEASON_PACING_STORES:
         try:
             _forget_owner_entries(store, keys)

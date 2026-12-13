@@ -91,6 +91,39 @@ def _snapshot_folds() -> list:
             for k, q in list(dict(fold_ledger._PENDING).items()) if q]
 
 
+def _snapshot_settled() -> list:
+    """ORW-1240: the folds already settled at display, per chat: the settled reply's row anchor, whether that reply was then truncated (the
+    re-told take must not fold again), and the scene's houseguests for the next message's conversation tether. Kept across a restart so a
+    restart between a settle and a late "Try again" cannot fold the same turn twice. Vault-free: row ids and roster ids only."""
+    from src import fold_ledger
+    keys = set(fold_ledger._LAST_SETTLED) | set(fold_ledger._SUPERSEDED_SETTLED) | set(fold_ledger._SETTLED_TETHER)
+    return [{"owner": k[0], "session_id": k[1], "anchor": fold_ledger._LAST_SETTLED.get(k),
+             "superseded": k in fold_ledger._SUPERSEDED_SETTLED, "tether": list(fold_ledger._SETTLED_TETHER.get(k) or ())}
+            for k in sorted(keys, key=lambda k: (str(k[0]), str(k[1])))]
+
+
+def _restore_settled(saved) -> int:
+    from src import fold_ledger
+    if fold_ledger._LAST_SETTLED or fold_ledger._SUPERSEDED_SETTLED or fold_ledger._SETTLED_TETHER or not isinstance(saved, list):
+        return 0
+    n = 0
+    for item in saved:
+        if not isinstance(item, dict):
+            continue
+        owner, sid, anchor, tether = item.get("owner"), item.get("session_id"), item.get("anchor"), item.get("tether")
+        if not (owner is None or isinstance(owner, str)) or not isinstance(sid, str) or not (anchor is None or isinstance(anchor, str)):
+            continue
+        key = (owner, sid)
+        if anchor:
+            fold_ledger._LAST_SETTLED[key] = anchor
+        if item.get("superseded") is True:
+            fold_ledger._SUPERSEDED_SETTLED.add(key)
+        if isinstance(tether, list) and tether and all(isinstance(x, str) for x in tether):
+            fold_ledger._SETTLED_TETHER[key] = list(tether)
+        n += 1
+    return n
+
+
 def _snapshot_season_boundary() -> list:
     """ORW-1206: the owners whose season was just created or reset and whose next user line opens it
     (`chat_helpers._PENDING_SEASON_BOUNDARY`). Kept across a restart, so a restart between the reset and the next
@@ -120,6 +153,7 @@ def snapshot() -> dict:
         "reground": {str(k): str(v) for k, v in dict(reground).items() if v},
         "pacing": _snapshot_pacing(),
         "folds": _snapshot_folds(),
+        "settled": _snapshot_settled(),  # ORW-1240
         "season_boundary": _snapshot_season_boundary(),
     }
 
@@ -199,6 +233,7 @@ def restore() -> int:
                     n += 1
         n += _restore_pacing(data.get("pacing"))
         n += _restore_folds(data.get("folds"))
+        n += _restore_settled(data.get("settled"))
         n += _restore_season_boundary(data.get("season_boundary"))
     except Exception:  # failsoft-ok: restore is best-effort; whatever was applied stands, startup continues
         logger.warning("[orwell] belt-state restore failed part-way", exc_info=True)

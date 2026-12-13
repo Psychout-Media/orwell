@@ -1083,6 +1083,12 @@ async def ws_session(websocket: WebSocket) -> None:
             if channels:
                 with contextlib.suppress(RuntimeError):
                     await asyncio.gather(*channels, return_exceptions=True)
+            if sock.get("canonical"):
+                # ORW-1240: the player left; the shown reply's scene settles now rather than at the end of its window. A no-op when nothing is
+                # staged; a reply still being written is not saved, so it is never settled here.
+                with contextlib.suppress(Exception):
+                    from src.agent_loop import settle_at_display_now
+                    await settle_at_display_now(user, sock["canonical"])
 
 
 def setup_ws_routes() -> APIRouter:

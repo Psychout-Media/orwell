@@ -251,7 +251,8 @@ def setup_history_routes(session_manager) -> APIRouter:
                     from src import fold_ledger as _fl
                     _discarded = _fl.discard_pending_fold(effective_user(request), session_id, keep_count)
                     from src import belt_state_persist as _bsp  # ORW-399: the persisted copy follows the discard
-                    if _discarded:  # review of #2671: only when something was discarded, and off the event loop (fsync'd write)
+                    # ORW-1240: also when the truncate removed a reply whose fold already settled (the mark must survive a restart)
+                    if _discarded or _fl.is_superseded_settled(effective_user(request), session_id):  # review of #2671: only when something changed, and off the event loop (fsync'd write)
                         _prepared = _bsp.prepare_save()  # review of #2751: snapshot on the loop (the ledger has no lock); only the write goes to the thread
                         await asyncio.to_thread(_bsp.save_now, _prepared)
                 except Exception as _fold_e:

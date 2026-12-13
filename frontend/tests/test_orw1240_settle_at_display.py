@@ -1,4 +1,4 @@
-"""ORW-1240 (TC-5.7): a scene's consequence settles when the reply is shown, not when the next message arrives.
+"""ORW-1240 (TC-5.7): a scene's consequence settles once the shown reply has stood for its window (or the player leaves), not when the next message arrives.
 
 The reply is saved, its staged fold is anchored to the row, and a short front-end timer settles it with the same idempotent
 settle the next turn would run. A "Try again" inside the window discards the fold as before (#1728). A "Try again" after
@@ -187,12 +187,92 @@ def test_a_failed_display_settle_requeues_and_marks_nothing_settled(monkeypatch)
     assert (OWNER, sid) not in fl._LAST_SETTLED
 
 
+def test_a_restart_between_the_settle_and_a_late_try_again_never_folds_the_turn_twice(monkeypatch, tmp_path):
+    """The "already settled" mark is written with the ledger; the front end restarts (the ledger reloads from disk) and a late "Try again" still
+    re-tells the turn without a second fold."""
+    from src import belt_state_persist as bsp
+    monkeypatch.setattr(bsp, "BELT_STATE_PATH", tmp_path / "belt.json")
+    applied = _capture(monkeypatch)
+    sid = "orw1240-restart"
+    sm = _session(sid)
+    row = _turn(sm, sid, "take one (shown)", "k-1")
+    _run(_shown(sid))  # the display settle writes the ledger to disk itself
+    assert len(applied) == 1 and bsp.BELT_STATE_PATH.exists()
+    fl.clear_all()  # the restart: every in-memory store is gone
+    assert bsp.restore() >= 1
+    assert fl._LAST_SETTLED.get((OWNER, sid)) == row
+    keep = sm.keep_count_before_message(sid, row)
+    sm.truncate_messages(sid, keep)
+    fl.discard_pending_fold(OWNER, sid, keep)
+    bsp.save_now()  # the truncate route saves when the mark is set
+    fl.clear_all()  # a second restart, after the truncate and before the re-told take
+    bsp.restore()
+    assert fl.is_superseded_settled(OWNER, sid)
+    _run(al._settle_pending_fold(OWNER, sid))
+    fl.stage_pending_fold(OWNER, sid, content="take two", with_ids=["npc:3"], kind="bonding",
+                          consequence=None, felt_minutes=None, idempotency_key="k-2")
+    assert not fl.has_pending_fold(OWNER, sid)
+    _run(al._settle_pending_fold(OWNER, sid))
+    assert [a["content"] for a in applied] == ["take one (shown)"]
+
+
+def test_the_reply_waits_for_the_window_and_settles_at_once_when_the_player_leaves(monkeypatch):
+    applied = _capture(monkeypatch)
+    monkeypatch.setenv("ORWELL_SETTLE_AT_DISPLAY_DELAY_S", "60")
+    sid = "orw1240-leave"
+    sm = _session(sid)
+    _turn(sm, sid, "the shown scene", "k-1")
+
+    async def _go():
+        waiting = al.schedule_settle_at_display(OWNER, sid)
+        await asyncio.sleep(0.05)
+        assert applied == [], "inside the window nothing has settled yet"
+        assert await al.settle_at_display_now(OWNER, sid) is True
+        await asyncio.sleep(0)
+        assert waiting.cancelled(), "the waiting timer is replaced, never left to fire later"
+        assert await al.settle_at_display_now(OWNER, sid) is False, "idempotent: nothing left"
+
+    _run(_go())
+    assert [a["content"] for a in applied] == ["the shown scene"]
+
+
+def test_a_season_reset_cancels_a_waiting_display_settle(monkeypatch):
+    applied = _capture(monkeypatch)
+    monkeypatch.setenv("ORWELL_SETTLE_AT_DISPLAY_DELAY_S", "60")
+    sid = "orw1240-reset-timer"
+    sm = _session(sid)
+    _turn(sm, sid, "last season's scene", "k-1")
+
+    async def _go():
+        task = al.schedule_settle_at_display(OWNER, sid)
+        from src import orwell_engine as oe
+        oe._notify_season_reset(OWNER)
+        await asyncio.sleep(0)
+        assert task.cancelled()
+
+    _run(_go())
+    assert applied == []
+    assert al._belt_key(OWNER) not in al._SETTLE_TIMERS and al._belt_key(OWNER) not in al._SETTLE_LOCKS
+
+
+def test_the_socket_close_and_the_chat_delete_settle_the_shown_reply():
+    root = Path(__file__).resolve().parent.parent / "routes"
+    ws = (root / "ws_routes.py").read_text()
+    assert "settle_at_display_now(user, sock[\"canonical\"])" in ws
+    sess = (root / "session_routes.py").read_text()
+    pre = sess.index("_settle_shown_reply_before_delete(request, sid)  # ORW-1240")
+    assert pre < sess.index("if session_manager.delete_session(sid):", pre), "settled while the row still exists"
+
+
 def test_the_setting_turns_it_off(monkeypatch):
     from src.settings import settle_at_display_delay_s
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
     monkeypatch.delenv("ORWELL_SETTLE_AT_DISPLAY", raising=False)
     monkeypatch.delenv("ORWELL_SETTLE_AT_DISPLAY_DELAY_S", raising=False)
-    assert settle_at_display_delay_s() == 1.5
+    assert settle_at_display_delay_s() == 60.0
+    monkeypatch.setenv("ORWELL_SETTLE_AT_DISPLAY_DELAY_S", "nan")
+    assert settle_at_display_delay_s() == 60.0
+    monkeypatch.delenv("ORWELL_SETTLE_AT_DISPLAY_DELAY_S")
     monkeypatch.setenv("ORWELL_SETTLE_AT_DISPLAY", "0")
     assert settle_at_display_delay_s() is None
     monkeypatch.delenv("ORWELL_SETTLE_AT_DISPLAY")
