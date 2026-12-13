@@ -91,7 +91,7 @@ async def _defer(key, owner, text: str, phase: str, why: str, retry: bool = Fals
     prev = _RETRY.get(key)
     if prev is not None and prev.get("text") == text and not retry:
         return  # the same reply failed again in the same turn (the two end-of-turn hooks read it once each): one owed reading, one try
-    tries = (prev["tries"] + 1) if prev else 1
+    tries = (prev["tries"] + 1) if prev and prev.get("text") == text else 1  # a different reply starts its own count
     if tries > MAX_RETRIES:
         _RETRY.pop(key, None)
         logger.info("[orwell] champagne circle: the toast reading could not run (%s) after %d tries; given up for user=%s", why, MAX_RETRIES, owner)
