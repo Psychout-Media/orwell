@@ -22,12 +22,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 
-from core.middleware import (
-    INTERNAL_TOOL_HEADER,
-    INTERNAL_TOOL_TOKEN,
-    is_internal_tool_request,
-    is_trusted_loopback,
-)
+from core.middleware import is_internal_tool_request, is_trusted_loopback
 
 CONFIRM_FIELD = "confirm"
 RESET_PHRASE = "RESET"
@@ -41,10 +36,6 @@ _DEFAULT_PORTS = {"http": "80", "https": "443"}
 
 def _truthy(value) -> bool:
     return str(value or "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def _has_internal_token(request: Request) -> bool:
-    return is_internal_tool_request(request)  # ORW-179: token AND direct loopback
 
 
 def _host_is_loopback(request: Request) -> bool:
@@ -69,7 +60,8 @@ def _host_is_loopback(request: Request) -> bool:
 def require_root_ops(request: Request) -> None:
     """403 unless the caller may trigger a root operation.
 
-    * the in-process internal-tool token → allowed (a process secret, not attacker-reachable);
+    * ORW-179: a tool-layer in-process call (core.internal_call) → refused, even when it acts for an
+      admin account: no agent tool may reset, update, or re-expose the box;
     * ``AUTH_ENABLED`` on → a genuine authenticated admin session is required;
     * ``AUTH_ENABLED=false`` (no admin identity exists) → allowed ONLY for a DIRECT loopback
       connection (no proxy/tunnel forwarding headers) whose Host header ALSO names a loopback address
@@ -77,8 +69,8 @@ def require_root_ops(request: Request) -> None:
       (``assert_auth_off_requires_loopback``) — or when the operator set
       ``ORWELL_ROOT_OPS_WITHOUT_AUTH=1`` in data/.env. Anything else is refused.
     """
-    if _has_internal_token(request):
-        return
+    if is_internal_tool_request(request):
+        raise HTTPException(403, "Root operations are not available to the tool layer")
     auth_mgr = getattr(request.app.state, "auth_manager", None)
     user = getattr(request.state, "current_user", None)
     if user and auth_mgr is not None and getattr(auth_mgr, "is_configured", False) \
@@ -152,11 +144,9 @@ def require_same_origin(request: Request) -> None:
     Rule: ``Sec-Fetch-Site: cross-site`` is refused; a present ``Origin`` (else ``Referer``) must name
     this deployment (its Host / X-Forwarded-Host, scheme-agnostic so plain HTTP by LAN IP works and a
     TLS-terminating proxy that rewrites the scheme still matches) or be listed in ``ALLOWED_ORIGINS``.
-    No ``Origin`` and no ``Referer`` is a non-browser client (curl, the loopback tool layer), which
-    never auto-attaches a victim's cookie, so it is allowed — it still needs the admin gate above.
+    No ``Origin`` and no ``Referer`` is a non-browser client (curl, an ops script), which never
+    auto-attaches a victim's cookie, so it is allowed — it still needs the admin gate above.
     """
-    if _has_internal_token(request):
-        return
     fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
     if fetch_site == "cross-site":
         raise HTTPException(403, "Cross-origin request refused")

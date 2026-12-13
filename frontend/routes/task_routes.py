@@ -19,7 +19,7 @@ from routes.prefs_routes import _load_for_user, _save_for_user
 logger = logging.getLogger(__name__)
 
 
-def _maybe_cascade_calendar_event(task) -> None:
+async def _maybe_cascade_calendar_event(task) -> None:
     """Delete the linked calendar event when a cookbook_serve task is
     removed. Two lookup strategies:
 
@@ -37,11 +37,9 @@ def _maybe_cascade_calendar_event(task) -> None:
     if not task or task.task_type != "action" or task.action != "cookbook_serve":
         return
 
-    import httpx
-    from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
-    headers = {INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN}
-    if task.owner:
-        headers["X-Orwell-Owner"] = task.owner
+    # ORW-179: in process (no HTTP loopback, no token, no owner header); acts for the task's owner.
+    from core.internal_call import in_process_client
+    owner = task.owner or None
 
     # Strategy 1: explicit UID marker in prompt.
     event_uid = ""
@@ -53,12 +51,11 @@ def _maybe_cascade_calendar_event(task) -> None:
         except Exception:
             pass
 
-    def _try_delete(uid: str) -> bool:
+    async def _try_delete(uid: str) -> bool:
         try:
-            with httpx.Client(timeout=10) as client:
-                r = client.delete(
+            async with in_process_client(owner=owner, timeout=10) as client:
+                r = await client.delete(
                     f"{internal_api_base()}/api/calendar/events/{uid}",
-                    headers=headers,
                 )
                 if r.status_code >= 400:
                     logger.info(
@@ -72,7 +69,7 @@ def _maybe_cascade_calendar_event(task) -> None:
             return False
 
     if event_uid:
-        _try_delete(event_uid)
+        await _try_delete(event_uid)
         return
 
     # Strategy 2: scan the Cookbook calendar for matching summaries.
@@ -80,9 +77,9 @@ def _maybe_cascade_calendar_event(task) -> None:
     if not task.name:
         return
     try:
-        with httpx.Client(timeout=10) as client:
+        async with in_process_client(owner=owner, timeout=10) as client:
             # Find the Cookbook calendar.
-            cal_r = client.get(f"{internal_api_base()}/api/calendar/calendars", headers=headers)
+            cal_r = await client.get(f"{internal_api_base()}/api/calendar/calendars")
             if cal_r.status_code >= 400:
                 return
             cals = (cal_r.json() or {}).get("calendars", [])
@@ -98,10 +95,9 @@ def _maybe_cascade_calendar_event(task) -> None:
             now = _dt.now(_tz.utc)
             start = (now - _td(days=30)).isoformat()
             end = (now + _td(days=365)).isoformat()
-            ev_r = client.get(
+            ev_r = await client.get(
                 f"{internal_api_base()}/api/calendar/events",
                 params={"start": start, "end": end, "calendar": cal_href},
-                headers=headers,
             )
             if ev_r.status_code >= 400:
                 return
@@ -122,7 +118,7 @@ def _maybe_cascade_calendar_event(task) -> None:
                 if uid:
                     uids_to_delete.add(uid)
             for uid in uids_to_delete:
-                _try_delete(uid)
+                await _try_delete(uid)
             if uids_to_delete:
                 logger.info(
                     f"task delete: cascade matched {len(uids_to_delete)} calendar event(s) "
@@ -760,7 +756,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             # in the schedule modal). If so, delete the calendar event
             # too so the calendar doesn't end up holding a phantom event
             # for a task that no longer exists.
-            _maybe_cascade_calendar_event(task)
+            await _maybe_cascade_calendar_event(task)
             db.delete(task)
             db.commit()
             return {"ok": True}

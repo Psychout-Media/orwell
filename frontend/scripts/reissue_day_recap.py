@@ -3,12 +3,14 @@
 
 Dry run by default: it prints what it would issue and changes nothing. Pass --apply to issue it. A day that already has a card is never issued twice. The server logs every call.
 
-    ORWELL_INTERNAL_TOKEN=<the app's internal token> \\
+    ORWELL_OPS_ADMIN_USER=<an admin account> ORWELL_OPS_ADMIN_PASSWORD=<its password> \\
       python3 frontend/scripts/reissue_day_recap.py --user <user> --day 1 [--apply] [--base-url http://127.0.0.1:8000]
 
-The route is admin only (POST /api/admin/ops/reissue-day-recap); the token is the app's own ORWELL_INTERNAL_TOKEN, read from the environment and never from the repo.
+The route is admin only (POST /api/admin/ops/reissue-day-recap). ORW-179: it takes a real admin session (the old internal-token header is gone); the admin's
+name and password are read from the environment, never from an argument or the repo, and only handed to the login call.
 """
 import argparse
+import http.cookiejar
 import json
 import os
 import sys
@@ -23,18 +25,27 @@ def main(argv=None) -> int:
     ap.add_argument("--apply", action="store_true", help="issue the card (default is a dry run)")
     ap.add_argument("--base-url", default=os.environ.get("ORW_BASE_URL", "http://127.0.0.1:8000"))
     args = ap.parse_args(argv)
-    token = os.environ.get("ORWELL_INTERNAL_TOKEN")
-    if not token:
-        print("set ORWELL_INTERNAL_TOKEN (the app's internal token)", file=sys.stderr)
+    ops_user, ops_pw = os.environ.get("ORWELL_OPS_ADMIN_USER"), os.environ.get("ORWELL_OPS_ADMIN_PASSWORD")
+    if not ops_user or not ops_pw:
+        print("set ORWELL_OPS_ADMIN_USER and ORWELL_OPS_ADMIN_PASSWORD (an admin account)", file=sys.stderr)
         return 2
     if args.day < 1:
         print("--day must be 1 or more", file=sys.stderr)
         return 2
+    base = args.base_url.rstrip("/")
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    login = urllib.request.Request(base + "/api/auth/login", method="POST", headers={"Content-Type": "application/json"},
+                                   data=json.dumps({"username": ops_user, "password": ops_pw, "remember": False}).encode())
+    ops_pw = None
     body = json.dumps({"user": args.user, "day": args.day, "apply": bool(args.apply)}).encode()
-    req = urllib.request.Request(args.base_url.rstrip("/") + "/api/admin/ops/reissue-day-recap", data=body, method="POST",
-                                 headers={"Content-Type": "application/json", "X-Orwell-Internal-Token": token})
+    req = urllib.request.Request(base + "/api/admin/ops/reissue-day-recap", data=body, method="POST",
+                                 headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with op.open(login, timeout=60) as r:
+            if not (json.loads(r.read().decode()) or {}).get("ok"):
+                print("admin login refused (an account with 2FA on cannot be used here)", file=sys.stderr)
+                return 1
+        with op.open(req, timeout=60) as r:
             out = json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
         print(f"HTTP {e.code}: {e.read().decode()[:300]}", file=sys.stderr)

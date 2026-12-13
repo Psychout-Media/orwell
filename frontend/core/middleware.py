@@ -9,12 +9,6 @@ from fastapi import HTTPException, Request
 from starlette.responses import Response
 
 
-# Per-process token that lets the in-app tool layer hit admin-gated
-# routes via HTTP loopback (the agent's tool calls don't carry the
-# admin user's session cookie). Set once at import; tools read the
-# same value from this module. Never persisted or exposed externally.
-INTERNAL_TOOL_TOKEN = os.environ.get("ORWELL_INTERNAL_TOKEN") or secrets.token_hex(32)
-INTERNAL_TOOL_HEADER = "X-Orwell-Internal-Token"
 
 
 def is_cors_preflight(method: str, headers) -> bool:
@@ -55,26 +49,18 @@ def is_trusted_loopback(request: Request) -> bool:
 
 
 def is_internal_tool_request(request: Request) -> bool:
-    """ORW-179: the in-process tool bypass holds ONLY for the app calling itself: the process token AND a direct loopback connection (no proxy headers), or the identity the auth middleware stamped
-    after checking both. The token alone, sent from anywhere else (a leak), opens nothing."""
-    try:
-        hdr = request.headers.get(INTERNAL_TOOL_HEADER)
-        if hdr and secrets.compare_digest(hdr.encode("utf-8"), INTERNAL_TOOL_TOKEN.encode("utf-8")) and is_trusted_loopback(request):
-            return True
-        return getattr(request.state, "current_user", None) == "internal-tool"
-    except Exception:  # an unreadable request is not the app calling itself
-        return False
+    """ORW-179: True only for the tool layer calling a route IN PROCESS (core.internal_call), which a
+    network request cannot imitate: there is no token and no header that opens this. Always False in the
+    game build (core.internal_call fails closed there)."""
+    from core.internal_call import in_process_caller
+    return in_process_caller(request) is not None
 
 
 def require_admin(request: Request):
     """Raise 403 if the current user isn't an admin.
-    Allows access when auth is explicitly disabled, or when the request carries
-    the in-process internal-tool token used by loopback agent tools.
+    Allows access when auth is explicitly disabled, or for the tool layer's in-process call
+    (core.internal_call; never in the game build, never from the network).
     """
-    # In-process bypass for tool-layer loopback calls. Two paths:
-    # (a) header-direct (caller set X-Orwell-Internal-Token), or
-    # (b) the auth middleware already validated the token and stamped
-    #     request.state.current_user = "internal-tool".
     if is_internal_tool_request(request):
         return
 
@@ -98,17 +84,15 @@ def require_vault_reveal(request: Request):
     the sole debug reveal must be an *authenticated admin channel*, never the auth-off free-for-all
     (on a network-exposed, auth-disabled box that bypass let ANY unauthenticated caller dump the
     live Vault with a single URL — a direct Vault Wall violation). So: regardless of AUTH_ENABLED,
-    a genuine admin session (or the in-process loopback token) is required; anything else is 403.
+    a genuine admin session is required; anything else is 403. ORW-179: the tool layer's in-process
+    call is NOT honoured here either: no agent tool may unseal the Vault.
 
     On an auth-off single-player build there is no admin identity, so the web reveal is simply
     unavailable — the correct posture (spoilers ruin the game above all else). Operator debugging
-    still has the loopback internal-tool token and the engine's own separate admin token."""
-    # In-process loopback bypass only (same two paths as require_admin) — a process secret, not
-    # attacker-reachable. Everything else must be a real authenticated admin.
-    if is_internal_tool_request(request):
-        return
-
+    still has an admin session and the engine's own separate admin token."""
     # NOTE: deliberately NO ``AUTH_ENABLED=false`` short-circuit here.
+    if is_internal_tool_request(request):  # ORW-179: even when the tool acts for an admin account
+        raise HTTPException(403, "Vault unseal requires an authenticated admin")
     auth_mgr = getattr(request.app.state, "auth_manager", None)
     if not auth_mgr or not auth_mgr.is_configured:
         raise HTTPException(403, "Vault unseal requires an authenticated admin")
@@ -121,7 +105,7 @@ def require_entitlement(request: Request, entitlement: str):
     """Raise 403 unless the current user holds the named entitlement (feature 0029).
 
     The server-side gate for app-admin powers (manage_users, manage_llm_settings):
-    UI hiding is never trusted. Honors the same loopback / AUTH_ENABLED bypasses as
+    UI hiding is never trusted. Honors the same in-process / AUTH_ENABLED bypasses as
     `require_admin`. Today every entitlement is admin-carried, so this is a stricter,
     intent-named superset of `require_admin` that finer grants can later relax.
     """

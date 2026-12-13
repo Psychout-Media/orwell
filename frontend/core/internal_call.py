@@ -1,0 +1,102 @@
+"""ORW-179: the tool layer calls this app's own routes IN PROCESS, never over the network.
+
+Before, the agent tools (cookbook, model serve, research, the generic ``app_api`` tool) and two
+background helpers looped back over HTTP to 127.0.0.1 carrying a process-wide token header
+(``X-Orwell-Internal-Token``) plus an "act as this user" header (``X-Orwell-Owner``). Anything that
+could send those two headers to the port was the agent, admin included.
+
+Now they dispatch the FastAPI app directly through an in-process ASGI transport. The mark that the
+call comes from inside the process is an object placed in the ASGI ``scope`` under a private key: a
+network request cannot carry it (uvicorn builds the scope from the socket, and no header or body
+reaches a scope key), so there is no secret to leak and no header to forge.
+
+Fail closed: the game build drops every vertical that used this path (cookbook, model serving,
+research, scheduled actions, ``app_api``), so under ``game_build_enabled()`` the client refuses to
+be built and :func:`in_process_caller` reports no caller even if the scope mark were present.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Optional
+
+import httpx
+
+# The private scope key. Only this module writes it.
+_SCOPE_KEY = "orwell.in_process_caller"
+
+_app = None
+
+
+class InProcessRefused(RuntimeError):
+    """The in-process path is not available (game build, or the app is not bound yet)."""
+
+
+class InProcessCaller:
+    """The mark an in-process call carries. ``owner`` is the account the tool acts for (or None)."""
+
+    __slots__ = ("owner",)
+
+    def __init__(self, owner: Optional[str]):
+        self.owner = owner
+
+    def __repr__(self) -> str:  # never the owner: keep account names out of any log line
+        return "InProcessCaller()"
+
+
+def bind_app(app) -> None:
+    """Called once by app.py with the FastAPI app the in-process client dispatches to."""
+    global _app
+    _app = app
+
+
+def _allowed() -> bool:
+    try:
+        from src.settings import game_build_enabled
+        return not game_build_enabled()
+    except Exception:  # cannot tell which build this is: refuse
+        return False
+
+
+def in_process_caller(request) -> Optional[InProcessCaller]:
+    """The caller mark of an in-process call, or None. Always None in the game build."""
+    if not _allowed():
+        return None
+    try:
+        mark = request.scope.get(_SCOPE_KEY)
+    except Exception:
+        return None
+    return mark if isinstance(mark, InProcessCaller) else None
+
+
+class _TimedASGITransport(httpx.ASGITransport):
+    """httpx.ASGITransport does not apply the client timeout; this one bounds the whole call."""
+
+    def __init__(self, *, timeout: float, **kw):
+        super().__init__(**kw)
+        self._timeout = timeout
+
+    async def handle_async_request(self, request):
+        return await asyncio.wait_for(super().handle_async_request(request), self._timeout)
+
+
+def in_process_client(owner: Optional[str] = None, timeout: float = 30.0) -> httpx.AsyncClient:
+    """An httpx client whose requests run this app's routes in process, marked as the tool layer.
+
+    Raises :class:`InProcessRefused` in the game build or before the app is bound."""
+    if not _allowed():
+        raise InProcessRefused("in-process tool calls are not available in the game build")
+    app = _app
+    if app is None:
+        raise InProcessRefused("the app is not bound for in-process calls")
+    mark = InProcessCaller((owner or "").strip() or None)
+
+    async def _marked(scope, receive, send):
+        if scope.get("type") == "http":
+            scope = dict(scope)
+            scope[_SCOPE_KEY] = mark
+        await app(scope, receive, send)
+
+    from core.constants import internal_api_base
+    return httpx.AsyncClient(transport=_TimedASGITransport(app=_marked, timeout=timeout),
+                             base_url=internal_api_base(), timeout=timeout)
