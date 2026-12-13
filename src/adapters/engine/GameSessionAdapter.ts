@@ -13043,7 +13043,10 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-653 / ORW-690 / 0205: arm the introductions when the circle is called, on either path into the toast (the tour's call, or the last arrival with no tour). Idempotent: an armed record is never reset. */
   private armMeetTheCast(): void {
     const pe = this.live?.premiereEntrance;
-    if (this.meetTheCastEnabled && this.live?.playedGame === true && pe && pe.introduced === undefined) pe.introduced = [];
+    if (this.meetTheCastEnabled && this.live?.playedGame === true && pe && pe.introduced === undefined) {
+      pe.introduced = [];
+      for (const id of pe.toastShown ?? []) this.recordIntroduction(id); // ORW-1573 slice 3: a toast shown during the entrances is never released at the circle, so it is introduced here
+    }
   }
 
   /** ORW-1524: is production running this premiere's entrances on the game clock? A played game with the in-game clock running, still in its entrances. Headless drivers keep one release per advance. */
@@ -27191,18 +27194,21 @@ export class GameSessionAdapter implements GameSession {
 
   /**
    * ORW-1573 - see the port doc. A reply the player was shown had these houseguests give their toast before the engine released them: that is a fact of what the player saw, so it is recorded (the same
-   * witnessed event and introduction a release records) and they are never released again. Only while the toast runs; only houseguests of the circle not already released or recorded; never the player
-   * or the host. No rng on the season spine, no clock, no beatSeq bump.
+   * witnessed event and introduction a release records) and they are never released again. While the toast runs, or (slice 3) while the entrances still run: then only a houseguest who has already
+   * walked in counts, witnessed by those inside and the player (the introduction comes when the circle arms, `armMeetTheCast`). Only houseguests of the circle not already released or recorded; never the
+   * player or the host. No rng on the season spine, no clock, no beatSeq bump.
    */
   recordToastsShown(req: RecordToastsShownReq): RecordToastsShownResult {
     const pe = this.live?.premiereEntrance;
-    if (!this.house || !pe || pe.stage !== "toast" || !Array.isArray(req?.names)) return { recorded: 0 };
+    if (!this.house || !pe || (pe.stage !== "toast" && pe.stage !== "entrances") || !Array.isArray(req?.names)) return { recorded: 0 };
     const me = this.house.player.id;
     const named = new Set(req.names.map((n) => String(n).trim().toLowerCase()));
     const done = new Set(toastDone(pe));
-    const ids = pe.order.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
+    const room = pe.stage === "toast" ? pe.order : pe.order.slice(0, pe.arrived); // ORW-1573 slice 3: before the circle, never someone who has not walked in
+    const witnesses = pe.stage === "toast" ? [...pe.order] : [...new Set([...room, me])];
+    const ids = room.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
     for (const id of ids) {
-      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, [...pe.order], "toast-speech");
+      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, witnesses, "toast-speech");
       (pe.toastShown ?? (pe.toastShown = [])).push(id);
       if (pe.introduced) this.recordIntroduction(id);
     }

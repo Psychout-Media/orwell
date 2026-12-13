@@ -1,8 +1,8 @@
 """ORW-1573 - which houseguests did the reply the player was shown give a champagne toast to?
 
 The engine releases the champagne circle one speaker a turn. A reply that runs ahead voices toasts by houseguests it has not released, and the engine would release them again, so they toast twice.
-After a shown reply during the toast, ONE small utility-model call reads it (by meaning, never by wording lists) and reports who gave their OWN toast, each with the opening words of it; a report
-whose words are not in the reply is thrown away. The names are written back with ``recordToastsShown``: the engine alone decides who counts (still unreleased, never the player), records the toast
+After a shown reply during the toast (or, slice 3, during the entrances before the circle is called), ONE small utility-model call reads it (by meaning, never by wording lists) and reports who gave their OWN toast, each with the opening words of it; a report
+whose words are not in the reply is thrown away. The names are written back with ``recordToastsShown``: the engine alone decides who counts (still unreleased, walked in, never the player), records the toast
 as seen and never releases that houseguest again.
 
 Fail-soft: no model, a timeout or any error records nothing and the circle runs as before. No call unless the premiere circle is live and the reply names a houseguest outside the current batch.
@@ -76,7 +76,7 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None) -> int:
         from src import orwell_engine
         state = await orwell_engine.get_game_state(owner)
         ent = ((state or {}).get("premiere") or {}).get("entrance") or {}
-        if ent.get("stage") != "toast":
+        if ent.get("stage") not in ("toast", "entrances"):  # ORW-1573 slice 3: a toast voiced while the entrances still run is read too (the engine counts only those who have walked in)
             return 0
         current = {str(x.get("name") or "") for x in ent.get("speakers") or [] if isinstance(x, dict)}
         names = [str(n) for n in ent.get("arrivedNames") or [] if str(n) not in current and ch._name_voiced_in(text, str(n))]  # only skips a pointless call; who toasted is the model's reading
