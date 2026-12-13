@@ -4453,8 +4453,12 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-1624: the random per-game salt of the opaque outward event ids (saved in the snapshot, never projected). */
   private eventSalt: string | null = null;
   /** ORW-1624: random bytes. TEST seam only: `ORWELL_TEST_EVENT_SALT` (set by tests/support/deterministicEventSalt.ts) fixes it so snapshots compared across runs stay comparable; a deployment never sets it. */
+  private static saltEnvWarned = false;
   private static mintEventSalt(): string {
-    return process.env["ORWELL_TEST_EVENT_SALT"] || randomBytes(16).toString("hex");
+    const fixed = process.env["ORWELL_TEST_EVENT_SALT"];
+    if (fixed && process.env["VITEST"]) return fixed;
+    if (fixed && !GameSessionAdapter.saltEnvWarned) { GameSessionAdapter.saltEnvWarned = true; console.warn("[orwell] ORWELL_TEST_EVENT_SALT is a test seam and is ignored outside the test runner"); }
+    return randomBytes(16).toString("hex");
   }
   /** ORW-509: the previous seasons' world picks this season avoids (explicit input at createCharacter; persisted). */
   private worldAvoid: WorldAvoid = {};

@@ -136,11 +136,23 @@ export class VisibleStateService {
    * `content` is already scrubbed by the caller. Byte-identical for a plain witnessed fact (no belief
    * metadata ⇒ no numbers to strip; `confidenceBand`="clearly" from the default certainty, `distorted`=false).
    */
-  private toPlayerKnowledge(fact: KnowledgeFact): KnowledgeFact {
+  /**
+   * ORW-1624: the pathway as the player may hold it. An overheard fact's pathway carries the hidden scene's own id (`overheard:offscreen:<type>:<event count>:...`), which names the scene's kind
+   * and counts the events: only the kind crosses ("overheard"). Who told them ("told-by:<houseguest>") is a person the player met, so it stays; "witnessed", "diary-room" and the like are kinds already.
+   */
+  private outwardPathway(pathway: string): string {
+    if (pathway.startsWith("told-by:")) return pathway;
+    const colon = pathway.indexOf(":");
+    return colon < 0 ? pathway : pathway.slice(0, colon);
+  }
+
+  private toPlayerKnowledge(fact: KnowledgeFact, rank: number): KnowledgeFact {
     // Omit the truth-leak + raw-number fields; keep everything else (id, content, pathway, subject, …).
     const { originalContent, confidence, distortion, hops, ...safe } = fact;
     return {
       ...safe,
+      pathway: this.outwardPathway(fact.pathway),
+      ts: rank, // ORW-1624: the place among the facts this player holds, never the knowledge store's global tick (a gap would count the gossip they never heard)
       id: this.opaque(fact.id), // ORW-1624: ids are minted from the event count; the player holds only the digest
       ...(fact.factId !== undefined ? { factId: this.opaque(fact.factId) } : {}),
       ...(fact.sourceEventId !== undefined ? { sourceEventId: this.opaque(fact.sourceEventId) } : {}),
@@ -162,7 +174,7 @@ export class VisibleStateService {
         .map((e, i) => this.outward(e, scrub, i)),
       knowledge: this.knowledge
         .knownTo(entity)
-        .map((k) => this.toPlayerKnowledge({ ...k, content: scrub(k.content), ...(k.gist !== undefined ? { gist: scrub(k.gist) } : {}) })),
+        .map((k, i) => this.toPlayerKnowledge({ ...k, content: scrub(k.content), ...(k.gist !== undefined ? { gist: scrub(k.gist) } : {}) }, i)),
     };
   }
 
@@ -190,6 +202,9 @@ export class VisibleStateService {
    * (0012) may hint at these without naming any off-screen event.
    */
   suspicionsFor(entity: EntityId): Suspicion[] {
-    return this.knowledge.suspicionsOf(entity).map((s) => ({ ...s, id: this.opaque(s.id), content: this.clean(s.content) }));
+    return this.knowledge.suspicionsOf(entity).map((s, i) => {
+      const { confidence, ...rest } = s; // ORW-1624: the raw number never crosses; a word does
+      return { ...rest, ts: i, id: this.opaque(s.id), content: this.clean(s.content), confidenceBand: confidenceWord(confidence ?? 1) } as Suspicion;
+    });
   }
 }

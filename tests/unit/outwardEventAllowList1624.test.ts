@@ -92,4 +92,45 @@ describe("the outward event is an allow-list (ORW-1624)", () => {
     expect(a.snapshot().eventSalt).toBe(a.eventIdSalt());
     } finally { if (fixed !== undefined) process.env["ORWELL_TEST_EVENT_SALT"] = fixed; }
   });
+
+  it("a fact's pathway crosses as its kind: an overheard scene's own id (its type and the event count) never does; a teller stays", () => {
+    const c = buildEngineCore();
+    c.knowledge.seedBelief(PLAYER, { content: "heard it", factId: "f1" }, "overheard:offscreen:alliance:57:123456");
+    c.knowledge.seedBelief(PLAYER, { content: "was told", factId: "f2" }, `told-by:${npc(3)}`);
+    c.knowledge.seedBelief(PLAYER, { content: "saw it", factId: "f3" }, "witnessed");
+    const v = new VisibleStateService(c.events, c.knowledge);
+    v.setIdSalt(() => "s");
+    const k = v.getVisibleStateFor(PLAYER).knowledge;
+    expect(k.map((f) => f.pathway)).toEqual(["overheard", `told-by:${npc(3)}`, "witnessed"]);
+    expect(JSON.stringify(k.map((f) => f.pathway))).not.toMatch(/offscreen|alliance|57|123456/);
+    expect(k.map((f) => f.ts), "the place among the facts held, with no gap for gossip the player never heard").toEqual([0, 1, 2]);
+  });
+
+  it("a suspicion carries a ranked ts and a confidence word, never the raw number", () => {
+    const c = buildEngineCore();
+    c.knowledge.addSuspicion(PLAYER, { content: "a hunch", subject: npc(2), confidence: 0.37 });
+    c.knowledge.addSuspicion(PLAYER, { content: "another", subject: npc(3), confidence: 0.2 });
+    const v = new VisibleStateService(c.events, c.knowledge);
+    const s = v.suspicionsFor(PLAYER);
+    expect(s.length).toBe(2);
+    for (const x of s) {
+      expect(x.ts).toBe(s.indexOf(x));
+      expect("confidence" in x).toBe(false);
+      expect(typeof (x as unknown as { confidenceBand: string }).confidenceBand).toBe("string");
+    }
+  });
+
+  it("the test salt is honoured only under the test runner: elsewhere it is ignored (and said once)", () => {
+    const keep = { vitest: process.env["VITEST"], salt: process.env["ORWELL_TEST_EVENT_SALT"] };
+    process.env["ORWELL_TEST_EVENT_SALT"] = "fixed";
+    delete process.env["VITEST"];
+    try {
+      const reg = new GameSessionRegistry().sandboxFor("salt-env").session as unknown as { createCharacter(r: object): unknown; eventIdSalt(): string };
+      reg.createCharacter({ playerName: "The Player", seed: 3 });
+      expect(reg.eventIdSalt()).not.toBe("fixed");
+    } finally {
+      if (keep.vitest !== undefined) process.env["VITEST"] = keep.vitest;
+      if (keep.salt !== undefined) process.env["ORWELL_TEST_EVENT_SALT"] = keep.salt; else delete process.env["ORWELL_TEST_EVENT_SALT"];
+    }
+  });
 });
