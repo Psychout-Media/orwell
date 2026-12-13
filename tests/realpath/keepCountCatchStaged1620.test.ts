@@ -18,18 +18,21 @@ const MAX_EVICTIONS = 12;
 const HINT = 9;
 
 /** Plays `seed` through the real loop; returns the first eviction with keep votes whose vote talk a listener caught by counting. */
-function playToCountCatch(seed: number, user: string): { seed: number; listener: string; caught: string[]; claimants: string[]; keepVotes: number; sess: Stop["sess"] } | undefined {
+function playToCountCatch(seed: number, user: string): { seed: number; listener: string; caught: string[]; claimants: string[]; keepVotes: number; trustBefore: Map<string, number>; sess: Stop["sess"] } | undefined {
   const sess = new GameSessionRegistry().sandboxFor(user).session as any; // eslint-disable-line @typescript-eslint/no-explicit-any
   sess.createCharacter({ playerName: "The Player", seed });
-  let found: { listener: string; caught: string[]; claimants: string[]; keepVotes: number } | undefined;
+  let found: { listener: string; caught: string[]; claimants: string[]; keepVotes: number; trustBefore: Map<string, number> } | undefined;
+  let before = new Map<string, Map<string, number>>(); // every houseguest's trust in every other, as it stood before the message that brings the catch (a catch drops the trust of those caught)
   const watch = watchVoteTalk((st, talk) => {
     if (talk.tally.keepVotes <= 0) return false; // a count with no keep votes is the rules-out catch (voteCountRulesOut), not this one
     const hit = overclaims(st, talk).find((o) => o.caught.length > 0);
-    if (hit) found = { listener: hit.listener, caught: hit.caught, claimants: hit.claimants, keepVotes: talk.tally.keepVotes };
+    if (hit) found = { listener: hit.listener, caught: hit.caught, claimants: hit.claimants, keepVotes: talk.tally.keepVotes, trustBefore: before.get(hit.listener) ?? new Map() };
     return !!hit;
   });
   let m = 0;
   for (let i = 0; i < 9000 && !found && (sess.live?.voteRecord ?? []).length < MAX_EVICTIONS; i++) {
+    const ids = sess.livingIds() as string[];
+    before = new Map(ids.map((a) => [a, new Map(ids.filter((b) => b !== a).map((b) => [b, sess.rel.edge(a, b).trust]))]));
     sess.noteMessage({ messageId: `m${m++}` });
     const live = sess.snapshot().live, g = sess.getGameState();
     if (g.pending && g.pending.kind !== "ceremony-step") { const r = answerPending(g.pending); if (r) sess.submitDecision(r); }
@@ -49,5 +52,8 @@ describe("the keep-count catch through a staged real season (ORW-1620)", () => {
     expect(at.claimants.length, "more voters claimed a keep than the count has").toBeGreaterThan(at.keepVotes);
     const lied = ((at.sess.live?.beliefs?.[at.listener] ?? []) as Array<{ kind: string; subject: string }>).filter((b) => b.kind === "lied-to-me").map((b) => b.subject);
     for (const claimant of at.caught) expect(lied, "the listener holds lied-to-me about each suspected claimant").toContain(claimant);
+    // the ones suspected are the claimants the listener trusted LEAST before the catch (ties by id), as many as the claims exceed the count
+    const expected = [...at.claimants].sort((a, b) => (at.trustBefore.get(a) ?? 0) - (at.trustBefore.get(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0)).slice(0, at.claimants.length - at.keepVotes);
+    expect([...at.caught].sort(), "the suspects are the least trusted claimants").toEqual([...expected].sort());
   }, 300_000);
 });
