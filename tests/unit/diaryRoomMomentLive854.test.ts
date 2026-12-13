@@ -19,7 +19,7 @@ const SOCIAL = "MOMENT — Social play.";
 function boot(seed = 7): { s: Any } {
   const reg = new GameSessionRegistry(new FileSaveStore(mkdtempSync(join(tmpdir(), "orwell-854-"))));
   const s = (reg.sandboxFor("u") as unknown as Any).session as Any;
-  s.createCharacter({ playerName: "P", seed });
+  s.createCharacter({ playerName: "The Player", seed });
   s.noteMessage({ messageId: "m1" });
   s.phase = "social";
   Object.assign(s.live, { champagneCircle: "done", pending: undefined, ceremony: undefined, competition: undefined, dayNumber: 2, nightDepth: 15, playedGame: true });
@@ -60,4 +60,18 @@ describe("ORW-854 - the player in the Diary Room gets the Diary Room moment", ()
     expect(v.requiredLever).toBeTruthy();
     expect(liveCall(s).moment).toBe(v.moment);
   });
+
+  for (const phase of ["hoh-competition", "veto-competition", "veto-ceremony", "eviction"]) {
+    it(`no override on a ${phase} beat: the player in the Diary Room keeps the beat's own moment`, () => {
+      const { s } = boot();
+      s.movePlayer("diary-room");
+      s.phase = phase;
+      const v = s.getGameState();
+      expect(v.moment).toBe(phase);
+      expect(v.requiredLever, "a single-lever beat is waiting").toBeTruthy();
+      const mp = liveCall(s);
+      expect(mp.moment).toBe(phase);
+      expect(mp.systemPrompt).not.toContain(DR);
+    });
+  }
 });

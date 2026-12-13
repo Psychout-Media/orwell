@@ -26805,18 +26805,18 @@ export class GameSessionAdapter implements GameSession {
     return this.producerCache;
   }
 
-  /**
-   * The producer-persona block woven into the casting-interview prompt (facts to voice, ADR 0003): the
-   * model voices THIS specific, seeded producer consistently. Present ONLY on the pre-game casting beat
-   * (`character-creation`); every other moment is a houseguest/host beat with no producer voice. Vault-free
-   * by construction — the producer carries only PUBLIC voice flavor, never a hidden number or secret.
-   */
   /** ORW-854: the player is in the Diary Room during the ordinary day (the house moment, no ceremony or comp lever waiting). Reads presence only. */
   private playerInDiaryRoomLull(view: GameStateView): boolean {
     if (!view.started || !this.house || this.presence?.get(this.house.player.id) !== "diary-room") return false;
     return (view.moment === "social" || view.moment === "default") && !view.requiredLever;
   }
 
+  /**
+   * The producer-persona block woven into the casting-interview prompt (facts to voice, ADR 0003): the
+   * model voices THIS specific, seeded producer consistently. Present ONLY on the pre-game casting beat
+   * (`character-creation`); every other moment is a houseguest/host beat with no producer voice. Vault-free
+   * by construction — the producer carries only PUBLIC voice flavor, never a hidden number or secret.
+   */
   private producerVoice(moment: string): string | undefined {
     if (moment !== "character-creation") return undefined;
     return renderProducerVoice(this.producer());
