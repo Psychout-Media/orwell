@@ -4312,7 +4312,7 @@ def schedule_settle_at_display(owner, session_id, *, delay=None, row_anchor=None
                     from src import belt_state_persist as _bsp
                     # The "already settled" mark is on disk before anything else can happen, so a restart cannot fold this turn twice.
                     if not await asyncio.to_thread(_bsp.save_now, _bsp.prepare_save()):
-                        _bsp.save_soon()  # the write failed: retry it
+                        _bsp.retry_save_on_loop()  # the write failed: retry it, snapshotting on the loop
             except Exception as _e:  # failsoft-ok: the next message's settle still commits what is left
                 logger.warning("[orwell] ORW-1240: settle at display failed: %s", type(_e).__name__)
             finally:
@@ -4408,16 +4408,16 @@ async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = F
     if at_display and upto_anchor and not _fl.has_entry_anchored(owner, session_id, upto_anchor):
         return False  # ORW-1240: the reply this timer was set for is gone (truncated) or already settled; a newer reply has its own timer
     settled_any = False
-    held = []  # ORW-1240: unanchored drafts the display settle steps over; put back, in order, ahead of anything left
     while True:
-        entry = _fl.pop_oldest_pending_fold(owner, session_id)
+        # ORW-1240: the display settle takes the oldest ANCHORED entry and leaves every unanchored draft (a reply never saved, never shown)
+        # where it is in the queue: it never holds back a shown reply's fold, and a truncate meanwhile still sees and discards it.
+        at = None
+        if at_display:
+            at, entry = _fl.pop_oldest_anchored_pending_fold(owner, session_id)
+        else:
+            entry = _fl.pop_oldest_pending_fold(owner, session_id)
         if entry is None:
             break
-        if at_display and not entry.get("row_anchor"):
-            # ORW-1240: an unanchored entry belongs to a reply that was never saved (a draft the player has not seen): the next message's settle
-            # takes it as before. Step over it, so it never holds back a shown reply's fold behind it.
-            held.append(entry)
-            continue
         if not _fl.entry_exists_at_settle(session_id, entry.get("row_anchor")):
             logger.warning(
                 f"[orwell] settle: dropping a staged fold whose anchored row no longer exists "
@@ -4464,7 +4464,7 @@ async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = F
             logger.warning(f"[orwell] settle deferred fold failed, re-queuing at front for retry: {_e}")
             if at_display:
                 _fl.unnote_settled_at_display(owner, session_id, entry.get("row_anchor"))
-            _fl.requeue_pending_fold_front(owner, session_id, entry)
+            _fl.requeue_pending_fold_at(owner, session_id, at, entry)
             break  # never settle a newer entry ahead of this one still stuck retrying
         if result is None:
             # A double stale-beat conflict — `_backfill_with_cas` reconciled twice and gave up.
@@ -4476,15 +4476,13 @@ async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = F
                 f"front for retry (kind={entry['kind']}) user={owner}")
             if at_display:
                 _fl.unnote_settled_at_display(owner, session_id, entry.get("row_anchor"))
-            _fl.requeue_pending_fold_front(owner, session_id, entry)
+            _fl.requeue_pending_fold_at(owner, session_id, at, entry)
             break
         logger.info(f"[orwell] settled deferred scene fold (kind={entry['kind']}, "
                     f"with={entry['with_ids']}) user={owner}")
         settled_any = True
         if at_display and upto_anchor and entry.get("row_anchor") == upto_anchor:
             break  # ORW-1240: this timer's own reply is settled; anything newer waits for its own window
-    for entry in reversed(held):
-        _fl.requeue_pending_fold_front(owner, session_id, entry)
     return settled_any
 
 

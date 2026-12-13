@@ -256,7 +256,7 @@ def setup_history_routes(session_manager) -> APIRouter:
                     if _discarded or _marked:  # review of #2671: only when something changed, and off the event loop (fsync'd write)
                         _prepared = _bsp.prepare_save()  # review of #2751: snapshot on the loop (the ledger has no lock); only the write goes to the thread
                         if not await asyncio.to_thread(_bsp.save_now, _prepared):
-                            _bsp.save_soon()  # ORW-1240: the write failed; retry it (a full snapshot) so the change still reaches the disk
+                            _bsp.retry_save_on_loop()  # ORW-1240: the write failed; retry it, the snapshot again taken on the loop
                 except Exception as _fold_e:
                     logger.warning(f"Discarding staged fold on truncate failed {session_id}: {_fold_e}")
                     from src import log_rings

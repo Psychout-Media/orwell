@@ -545,7 +545,8 @@ def test_a_failed_truncate_save_is_retried(monkeypatch):
     _run(_shown(sid, row))
     retried = []
     monkeypatch.setattr(bsp, "save_now", lambda *a, **k: False)
-    monkeypatch.setattr(bsp, "save_soon", lambda: retried.append(True))
+    monkeypatch.setattr(bsp, "save_soon", lambda: retried.append("timer-thread"))
+    monkeypatch.setattr(bsp, "retry_save_on_loop", lambda *a, **k: retried.append("loop"))
     app = FastAPI()
 
     @app.middleware("http")
@@ -559,7 +560,7 @@ def test_a_failed_truncate_save_is_retried(monkeypatch):
     resp = TestClient(app, raise_server_exceptions=False).post(f"/api/session/{sid}/truncate", json={"truncate_from_id": row})
     assert resp.status_code == 200 and resp.json()["truncated"] is True
     assert fl.is_superseded_settled(OWNER, sid)
-    assert retried == [True], "a failed write of the mark is retried"
+    assert retried == ["loop"], "a failed write of the mark is retried, its snapshot taken on the loop (never the timer thread)"
 
 
 def test_save_now_reports_a_failed_write(monkeypatch, tmp_path):
@@ -572,3 +573,58 @@ def test_save_now_reports_a_failed_write(monkeypatch, tmp_path):
 
     monkeypatch.setattr(bsp, "atomic_write_json", boom)
     assert bsp.save_now() is False
+
+
+def test_the_save_retry_snapshots_on_the_loop_thread(monkeypatch, tmp_path):
+    """The fold ledger has no lock and changes only on the event loop, so the retry's snapshot is taken there; only the write leaves it."""
+    import threading
+    from src import belt_state_persist as bsp
+    monkeypatch.setattr(bsp, "BELT_STATE_PATH", tmp_path / "belt.json")
+    snap_threads, writes = [], []
+    real_prepare = bsp.prepare_save
+
+    def watched_prepare():
+        snap_threads.append(threading.current_thread() is threading.main_thread())
+        return real_prepare()
+
+    monkeypatch.setattr(bsp, "prepare_save", watched_prepare)
+    monkeypatch.setattr(bsp, "save_now", lambda prepared=None: writes.append(prepared) or True)
+
+    async def _go():
+        bsp.retry_save_on_loop(delay=0)
+        for _ in range(50):
+            if writes:
+                break
+            await asyncio.sleep(0.01)
+
+    _run(_go())
+    assert snap_threads == [True], "the retry's snapshot is taken on the loop's own thread"
+    assert len(writes) == 1 and writes[0] is not None, "the write gets that snapshot (never a fresh one off the loop)"
+
+
+def test_a_truncate_during_the_display_settle_still_discards_a_draft_ahead(monkeypatch):
+    """An unsaved draft sits ahead of the shown reply. While the shown reply's fold is with the engine the player presses "Try again": the
+    truncate must still see the draft and discard it (an unanchored entry never survives a truncate), so it cannot come back and fold later."""
+    applied = _capture(monkeypatch)
+    sid = "orw1240-draft-truncated"
+    sm = _session(sid)
+    fl.stage_pending_fold(OWNER, sid, content="a draft never shown", with_ids=["npc:3"], kind="bonding",
+                          consequence=None, felt_minutes=None, idempotency_key="k-draft")
+    sm.add_message(sid, ChatMessage("user", "the player talks", metadata={}))
+    fl.stage_pending_fold(OWNER, sid, content="the shown scene", with_ids=["npc:3"], kind="bonding",
+                          consequence=None, felt_minutes=None, idempotency_key="k-shown")
+    sm.add_message(sid, ChatMessage("assistant", "the shown scene", metadata={}))
+    row = _last_row(sid)
+    fl.attach_row_anchor(OWNER, sid, row)
+    from src import orwell_engine as oe
+    real = oe.record_interaction
+
+    async def truncate_during(content, *a, **k):
+        _try_again(sm, sid, row)  # the "Try again" lands while this commit is in flight
+        return await real(content, *a, **k)
+
+    monkeypatch.setattr(oe, "record_interaction", truncate_during)
+    _run(al._settle_pending_fold(OWNER, sid, at_display=True, upto_anchor=row))
+    assert not fl.has_pending_fold(OWNER, sid), "the truncated draft never comes back"
+    _run(al._settle_pending_fold(OWNER, sid))  # the next message's settle
+    assert [a["content"] for a in applied] == ["the shown scene"]

@@ -29,6 +29,7 @@ _SEQ_LOCK = threading.Lock()
 _SEQ = 0  # snapshot sequence; a write of an older snapshot never lands over a newer one
 _WRITTEN_SEQ = 0
 _TIMER: "threading.Timer | None" = None
+_RETRY_TASKS: "set" = set()  # ORW-1240: strong refs to retry tasks (pruned as they finish)
 
 # The agent_loop int-valued stores, by attribute name.
 _INT_STORES = (
@@ -187,6 +188,29 @@ def save_now(prepared: "tuple | None" = None) -> bool:
     except Exception:  # failsoft-ok: best-effort durability; a failed save must never break a turn (the in-memory state still stands)
         logger.warning("[orwell] belt-state save failed", exc_info=True)
         return False
+
+
+def retry_save_on_loop(delay: float = 1.0) -> None:
+    """ORW-1240: retry a failed write. The snapshot is taken ON the event loop (the fold ledger has no lock and its mutators run on the
+    loop, review of #2751); only the fsync'd write goes to a worker thread. Called from the loop; one retry, then the next turn's save.
+    Never raises."""
+    import asyncio
+
+    async def _again() -> None:
+        prepared = prepare_save()
+        if not await asyncio.to_thread(save_now, prepared):
+            logger.warning("[orwell] belt-state save retry failed; the next save writes the full state")
+
+    def _start() -> None:
+        task = loop.create_task(_again())
+        _RETRY_TASKS.add(task)
+        task.add_done_callback(_RETRY_TASKS.discard)
+
+    try:
+        loop = asyncio.get_running_loop()
+        loop.call_later(delay, _start)
+    except Exception:  # failsoft-ok: no running loop; the next save writes the full state
+        logger.debug("ORW-1240: belt-state save retry not scheduled", exc_info=True)
 
 
 def save_soon() -> None:

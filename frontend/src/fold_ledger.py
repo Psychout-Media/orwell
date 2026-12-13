@@ -338,6 +338,28 @@ def pop_oldest_pending_fold(owner: Optional[str], session_id: Optional[str]) -> 
     return entry
 
 
+def pop_oldest_anchored_pending_fold(owner: Optional[str], session_id: Optional[str]) -> tuple:
+    """ORW-1240: remove and return (index, entry) for the OLDEST entry with a row anchor, leaving every unanchored draft in place (so a
+    truncate during the settle still sees and discards it). (None, None) when there is none."""
+    key = _key(owner, session_id)
+    q = _PENDING.get(key)
+    if not q:
+        return None, None
+    for i, e in enumerate(q):
+        if e.get("row_anchor"):
+            q.pop(i)
+            if not q:
+                del _PENDING[key]
+            return i, e
+    return None, None
+
+
+def requeue_pending_fold_at(owner: Optional[str], session_id: Optional[str], index: Optional[int], entry: dict) -> None:
+    """ORW-1240: put a failed entry back where it was taken from (`index` from `pop_oldest_anchored_pending_fold`; None = the front)."""
+    q = _PENDING.setdefault(_key(owner, session_id), [])
+    q.insert(min(index or 0, len(q)), entry)
+
+
 def requeue_pending_fold_front(owner: Optional[str], session_id: Optional[str], entry: dict) -> None:
     """Push `entry` back onto the FRONT of this (owner, session)'s queue — used when a settle
     attempt fails on a transient (non-stale-beat) error, so the entry is retried FIRST at the next
