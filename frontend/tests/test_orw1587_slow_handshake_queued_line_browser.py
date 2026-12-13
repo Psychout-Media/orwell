@@ -8,6 +8,8 @@ Real engine + real FE + the scripted stub + a real Chromium; the slow server is 
 """
 from __future__ import annotations
 
+import json
+import os
 import time
 
 import pytest
@@ -48,6 +50,7 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
     say1, reply1 = f"Slow handshake one {label}: look around.", f"First reply, handshake-one {label}."
     say2, reply2 = f"Slow handshake two {label}: queued.", f"Second reply, handshake-two {label}."
     out = {"say2": say2, "states_during_hold": []}
+    tl = {"t0": None, "turn_up": [], "turn_ack": [], "sending_at": None, "narrator_at": None, "late_narrator_at": None}  # timings, seconds after the reload
     with sync_playwright() as pw:
         browser = _launch(pw)
         ctx = browser.new_context()
@@ -56,9 +59,25 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
 
         def socket(ws):
             server = ws.connect_to_server()
-            ws.on_message(lambda m: server.send(m))
+            def up(m):
+                try:
+                    f = json.loads(m)
+                except Exception:
+                    f = {}
+                if f.get("t") == "turn" and say2 in json.dumps(f.get("d") or {}) and tl["t0"]:
+                    tl["turn_up"].append(round(time.time() - tl["t0"], 2))
+                    tl.setdefault("turn_cids", []).append(f.get("cid"))
+                server.send(m)
+
+            ws.on_message(up)
 
             def down(msg):
+                try:
+                    f = json.loads(msg)
+                except Exception:
+                    f = {}
+                if f.get("t") == "ack" and f.get("cid") in tl.get("turn_cids", []) and tl["t0"]:
+                    tl["turn_ack"].append(round(time.time() - tl["t0"], 2))
                 if slow["on"] and (slow["until"] is None or slow["held"]):
                     if slow["until"] is None:
                         slow["until"] = time.time() + hold_s  # the first answer to the new page's socket is late
@@ -82,6 +101,7 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
         ctx.set_offline(False)
         STUB.script.append({"deltas": [reply2], "delay": 0})
         slow["on"] = True
+        tl["t0"] = time.time()
         page.reload(wait_until="load")
 
         deadline = time.time() + hold_s + 25
@@ -93,9 +113,25 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
                         w.send(m)
                 elif slow["until"] - time.time() < 1.0:
                     out["states_during_hold"].append(page.evaluate(_BUBBLE_STATE, say2))  # the last second of the hold: the line is still owed
+            if tl["sending_at"] is None and ["sending"] in [st[:1] for st in page.evaluate(_BUBBLE_STATE, say2)]:
+                tl["sending_at"] = round(time.time() - tl["t0"], 2)  # the outbox handed the line to the send
             page.wait_for_timeout(50)  # also runs the route handlers
+        if not STUB.script:
+            tl["narrator_at"] = round(time.time() - tl["t0"], 2)
+        else:  # diagnostics only: does the line reach the narrator after the deadline (a tight deadline), or never (a drop)?
+            late = time.time() + 60
+            while time.time() < late and STUB.script:
+                page.wait_for_timeout(100)
+            if not STUB.script:
+                tl["late_narrator_at"] = round(time.time() - tl["t0"], 2)
+        tl["narrator_requests_with_line"] = sum(1 for r in list(STUB.requests) if r.get("stream") and r.get("tools") and say2 in json.dumps((r.get("messages") or [])[-1:]))
+        tl.pop("t0")
+        tl.pop("turn_cids", None)
+        out["timeline"] = tl
+        if os.environ.get("ORW1587_DIAG"):
+            print(f"\n[orw1587 {label}] {json.dumps(tl)}")
         out.update(answered=slow["until"] is not None, box=page.evaluate("() => window.__orw1587Box"), ws=page.evaluate("() => window.__orw1587Ws"),
-                   notes=page.evaluate("() => window.__orw1587Notes"), consumed=not STUB.script,
+                   notes=page.evaluate("() => window.__orw1587Notes"), consumed=tl["narrator_at"] is not None,
                    page=page.evaluate("""() => ({ outbox: Object.keys(sessionStorage).filter(k => k.startsWith('orwell-send-outbox')).map(k => sessionStorage.getItem(k)),
                      users: Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).map(e => (e.dataset.deliveryState||'') + ' ' + (e.className) + ' ' + (e.textContent||'').trim().slice(0, 60)),
                      streaming: !!(window.chatModule && window.chatModule.isStreaming && window.chatModule.isStreaming()) })"""))
@@ -110,7 +146,7 @@ def _assert_sent_not_bounced(out):
     assert not any(out["say2"] in v for v in out["box"]), f"the queued line came back into the message box: {out['box'][-3:]} (socket: {out['ws']})"
     assert not any(e.startswith("orwell:ws-blocked") for e in out["ws"]), f"a slow answer was taken for a blocked network: {out['ws']}"
     assert not out["notes"], f"a connection notice showed for a slow answer: {out['notes']}"
-    assert out["consumed"], f"the narrator never got the queued line (socket: {out['ws']}; page: {out['page']})"
+    assert out["consumed"], f"the narrator never got the queued line (timeline after the reload: {out['timeline']}; socket: {out['ws']}; page: {out['page']})"
 
 
 @pytest.mark.flaky(reruns=0)
