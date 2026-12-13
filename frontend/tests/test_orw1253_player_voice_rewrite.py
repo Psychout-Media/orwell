@@ -333,7 +333,9 @@ def _restore(tmp_path, monkeypatch, on_disk, backup):
     r = TestClient(app).post("/api/import", json=backup)
     assert r.status_code == 200 and r.json()["ok"], r.text
     st._invalidate_caches()
-    return st.load_settings()
+    got = st.load_settings()
+    st._invalidate_caches()   # the settings read from the test's file must not outlive the test (a 2 s cache)
+    return got
 
 
 def test_restoring_a_backup_from_before_the_migration_is_migrated(tmp_path, monkeypatch):
