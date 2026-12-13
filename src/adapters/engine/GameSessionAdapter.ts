@@ -9472,12 +9472,19 @@ export class GameSessionAdapter implements GameSession {
     let entered = false;
     if (!arriving && hold.deferred?.length) {
       const tethered = this.tetheredIds();
-      while (hold.deferred.length > 0 && !entered) {
-        const id = hold.deferred.shift()! as EntityId;
+      const keep: string[] = []; // a houseguest who cannot come in THIS stretch (asleep, away, a closed door, busy) waits for the next; only one who already joined or spoke outside is dropped
+      const queue = [...hold.deferred];
+      for (let k = 0; k < queue.length; k++) {
+        const id = queue[k]! as EntityId;
+        if (entered) { keep.push(id); continue; }
+        if (joined[id] || this.spokeOutside(id)) continue;
         const from = this.presence.get(id) as Room | undefined;
-        if (from === undefined || !others.includes(id) || joined[id] || tethered.has(id) || this.spokeOutside(id) || this.roomAccessFor(h.room, id) !== "open") continue;
-        if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) { out.push({ id, from, to: h.room }); entered = true; }
+        if (from === undefined || !others.includes(id) || tethered.has(id) || this.roomAccessFor(h.room, id) !== "open") { keep.push(id); continue; }
+        // one entrance per stretch, whether it lands now or the room-rate check queues it (engineMoveNpc then returns false, and the move arrives at the next settle)
+        entered = true;
+        if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) out.push({ id, from, to: h.room });
       }
+      hold.deferred = keep;
     }
     if (!entered && !arriving && slot > Math.floor((hold.since ?? 0) / TALK_WALK_IN.slotHours) && !others.some((id) => this.presence!.get(id) === h.room)) {
       const tethered = this.tetheredIds();
@@ -10394,7 +10401,6 @@ export class GameSessionAdapter implements GameSession {
     if (live.playedGame !== true || this.absHour() >= h.until || !this.presence?.has(h.npc as EntityId) || (h.private && (this.presence.get(PLAYER) !== h.room || this.presence.get(h.npc as EntityId) !== h.room))) { delete live.talkHold; return null; } // ORW-1194: a partner who has left the room ends it too
     return { npc: h.npc as EntityId, room: h.room as Room, until: h.until, private: h.private };
   }
-  /** ORW-727b: keep a held houseguest where they agreed to be on the player-facing map `next` the movement tick just drew; keep out only whom `roomKeptFrom` says, and keep a listener near. A no-op with no hold. */
   /** ORW-1523: the private talk's two are still arriving (TALK_WALK_IN.arriveHours from when they got there). */
   /** ORW-1599: remember a houseguest the arrival window kept out, to come in by a normal entrance at a later stretch (talkWalkInSweep). */
   private deferTalkEntrant(id: EntityId): void {
@@ -10407,6 +10413,7 @@ export class GameSessionAdapter implements GameSession {
     const since = this.live?.talkHold?.since;
     return since !== undefined && this.absHour() - since < TALK_WALK_IN.arriveHours;
   }
+  /** ORW-727b: keep a held houseguest where they agreed to be on the player-facing map `next` the movement tick just drew; keep out only whom `roomKeptFrom` says, and keep a listener near. A no-op with no hold. */
   private enforceTalkHold(next: Map<EntityId, Room>, exempt?: ReadonlySet<EntityId>): void {
     const h = this.talkHoldNow();
     if (!h) return;
@@ -19686,7 +19693,7 @@ export class GameSessionAdapter implements GameSession {
     if (talkHeld) for (let i = plans.length - 1; i >= 0; i--) {
       const q = plans[i]!;
       if (q.actor === talkHeld.npc ? q.place !== talkHeld.room : this.roomKeptFrom(q.actor, q.place)) plans.splice(i, 1);
-      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { this.deferTalkEntrant(q.actor); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
+      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { if (!((q.goalId || q.nightOwl || q.drawn) && q.with.includes(house.player.id)) || approachAllowed(q)) this.deferTalkEntrant(q.actor); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
     }
     const partnersNow: ReadonlySet<EntityId> = this.minuteMapOn() && playerRoom !== undefined ? this.partnerIdsHere(playerRoom) : new Set<EntityId>(); // S5
     for (const p of plans) {
