@@ -2,12 +2,12 @@
 
 Live shape: a line queued offline goes out from the NEXT page, as its first send. On a busy server the new socket opened at once but the answer to its hello took over three seconds; the
 page read that as "this network blocks the live connection" (a permanent fallback), the queued line's send found no socket, and the line was taken out of the queue and put back in the box
-with the blocked-network notice. A socket that is open and only waiting for a slow answer is a slow server, not a blocked network: the page now waits for it (bounded) and the line is sent.
+with the blocked-network notice. A socket that is open and only waiting for a slow answer is a slow server, not a blocked network: the page waits for it, the line stays queued and reads
+"sending…", and it goes out when the answer comes (prod has had stalls well past the send's old 8 s wait, hence the 10 s case).
 Real engine + real FE + the scripted stub + a real Chromium; the slow server is played by holding the socket's first answer. Roles only.
 """
 from __future__ import annotations
 
-import json
 import time
 
 import pytest
@@ -20,26 +20,34 @@ pytestmark = pytest.mark.browser
 
 _HAS = "([sel, t]) => Array.from(document.querySelectorAll(sel)).some(e => (e.textContent||'').includes(t))"
 
-# Every value the message box takes, and the socket's mode announcements, recorded from the page's first script on.
+# Every value the message box takes, the socket's mode announcements and every connection notice, recorded from the page's first script on.
 _WATCH = r"""
 (() => {
-  window.__orw1587Box = []; window.__orw1587Ws = [];
-  setInterval(() => { const m = document.getElementById('message'); if (m && m.value) window.__orw1587Box.push(m.value); }, 10);
+  window.__orw1587Box = []; window.__orw1587Ws = []; window.__orw1587Notes = [];
+  setInterval(() => {
+    const m = document.getElementById('message'); if (m && m.value) window.__orw1587Box.push(m.value);
+    if (!document.body) return;
+    const t = document.body.innerText || '';
+    for (const n of ['blocks the live connection', 'did not answer the live connection']) if (t.includes(n) && !window.__orw1587Notes.includes(n)) window.__orw1587Notes.push(n);
+  }, 10);
   ['orwell:ws-blocked', 'orwell:ws-active'].forEach((n) => window.addEventListener(n, (e) => window.__orw1587Ws.push(n + ' ' + JSON.stringify(e.detail || null))));
 })();
 """
 
-HOLD_S = 5.0  # over the page's 3 s first-answer budget, well under the send's 8 s wait
+# The queued line's bubble, as the player sees it: its delivery state and its status tag.
+_BUBBLE_STATE = """(t) => Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).filter(e => (e.textContent||'').includes(t))
+  .map(e => [e.dataset.deliveryState || '', ((e.querySelector('.queued-tag') || {}).textContent || '')])"""
 
 
-@pytest.mark.flaky(reruns=0)
-def test_a_queued_line_is_sent_when_the_new_pages_socket_answers_slowly(_stack):  # noqa: F811
+def _queued_line_through_a_slow_answer(stack, hold_s, label):
+    """Queue a line offline, reload, hold the new page's first socket answer `hold_s`, release it. Returns what the page did."""
     from playwright.sync_api import sync_playwright
 
-    _session(_stack, "orw1587-slow-handshake")
+    _session(stack, f"orw1587-slow-handshake-{label}")
     STUB.script.clear()
-    say1, reply1 = "Slow handshake one: look around.", "First reply, handshake-one."
-    say2, reply2 = "Slow handshake two: queued.", "Second reply, handshake-two."
+    say1, reply1 = f"Slow handshake one {label}: look around.", f"First reply, handshake-one {label}."
+    say2, reply2 = f"Slow handshake two {label}: queued.", f"Second reply, handshake-two {label}."
+    out = {"say2": say2, "states_during_hold": []}
     with sync_playwright() as pw:
         browser = _launch(pw)
         ctx = browser.new_context()
@@ -53,7 +61,7 @@ def test_a_queued_line_is_sent_when_the_new_pages_socket_answers_slowly(_stack):
             def down(msg):
                 if slow["on"] and (slow["until"] is None or slow["held"]):
                     if slow["until"] is None:
-                        slow["until"] = time.time() + HOLD_S  # the first answer to the new page's socket is late
+                        slow["until"] = time.time() + hold_s  # the first answer to the new page's socket is late
                     slow["held"].append((ws, msg))
                     return
                 ws.send(msg)
@@ -61,7 +69,7 @@ def test_a_queued_line_is_sent_when_the_new_pages_socket_answers_slowly(_stack):
             server.on_message(down)
 
         ctx.route_web_socket("**/api/ws/session*", socket)
-        page = _open(browser, _stack, ctx)
+        page = _open(browser, stack, ctx)
 
         STUB.script.append({"deltas": [reply1], "delay": 0})
         _send(page, say1, len(STUB.script))
@@ -76,18 +84,44 @@ def test_a_queued_line_is_sent_when_the_new_pages_socket_answers_slowly(_stack):
         slow["on"] = True
         page.reload(wait_until="load")
 
-        deadline = time.time() + 30
+        deadline = time.time() + hold_s + 25
         while time.time() < deadline and STUB.script:
-            if slow["held"] and slow["until"] is not None and time.time() >= slow["until"]:
-                while slow["held"]:
-                    w, m = slow["held"].pop(0)
-                    w.send(m)
+            if slow["held"] and slow["until"] is not None:
+                if time.time() >= slow["until"]:
+                    while slow["held"]:
+                        w, m = slow["held"].pop(0)
+                        w.send(m)
+                elif slow["until"] - time.time() < 1.0:
+                    out["states_during_hold"].append(page.evaluate(_BUBBLE_STATE, say2))  # the last second of the hold: the line is still owed
             page.wait_for_timeout(50)  # also runs the route handlers
-        box = page.evaluate("() => window.__orw1587Box")
-        ws_events = page.evaluate("() => window.__orw1587Ws")
-        assert slow["until"] is not None, "the new page's socket never got an answer to hold"
-        assert not any(say2 in v for v in box), f"the queued line came back into the message box: {box[-3:]} (socket: {ws_events})"
-        assert not any(e.startswith("orwell:ws-blocked") for e in ws_events), f"a slow answer was taken for a blocked network: {ws_events}"
-        assert not STUB.script, f"the narrator never got the queued line (socket: {ws_events})"
-        _wait_settled(page, reply2)
+        out.update(answered=slow["until"] is not None, box=page.evaluate("() => window.__orw1587Box"), ws=page.evaluate("() => window.__orw1587Ws"),
+                   notes=page.evaluate("() => window.__orw1587Notes"), consumed=not STUB.script,
+                   page=page.evaluate("""() => ({ outbox: Object.keys(sessionStorage).filter(k => k.startsWith('orwell-send-outbox')).map(k => sessionStorage.getItem(k)),
+                     users: Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).map(e => (e.dataset.deliveryState||'') + ' ' + (e.className) + ' ' + (e.textContent||'').trim().slice(0, 60)),
+                     streaming: !!(window.chatModule && window.chatModule.isStreaming && window.chatModule.isStreaming()) })"""))
+        if out["consumed"]:
+            _wait_settled(page, reply2)
         browser.close()
+    return out
+
+
+def _assert_sent_not_bounced(out):
+    assert out["answered"], "the new page's socket never got an answer to hold"
+    assert not any(out["say2"] in v for v in out["box"]), f"the queued line came back into the message box: {out['box'][-3:]} (socket: {out['ws']})"
+    assert not any(e.startswith("orwell:ws-blocked") for e in out["ws"]), f"a slow answer was taken for a blocked network: {out['ws']}"
+    assert not out["notes"], f"a connection notice showed for a slow answer: {out['notes']}"
+    assert out["consumed"], f"the narrator never got the queued line (socket: {out['ws']}; page: {out['page']})"
+
+
+@pytest.mark.flaky(reruns=0)
+def test_a_queued_line_is_sent_when_the_new_pages_socket_answers_slowly(_stack):  # noqa: F811
+    _assert_sent_not_bounced(_queued_line_through_a_slow_answer(_stack, 5.0, "5s"))  # over the page's 3 s first-answer budget
+
+
+@pytest.mark.flaky(reruns=0)
+def test_a_queued_line_waits_out_a_ten_second_answer_and_shows_it_is_sending(_stack):  # noqa: F811
+    out = _queued_line_through_a_slow_answer(_stack, 10.0, "10s")  # past the send's old 8 s wait for a first connect
+    _assert_sent_not_bounced(out)
+    assert out["states_during_hold"], "no look at the line during the hold"
+    for states in out["states_during_hold"]:
+        assert states == [["sending", "sending…"]], f"the queued line did not read as sending while the server was slow: {states}"
