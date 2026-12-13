@@ -34,7 +34,7 @@ describe("ORW-1607: a repeated bed replays the same wake-up (bed / wake probe N3
     GameSessionAdapter.setTimeOfDayEnabled(true);
     const runtime = composeRuntime({ saveStore: new FileSaveStore(mkdtempSync(join(tmpdir(), "orwell-n3-"))), clock: new FakeClock() });
     const sb = runtime.registry.sandboxFor("u");
-    sb.session.createCharacter({ playerName: "P", seed: 9 });
+    sb.session.createCharacter({ playerName: "The Player", seed: 9 });
     let adv: AdvanceView = sb.session.advanceGame();
     for (let i = 0; i < 6 && !adv.finished; i++) {
       if (adv.pending) resolveLegally(sb.session, adv.pending);
@@ -58,6 +58,13 @@ describe("ORW-1607: a repeated bed replays the same wake-up (bed / wake probe N3
     expect(clockB).toBe(clockA);
     // The view N3 compares still carries the wake-up (the stripping removed only the accounting field).
     expect(Object.keys(bedReplayView(first) as object).length).toBe(Object.keys(first).length - 1);
+  });
+
+  it("a replay that carries an accounting field is caught: the replay commits nothing, so it must report no beats (ORW-1607 review)", () => {
+    const view = { clockLabel: "8:00am, Day 2" };
+    expect(sameBedView({ ...view, beatsCommitted: 2 }, { ...view, beatsCommitted: 2 })).toBe(false);   // a double-reported count
+    expect(sameBedView({ ...view, beatsCommitted: 2 }, { ...view, beatsCommitted: 0 })).toBe(false);
+    expect(sameBedView({ ...view, beatsCommitted: 2 }, { ...view })).toBe(true);
   });
 
   it("a replay that showed a different wake-up is still caught", () => {

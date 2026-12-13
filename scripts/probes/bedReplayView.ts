@@ -20,7 +20,9 @@ export function bedReplayView(result: unknown): unknown {
   return out;
 }
 
-/** N3's comparison: the replay shows the same view as the first bed. */
+/** N3's comparison: the replay shows the same view as the first bed, and carries no accounting field (a replay commits nothing, so a beat
+ * count on it, even one equal to the first bed's, is a wrong report the ledger would sum twice). */
 export function sameBedView(first: unknown, replay: unknown): boolean {
+  if (replay !== null && typeof replay === "object" && BED_REPLAY_ACCOUNTING_FIELDS.some((f) => f in (replay as object))) return false;
   return JSON.stringify(bedReplayView(first)) === JSON.stringify(bedReplayView(replay));
 }
