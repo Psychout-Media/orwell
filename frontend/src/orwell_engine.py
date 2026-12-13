@@ -2045,9 +2045,13 @@ async def record_narration_use(text: str, user: str | None = None) -> dict:
     return await _call("recordNarrationUse", {"text": text}, user=user)
 
 
-async def record_toasts_shown(names: list, user: str | None = None) -> dict:
-    """ORW-1573: the houseguests the shown reply gave a champagne toast to (``recordToastsShown``). The engine decides who counts; answers ``{recorded}``."""
-    return await _call("recordToastsShown", {"names": list(names)}, user=user)
+async def record_toasts_shown(names: list, user: str | None = None, phase: str = "final") -> dict:
+    """ORW-1573: the houseguests the shown reply gave a champagne toast to (``recordToastsShown``). The engine decides who counts; answers ``{recorded}`` (and ``retracted`` when a final reading
+    lets go of houseguests a draft reading held back, ORW-1616). ``phase`` is ``draft`` for a reply that may still change, ``final`` (the default) for the one the player was shown."""
+    args: dict = {"names": list(names)}
+    if phase == "draft":
+        args["phase"] = "draft"
+    return await _call("recordToastsShown", args, user=user)
 
 
 async def record_held_assurance(from_id: str, kind: str, with_ids: list | None = None, user: str | None = None) -> dict:

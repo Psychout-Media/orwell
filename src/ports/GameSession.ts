@@ -1523,10 +1523,17 @@ export interface RecordOpenLedgerResult {
 /** ORW-1573: FE write-back - the houseguests (public display names) the delivered reply showed giving their own champagne toast. */
 export interface RecordToastsShownReq {
   names: string[];
+  /**
+   * ORW-1616: `draft` is a reading of a reply that may still change (the narrator's own advanceGame comes before the one check and before a Stop): the houseguests are held back from the release, but nothing is told yet.
+   * `final` (the default) is the reply the player was actually shown: a houseguest still held from a draft is told now if they are in `names`, and let go again (released later, toasting once) if they are not.
+   */
+  phase?: "draft" | "final";
 }
 export interface RecordToastsShownResult {
-  /** How many were newly recorded (already released or recorded ones count nothing). */
+  /** How many were newly recorded (already released or recorded ones count nothing). A draft counts the houseguests newly held back. */
   recorded: number;
+  /** ORW-1616: how many held-back houseguests a final reading let go because the shown reply does not hold their toast. */
+  retracted?: number;
 }
 
 export interface RecordNarrationUseReq {

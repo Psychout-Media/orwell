@@ -22,10 +22,12 @@ def circle(monkeypatch):
     from src import orwell_engine as oe
     from src import orwell_toasts_shown as ts
     ts._LAST.clear()
+    ts._DRAFT.clear()
     written, asked = [], []
 
-    async def record(names, user=None):
-        written.append(list(names))
+    async def record(names, user=None, phase="final"):  # ORW-1616: `phase` rides along; `written` keeps the FINAL tells only (a draft only holds back)
+        if phase != "draft":
+            written.append(list(names))
         return {"recorded": len(names)}
 
     async def call(url, model, messages, tools, **kw):
@@ -108,3 +110,65 @@ def test_slice_3_a_reply_during_the_entrances_is_read_too(monkeypatch, circle):
     assert asyncio.run(ts.after_turn(REPLY, "o1573u")) == 1
     assert written == [[BO]] and len(asked) == 1
     assert ANA in asked[0].split("Passage:")[0], "no speaker is released yet, so every voiced arrival is asked about"
+
+
+# ORW-1616 - the record follows what the player was actually shown: a draft reading holds a houseguest back; the reading of the shown reply tells the engine who is in it, and lets go of the rest.
+def _spy(monkeypatch, oe):
+    sent = []
+
+    async def record(names, user=None, phase="final"):
+        sent.append((phase, list(names)))
+        return {"recorded": len(names), **({"retracted": 1} if phase == "final" and not names else {})}
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD)
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    monkeypatch.setattr(oe, "record_toasts_shown", record)
+    return sent
+
+
+def test_a_draft_reading_holds_back_and_the_shown_reply_that_lacks_the_toast_lets_it_go(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    sent = _spy(monkeypatch, oe)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft")) == 1
+    cut = "Ana Reed raises her glass. \"To good locks.\" Cy Moss clinks her glass against his and laughs."  # the one check rewrote the reply: Bo's toast is gone
+    asyncio.run(ts.after_turn(cut, "o1573u"))
+    assert sent == [("draft", [BO]), ("final", [])], "the draft holds Bo back; the shown reply does not hold his toast, so the engine is told to let him go"
+
+
+def test_a_draft_reading_is_confirmed_by_a_shown_reply_that_keeps_the_toast(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    sent = _spy(monkeypatch, oe)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft")) == 1
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))  # the same words shown: still read (a draft is not a final)
+    assert sent == [("draft", [BO]), ("final", [BO])]
+    assert ts._DRAFT == {}, "nothing is held any more"
+
+
+def test_a_final_reading_that_fails_keeps_the_hold_and_reads_again_next_turn_a_few_times_then_lets_go(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    sent = _spy(monkeypatch, oe)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft")) == 1
+
+    async def down(*a, **k):
+        raise TimeoutError("no model")
+
+    for _ in range(ts.MAX_RETRIES):
+        asyncio.run(ts.after_turn(REPLY, "o1573u", call=down))
+        assert sent == [("draft", [BO])], "a reading that could not run tells nothing and holds on"
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))  # the retries are spent: the hold is let go (nothing was ever told)
+    assert sent[-1] == ("final", []) and ts._DRAFT == {}
+
+
+def test_a_failed_final_reading_that_reads_next_turn_confirms(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    sent = _spy(monkeypatch, oe)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft")) == 1
+
+    async def down(*a, **k):
+        raise TimeoutError("no model")
+
+    asyncio.run(ts.after_turn(REPLY, "o1573u", call=down))
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))
+    assert sent == [("draft", [BO]), ("final", [BO])]

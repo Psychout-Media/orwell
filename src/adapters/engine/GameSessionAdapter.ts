@@ -27202,18 +27202,30 @@ export class GameSessionAdapter implements GameSession {
     const pe = this.live?.premiereEntrance;
     if (!this.house || !pe || (pe.stage !== "toast" && pe.stage !== "entrances") || !Array.isArray(req?.names)) return { recorded: 0 };
     const me = this.house.player.id;
+    const draft = req.phase === "draft";
     const named = new Set(req.names.map((n) => String(n).trim().toLowerCase()));
     const done = new Set(toastDone(pe));
     const room = pe.stage === "toast" ? pe.order : pe.order.slice(0, pe.arrived); // ORW-1573 slice 3: before the circle, never someone who has not walked in
     const witnesses = [...room]; // the knowledge wall: before the player has walked in (`arrived <= playerPos`) they are not in `room`, so they are not a witness and do not know it
+    // ORW-1616: a houseguest held back by a draft is told only when the shown reply confirms them, and let go again when it does not (the one check rewrote the reply, or a Stop cut it).
+    let retracted = 0;
+    const held = pe.toastDraft ?? [];
+    if (!draft && held.length > 0) {
+      const confirmed = held.filter((id) => named.has(this.nameOf(id).trim().toLowerCase()));
+      const dropped = held.filter((id) => !confirmed.includes(id));
+      for (const id of confirmed) { this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, witnesses, "toast-speech"); if (pe.introduced) this.recordIntroduction(id); }
+      if (dropped.length) { pe.toastShown = (pe.toastShown ?? []).filter((id) => !dropped.includes(id)); retracted = dropped.length; }
+      delete pe.toastDraft;
+    }
     const ids = room.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
     for (const id of ids) {
-      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, witnesses, "toast-speech");
+      if (!draft) this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, witnesses, "toast-speech");
       (pe.toastShown ?? (pe.toastShown = [])).push(id);
-      if (pe.introduced) this.recordIntroduction(id);
+      if (draft) (pe.toastDraft ??= []).push(id);
+      else if (pe.introduced) this.recordIntroduction(id);
     }
-    if (ids.length) this.backgroundPersist();
-    return { recorded: ids.length };
+    if (ids.length || retracted || held.length) this.backgroundPersist();
+    return { recorded: ids.length, ...(retracted ? { retracted } : {}) };
   }
 
   /** ORW-448: the beat each deal with the player was made at (memory only; used to link an open-ledger entry to a deal made moments before it). */

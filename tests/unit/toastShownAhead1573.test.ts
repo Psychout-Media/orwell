@@ -137,6 +137,42 @@ describe("ORW-1573: a toast shown ahead of its release is never released again",
     expect(checked, "the sample has seeds where houseguests walk in before the player").toBeGreaterThan(0);
   });
 
+  it("ORW-1616: a houseguest held back by a draft reading is told only when the shown reply confirms them, and released again (toasting once) when it does not", async () => {
+    const { sb, server } = circle(41);
+    const toasts = new Map<string, number>();
+    const release = () => {
+      const v = sb.session.advanceGame();
+      for (const x of releasedIn(v)) if (!x.isPlayer) toasts.set(x.name, (toasts.get(x.name) ?? 0) + 1);
+      return v;
+    };
+    while (toasts.size < 2) release();
+    const ahead = sb.session.premiereIntros()!.entrance!.arrivedNames!.filter((name) => !toasts.has(name));
+    const [kept, cut] = ahead;
+    const toasted = () => sb.session.snapshot().live!.premiereEntrance!.toastShown ?? [];
+    const told = (name: string) => sb.engine.events.queryAll().filter((e) => e.content === `${name} gives a toast`).length;
+    // the draft: both held back from the release, nothing told (no event, no introduction)
+    const draft = (await server.callTool("recordToastsShown", { names: [kept, cut], phase: "draft" })) as { recorded: number };
+    expect(draft.recorded).toBe(2);
+    expect(toasted().length).toBe(2);
+    expect(told(kept) + told(cut), "a draft tells nothing").toBe(0);
+    // the shown reply holds only one of them: that one is told, the other is let go
+    const fin = (await server.callTool("recordToastsShown", { names: [kept] })) as { recorded: number; retracted?: number };
+    expect(fin.retracted).toBe(1);
+    expect(toasted().length).toBe(1);
+    expect([told(kept), told(cut)], "the confirmed one is told now, the one let go never").toEqual([1, 0]);
+    // the one let go is released later and toasts once; the confirmed one is never released
+    for (let i = 0; i < 40 && sb.session.premiereIntros()?.entrance?.stage === "toast"; i++) release();
+    expect(toasts.get(kept) ?? 0, "shown ahead, never released").toBe(0);
+    expect(toasts.get(cut), "let go, so it toasts once at its own release").toBe(1);
+    // the guard: a toast kept in the final text stays recorded (a second final changes nothing)
+    expect(((await server.callTool("recordToastsShown", { names: [kept] })) as { recorded: number }).recorded).toBe(0);
+  });
+
+  it("ORW-1616: a malformed phase is refused", async () => {
+    const { server } = circle(41);
+    await expect(server.callTool("recordToastsShown", { names: [], phase: "later" })).rejects.toThrow();
+  });
+
   it("before the premiere or after the circle nothing is recorded, and a malformed call is refused", async () => {
     const sb = new GameSessionRegistry().sandboxFor(`t1573-${n++}`);
     sb.session.setPremiereEntrancesEnabled(true);
