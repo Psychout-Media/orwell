@@ -248,7 +248,8 @@ async function privacySeason(seed: number, seen: Seen): Promise<Required<Seen>> 
       await at.call("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, npc], content });
       return [...(at.engine.events.queryAll().find((e) => e.content === content)?.witnessSet ?? [])];
     };
-    for (let i = 0; i < 16; i++) {
+    // ORW-1599: the loop runs as long as the hold does (it returns the moment the hold ends, about two game hours, 24 messages): a houseguest the arrival window kept out comes in about 1.5 hours after the two arrive.
+    for (let i = 0; i < 30; i++) {
       await say();
       await at.call("noteMessage", { messageId: `privacy-${++n}` });
       if (!at.sess.live.talkHold || at.sess.getGameState().pending) return false;
