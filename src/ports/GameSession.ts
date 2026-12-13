@@ -2606,7 +2606,7 @@ export interface WhereaboutsView {
    * ORW-1169: the player is in a one-to-one talk with this houseguest. Not locked (ORW-1523): `others` are the houseguests who have walked in and can hear; `asked` is what the houseguest in the talk asked of one
    * who walked in, and whether that one left. Absent otherwise.
    */
-  privateTalk?: { with: NamedRef; others?: NamedRef[]; asked?: Array<{ name: string; left: boolean }> };
+  privateTalk?: { with: NamedRef; others?: NamedRef[]; asked?: Array<{ name: string; left: boolean }>; /** ORW-1604: who walked in this turn and was drawn into the talk by the houseguest in it (names only; never why). */ drawnIn?: string[] };
   /** ORW-1167: the player went off alone and the engine holds this room closed (nobody approaches, walks in or is placed here) until they leave. Absent otherwise. */
   alone?: true;
   /**
