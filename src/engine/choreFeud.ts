@@ -23,7 +23,7 @@ const words = (s: string): string => s.replace(/-/g, " ");
  * (composed from the record, never from a list).
  */
 export function routineWords(r: Routine): string {
-  const said = r.gist?.trim();
+  const said = r.gist?.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim(); // model-authored words: control characters flattened before they reach a feud line
   return said ? `"${said}"` : `${words(r.slot)} ${words(r.action)} in the ${words(r.place)}`;
 }
 

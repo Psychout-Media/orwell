@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { playMixGame } from "../support/houseMixDriver";
+import { GameSessionRegistry } from "../../src/composition/registry";
+import { buildEngineCore } from "../../src/composition/engineRoot";
+import { VisibleStateService } from "../../src/services/VisibleStateService";
+import { PLAYER } from "../../src/domain/ids";
 import { choreSubject, routineWords } from "../../src/engine/choreFeud";
 import type { Routine } from "../../src/engine/routines";
 
@@ -95,4 +99,50 @@ describe("the feud subject comes from the pair's own routines (ORW-1611)", () =>
     expect(missed, "a boiling-over is a full spark in the 0091 check for each of the pair").toEqual([]);
     expect(sparkedOnlyByFeud, "some boiling-over was weighed by the 0091 check at a spark it would not have had without the feud").toBeGreaterThan(0);
   }, 1_800_000);
+});
+
+// ── ORW-1611 review (#4328) ──
+
+describe("the feud's authored words and markers (review)", () => {
+  it("a routine's authored words reach the feud line with no control characters (model output is flattened)", () => {
+    const said = routineWords(routine({ gist: "makes coffee\nat dawn\u0007 and\u001b[31m sings\u007f loudly" }));
+    expect(said).not.toMatch(/[\u0000-\u001f\u007f]/);
+    expect(said).toBe('"makes coffee at dawn and [31m sings loudly"');
+  });
+
+  it("the feud marker is engine-only: a witnessed quarrel the player sees carries no `feud` field in the player's projection", () => {
+    const core = buildEngineCore();
+    core.events.record({ id: "roomlife:review", ts: 1, type: "conflict", initiator: "npc:1", witnessSet: ["npc:1", "npc:2", PLAYER], hidden: false, content: "two houseguests are back at it over the dishes", feud: "recur" } as Any);
+    const svc = new VisibleStateService(core.events, core.knowledge);
+    const seen = svc.getVisibleStateFor(PLAYER).visibleEvents.find((e) => e.id === "roomlife:review")!;
+    expect(seen, "the player saw the quarrel").toBeDefined();
+    expect("feud" in seen, "the marker would tell the player of earlier, unseen quarrels").toBe(false);
+    expect(svc.visibleEventsSince(PLAYER, 0).some((e) => "feud" in e)).toBe(false);
+    expect(core.events.queryAll().find((e) => e.id === "roomlife:review")!.feud, "the stored event keeps it").toBe("recur");
+  });
+
+  it("a boiling-over's spark is kept until the next 0091 check, across a stretch that never reached it, then spent", () => {
+    const sb = new GameSessionRegistry().sandboxFor("feud-spark-kept");
+    const s = sb.session as Any;
+    s.createCharacter({ playerName: "The Player", seed: 8 });
+    s.setTriggersEnabled(true);
+    const [a, b] = [s.house.npcs[0].id, s.house.npcs[1].id];
+    for (const n of s.house.npcs) {
+      const el = n.character.hiddenElements.find((e: Any) => e.kind === "trigger") ?? n.character.hiddenElements[0];
+      if (el) Object.assign(el, { kind: "trigger", eruptionKind: "blow-up", volatility: 0, fired: undefined });
+    }
+    // the boiling-over happened in a stretch that returned before its trigger check (nothing ran the check); the game moves on before the next check
+    s.feudSparks.push(a, b);
+    s.noteMessage({ messageId: "between" });
+    s.awakeNow = () => undefined; // both of the pair are up for the check
+    evaluated.length = 0;
+    s.runTriggerEruptions(sb.engine.events, new Map()); // the next check, with no fresh spark of its own
+    const soulOf = new Map(s.house.npcs.map((n: Any) => [n.soul, n.id] as const));
+    const got = new Map(evaluated.map((x) => [soulOf.get(x.soul), x.spark] as const));
+    expect(got.get(a), "weighed at the boiling-over's spark").toBe(1);
+    expect(got.get(b)).toBe(1);
+    evaluated.length = 0;
+    s.runTriggerEruptions(sb.engine.events, new Map());
+    expect(evaluated, "spent by that check").toEqual([]);
+  });
 });
