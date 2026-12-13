@@ -58,3 +58,18 @@ _ABOUT_OTHERS = [  # lines about houseguests' own votes, whatever the player typ
 @pytest.mark.parametrize("typed", [f"I vote with {_A}.", f"I vote out {_A}."])
 def test_lines_about_houseguests_votes_are_not_counted(reply, typed):
     assert _found(reply, typed) == [], f"counted: {reply!r}"
+
+
+# ── review round 2 of #4339: a particle is judged by its OBJECT, not by being the first word after the verb ──
+
+_SAME_ACT_OTHER_WORDING = [  # the player's own eviction or alliance, worded with the other particle on a DIFFERENT object
+    (f"I vote out {_A}.", f"You vote with the majority to evict {_A}."),
+    (f"I vote {_A} out.", f"You vote with the house to evict {_A}."),
+    (f"I vote out {_A}.", f"You vote with a heavy heart against {_A}."),
+    (f"I side with {_A} and vote out {_B}.", f"You vote with {_A}."),
+]
+
+
+@pytest.mark.parametrize("typed,reply", _SAME_ACT_OTHER_WORDING)
+def test_the_other_particle_on_another_object_is_not_a_changed_act(typed, reply):
+    assert _found(reply, typed) == [], f"counted: {reply!r} after {typed!r}"

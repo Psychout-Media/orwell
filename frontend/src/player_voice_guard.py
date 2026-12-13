@@ -606,24 +606,58 @@ def _quote_then_you_say(part: str, outside: str, q_open_before: bool, pm_norm: s
     return bool(inner) and inner not in pm_norm
 
 
-# ORW-1618 slice 2: the particle a vote takes decides which act it is: "with" sides with the target, "out" / "against" / "off" evicts it. "to" (an infinitive carries the act), "for"
-# (it can mean either) and no particle are not judged.
+# ORW-1618 slice 2: the particle a vote takes decides which act it is: "with" sides with its object, "out" / "against" / "off" evict it. "to" (an infinitive carries the act), "for"
+# (it can mean either) and no particle are not judged. A particle is judged by its OBJECT: the narrator changed the act only when it applies one act to the very houseguest the
+# player gave the other act ("I vote with A" -> "You vote out A"); "with the majority" or "with a heavy heart" is about someone or something else.
 _ACT_PARTICLES = {"with": "with", "out": "evict", "against": "evict", "off": "evict"}
+_ARTICLES = {"the", "a", "an", "my", "your", "his", "her", "their", "our"}
+
+
+def _obj_key(words: List[str]) -> frozenset:
+    """The words that say who an object is: its names (generic house words dropped), else its plain words without articles ("the House" -> {"house"})."""
+    flat = [y for w in words for y in _name_words(re.sub(r"['\u2019]s$", "", w))]
+    named = [x for x in flat if x not in _GENERIC_CAPS and x not in _ARTICLES]
+    return frozenset(named or [x for x in flat if x not in _ARTICLES])
+
+
+def _particle_object(words: List[str]) -> List[str]:
+    """The object a particle takes: the words after it up to the clause's end, the next particle, an infinitive "to", or a clause joined by "and"."""
+    out: List[str] = []
+    for w in _object_span(words):
+        if w.lower() in _ACT_PARTICLES or w.lower() == "to":
+            break
+        out.append(w)
+    return out
+
+
+def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
+    """(act, object key) for each judged particle the player typed after their own use of `verb`: "I vote out A" and "I vote A out" -> ("evict", {A}); "with A and against B" -> both."""
+    acts: List[Tuple[str, frozenset]] = []
+    for clause in re.split(r"[.!?;\n]", str(player_msg or "")[:_PM_SCAN_MAX]):
+        words = _WORD_RE.findall(clause)
+        for i, w in enumerate(words):
+            if verb not in _player_forms([w.lower()]):
+                continue
+            for j in range(i + 1, len(words)):
+                act = _ACT_PARTICLES.get(words[j].lower())
+                if act is None:
+                    continue
+                obj = _particle_object(words[j + 1:]) or [x for x in words[i + 1:j] if x.lower() not in _ACT_PARTICLES]   # "vote A out": the object sits before the particle
+                if obj:
+                    acts.append((act, _obj_key(obj)))
+    return acts
 
 
 def _act_changed(verb: str, after: List[str], player_msg: Any) -> bool:
-    """True when the narrator's decision takes a particle of one act and every particle the player typed after their own use of the same verb is of the other act
-    ("I vote with A" -> "You vote out A"). False when either side has no judged particle."""
+    """True when the narrator's decision applies one act to a houseguest the player gave the other act ("I vote with A" -> "You vote out A"). False when the narrator's particle is
+    not judged, its object is not one the player named with the other act, or the player's verb took no judged particle."""
     mine = _ACT_PARTICLES.get(after[0].lower()) if after else None
     if mine is None:
         return False
-    theirs: set = set()
-    for clause in re.split(r"[.!?;\n]", str(player_msg or "")):
-        words = [w.lower() for w in _WORD_RE.findall(clause)]
-        for i, w in enumerate(words):
-            if verb in _player_forms([w]):
-                theirs.update(_ACT_PARTICLES[x] for x in words[i + 1:] if x in _ACT_PARTICLES)
-    return bool(theirs) and mine not in theirs
+    key = _obj_key(_particle_object(after[1:]))
+    if not key:
+        return False
+    return any(act != mine and key & theirs for act, theirs in _player_acts(verb, player_msg))
 
 
 def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "", cast: Optional[List[str]] = None) -> Optional[str]:
