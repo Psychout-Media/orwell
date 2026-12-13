@@ -213,3 +213,22 @@ async def _read_and_record(ch, key, text: str, owner, *, call, endpoint, phase: 
     except Exception as e:  # failsoft-ok: the engine write failed after a good reading: the shown text is kept and read again at the next message
         _LAST.pop(key, None)
         raise _CouldNotRead(type(e).__name__) from e
+
+
+def reset(user=None) -> None:
+    """ORW-1617 (review): a new or reset season starts clean. The three maps are keyed by the owner's runway key only, so a held draft, an owed reading or the last-read mark of the old
+    season would otherwise be retried against the next one. Drops this owner's entries; another owner's are untouched. Never raises."""
+    try:
+        from routes import chat_helpers as ch
+        key = ch._runway_key(user)
+        for store in (_LAST, _DRAFT, _RETRY):
+            store.pop(key, None)
+    except Exception:  # failsoft-ok: memory-only marks; the next turn re-reads
+        logger.debug("toasts-shown: season reset could not clear the marks", exc_info=True)
+
+
+try:  # a season reset clears them (the same seam the other per-season stores use)
+    from src import orwell_engine as _oe_toasts_reset
+    _oe_toasts_reset.on_season_reset(reset)
+except Exception:  # failsoft-ok: without the listener the marks only outlive a reset
+    logger.debug("toasts-shown: season-reset listener not registered", exc_info=True)
