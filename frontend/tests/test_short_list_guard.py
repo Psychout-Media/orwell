@@ -186,3 +186,8 @@ def test_a_name_ending_in_choice_is_not_a_deal_but_the_real_ones_still_are():
     assert run(py("_note_forced_choice(x, ITEMS)")) == []
     assert len(run(py("random.choice(ITEMS)"))) == 1
     assert len(run(py("_pick_one(ITEMS)"))) == 1
+    # `choices` and `sample` are bounded on the left the same way
+    assert run(py("foo_choices(x, ITEMS)")) == []
+    assert run(py("foo_sample(x, ITEMS)")) == []
+    assert len(run(py("random.choices(ITEMS)"))) == 1
+    assert len(run(py("random.sample(ITEMS, 2)"))) == 1
