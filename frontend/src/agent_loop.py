@@ -16373,7 +16373,7 @@ async def _stream_agent_loop_impl(
         # ORW-873 - a wait turn whose reply names a span that is not the engine's: log what the wait steer said (telemetry only, never edits prose).
         try:
             from routes.chat_helpers import record_post_turn_wait_span_check
-            record_post_turn_wait_span_check(owner, _turn_narration_full)
+            record_post_turn_wait_span_check(owner, _visible_move_narration(_turn_narration_full))  # the reply the player saw: never a span that lived only in the reasoning
         except Exception as _ws_err:
             logger.warning(f"[orwell] post-turn wait span check failed: {_ws_err}")
 

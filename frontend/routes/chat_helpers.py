@@ -600,6 +600,8 @@ def clear_social_runway(user) -> None:
     _SCHEDULE_STEER.pop(key, None)
     _SCHEDULE_ARM.pop(key, None)
     _TURN_SCHEDULE_ARM.pop(key, None)
+    _HANGOUT_MINUTES.pop(key, None)  # ORW-873 (review of #4321): a reset forgets an interrupted wait's span-check state
+    _TURN_WAIT_TOLD.pop(key, None)
     _VOICE_LOG.pop(key, None)  # ORW-1133: a reset forgets who introduced themselves and what they said
     _VOICE_INTRODUCED.pop(key, None)
     _VOICE_CUT_CLAUSES.pop(key, None)
@@ -939,13 +941,54 @@ def _hang_out_steer(res: dict, asked_minutes=None) -> str:
             + cut + "STOP: %s Voice the passage of time in a brief paragraph, then open the scene on that stop. Invent no ceremony, vote, or outcome beyond it." % line)
 
 
+def _frame_hang_out_wait(user, game_state, briefing=None) -> str:
+    """The hang-out steer this turn frames (consumed: it is one turn's), reconciled with the board; "" when none is armed. ORW-873: the engine's minutes and the framed steer are kept
+    for this turn's post-turn span check."""
+    key = _runway_key(user)
+    steer = _HANGOUT_STEER.pop(key, None)
+    mins = _HANGOUT_MINUTES.pop(key, None)
+    _TURN_WAIT_TOLD.pop(key, None)
+    if not steer:
+        return ""
+    framed = _reconcile_hang_out_steer(steer, game_state, briefing=briefing)
+    if mins:
+        _TURN_WAIT_TOLD[key] = (mins, framed)
+    return framed
+
+
+# ORW-873 (review of #4321): the engine's compound span ("two hours and 45 minutes", "an hour and 25 minutes") is ONE span, and only a sentence that says time went by counts
+# ("an hour before dinner" is not the wait).
+_COMPOUND_SPAN_RE = re.compile(r"\b(an?|" + _WAIT_NUM_PAT + r")\s+hours?\s+and\s+(" + _WAIT_NUM_PAT + r")\s+(?:minutes?|mins?)\b", re.IGNORECASE)
+_TIME_PASSED_CUE_RE = re.compile(
+    r"\b(?:pass(?:es|ed|ing)?|slip(?:s|ped|ping)?|drift(?:s|ed|ing)?|(?:go(?:es)?|went|gone|going)\s+by|crawl(?:s|ed|ing)?|tick(?:s|ed|ing)?|stretch(?:es|ed|ing)?|"
+    r"spen[dt]|spending|wait(?:s|ed|ing)?|later|for)\b", re.IGNORECASE)
+
+
+def _span_num(w: str) -> int:
+    w = w.lower()
+    if w in ("a", "an"):
+        return 1
+    return int(float(w)) if re.match(r"^\d", w) else _WAIT_NUM_WORDS.get(w, 0)
+
+
 def _wait_span_mismatch(narration: str, minutes: int) -> Optional[int]:
-    """ORW-873: the first span the reply names (in the stated-duration words the wait parser reads: "half an hour", "two and a half hours", "45 minutes") that is clearly not the engine's
-    `minutes` (off by more than a quarter and by more than 15 minutes), in minutes; None when every named span fits or none is named. Pure."""
-    for m in _STATED_DURATION_RE.finditer(str(narration or "")):
-        named = _stated_minutes(m.group(0))
-        if named > 0 and abs(named - minutes) > max(15, minutes * 0.25):
-            return named
+    """ORW-873: the first span the reply names as time going by (in the stated-duration words the wait parser reads: "half an hour", "two and a half hours", "45 minutes", or the engine's
+    compound "two hours and 45 minutes") that is clearly not the engine's `minutes` (off by more than a quarter and by more than 15 minutes), in minutes; None when every such span fits
+    or none is named. Only sentences with a time-passing cue are read. Pure."""
+    for sent in re.split(r"(?<=[.!?])\s+|\n+", str(narration or "")):
+        if not _TIME_PASSED_CUE_RE.search(sent):
+            continue
+        spans = []
+        taken = []
+        for c in _COMPOUND_SPAN_RE.finditer(sent):
+            spans.append((c.start(), _span_num(c.group(1)) * 60 + _span_num(c.group(2))))
+            taken.append((c.start(), c.end()))
+        for m in _STATED_DURATION_RE.finditer(sent):
+            if not any(a <= m.start() < b for a, b in taken):
+                spans.append((m.start(), _stated_minutes(m.group(0))))
+        for _, named in sorted(spans):
+            if named > 0 and abs(named - minutes) > max(15, minutes * 0.25):
+                return named
     return None
 
 
@@ -12170,14 +12213,9 @@ async def apply_game_framing(
         except Exception as e:
             logger.warning("[orwell] approach-held steer framing skipped for user=%s: %s", _gkey, e)
         try:
-            _ho_steer = _HANGOUT_STEER.pop(_runway_key(user), None)
-            _ho_mins = _HANGOUT_MINUTES.pop(_runway_key(user), None)
-            _TURN_WAIT_TOLD.pop(_runway_key(user), None)
-            if _ho_steer:
-                _ho_framed = _reconcile_hang_out_steer(_ho_steer, game_state, briefing=_b409)
+            _ho_framed = _frame_hang_out_wait(user, game_state, _b409)
+            if _ho_framed:
                 gm_prompt = gm_prompt + "\n\n" + _ho_framed
-                if _ho_mins:
-                    _TURN_WAIT_TOLD[_runway_key(user)] = (_ho_mins, _ho_framed)  # ORW-873: read back by the post-turn span check
         except Exception as e:
             logger.warning("[orwell] hang-out steer framing skipped for user=%s: %s", _gkey, e)
         try:

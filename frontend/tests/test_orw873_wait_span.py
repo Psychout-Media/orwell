@@ -29,6 +29,40 @@ def test_a_named_span_that_is_not_the_engines_is_found():
     assert ch._wait_span_mismatch("About 45 minutes pass.", 45) is None
 
 
+def test_review_4321_the_engines_compound_span_is_one_span():
+    # spanWords gives "two hours and 45 minutes" for 165 and "an hour and 25 minutes" for 85: a reply repeating them is right
+    assert ch._wait_span_mismatch("Two hours and 45 minutes pass by the pool.", 165) is None
+    assert ch._wait_span_mismatch("An hour and 25 minutes slip away.", 85) is None
+    assert ch._wait_span_mismatch("Two hours and 45 minutes pass by the pool.", 60) == 165
+
+
+def test_review_4321_a_duration_that_is_not_time_going_by_is_not_read():
+    assert ch._wait_span_mismatch("Two and a half hours drift past. Dinner is an hour off, someone says.", 150) is None
+    assert ch._wait_span_mismatch("Half an hour passes.", 150) == 30
+
+
+def test_review_4321_the_framing_keeps_nothing_without_a_steer():
+    ch._HANGOUT_STEER.pop(ch._runway_key("u873d"), None)
+    ch._TURN_WAIT_TOLD[ch._runway_key("u873d")] = (5, "stale")
+    assert ch._frame_hang_out_wait("u873d", {"started": True}) == ""
+    assert ch._runway_key("u873d") not in ch._TURN_WAIT_TOLD
+
+
+def test_review_4321_a_reset_forgets_the_wait_state():
+    key = ch._runway_key("u873e")
+    ch._HANGOUT_MINUTES[key] = 150
+    ch._TURN_WAIT_TOLD[key] = (150, "steer")
+    ch.clear_social_runway("u873e")
+    assert key not in ch._HANGOUT_MINUTES and key not in ch._TURN_WAIT_TOLD
+
+
+def test_review_4321_the_post_turn_check_reads_the_visible_reply():
+    import inspect
+    from src import agent_loop
+    src = inspect.getsource(agent_loop)
+    assert "record_post_turn_wait_span_check(owner, _visible_move_narration(_turn_narration_full))" in src
+
+
 def _arm_wait(monkeypatch, user, minutes, words):
     async def fake(expected_beat_seq=None, max_beats=None, user=None, **_kw):
         return {"ok": True, "stopReason": "max-beats", "minutes": minutes, "spanWords": words, "beats": 6, "beatSeq": 3}
@@ -36,10 +70,10 @@ def _arm_wait(monkeypatch, user, minutes, words):
     ch._HANGOUT_STEER.clear()
     assert _run(ch.maybe_hang_out(user, {"started": True}, "I hang out by the pool for two and a half hours")) is True
     assert ch._HANGOUT_MINUTES[ch._runway_key(user)] == minutes
-    # the framing consumes the steer; the same pair is what the post-turn check reads back
-    steer = ch._HANGOUT_STEER.pop(ch._runway_key(user))
-    ch._HANGOUT_MINUTES.pop(ch._runway_key(user))
-    ch._TURN_WAIT_TOLD[ch._runway_key(user)] = (minutes, steer)
+    # the real framing consumes the steer and keeps the pair the post-turn check reads back (review of #4321)
+    steer = ch._frame_hang_out_wait(user, {"started": True})
+    assert steer and ch._TURN_WAIT_TOLD[ch._runway_key(user)] == (minutes, steer)
+    assert ch._runway_key(user) not in ch._HANGOUT_STEER and ch._runway_key(user) not in ch._HANGOUT_MINUTES
     return steer
 
 

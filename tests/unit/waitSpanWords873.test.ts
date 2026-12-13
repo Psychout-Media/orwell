@@ -47,7 +47,7 @@ describe("hangOut tells the narrator its span in words", () => {
       if (!ready) continue;
       const r = s.hangOut({ maxMinutes: 150 });
       expect(r.ok).toBe(true);
-      expect(r.spanWords).toBe(spanWords(r.minutes)); // the view's words are the helper's, whatever stopped the wait
+      expect(r.spanWords).toBe(r.minutes > 0 ? spanWords(r.minutes) : undefined); // the view's words are the helper's, whatever stopped the wait; none when no time passed
       if (r.stopReason === "max-beats" && r.minutes === 150) { expect(r.spanWords).toBe("two and a half hours"); checked++; }
     }
     expect(checked).toBeGreaterThan(0);
@@ -67,5 +67,10 @@ describe("turnIn records the bed and wake hour", () => {
     s.nightDepth = 23;
     playerTurnIn(s, "player");
     expect(s.turnInLog).toEqual([{ day: 4, bedHour: 25, wakeHour: 8 }, { day: 4, bedHour: 23, wakeHour: 7 }]);
+  });
+  it("review of #4321: a turn-in before the clock runs (no nightDepth) logs no night", () => {
+    const s = { timeOfDay: "night", beat: "veto-competition", evictionOrder: [], dayNumber: 1 } as unknown as LiveSeasonState;
+    playerTurnIn(s, "player");
+    expect(s.turnInLog).toBeUndefined();
   });
 });

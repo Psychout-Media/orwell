@@ -3117,6 +3117,7 @@ export function crossToNextDay(s: LiveSeasonState): void {
  */
 export function playerTurnIn(s: LiveSeasonState, player: EntityId): void {
   if (s.finished || playerHasLeft(s, player)) return;
+  const clocked = s.nightDepth !== undefined; // ORW-873 (review of #4321): a turn-in before the clock runs is no night to log
   const hour = s.nightDepth ?? WAKE_HOUR;
   s.lastSleepDepth = chosenBedHour(s, hour); // ORW-696: the hours a long night forced awake are not counted against the player (nor, through the shared stamp, any NPC)
   s.lastSleepPhase = s.lastSleepDepth; // legacy field name; now the clock-hour the player was last awake to
@@ -3133,7 +3134,7 @@ export function playerTurnIn(s: LiveSeasonState, player: EntityId): void {
   s.wakeHour = wake === WAKE_HOUR ? undefined : wake;
   s.nightDepth = wake;
   s.timeOfDay = DAY_START;
-  (s.turnInLog ??= []).push({ day: s.dayNumber ?? 1, bedHour: hour, wakeHour: wake }); // ORW-873: bed and wake hour, so a wake that looks wrong in play can be read back
+  if (clocked) (s.turnInLog ??= []).push({ day: s.dayNumber ?? 1, bedHour: hour, wakeHour: wake }); // ORW-873: bed and wake hour, so a wake that looks wrong in play can be read back
 }
 
 /** 0148: the nap factor (0 < f <= 1) on today's deficit: every NAP.halvingHours of nap halves what is left, never to zero. 1 with no nap (byte-identical). Pure. */
