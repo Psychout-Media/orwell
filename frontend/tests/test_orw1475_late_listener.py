@@ -70,13 +70,16 @@ def _wait_state(port, pred, secs, procs=()):
     raise AssertionError(f"state never matched; last={last}")
 
 
-def test_a_retiring_front_end_does_not_reset_a_connection_it_accepted_but_has_not_read_yet():
+def test_a_retiring_front_end_does_not_reset_a_connection_it_accepted_but_has_not_read_yet(monkeypatch):
     """ORW-1595: on a loaded box a connection accepted just before the live front end stopped accepting could still have its request unread when the grace moment ended. uvicorn's shutdown
     closes such a connection at once (unread bytes in the buffer => the client sees a reset). The retiring side now waits for it. Here the request is sent only AFTER the grace moment."""
     import asyncio
     import uvicorn
     sys.path.insert(0, FRONTEND)
     import orwell_serve
+    from src import fe_standby, turn_inflight
+    monkeypatch.setattr(turn_inflight, "_retired", False)       # retire() flips these process-wide; monkeypatch puts them back
+    monkeypatch.setattr(fe_standby.STATE, "retired", False)
 
     async def app(scope, receive, send):
         if scope["type"] == "lifespan":
@@ -113,6 +116,45 @@ def test_a_retiring_front_end_does_not_reset_a_connection_it_accepted_but_has_no
 
     data = asyncio.run(scenario())
     assert data.startswith(b"HTTP/1.1 200"), data[:80]
+
+
+def test_a_sigterm_that_arrives_while_a_retiring_front_end_settles_is_held_until_the_wait_ends(monkeypatch):
+    """ORW-1595: the switch sends SIGTERM as soon as the successor holds the port; uvicorn would begin shutdown at once and cut the settle wait short."""
+    import asyncio
+    import signal
+    import uvicorn
+    sys.path.insert(0, FRONTEND)
+    import orwell_serve
+    from src import fe_standby, turn_inflight
+    monkeypatch.setattr(turn_inflight, "_retired", False)
+    monkeypatch.setattr(fe_standby.STATE, "retired", False)
+
+    async def app(scope, receive, send):
+        if scope["type"] == "lifespan":
+            while True:
+                msg = await receive()
+                await send({"type": msg["type"] + ".complete"})
+                if msg["type"] == "lifespan.shutdown":
+                    return
+
+    async def scenario():
+        pub = socket.socket()
+        pub.bind(("127.0.0.1", 0))
+        pub.listen(16)
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
+        serving = asyncio.create_task(server.serve(sockets=[pub]))
+        while not server.started:
+            await asyncio.sleep(0.01)
+        handover = orwell_serve.Handover(server, pub, os.path.join(tempfile.mkdtemp(prefix="h-"), "x.sock"), retire_grace_s=0.5)
+        await handover.retire()
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0.2)
+        held = not server.should_exit
+        await asyncio.wait_for(serving, 20)
+        return held, server.should_exit
+
+    held, after = asyncio.run(scenario())
+    assert held and after
 
 
 def test_a_promoted_standby_takes_the_public_port_with_no_failed_request(tmp_path):
