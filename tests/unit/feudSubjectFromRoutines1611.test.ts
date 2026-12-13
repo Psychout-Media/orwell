@@ -5,7 +5,7 @@ import { buildEngineCore } from "../../src/composition/engineRoot";
 import { VisibleStateService } from "../../src/services/VisibleStateService";
 import { PLAYER } from "../../src/domain/ids";
 import { choreSubject, routineWords } from "../../src/engine/choreFeud";
-import type { Routine } from "../../src/engine/routines";
+import { cleanRoutineWords, validRoutine, type Routine } from "../../src/engine/routines";
 
 /**
  * ORW-1611 (ORW-48 leftovers). (1) A chore feud's subject is written from the pair's own routine records (the 11-17 no-short-lists rule: no table of objects).
@@ -26,8 +26,8 @@ vi.mock("../../src/engine/triggers", async (importOriginal) => {
   };
 });
 
-/** A routine's own words as the record holds them: the authored words, else its time, act and room. */
-const ownWords = (r: Routine): string => (r.gist?.trim() ? r.gist.trim() : `${r.slot} ${r.action} in the ${r.place}`.replace(/-/g, " "));
+/** A routine's own words as the kept subject holds them: its time, act and room (ORW-1611 review: authored words are the player's only once they know the routine, so the kept subject never carries them). */
+const ownWords = (r: Routine): string => `${r.slot} ${r.action} in the ${r.place}`.replace(/-/g, " ");
 
 const routine = (over: Partial<Routine>): Routine => ({ slot: "morning", place: "kitchen", action: "cook", company: "alone", strength: 0.7, source: "floor", ...over });
 
@@ -105,9 +105,9 @@ describe("the feud subject comes from the pair's own routines (ORW-1611)", () =>
 
 describe("the feud's authored words and markers (review)", () => {
   it("a routine's authored words reach the feud line with no control characters (model output is flattened)", () => {
-    const said = routineWords(routine({ gist: "makes coffee\nat dawn\u0007 and\u001b[31m sings\u007f loudly" }));
+    const said = routineWords(routine({ gist: "makes coffee\nat dawn\u0007 and\u001b[31m sings\u007f loudly" }), true);
     expect(said).not.toMatch(/[\u0000-\u001f\u007f]/);
-    expect(said).toBe('"makes coffee at dawn and [31m sings loudly"');
+    expect(said).toBe('"makes coffee at dawn and sings loudly"');
   });
 
   it("the feud marker is engine-only: a witnessed quarrel the player sees carries no `feud` field in the player's projection", () => {
@@ -144,5 +144,60 @@ describe("the feud's authored words and markers (review)", () => {
     evaluated.length = 0;
     s.runTriggerEruptions(sb.engine.events, new Map());
     expect(evaluated, "spent by that check").toEqual([]);
+  });
+});
+
+// ── ORW-1611 review 2 (independent review): the gist is the player's only once they know the routine; authored words are cleaned once, at validation ──
+
+describe("the routine's authored words are the player's only once they know the routine", () => {
+  const GIST = "slips out at dawn to keep a private promise";
+
+  it("pure: without knowing the routine the subject is its time, act and room; knowing it, the authored words", () => {
+    const sheets = [[routine({ gist: GIST })], [routine({ slot: "night", action: "tell-stories", place: "living-room" })]];
+    const clash = { place: "kitchen", timeOfDay: "morning" };
+    expect(choreSubject(sheets, clash, () => 0.5)).not.toContain("private promise");
+    expect(choreSubject(sheets, clash, () => 0.5)).toContain("morning cook in the kitchen");
+    expect(choreSubject(sheets, clash, () => 0.5, (side) => side === 0)).toContain(GIST);
+  });
+
+  it("played seam: a day-1 quarrel does not carry the gist, and the same pair's quarrel does once the player has learned that routine", () => {
+    const sb = new GameSessionRegistry().sandboxFor("feud-gist-known");
+    sb.session.createCharacter({ playerName: "The Player", archetype: "floater", seed: 41 });
+    const sess = sb.session as Any;
+    const [a, b] = sess.house.npcs.map((n: Any) => n.id) as string[];
+    sess.live.routines = { ...(sess.live.routines ?? {}), [a!]: [routine({ gist: GIST, source: "authored" })], [b!]: [routine({ slot: "night", action: "tell-stories", place: "living-room" })] };
+    const key = [a, b].sort().join("|");
+    const first = sess.choreFeudSubject(key, "kitchen", "morning", 41) as string;
+    expect(first, "day 1: the player has never seen the routine").not.toContain("private promise");
+    expect(sess.live.choreFeuds[key].subject, "the kept subject never carries authored words").not.toContain("private promise");
+    sess.live.routineSightings = { [a!]: { "morning:kitchen:cook": [1, 2, 3] } };
+    expect(sess.choreFeudSubject(key, "kitchen", "morning", 41), "the player knows the routine now").toContain(GIST);
+    expect(sess.live.choreFeuds[key].subject, "the kept subject is unchanged").toBe(sess.live.choreFeuds[key].subject);
+  });
+});
+
+describe("authored routine words are cleaned once, when the routine is validated", () => {
+  const rooms = new Set(["kitchen"]), slots = new Set(["morning"]), acts = new Set(["cook"]);
+  const clean = (gist: string): string | undefined => validRoutine({ slot: "morning", place: "kitchen", action: "cook", gist }, rooms, slots, acts)?.gist;
+
+  it("C0, DEL and C1 controls (incl. U+0085 and the 8-bit CSI U+009B), bidi overrides, zero-width characters and ANSI fragments are gone", () => {
+    const got = clean("makes\u0085coffee \u009b31mat\u202e dawn\u2066 and\u200b sings\u2060 \u001b[1;31mloudly [31m then\u0007 naps\u007f")!;
+    expect(got).toBe("makes coffee at dawn and sings loudly then naps");
+    expect(got).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200b-\u200d\u2060\u202a-\u202e\u2066-\u2069]/);
+  });
+
+  it("ordinary brackets survive", () => {
+    expect(clean("hums [sic] the theme")).toBe("hums [sic] the theme");
+  });
+
+  it("the 160-character cap never cuts an emoji in half", () => {
+    const got = clean("a".repeat(159) + "\u{1F600}\u{1F600}")!;
+    expect(Array.from(got).length).toBe(160);
+    expect(got.endsWith("\u{1F600}")).toBe(true);
+    expect(/[\ud800-\udbff]$/.test(got)).toBe(false);
+  });
+
+  it("the routine the player learns is told in the cleaned words", () => {
+    expect(cleanRoutineWords("waters\u202e the\u200b plants")).toBe("waters the plants");
   });
 });

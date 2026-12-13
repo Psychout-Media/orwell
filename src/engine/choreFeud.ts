@@ -1,4 +1,4 @@
-import type { Routine } from "./routines";
+import { cleanRoutineWords, type Routine } from "./routines";
 
 /** ORW-48: what a pair's chore quarrel is about, and when it boils over. Pure data and keyed picks: no rng stream, no I/O, no Vault. */
 export const CHORE_FEUD = {
@@ -19,11 +19,11 @@ export interface ChoreClash {
 const words = (s: string): string => s.replace(/-/g, " ");
 
 /**
- * The houseguest's own words for one routine: the authored words when the model wrote them from the backstory, else the routine's own time, act and room
- * (composed from the record, never from a list).
+ * The houseguest's own words for one routine. The authored words only when `known` (ORW-1611 review: the player knows that routine, `knowsRoutine`; authored words can carry
+ * backstory, so they are not the player's before then); otherwise the routine's own time, act and room (composed from the record, never from a list).
  */
-export function routineWords(r: Routine): string {
-  const said = r.gist?.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim(); // model-authored words: control characters flattened before they reach a feud line
+export function routineWords(r: Routine, known = false): string {
+  const said = known && r.gist ? cleanRoutineWords(r.gist) : ""; // cleaned at validation; again here for a routine saved before that
   return said ? `"${said}"` : `${words(r.slot)} ${words(r.action)} in the ${words(r.place)}`;
 }
 
@@ -40,15 +40,24 @@ export function routineAtClash(routines: readonly Routine[], clash: ChoreClash, 
   return pool[Math.min(pool.length - 1, Math.floor(roll(pool.map((x) => x.k).join("|")) * pool.length))]!.r;
 }
 
-/**
- * ORW-1611 (the 11-17 no-short-lists rule): the subject of a pair's quarrel, written from the two people's own routine records (their authored words, or the
- * time, act and room of the routine) and the clash's room. No table of objects. `sheets` is each of the pair's routines; `roll` is the caller's keyed draw in [0, 1).
- * With no routine behind either, the subject is the plain chores in the clash's room.
- */
-export function choreSubject(sheets: readonly (readonly Routine[])[], clash: ChoreClash, roll: (key: string) => number): string {
-  const parts = sheets.map((rs, i) => routineAtClash(rs, clash, (k) => roll(`${i}:${k}`))).filter((r): r is Routine => r !== undefined).map(routineWords);
-  if (parts.length === 0) return `the chores in the ${words(clash.place)}`;
+/** Each side's routine behind the quarrel (undefined where a side has none on record). `roll` is the caller's keyed draw in [0, 1). */
+export function feudPicks(sheets: readonly (readonly Routine[])[], clash: ChoreClash, roll: (key: string) => number): (Routine | undefined)[] {
+  return sheets.map((rs, i) => routineAtClash(rs, clash, (k) => roll(`${i}:${k}`)));
+}
+
+/** The subject line from each side's routine words (none: the plain chores in the clash's room). */
+export function subjectFromWords(parts: readonly string[], place: string): string {
+  if (parts.length === 0) return `the chores in the ${words(place)}`;
   if (parts.length === 1) return `one's ${parts[0]}`;
   if (parts[0] === parts[1]) return `the ${parts[0]} they both keep`;
   return `one's ${parts[0]} against the other's ${parts[1]}`;
+}
+
+/**
+ * ORW-1611 (the 11-17 no-short-lists rule): the subject of a pair's quarrel, written from the two people's own routine records and the clash's room. No table of objects.
+ * `known(side, routine)` says whether the player knows that side's routine (only then are its authored words used; by default never).
+ */
+export function choreSubject(sheets: readonly (readonly Routine[])[], clash: ChoreClash, roll: (key: string) => number, known: (side: number, r: Routine) => boolean = () => false): string {
+  const parts = feudPicks(sheets, clash, roll).flatMap((r, i) => (r ? [routineWords(r, known(i, r))] : []));
+  return subjectFromWords(parts, clash.place);
 }
