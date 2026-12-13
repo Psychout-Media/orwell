@@ -42,6 +42,8 @@ export interface McpDeps {
   session: GameSession;
   /** A29 - the closed-set beatSeq now (optional: test harnesses that never wire it get no token echo). */
   beatSeqNow?: () => number;
+  /** ORW-1624: the engine id behind a projected (opaque) fact id, for the tools that cite one (confront, exposeSecret, tradeSecret). Absent: ids pass through unchanged. */
+  resolveFactId?: (id: string) => string;
 }
 
 /**
@@ -736,6 +738,7 @@ export class McpServer {
       if (out) throw new EngineRefusal(`${name}: ${out.message}`);
     }
     requireShape(name, args); // E31: deliberate 400s with field names, never a 500 from a blind cast
+    if (this.channel === "player" && typeof args["factId"] === "string" && this.deps.resolveFactId) args = { ...args, factId: this.deps.resolveFactId(args["factId"] as string) }; // ORW-1624: the player holds opaque fact ids
     switch (name) {
       case "createCharacter":
         return this.deps.session.createCharacter(args as unknown as CreateCharacterReq);

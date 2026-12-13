@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { PLAYER, npc } from "../../src/domain/ids";
 import type { GameEvent } from "../../src/domain/event";
+import { GameSessionRegistry } from "../../src/composition/registry";
 import { buildEngineCore } from "../../src/composition/engineRoot";
 import { VisibleStateService, OUTWARD_EVENT_KEYS } from "../../src/services/VisibleStateService";
 
@@ -43,5 +44,47 @@ describe("the outward event is an allow-list (ORW-1624)", () => {
     expect(again.getVisibleStateFor(PLAYER).visibleEvents.map((e) => e.id)).toEqual(state.map((e) => e.id));
     again.setIdSalt(() => "other");
     expect(again.getVisibleStateFor(PLAYER).visibleEvents[0]!.id).not.toBe(state[0]!.id);
+  });
+
+  it("ts is the event's place among those the player was shown, never the engine's count (a record minted at ts 212 and one at 230 would say 17 events were hidden)", () => {
+    const c = buildEngineCore();
+    const rec = (id: string, ts: number, witnessed: boolean) => c.events.record({ id, ts, type: "house-event", initiator: npc(1), witnessSet: witnessed ? [PLAYER, npc(1)] : [npc(1), npc(2)], hidden: !witnessed, content: id });
+    rec("season:1", 212, true);
+    for (let i = 0; i < 17; i++) rec(`hidden:${i}`, 213 + i, false);
+    rec("season:2", 230, true);
+    const v = new VisibleStateService(c.events, c.knowledge);
+    v.setIdSalt(() => "s");
+    expect(v.getVisibleStateFor(PLAYER).visibleEvents.map((e) => e.ts)).toEqual([0, 1]);
+    expect(v.visibleEventsSince(PLAYER, 0).map((e) => e.ts)).toEqual([0, 1]);
+    expect(v.visibleEventsSince(PLAYER, 5).map((e) => e.ts), "the tail keeps the rank the full list gave it").toEqual([1]);
+  });
+
+  it("a projected fact carries opaque id, factId and sourceEventId, and a tool handed the opaque id finds the real one", () => {
+    const c = buildEngineCore();
+    c.knowledge.seedBelief(PLAYER, { content: "a thing", factId: "roomlife:slot|npc:3|57" }, "witnessed");
+    const v = new VisibleStateService(c.events, c.knowledge);
+    v.setIdSalt(() => "s");
+    const [k] = v.getVisibleStateFor(PLAYER).knowledge;
+    expect(k!.id).toMatch(/^ev:[0-9a-f]{16}$/);
+    expect(k!.factId).toMatch(/^ev:[0-9a-f]{16}$/);
+    expect(JSON.stringify(k)).not.toContain("57");
+    expect(v.resolveOpaqueId(k!.factId!, PLAYER)).toBe("roomlife:slot|npc:3|57");
+    const fresh = new VisibleStateService(c.events, c.knowledge); // a restart: nothing mapped yet
+    fresh.setIdSalt(() => "s");
+    expect(fresh.resolveOpaqueId(k!.factId!, PLAYER)).toBe("roomlife:slot|npc:3|57");
+    expect(fresh.resolveOpaqueId("roomlife:raw|npc:1|3", PLAYER), "an engine id passes through").toBe("roomlife:raw|npc:1|3");
+  });
+
+  it("the salt is random per game, saved in the snapshot and restored; it is not derived from the seed a player can choose", () => {
+    const fixed = process.env["ORWELL_TEST_EVENT_SALT"]; delete process.env["ORWELL_TEST_EVENT_SALT"]; // the real source: random bytes (the suite fixes one)
+    try {
+    const a = new GameSessionRegistry().sandboxFor("salt-a").session as unknown as { createCharacter(r: object): unknown; eventIdSalt(): string; snapshot(): { eventSalt?: string } };
+    const b = new GameSessionRegistry().sandboxFor("salt-b").session as unknown as typeof a;
+    a.createCharacter({ playerName: "The Player", seed: 7 });
+    b.createCharacter({ playerName: "The Player", seed: 7 });
+    expect(a.eventIdSalt()).toMatch(/^[0-9a-f]{32}$/);
+    expect(a.eventIdSalt(), "the same seed, a different salt").not.toBe(b.eventIdSalt());
+    expect(a.snapshot().eventSalt).toBe(a.eventIdSalt());
+    } finally { if (fixed !== undefined) process.env["ORWELL_TEST_EVENT_SALT"] = fixed; }
   });
 });

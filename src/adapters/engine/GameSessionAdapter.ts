@@ -4450,6 +4450,12 @@ export class GameSessionAdapter implements GameSession {
   private trackedSightings: Map<EntityId, TrackedSighting> | null = null;
   /** The game's seed (B60/E12): per-moment rng keys off it — two same-named games never share streams. */
   private gameSeed: number | null = null;
+  /** ORW-1624: the random per-game salt of the opaque outward event ids (saved in the snapshot, never projected). */
+  private eventSalt: string | null = null;
+  /** ORW-1624: random bytes. TEST seam only: `ORWELL_TEST_EVENT_SALT` (set by tests/support/deterministicEventSalt.ts) fixes it so snapshots compared across runs stay comparable; a deployment never sets it. */
+  private static mintEventSalt(): string {
+    return process.env["ORWELL_TEST_EVENT_SALT"] || randomBytes(16).toString("hex");
+  }
   /** ORW-509: the previous seasons' world picks this season avoids (explicit input at createCharacter; persisted). */
   private worldAvoid: WorldAvoid = {};
   /** The per-season style anchor for portrait prompts (0051): seeded at cast time, stable through the season. */
@@ -7599,6 +7605,7 @@ export class GameSessionAdapter implements GameSession {
        // B20: the co-presence told ledger survives a restart (a telling already decided is not re-rolled). Absent when empty => old saves round-trip byte-identical.
        ...(this.copresenceTold.size > 0 ? { toldLedger: this.copresenceTold.snapshot() } : {}),
        ...(this.gameSeed !== null ? { seed: this.gameSeed } : {}),
+       eventSalt: this.eventIdSalt(),
        ...(Object.values(this.worldAvoid).some((v) => v && v.length > 0) ? { worldAvoid: this.worldAvoid } : {}),
       // The producer persona's seed (producer-persona feature) — persisted so the SAME off-camera casting
       // producer is voiced across turns and a restart (it is established pre-game, before any season seed).
@@ -7983,6 +7990,7 @@ export class GameSessionAdapter implements GameSession {
     this.messageMode = this.seenMessageIds.length > 0; // a restart after announcements stays in message mode (no fall back to per-commit billing)
     this.copresenceTold = ToldLedger.restore(core.toldLedger);
     this.worldAvoid = core.worldAvoid ?? {};
+    this.eventSalt = core.eventSalt ?? GameSessionAdapter.mintEventSalt(); // ORW-1624: an older save gets its salt now
     this.gameSeed = core.seed ?? null; // pre-B60 saves: fall back to the legacy name-keyed streams
     // The producer persona's seed (producer-persona feature): restore so the SAME off-camera casting
     // producer is voiced after a restart. Persisted on feature+ saves; on a started game that predates
@@ -8281,7 +8289,7 @@ export class GameSessionAdapter implements GameSession {
    */
   /** ORW-1624: the per-game salt for the opaque outward event ids (a digest only; never shown). */
   eventIdSalt(): string {
-    return `${this.gameSeed ?? 0}:event-id`;
+    return (this.eventSalt ??= GameSessionAdapter.mintEventSalt());
   }
 
   publicRoster(): { id: EntityId; name: string }[] {
@@ -13613,6 +13621,7 @@ export class GameSessionAdapter implements GameSession {
     // first-class for tests and replays. An adopted warm reuses its already-minted seed.
     const seed = adopt ? adopt.seed : (effReq.seed ?? entropySeed());
     this.gameSeed = seed; // B60/E12: every per-moment rng below keys off the GAME's seed
+    this.eventSalt = null; // ORW-1624: a new game gets a new salt
     this.worldAvoid = effReq.avoidWorld ?? worldCarried ?? {};
     // The producer persona (producer-persona feature): keep the producer the player has been interviewing
     // with if one was already established pre-game; otherwise bind it to the season seed so a direct
