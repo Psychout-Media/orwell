@@ -3751,10 +3751,13 @@ function startOrwellApp() {
     // Debounce: prevent a double SEND of the same line (Enter and a click together) while a request is being initiated. ORW-1589: it held every submit
     // for 300 ms, so a Stop (an empty composer while a reply is being written) armed it too, and a line sent within 300 ms of pressing Stop, or of the
     // line before it, was dropped without a word (the line stayed in the box, nothing went out). Now only a submit that carries a line (or files) arms
-    // it, and it holds back only that same line.
+    // it, and it holds back that same line and an EMPTY submit: the send clears the box at once, so the click half of an Enter-and-click double send
+    // arrives empty and would otherwise reach the Stop branch and cancel the reply just sent (review of #4331). A Stop arms nothing, so the next line goes.
     const _submitBox = document.getElementById('message');
     const _submitText = _submitBox ? _submitBox.value.trim() : '';
-    if (_submitText || _hasAttachments()) {
+    if (!_submitText && !_hasAttachments()) {
+      if (_submitting) return;
+    } else {
       if (_submitting && _submitting.text === _submitText) return;
       const _mark = { text: _submitText };
       _submitting = _mark;
