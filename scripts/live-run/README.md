@@ -229,3 +229,4 @@ The three routes (`deploy-hold`, `prepare-test-account`, `delete-test-account`) 
   `ORWELL_IMAGE_COST_ESTIMATE_USD` (default 0.05) prices an image when the provider returned no cost. The admin health page row "Image spend today" shows the count and spend.
 - `ORWELL_OPS_ADMIN_USER` / `ORWELL_OPS_ADMIN_PASSWORD` (the operator's shell, never data/.env): an admin account without 2FA that the ops scripts log in as. ORW-179 retired the
   old `ORWELL_INTERNAL_TOKEN` header: nothing mints or honours it, and a box's leftover line in data/.env is inert. Never printed.
+  The ops scripts need an `https://` base URL, or a box without `SECURE_COOKIES=true`: a Secure session cookie is not sent back over plain http, so the admin login would not stick.
