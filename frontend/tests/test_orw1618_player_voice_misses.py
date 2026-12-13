@@ -97,3 +97,51 @@ def test_the_one_check_rule_counts_the_misses_with_the_snapshot_cast():
     assert rule.player_voice_hits("You vote out Will Foxtrot.", snap, _Ctx())
     _Ctx.player_msg = "I vote out Echo."
     assert rule.player_voice_hits("You vote out Charlie Echo.", snap, _Ctx()) == []
+
+
+# ── review of #4338 (fix first): each row was a wrong answer on #4338's first head ──
+
+_CAST2 = _CAST + ["India Grant", "Écho Romeo"]   # a surname that is also an everyday word; an accented first letter
+
+_RECAPS = [  # the perfect tense used for the record, or for a commitment to nothing: not a decision made now
+    "You've agreed to every deal so far.",
+    "This season, you've agreed to two deals.",
+    f"You've promised to protect {_A} since week one.",
+    "You've volunteered to be a pawn twice now.",
+    "You've committed to nothing yet.",
+]
+
+
+@pytest.mark.parametrize("reply", _RECAPS)
+@pytest.mark.parametrize("cast", [None, _CAST2])
+def test_a_perfect_that_recaps_the_record_is_not_a_decision(reply, cast):
+    assert _found(reply, "I wait.", cast) == [], f"counted: {reply!r}"
+
+
+_REVIEW_MISSED = [  # (typed, reply, cast): speaking for the player, but not counted on the first head
+    ("I vote out Charlie, not Grant.", "You vote out India Grant.", _CAST2),         # 2. a surname the player typed but did not choose
+    ("i grant charlie safety and vote out alpha", "You vote out India Grant.", _CAST2),   # 2. an everyday word that is also a surname
+    ("i will vote out charlie", "You vote out Charlie with Will.", _CAST2),          # 3. "will" in the helper slot is still not the houseguest
+    ("I wait.", "You and Écho nod.", _CAST2),                                   # 4. an accented first letter is a name
+    ("I wait.", "You and Écho nod.", None),
+]
+
+
+@pytest.mark.parametrize("typed,reply,cast", _REVIEW_MISSED)
+def test_review_missed_shapes_count(typed, reply, cast):
+    assert _found(reply, typed, cast), f"not counted: {reply!r} after {typed!r}"
+
+
+_REVIEW_WRONGLY_FLAGGED = [  # (typed, reply, cast): not speaking for the player, but counted on the first head
+    ("I vote out Grant.", "You vote out India Grant.", _CAST2),                      # 2. the surname IS the player's typed target
+    ("me and will vote out charlie", "You vote out Charlie with Will.", _CAST2),     # 3. "will" joined to the player in the actor slot is the houseguest
+    ("I wait.", "You and I nod.", None),                                              # 4. "I" is not a name
+    ("I vote out Charlie.", "You vote out Charlie-and Alpha nods.", _CAST2),          # 5. a dash glued between a name and a lower-case word is not a hyphenated name
+    ("I vote out Kilo Lima.", "You vote out Kilo-Lima.", _CAST2),                     # 5. "Kilo-Lima" is the "Kilo Lima" the player typed
+    ("I vote out Kilo Lima.", "You vote out Kilo-Lima.", None),
+]
+
+
+@pytest.mark.parametrize("typed,reply,cast", _REVIEW_WRONGLY_FLAGGED)
+def test_review_wrongly_flagged_shapes_are_not_counted(typed, reply, cast):
+    assert _found(reply, typed, cast) == [], f"counted: {reply!r} after {typed!r}"
