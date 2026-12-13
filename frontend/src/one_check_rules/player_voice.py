@@ -19,7 +19,9 @@ def player_voice_hits(text, snap, ctx):
         return []
     if not msg.strip() or not (text or "").strip():
         return []
-    found = pvg.spoken_for(text, msg, pvg.PlayerVoiceState(), in_quote=False)
+    # the houseguests the snapshot names are the real cast: they decide who a name in the reply is (the stream's capital-letter reading is only its fallback)
+    cast = one_check._names(snap.get("house")) if isinstance(snap, dict) else None
+    found = pvg.spoken_for(text, msg, pvg.PlayerVoiceState(), in_quote=False, cast=cast or None)
     out, start = [], 0
     for n, (_kind, sent) in enumerate(found or (), 1):
         sent = (sent or "").strip()

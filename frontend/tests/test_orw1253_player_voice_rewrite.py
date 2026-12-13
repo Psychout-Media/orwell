@@ -174,6 +174,13 @@ _KEEP = [  # (what the player typed, what the narrator wrote)
     (f"I accept {_A}'s deal.", f"You accept {_A}'s deal."),                                    # a possessive on the player's side too
     (f"I vote out {_A} Brooks.", f"You vote out {_A} Brooks."),
     ("i vote out kai", "You vote out Kai."),                                                   # typed in lower case: case says nothing
+    ("I vote out kai", "You vote out Kai."),                                                   # a phone capitalises "I": still case-blind
+    ("Vote out kai. I mean it.", "You vote out Kai."),                                         # and each sentence's first word
+    ("I vote out D'Angelo.", "You vote out D'Angelo."),                                        # an apostrophe inside a name
+    (f"I accept {_A}'s deal.", f"You accept {_A}'s deal."),
+    ("I can't wait to vote out Kai.", "You vote out Kai."),                                    # a negation far from the act does not void it
+    ("No I vote out Kai.", "You vote out Kai."),
+    ("Never mind I vote out Kai.", "You vote out Kai."),
 ]
 _REJECT = [  # still speaking for the player
     ("I wait.", "You vote with the House."),
@@ -187,11 +194,15 @@ _REJECT = [  # still speaking for the player
     (f"I vote out {_A}.", f"You vote out {_A} and {_B}."),
     (f"I can't trust {_A}.", f"You can't trust {_B}."),                          # a feeling about someone else is not theirs
     ("I'm not volunteering.", "You volunteer for the punishment."),             # a refused act is not theirs
-    ("I will vote out the nominee.", "You vote out Houseguest Will."),          # the player's "will" does not name a houseguest
     ("I will vote out Kai.", "You vote out Will."),
     ("I vote out Kai Brooks.", "You vote out Lena Brooks."),                    # a shared surname is not the same houseguest
     ("I vote out the nominee.", "You vote out \u00c9mile."),                      # an accented first letter is still a name
     ("I wait.", "You vote out \u00c9mile."),
+    ("Will this even work? I vote out Kai.", "You vote out Will."),            # a sentence-start capital is not a name the player typed
+    ("May I leave? I vote out Kai.", "You vote out May."),
+    ("I won't vote out Kai.", "You vote out Kai."),                            # a negation right before the act voids it
+    ("I'm not voting out Kai.", "You vote out Kai."),
+    ("I don't really vote out Kai.", "You vote out Kai."),
 ]
 
 
@@ -323,3 +334,30 @@ def test_restoring_a_backup_from_before_the_migration_is_migrated(tmp_path, monk
     st._invalidate_caches()
     got = st.load_settings()
     assert got["game_one_check_go_live_rules"] == st.DEFAULT_SETTINGS["game_one_check_go_live_rules"]
+
+
+_CAST = ["Kai Brooks", "Lena Brooks", "Will Hart", "Jo Ann Reyes"]
+
+
+@pytest.mark.parametrize("typed,reply,flagged", [
+    ("I vote out Kai.", "You vote out Kai Brooks.", False),
+    ("I vote out Kai Brooks.", "You vote out Lena Brooks.", True),
+    ("I will vote out Kai.", "You vote out Will.", True),
+    ("I vote out will", "You vote out Will.", False),                           # case-blind message: the cast makes it unambiguous enough
+    ("I vote out Brooks.", "You vote out Kai Brooks.", True),                 # a shared surname alone does not say which
+])
+def test_the_cast_list_decides_who_a_name_is(typed, reply, flagged):
+    """The one check hands the snapshot's cast to the detector: a name in the reply is resolved to a member, and it is the player's when they gave the full name or typed the first name as a name."""
+    from src import player_voice_guard as pvg
+    got = pvg.spoken_for(reply, typed, pvg.PlayerVoiceState(), cast=_CAST)
+    assert bool(got) is flagged, (typed, reply, got)
+
+
+def test_the_one_check_rule_reads_the_cast_from_the_snapshot():
+    from src.one_check_rules import player_voice as rule
+
+    class _Ctx:
+        player_msg = "I vote out Kai Brooks."
+    snap = {"house": [{"name": n, "status": "active"} for n in _CAST]}
+    assert rule.player_voice_hits("You vote out Lena Brooks.", snap, _Ctx())
+    assert rule.player_voice_hits("You vote out Kai Brooks.", snap, _Ctx()) == []

@@ -293,15 +293,37 @@ def _object_span(after: List[str]) -> List[str]:
     return out
 
 
-def _player_caps(player_msg: Any) -> set:
-    """The words the player typed capitalised (lowercased), "I" excluded. A message with no capital letter at all (typed in lower case, even "i") returns None: case says nothing there."""
-    if not any(ch.isupper() for ch in str(player_msg or "")):
-        return None
-    caps = {w.lower() for w in _WORD_RE.findall(str(player_msg or "")) if w[:1].isupper() and w not in ("I", "I'm", "I've", "I'll", "I'd")}
-    return caps
+def _player_caps(player_msg: Any) -> Optional[set]:
+    """The names the player typed as names: words capitalised in the MIDDLE of a sentence ("I" and each sentence's first word excluded, a possessive "'s" taken off, normalised the same
+    way as every other word so "D'Angelo" is "dangelo"). None when there are none: a phone capitalises "I" and the first word, so a message typed without any other capital says nothing
+    about case ("I vote out kai")."""
+    caps: set = set()
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", str(player_msg or "")):
+        for n, w in enumerate(_WORD_RE.findall(sentence)):
+            if n == 0 or not w[:1].isupper() or re.fullmatch(r"I(?:['\u2019](?:m|ve|ll|d))?", w):
+                continue
+            caps.update(_norm_words(re.sub(r"['\u2019]s$", "", w)))
+    return caps or None
 
 
-def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "") -> bool:
+def _typed_as_name(word: str, pm_set: set, pm_caps: Optional[set]) -> bool:
+    """The player's message holds `word`, capitalised mid-sentence unless it carries no such capital at all (then case says nothing)."""
+    return word in pm_set and (pm_caps is None or word in pm_caps)
+
+
+def _resolve_member(flat: List[str], members: List[List[str]]) -> Optional[List[str]]:
+    """The cast member (a normalised full name) a run of capitalised words names: the full name, its first word, or a lone surname. None when the run is nobody on the cast list."""
+    for m in members:
+        if flat == m or (flat and flat[0] == m[0] and len(flat) <= len(m) and m[:len(flat)] == flat):
+            return m
+    if len(flat) == 1:
+        for m in members:
+            if len(m) > 1 and flat[0] == m[-1]:
+                return m
+    return None
+
+
+def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "", cast: Optional[List[str]] = None) -> bool:
     """True when the decision's object names a houseguest the player's own message does not. A name is a run of capitalised words in the object span (a coordinated clause after
     "and" is another subject, never the target); generic house words ("the House", "the Nominee") are not names. A run is the player's own when its whole phrase is in their message,
     or any of its distinctive words (two letters or more, not generic) is ("I vote out A" covers "A Surname")."""
@@ -320,9 +342,15 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
         if cur:
             runs.append(cur)
         cur = []
+    members = [m for m in ([_norm_words(c) for c in (cast or [])]) if m]
     for run in runs:
         words = [x for x in (_norm_words(r) for r in run) if x]
         flat = [x[0] for x in words]
+        member = _resolve_member(flat, members)
+        if member is not None:   # the cast list names who this is: the player's own when they gave the full name or typed the first name as a name
+            if (" " + " ".join(member) + " ") in pm_norm or _typed_as_name(member[0], pm_set, pm_caps):
+                continue
+            return True
         distinctive = [x for x in flat if x not in _GENERIC_CAPS]
         if not distinctive:
             continue  # "the House", "the Nominee": a group or a role, not a houseguest the narrator picked
@@ -330,8 +358,7 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
             continue
         # the player's own when they typed the run's FIRST word as a name (capitalised, unless they typed no capitals at all): "I vote out Kai" covers "Kai" and "Kai Brooks", never
         # "Lena Brooks" (a shared surname is not the same houseguest), and a lowercase modal "will" is not the houseguest called Will
-        first = distinctive[0]
-        if len(first) >= 2 and first in pm_set and (pm_caps is None or first in pm_caps):
+        if len(distinctive[0]) >= 2 and _typed_as_name(distinctive[0], pm_set, pm_caps):
             continue
         return True
     return False
@@ -342,12 +369,13 @@ _PAST_OF = {"committed": "commit", "committing": "commit", "flipped": "flip", "f
             "promised": "promise", "agreed": "agree", "accepted": "accept", "decided": "decide", "voted": "vote"}
 
 
-_NEG_TOKENS = {"not", "never", "no", "cannot", "cant", "dont", "doesnt", "didnt", "couldnt", "wont", "wouldnt", "shouldnt", "nor"}
+_NEG_TOKENS = {"not", "never", "cannot", "cant", "dont", "doesnt", "didnt", "couldnt", "wont", "wouldnt", "shouldnt"}
+_NEG_HELPERS = {"really", "ever", "even", "actually", "quite", "just", "still", "also"}
 
 
 def _affirmed_words(player_msg: Any, pm_words: List[str]) -> List[str]:
-    """The player's words minus any word a negation sits right before (within three words, inside one clause): "I'm not volunteering" does not make "You volunteer" their act, while
-    "I grab a drink and don't look at A" still makes "You grab a drink" theirs."""
+    """The player's words minus any word a negation sits right before, or one helper word before ("not voting", "won't vote", "don't really vote"): "I'm not volunteering" does not make
+    "You volunteer" their act, while "I can't wait to vote out A", "No I vote out A" and "Never mind I vote out A" keep the act they then state."""
     pm = str(player_msg or "")
     if not pm.strip():
         return pm_words
@@ -355,8 +383,11 @@ def _affirmed_words(player_msg: Any, pm_words: List[str]) -> List[str]:
     for clause in re.split(r"[.!?;,\n]", pm):
         toks = _norm_words(clause)
         for i, t in enumerate(toks):
-            if not any(x in _NEG_TOKENS for x in toks[max(0, i - 3):i]):
-                out.append(t)
+            prev = toks[i - 1] if i > 0 else ""
+            before = toks[i - 2] if i > 1 else ""
+            if prev in _NEG_TOKENS or (prev in _NEG_HELPERS and before in _NEG_TOKENS):
+                continue
+            out.append(t)
     return out
 
 
@@ -411,7 +442,7 @@ def _quote_then_you_say(part: str, outside: str, q_open_before: bool, pm_norm: s
     return bool(inner) and inner not in pm_norm
 
 
-def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "") -> Optional[str]:
+def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "", cast: Optional[List[str]] = None) -> Optional[str]:
     """The kind of the first act this sentence writes for the player, or None."""
     if _reported(outside):
         return None
@@ -430,7 +461,7 @@ def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "") -> Option
                 if _player_said_negative_feeling(after[0].lower(), after[1:], player_msg):   # unless the player typed that feeling themselves
                     continue
                 return FACT_INNER
-            if verb in _DECISION_VERBS and _names_new_target(after, pm_words, player_msg):   # ORW-1253: a target the player never named is not theirs, whatever verb they used
+            if verb in _DECISION_VERBS and _names_new_target(after, pm_words, player_msg, cast):   # ORW-1253: a target the player never named is not theirs, whatever verb they used
                 return FACT_DECISION
             if verb in pm_forms:   # the player's own message holds this act: it is theirs
                 continue
@@ -459,7 +490,7 @@ def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "") -> Option
     return None
 
 
-def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False) -> List[Tuple[str, str]]:
+def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False, cast: Optional[List[str]] = None) -> List[Tuple[str, str]]:
     """ORW-1253 / ORW-1350 - the COUNTER: [(kind, sentence)] for every sentence of a DELIVERED reply that speaks, acts or decides for the player. It only reads: it never removes or
     alters text (turn contract, rule 4). The cut's structural shapes (a first-person line and its answer, a line written for the player, a recited player question) count by
     their kind; every other sentence is judged by `_you_acts`. Quoted houseguest speech, questions and hedges never count. Fail-open (any problem counts nothing)."""
@@ -483,7 +514,7 @@ def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = N
                 continue
             if "?" in outside or _COUNTER_HEDGE_RE.search(outside):
                 continue
-            kind = _you_acts(outside, pm_words, player_msg)
+            kind = _you_acts(outside, pm_words, player_msg, cast)
             if kind:
                 out.append((kind, part))
         return out
