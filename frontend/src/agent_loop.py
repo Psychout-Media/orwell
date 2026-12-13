@@ -4293,6 +4293,10 @@ def schedule_settle_at_display(owner, session_id, *, delay=None, row_anchor=None
         if window is None or not session_id or not _fl.has_pending_fold(owner, session_id):
             return None
         wait = window if delay is None else max(float(delay), 0.0)
+        if row_anchor and not _fl.has_entry_anchored(owner, session_id, row_anchor):
+            # ORW-1240: this reply staged no fold, but an older shown reply's fold is still queued (its settle failed): the timer settles
+            # up to that one instead, so it is not left waiting for a next message.
+            row_anchor = _fl.newest_anchor(owner, session_id)
         timers = _SETTLE_TIMERS.setdefault(_belt_key(owner), {})
         old = timers.get(session_id)
         if old and not old["settling"] and not old["task"].done():
@@ -4307,7 +4311,8 @@ def schedule_settle_at_display(owner, session_id, *, delay=None, row_anchor=None
                 if await _settle_pending_fold(owner, session_id, at_display=True, upto_anchor=row_anchor):
                     from src import belt_state_persist as _bsp
                     # The "already settled" mark is on disk before anything else can happen, so a restart cannot fold this turn twice.
-                    await asyncio.to_thread(_bsp.save_now, _bsp.prepare_save())
+                    if not await asyncio.to_thread(_bsp.save_now, _bsp.prepare_save()):
+                        _bsp.save_soon()  # the write failed: retry it
             except Exception as _e:  # failsoft-ok: the next message's settle still commits what is left
                 logger.warning("[orwell] ORW-1240: settle at display failed: %s", type(_e).__name__)
             finally:
@@ -4403,14 +4408,16 @@ async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = F
     if at_display and upto_anchor and not _fl.has_entry_anchored(owner, session_id, upto_anchor):
         return False  # ORW-1240: the reply this timer was set for is gone (truncated) or already settled; a newer reply has its own timer
     settled_any = False
+    held = []  # ORW-1240: unanchored drafts the display settle steps over; put back, in order, ahead of anything left
     while True:
         entry = _fl.pop_oldest_pending_fold(owner, session_id)
         if entry is None:
             break
         if at_display and not entry.get("row_anchor"):
-            # ORW-1240: an unanchored entry belongs to a reply that is not saved yet (a draft the player has not seen): the next settle takes it.
-            _fl.requeue_pending_fold_front(owner, session_id, entry)
-            break
+            # ORW-1240: an unanchored entry belongs to a reply that was never saved (a draft the player has not seen): the next message's settle
+            # takes it as before. Step over it, so it never holds back a shown reply's fold behind it.
+            held.append(entry)
+            continue
         if not _fl.entry_exists_at_settle(session_id, entry.get("row_anchor")):
             logger.warning(
                 f"[orwell] settle: dropping a staged fold whose anchored row no longer exists "
@@ -4476,6 +4483,8 @@ async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = F
         settled_any = True
         if at_display and upto_anchor and entry.get("row_anchor") == upto_anchor:
             break  # ORW-1240: this timer's own reply is settled; anything newer waits for its own window
+    for entry in reversed(held):
+        _fl.requeue_pending_fold_front(owner, session_id, entry)
     return settled_any
 
 

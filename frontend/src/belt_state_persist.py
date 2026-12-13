@@ -171,19 +171,22 @@ def prepare_save() -> tuple:
         return (_SEQ, snapshot())
 
 
-def save_now(prepared: "tuple | None" = None) -> None:
+def save_now(prepared: "tuple | None" = None) -> bool:
     """Write the current stores to disk (or the snapshot from `prepare_save`, skipped if a newer one was
-    already written). Never raises."""
+    already written). Never raises. Returns False only when the write failed (ORW-1240: a caller that must
+    not lose a change can then retry with `save_soon`)."""
     global _WRITTEN_SEQ
     try:
         with _LOCK:
             seq, snap = prepared if prepared is not None else prepare_save()
             if seq < _WRITTEN_SEQ:
-                return
+                return True
             atomic_write_json(str(BELT_STATE_PATH), snap, indent=2)
             _WRITTEN_SEQ = seq
+        return True
     except Exception:  # failsoft-ok: best-effort durability; a failed save must never break a turn (the in-memory state still stands)
         logger.warning("[orwell] belt-state save failed", exc_info=True)
+        return False
 
 
 def save_soon() -> None:

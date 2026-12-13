@@ -398,7 +398,7 @@ def test_every_user_facing_deletion_settles_first(monkeypatch):
     t = tool.index("await settle_before_delete(owner, target_sid)")
     assert t < tool.index("_session_manager.delete_session(target_sid)", t)
     ws = (root / "routes" / "ws_routes.py").read_text()
-    assert "_settle_when_the_player_left(user, sock.get(\"canonical\"))" in ws
+    assert "_rebind_socket(user, sock_token, sock.get(\"canonical\"), None)" in ws
 
 
 def test_a_failed_display_settle_requeues_and_marks_nothing_settled(monkeypatch):
@@ -475,3 +475,100 @@ def test_the_route_schedules_the_settle_for_the_saved_reply():
     assert 0 < sched - anchor < 1200
     helpers = (Path(__file__).resolve().parent.parent / "routes" / "chat_helpers.py").read_text()
     assert "_fl_turn.begin_turn(user, session_id)" in helpers
+
+
+# ── second review round ─────────────────────────────────────────────────────────────────────────────
+
+def test_a_reply_with_no_fold_still_settles_an_older_queued_one(monkeypatch):
+    """The next turn's settle failed, so an older shown reply's fold is still queued; the new reply staged nothing. Its timer must
+    settle the older fold rather than skip the queue because no entry carries the new reply's row."""
+    applied = _capture(monkeypatch)
+    sid = "orw1240-older-queued"
+    sm = _session(sid)
+    _turn(sm, sid, "the older scene", "k-1")  # its own settle failed: still queued, anchored
+    sm.add_message(sid, ChatMessage("user", "the player talks", metadata={}))
+    sm.add_message(sid, ChatMessage("assistant", "a reply with no scene", metadata={}))
+    new_row = _last_row(sid)
+    fl.attach_row_anchor(OWNER, sid, new_row)  # nothing staged this turn: the older entry keeps its own anchor
+    _run(_shown(sid, new_row))
+    assert [a["content"] for a in applied] == ["the older scene"]
+
+
+def test_an_unsaved_draft_ahead_does_not_hold_back_the_shown_reply(monkeypatch):
+    applied = _capture(monkeypatch)
+    sid = "orw1240-draft-ahead"
+    sm = _session(sid)
+    # A turn staged a fold and never saved its reply (no anchor), and the next settle did not take it.
+    fl.stage_pending_fold(OWNER, sid, content="a draft never shown", with_ids=["npc:3"], kind="bonding",
+                          consequence=None, felt_minutes=None, idempotency_key="k-draft")
+    sm.add_message(sid, ChatMessage("user", "the player talks", metadata={}))
+    fl.stage_pending_fold(OWNER, sid, content="the shown scene", with_ids=["npc:3"], kind="bonding",
+                          consequence=None, felt_minutes=None, idempotency_key="k-shown")
+    sm.add_message(sid, ChatMessage("assistant", "the shown scene", metadata={}))
+    row = _last_row(sid)
+    assert fl.attach_row_anchor(OWNER, sid, row) is True  # anchors the tail (the shown reply's fold) only
+    _run(_shown(sid, row))
+    assert [a["content"] for a in applied] == ["the shown scene"]
+    assert [e["content"] for e in fl._PENDING[(OWNER, sid)]] == ["a draft never shown"], "the draft stays queued for the next message"
+
+
+def test_moving_a_socket_to_another_chat_settles_the_chat_it_left(monkeypatch):
+    from routes import ws_routes as ws
+    applied = _capture(monkeypatch)
+    monkeypatch.setattr(ws, "_LEAVE_GRACE_S", 0)
+    sid = "orw1240-rebind"
+    sm = _session(sid)
+    _turn(sm, sid, "the shown scene", "k-1")
+    tok = object()
+    ws._bind_socket(OWNER, tok, None, sid)
+
+    async def _go():
+        task = ws._rebind_socket(OWNER, tok, sid, "another-chat")
+        assert task is not None, "the chat this socket left has no socket now"
+        await task
+        ws._rebind_socket(OWNER, tok, "another-chat", None)
+
+    _run(_go())
+    assert [a["content"] for a in applied] == ["the shown scene"]
+
+
+def test_a_failed_truncate_save_is_retried(monkeypatch):
+    """The truncate set the settled mark but its write failed: the route retries the save, so the mark still reaches the disk."""
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from routes import history_routes
+    from src import belt_state_persist as bsp
+    _capture(monkeypatch)
+    sid = "orw1240-save-retry"
+    sm = _session(sid)
+    row = _turn(sm, sid, "take one", "k-1")
+    _run(_shown(sid, row))
+    retried = []
+    monkeypatch.setattr(bsp, "save_now", lambda *a, **k: False)
+    monkeypatch.setattr(bsp, "save_soon", lambda: retried.append(True))
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def stamp(request: Request, call_next):
+        request.state.current_user = OWNER
+        request.state.api_token = True
+        request.state.api_token_owner = OWNER
+        return await call_next(request)
+
+    app.include_router(history_routes.setup_history_routes(sm))
+    resp = TestClient(app, raise_server_exceptions=False).post(f"/api/session/{sid}/truncate", json={"truncate_from_id": row})
+    assert resp.status_code == 200 and resp.json()["truncated"] is True
+    assert fl.is_superseded_settled(OWNER, sid)
+    assert retried == [True], "a failed write of the mark is retried"
+
+
+def test_save_now_reports_a_failed_write(monkeypatch, tmp_path):
+    from src import belt_state_persist as bsp
+    monkeypatch.setattr(bsp, "BELT_STATE_PATH", tmp_path / "belt.json")
+    assert bsp.save_now() is True
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(bsp, "atomic_write_json", boom)
+    assert bsp.save_now() is False

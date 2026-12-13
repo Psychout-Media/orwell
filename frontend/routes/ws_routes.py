@@ -392,6 +392,15 @@ def _bind_socket(user, token, old, new) -> None:
         _BOUND_SOCKETS.setdefault((user, new), set()).add(token)
 
 
+def _rebind_socket(user, token, old, new):
+    """Move this socket's binding from `old` to `new` (None when it closes). If that left `old` with no socket, the player has left that
+    chat: its shown reply settles after the grace (`_settle_when_the_player_left`). Returns that task or None."""
+    _bind_socket(user, token, old, new)
+    if old and old != new:
+        return _settle_when_the_player_left(user, old)
+    return None
+
+
 def _settle_when_the_player_left(user, canonical):
     """The socket bound to `canonical` closed. If no other socket of this user is bound to it after the grace, the player left: settle the
     shown reply now. A no-op (no task) when nothing is staged. Returns the task or None. Never raises."""
@@ -761,7 +770,7 @@ async def ws_session(websocket: WebSocket) -> None:
             if not _ws_owns(user, canonical):
                 await send({"t": "error", "cid": cid, "d": {"code": "forbidden"}})
                 return False
-            _bind_socket(user, sock_token, sock["canonical"], canonical)  # ORW-1240
+            _rebind_socket(user, sock_token, sock["canonical"], canonical)  # ORW-1240: a chat this socket leaves may settle
             sock["canonical"] = canonical
             sock["live"] = live
             sock["beatSeq"] = _beat_seq_of(state)
@@ -1130,8 +1139,7 @@ async def ws_session(websocket: WebSocket) -> None:
             # ORW-1240: this socket no longer holds its chat. If it was the chat's last one, the player left: after a short grace (a reconnect
             # or another window keeps the reply's window) the shown reply settles at once. A no-op when nothing is staged; a reply still being
             # written is not saved, so it is never settled here.
-            _bind_socket(user, sock_token, sock.get("canonical"), None)
-            _settle_when_the_player_left(user, sock.get("canonical"))
+            _rebind_socket(user, sock_token, sock.get("canonical"), None)
 
 
 def setup_ws_routes() -> APIRouter:

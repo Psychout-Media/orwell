@@ -509,6 +509,14 @@ def has_entry_anchored(owner: Optional[str], session_id: Optional[str], row_anch
     return any(e.get("row_anchor") == row_anchor for e in _PENDING.get(_key(owner, session_id), ()))
 
 
+def newest_anchor(owner: Optional[str], session_id: Optional[str]) -> Optional[str]:
+    """ORW-1240: the row anchor of the newest anchored entry still staged for this chat, or None."""
+    for e in reversed(_PENDING.get(_key(owner, session_id), ())):
+        if e.get("row_anchor"):
+            return e["row_anchor"]
+    return None
+
+
 def has_pending_fold(owner: Optional[str], session_id: Optional[str]) -> bool:
     return bool(_PENDING.get(_key(owner, session_id)))
 
