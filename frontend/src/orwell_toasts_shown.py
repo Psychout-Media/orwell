@@ -85,10 +85,12 @@ async def _settle(owner, shown: list, key) -> int:
     return n
 
 
-async def _defer(key, owner, text: str, phase: str, why: str) -> None:
+async def _defer(key, owner, text: str, phase: str, why: str, retry: bool = False) -> None:
     """ORW-1617: the reading could not run. Keep the shown text and read it again at the start of the next message (before the engine's own release), up to MAX_RETRIES; then give up. A draft hold that is
     given up on is let go (nothing was ever told), so the houseguest toasts at their own release."""
     prev = _RETRY.get(key)
+    if prev is not None and prev.get("text") == text and not retry:
+        return  # the same reply failed again in the same turn (the two end-of-turn hooks read it once each): one owed reading, one try
     tries = (prev["tries"] + 1) if prev else 1
     if tries > MAX_RETRIES:
         _RETRY.pop(key, None)
@@ -137,7 +139,7 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: 
     except _CouldNotRead as e:
         if key is not None and phase == "final":  # a draft that could not be read is not retried: the final reading of the same reply follows it
             try:
-                await _defer(key, owner, text, phase, str(e) or "no reading")
+                await _defer(key, owner, text, phase, str(e) or "no reading", retry=force)
             except Exception as e2:  # failsoft-ok: recorded below
                 logger.debug(f"[toasts-shown] defer skipped: {e2}")
         return 0
@@ -147,6 +149,11 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: 
             log_rings.record_soft_failure("toasts-shown:failed", e, corrected="nothing recorded; the circle runs as before", user=owner)
         except Exception:  # failsoft-ok: recorder-self
             pass
+        if force and key is not None and key in _RETRY:  # a retry that failed any way (the engine read, say) still spends its try: the bound holds
+            try:
+                await _defer(key, owner, text, phase, type(e).__name__, retry=True)
+            except Exception:  # failsoft-ok: recorder-self
+                _RETRY.pop(key, None)
         return 0
 
 

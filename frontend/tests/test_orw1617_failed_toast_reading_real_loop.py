@@ -14,7 +14,7 @@ from test_p0h_day1_clock_e2e import _engine, _send, _session
 pytestmark = pytest.mark.browser
 
 
-def _circle_with_an_overrun(stack, tag, reader):
+def _circle_with_an_overrun(stack, tag, reader, monkeypatch):
     _fresh(stack, seed=41)
     sid = _session(stack, tag)
     _send(stack, sid, "Hello house.", f"{tag}-first")
@@ -24,7 +24,7 @@ def _circle_with_an_overrun(stack, tag, reader):
         _engine(stack, "noteMessage", {"messageId": f"{tag}-tick-{k}"})
         _engine(stack, "advanceGame")
     assert _entrance(stack).get("stage") == "toast"
-    STUB.toast_reader = lambda prompt: _reader(prompt)  # the reading works until the overrun
+    monkeypatch.setattr(STUB, "toast_reader", lambda prompt: _reader(prompt))  # the reading works until the overrun (set through monkeypatch: the stub is module-global)
     released, n = set(), 0
     while not released:
         assert n < 6, "the circle never released a first houseguest"
@@ -32,9 +32,11 @@ def _circle_with_an_overrun(stack, tag, reader):
         _send(stack, sid, "Next.", f"{tag}-{n}")
         released.update(_released(_entrance(stack)))
     everyone = _entrance(stack)["arrivedNames"]
-    STUB.script.append({"deltas": [f'@[{name}] - "{_line(name)}."\n\n' for name in everyone], "delay": 0})
-    STUB.toast_reader = reader  # from here on the reading is the one under test
+    # the stack (and its read-once marker) outlives a test: a tag in the reply keeps this test's reply from reading as one an earlier test already had read
+    STUB.script.append({"deltas": [f"{tag}.\n\n"] + [f'@[{name}] - "{_line(name)}."\n\n' for name in everyone], "delay": 0})
+    monkeypatch.setattr(STUB, "toast_reader", reader)  # from here on the reading is the one under test
     body = _send(stack, sid, "Here we go?", f"{tag}-overrun")
+    assert not STUB.script, "the scripted overrun reply was consumed by this turn"
     ent = _entrance(stack)
     released.update(_released(ent))
     ahead = [name for name in everyone if _line(name) in body and name not in released]
@@ -63,7 +65,7 @@ def test_a_failed_reading_is_read_again_at_the_next_message_so_nobody_toasts_twi
             raise RuntimeError("the utility model is down")
         return _reader(prompt)
 
-    sid, released, ahead, ent = _circle_with_an_overrun(_stack, "o1617a", flaky)
+    sid, released, ahead, ent = _circle_with_an_overrun(_stack, "o1617a", flaky, monkeypatch)
     assert len(ahead) >= 8, f"the overrunning reply must have been shown: {len(ahead)} ahead of release"
     again, ent = _play_out(_stack, sid, "o1617a", released, ahead, ent)
     assert not again, f"released again after the player had been shown their toast: {sorted(again)}"
@@ -77,7 +79,10 @@ def test_a_reading_that_keeps_failing_stops_at_the_cap_and_the_circle_runs_as_be
         calls["n"] += 1
         raise RuntimeError("the utility model is down")
 
-    sid, released, ahead, ent = _circle_with_an_overrun(_stack, "o1617b", down)
+    sid, released, ahead, ent = _circle_with_an_overrun(_stack, "o1617b", down, monkeypatch)
+    assert len(ahead) >= 8, f"the overrunning reply must have been shown: {len(ahead)} ahead of release"
     again, ent = _play_out(_stack, sid, "o1617b", released, ahead, ent)
     assert ent.get("stage") == "done", f"the circle still closes with no recording: {ent.get('stage')}"
-    assert calls["n"] <= 12, f"the retries are capped, no loop: {calls['n']} readings"
+    assert calls["n"] >= 1, "the reading was attempted"
+    # one try at the end of the turn (the draft hook may add one), then at most MAX_RETRIES at the start of the next messages, and no more however long the circle runs
+    assert calls["n"] <= 1 + 1 + 2, f"the retries are capped, no loop: {calls['n']} readings"

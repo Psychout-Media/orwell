@@ -313,3 +313,38 @@ def test_another_replys_success_does_not_clear_an_owed_reading(monkeypatch, circ
     ts._RETRY[key] = {"text": "an earlier reply", "phase": "final", "tries": 1}
     asyncio.run(ts.after_turn(REPLY, "o1573u"))  # a different reply reads fine
     assert key in ts._RETRY, "the earlier reply is still owed its reading"
+
+
+def test_the_same_reply_failing_in_both_end_of_turn_hooks_owes_one_reading_and_spends_one_try(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    _spy(monkeypatch, oe)
+
+    async def down(*a, **k):
+        raise TimeoutError("no model")
+
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", down)
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))  # the second end-of-turn hook reads the same reply
+    (owed,) = ts._RETRY.values()
+    assert owed["tries"] == 1
+
+
+def test_a_retry_that_fails_on_the_engine_read_still_spends_its_try_and_stops_at_the_cap(monkeypatch, circle, caplog):
+    written, _asked, oe, ts = circle
+    _spy(monkeypatch, oe)
+
+    async def down(*a, **k):
+        raise TimeoutError("no model")
+
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", down)
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))
+
+    async def broken_board(user=None, timeout=None):
+        raise ConnectionError("engine blip")
+
+    monkeypatch.setattr(oe, "get_game_state", broken_board)
+    with caplog.at_level("INFO"):
+        for _ in range(ts.MAX_RETRIES + 3):
+            asyncio.run(ts.retry_pending("o1573u"))
+    assert ts._RETRY == {} and written == []
+    assert sum("given up" in r.getMessage() for r in caplog.records) == 1
