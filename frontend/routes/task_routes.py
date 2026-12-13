@@ -414,14 +414,14 @@ def setup_task_routes(task_scheduler) -> APIRouter:
     # API. See review CRIT-C.
     _ADMIN_ONLY_ACTIONS = {"run_local", "run_script", "ssh_command"}
 
-    def _is_admin(user: str | None) -> bool:
+    def _is_admin(request: Request, user: str | None) -> bool:
+        # ORW-179 / ORW-1613: a tool-layer in-process call is admin-equivalent only when it acts for
+        # no account or for an admin (core.middleware.is_internal_tool_request; never in the game build).
+        from core.middleware import is_internal_tool_request
+        if is_internal_tool_request(request):
+            return True
         if not user:
             return False
-        # In-process tool-loopback marker — AuthMiddleware validated
-        # the internal token + loopback client before stamping this,
-        # so treat as admin-equivalent.
-        if user == "internal-tool":
-            return True
         try:
             # Reuse the process-level AuthManager singleton (issue #966) rather
             # than constructing a fresh one (re-reads auth.json/sessions.json)
@@ -462,7 +462,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         # Block shell-executing action types for non-admins. action_run_local
         # uses subprocess.run(shell=True) and ssh_command / run_script run
         # arbitrary commands.
-        if req.task_type == "action" and req.action in _ADMIN_ONLY_ACTIONS and not _is_admin(user):
+        if req.task_type == "action" and req.action in _ADMIN_ONLY_ACTIONS and not _is_admin(request, user):
             raise HTTPException(403, f"Action '{req.action}' requires admin privileges")
         if req.trigger_type == "schedule" and not req.schedule:
             raise HTTPException(400, "Schedule is required for schedule-triggered tasks")
@@ -674,7 +674,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 task.task_type = req.task_type
             if req.action is not None:
                 # Same admin-only gate as create — see CRIT-C.
-                if req.action in _ADMIN_ONLY_ACTIONS and not _is_admin(user):
+                if req.action in _ADMIN_ONLY_ACTIONS and not _is_admin(request, user):
                     raise HTTPException(403, f"Action '{req.action}' requires admin privileges")
                 task.action = req.action
             if req.output_target is not None:
@@ -1000,7 +1000,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         return {"actions": [
             {"name": name, "description": desc}
             for name, desc in BUILTIN_ACTION_INFO.items()
-            if name not in _ADMIN_ONLY_ACTIONS or _is_admin(user)
+            if name not in _ADMIN_ONLY_ACTIONS or _is_admin(request, user)
         ]}
 
     @router.get("/meta/events")

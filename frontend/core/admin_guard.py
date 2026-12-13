@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 
-from core.middleware import is_internal_tool_request, is_trusted_loopback
+from core.middleware import has_in_process_mark, is_trusted_loopback
 
 CONFIRM_FIELD = "confirm"
 RESET_PHRASE = "RESET"
@@ -69,7 +69,7 @@ def require_root_ops(request: Request) -> None:
       (``assert_auth_off_requires_loopback``) — or when the operator set
       ``ORWELL_ROOT_OPS_WITHOUT_AUTH=1`` in data/.env. Anything else is refused.
     """
-    if is_internal_tool_request(request):
+    if has_in_process_mark(request):
         raise HTTPException(403, "Root operations are not available to the tool layer")
     auth_mgr = getattr(request.app.state, "auth_manager", None)
     user = getattr(request.state, "current_user", None)

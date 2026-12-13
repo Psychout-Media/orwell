@@ -48,12 +48,30 @@ def is_trusted_loopback(request: Request) -> bool:
     return True
 
 
-def is_internal_tool_request(request: Request) -> bool:
-    """ORW-179: True only for the tool layer calling a route IN PROCESS (core.internal_call), which a
-    network request cannot imitate: there is no token and no header that opens this. Always False in the
-    game build (core.internal_call fails closed there)."""
+def has_in_process_mark(request: Request) -> bool:
+    """ORW-179: True for ANY tool-layer call made IN PROCESS (core.internal_call), whoever it acts for. A
+    network request cannot imitate it (no token, no header opens it); always False in the game build. The
+    strict doors (the Vault unseal, root operations) use this to REFUSE every in-process call."""
     from core.internal_call import in_process_caller
     return in_process_caller(request) is not None
+
+
+def is_internal_tool_request(request: Request) -> bool:
+    """The trust rule (ORW-179 + ORW-1613): an in-process tool call counts as admin-equivalent ONLY when it
+    acts for no account, or for an account that is an admin. A tool working for a non-admin (or an unknown
+    account) gets that account's own rights, nothing more. Always False in the game build. Every route that
+    trusts the tool layer asks this, never the ``"internal-tool"`` identity label."""
+    from core.internal_call import in_process_caller
+    caller = in_process_caller(request)
+    if caller is None:
+        return False
+    if caller.owner is None:
+        return True
+    try:
+        auth_mgr = getattr(request.app.state, "auth_manager", None)
+        return bool(auth_mgr is not None and getattr(auth_mgr, "is_configured", False) and auth_mgr.is_admin(caller.owner))
+    except Exception:  # cannot tell: not trusted
+        return False
 
 
 def require_admin(request: Request):
@@ -91,7 +109,7 @@ def require_vault_reveal(request: Request):
     unavailable — the correct posture (spoilers ruin the game above all else). Operator debugging
     still has an admin session and the engine's own separate admin token."""
     # NOTE: deliberately NO ``AUTH_ENABLED=false`` short-circuit here.
-    if is_internal_tool_request(request):  # ORW-179: even when the tool acts for an admin account
+    if has_in_process_mark(request):  # ORW-179: any in-process call, even one acting for an admin account
         raise HTTPException(403, "Vault unseal requires an authenticated admin")
     auth_mgr = getattr(request.app.state, "auth_manager", None)
     if not auth_mgr or not auth_mgr.is_configured:

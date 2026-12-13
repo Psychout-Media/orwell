@@ -180,3 +180,65 @@ def test_the_real_app_refuses_an_unauthenticated_loopback_admin_call(tmp_path, g
         assert got["in_process"] == "refused", got        # fail closed: no in-process path in the game build
     else:
         assert got["in_process"] == 200, got              # the tool layer still reaches its admin routes in process
+
+# -- ORW-1613 items 2+3: the trust rule. The in-process mark stands for an admin only when the tool acts for NO
+# account or for an ADMIN account; a tool working for a non-admin account gets that account's own rights. --------
+
+_REAL_APP_OWNERS = r"""
+import asyncio, json, os, sys
+sys.path.insert(0, os.getcwd())
+import app as app_mod
+from core import internal_call
+from core.auth import AuthManager
+mgr = AuthManager(auth_path=os.environ["PROBE_AUTH_PATH"])
+mgr.create_user("probe-admin", "a-long-enough-probe-password", is_admin=True)
+mgr.create_user("probe-player", "a-long-enough-probe-password", is_admin=False)
+app_mod.app.state.auth_manager = mgr
+app_mod.auth_manager = mgr          # the AuthMiddleware's own module-level manager
+out = {}
+async def go():
+    for label, owner in (("none", None), ("admin", "probe-admin"), ("player", "probe-player")):
+        async with internal_call.in_process_client(owner=owner, timeout=30) as c:
+            out[label] = {
+                "require_admin": (await c.get("/api/model-endpoints")).status_code,
+                "shell": (await c.post("/api/shell/exec", json={"command": "true"})).status_code,
+            }
+asyncio.run(go())
+print("RESULT " + json.dumps(out))
+"""
+
+
+def test_orw1613_a_tool_working_for_a_non_admin_is_not_an_admin(tmp_path):
+    # The real app (AUTH on, game build OFF, the only build where the mark is honoured). A tool call for a
+    # non-admin owner reaching an admin route (require_admin) or the shell route is refused; a no-owner call
+    # and an admin-owner call behave as before.
+    env = dict(os.environ, AUTH_ENABLED="true", ORWELL_GAME_BUILD="0", DATABASE_URL=f"sqlite:///{tmp_path}/app.db",
+               PROBE_AUTH_PATH=str(tmp_path / "auth.json"))
+    env.pop("BBAI_GAME_BUILD", None)
+    r = subprocess.run([sys.executable, "-c", _REAL_APP_OWNERS], cwd=str(FE), env=env, capture_output=True, text=True, timeout=240)
+    line = next((l for l in r.stdout.splitlines() if l.startswith("RESULT ")), None)
+    assert line, (r.returncode, r.stdout[-2000:], r.stderr[-4000:])
+    got = json.loads(line[len("RESULT "):])
+    assert got["player"]["require_admin"] == 403, got
+    assert got["player"]["shell"] == 403, got
+    assert got["none"]["require_admin"] == 200 and got["admin"]["require_admin"] == 200, got
+    assert got["none"]["shell"] != 403 and got["admin"]["shell"] != 403, got
+
+
+@pytest.mark.parametrize("gate", sorted(ADMIN_GATES))
+def test_orw1613_the_admin_gates_refuse_a_mark_working_for_a_non_admin(monkeypatch, gate):
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
+    req = _request(mark=internal_call.InProcessCaller("probe-player"), user="probe-player", admins=("probe-admin",))
+    with pytest.raises(HTTPException) as refused:
+        ADMIN_GATES[gate](req)
+    assert refused.value.status_code == 403
+    ok = _request(mark=internal_call.InProcessCaller("probe-admin"), user="probe-admin", admins=("probe-admin",))
+    assert ADMIN_GATES[gate](ok) is None
+
+
+def test_orw1613_no_route_checks_the_internal_tool_string():
+    # the stamp is an identity label only; every trust decision goes through middleware.is_internal_tool_request
+    for path in list((FE / "routes").glob("*.py")) + list((FE / "core").glob("*.py")) + [FE / "src" / "auth_helpers.py"]:
+        src = path.read_text(encoding="utf-8")
+        assert 'user == "internal-tool"' not in src and "== 'internal-tool'" not in src, path
