@@ -248,3 +248,22 @@ _CAST5 = _CAST + ["India Grant", "Will Hotel"]
 ])
 def test_a_lone_surname_after_the_rebase(typed, reply, flagged):
     assert bool(_found(reply, typed, _CAST5)) is flagged, (typed, reply)
+
+# ── review round 3 (carried to #4339): "since" meaning "because", "one" / "both", and a closing "ever since" ──
+
+@pytest.mark.parametrize("reply", [
+    f"You've decided to vote out {_A} since he lied.",
+    f"You've agreed to one more deal with {_A}.",
+    f"You've agreed to both of {_A}'s terms.",
+])
+def test_round_three_decisions_count(reply):
+    assert _found(reply, "I'm not sure yet."), f"not counted: {reply!r}"
+
+
+@pytest.mark.parametrize("reply", [
+    "You've agreed to it, ever since.",
+    "You've agreed to it ever since.",
+    "You've stuck to the plan since then, and you've agreed to it since day one.",
+])
+def test_round_three_recaps_do_not_count(reply):
+    assert _found(reply, "I wait.") == [], f"counted: {reply!r}"

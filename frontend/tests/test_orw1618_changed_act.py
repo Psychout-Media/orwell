@@ -73,3 +73,20 @@ _SAME_ACT_OTHER_WORDING = [  # the player's own eviction or alliance, worded wit
 @pytest.mark.parametrize("typed,reply", _SAME_ACT_OTHER_WORDING)
 def test_the_other_particle_on_another_object_is_not_a_changed_act(typed, reply):
     assert _found(reply, typed) == [], f"counted: {reply!r} after {typed!r}"
+
+
+# ── review round 3 of #4339: a negated use of the verb is not the player's act ──
+
+@pytest.mark.parametrize("typed,reply", [
+    (f"I'm not voting with {_A}, I vote out {_A}.", f"You vote out {_A}."),
+    (f"I won't vote with {_A}. I vote him out.", f"You vote out {_A}."),
+])
+def test_a_refused_act_is_not_the_players_other_act(typed, reply):
+    assert _found(reply, typed) == [], f"counted: {reply!r} after {typed!r}"
+
+
+@pytest.mark.parametrize("typed,reply", [
+    (f"I'm not voting out {_A}, I vote with {_A}.", f"You vote out {_A}."),   # the act the player DID state is still compared
+])
+def test_the_stated_act_beside_a_refused_one_still_counts(typed, reply):
+    assert _found(reply, typed), f"not counted: {reply!r} after {typed!r}"
