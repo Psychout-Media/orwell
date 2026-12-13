@@ -65,11 +65,67 @@ def test_every_synthetic_owner_is_exempt_but_a_real_owner_still_counts(monkeypat
 def test_a_synthetic_owner_with_no_game_is_not_a_move_soft_failure(monkeypatch):
     import asyncio
     from src import orwell_player_move as pm
+    from src.orwell_engine import EngineToolError
     seen = _soft(monkeypatch)
 
     class NoGame:
         async def resolve_player_move(self, *a, **k):
-            raise RuntimeError("no active game for this user")
+            raise EngineToolError("no active game for this user")
     for owner in ("internal-tool", "player-1"):
         asyncio.run(pm.resolve_player_move_before_narrator("I go to the kitchen", owner, engine=NoGame()))
     assert seen == [("player-move:resolve-failed", "player-1")]
+
+
+# ── ORW-1593 review (#4303) ──
+
+def _engine_raising(exc):
+    class E:
+        async def resolve_player_move(self, *a, **k):
+            raise exc
+
+        async def whereabouts(self, *a, **k):
+            raise exc
+    return E()
+
+
+def test_only_the_missing_game_is_exempt_for_a_synthetic_owner_on_both_belts(monkeypatch):
+    """The exemption covers the expected no-game refusal only: any other error for a synthetic owner (a timeout, a code error) is still counted, on the move belt and
+    the zone-join belt alike. A named player's missing game is still counted too."""
+    import asyncio
+    from src import orwell_player_move as pm
+    from src.orwell_engine import EngineToolError
+    seen = _soft(monkeypatch)
+    no_game, other = EngineToolError("no active game for this user"), TimeoutError("engine read timed out")
+    for owner, exc in (("internal-tool", no_game), ("internal-tool", other), ("player-1", no_game)):
+        asyncio.run(pm.resolve_player_move_before_narrator("I go to the kitchen", owner, engine=_engine_raising(exc)))
+        asyncio.run(pm.join_conversation_before_narrator("I join them", owner, engine=_engine_raising(exc)))
+    assert seen == [("player-move:resolve-failed", "internal-tool"), ("zone-join:failed", "internal-tool"),
+                    ("player-move:resolve-failed", "player-1"), ("zone-join:failed", "player-1")]
+
+
+def test_an_exempt_missing_game_is_still_logged_at_debug(monkeypatch, caplog):
+    import asyncio
+    import logging
+    from src import orwell_player_move as pm
+    from src.orwell_engine import EngineToolError
+    _soft(monkeypatch)
+    with caplog.at_level(logging.DEBUG, logger=pm.logger.name):
+        asyncio.run(pm.resolve_player_move_before_narrator("I go to the kitchen", "internal-tool", engine=_engine_raising(EngineToolError("no active game for this user"))))
+    assert any(r.levelno == logging.DEBUG and "not counted" in r.getMessage() for r in caplog.records)
+
+
+def test_a_synthetic_owner_still_resolves_the_utility_tier(monkeypatch):
+    """Only the soft failure is skipped for a synthetic owner: when the utility tier resolves, its belts use it like anyone else's."""
+    seen = _soft(monkeypatch)
+    monkeypatch.setattr(resolver, "resolve_endpoint", lambda tier, owner=None: ("http://cheap", "cheap-model", {}))
+    assert al._resolve_belt_endpoint("internal-tool", "u", "m", {})[1] == "cheap-model"
+    assert seen == []
+
+
+def test_every_synthetic_owner_is_a_reserved_username(tmp_path):
+    """A real account can never take a synthetic owner's name (it would lose its own belt and move telemetry)."""
+    from core.auth import RESERVED_USERNAMES, AuthManager
+    from src.health_turn import HEALTH_USER, SYNTHETIC_OWNERS
+    assert SYNTHETIC_OWNERS <= RESERVED_USERNAMES
+    am = AuthManager(auth_path=str(tmp_path / "auth.json"))
+    assert am.create_user(HEALTH_USER, "a-long-password-1") is False

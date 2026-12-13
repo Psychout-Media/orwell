@@ -88,7 +88,8 @@ TOKEN_TTL = _token_ttl_seconds()  # default 24h; ORWELL_SESSION_TTL_HOURS overri
 # of those names would be denied an assistant and inconsistently owner-scoped.
 # Refuse to create or rename into any of them so the sentinels can't be
 # impersonated. (Keep this in sync with that synthetic-owner set.)
-RESERVED_USERNAMES = frozenset({"internal-tool", "api", "demo", "system"})
+# ORW-1593: "orwell-health-check" is the update health turn's owner (src/health_turn.py HEALTH_USER); a real account must never take a synthetic owner's name.
+RESERVED_USERNAMES = frozenset({"internal-tool", "api", "demo", "system", "orwell-health-check"})
 
 
 def _hash_password(password: str) -> str:

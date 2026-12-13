@@ -28,6 +28,13 @@ def engine_decided_this_message(user) -> bool:
     return (user or "") in _DECIDED
 
 
+def _synthetic_no_game(user: Optional[str], exc: BaseException) -> bool:
+    """ORW-1593: a synthetic owner (not a player) has no game, so the engine's no-game refusal is not a failure to count. Only that refusal: any other error for
+    a synthetic owner (a timeout, a code error) is still counted, and a named player's missing game always is."""
+    from src.health_turn import is_synthetic_owner
+    return is_synthetic_owner(user) and bool(getattr(exc, "no_game", False))
+
+
 async def resolve_player_move_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None,
                                               *, engine: Any = None, previous_reply: Optional[str] = None) -> Optional[dict]:
     """Resolve the player's own move from ``text`` in the engine. Returns the engine's ``playerMove`` dict ({from,to} or
@@ -62,8 +69,8 @@ async def resolve_player_move_before_narrator(text: Any, user: Optional[str], cl
         return move
     except Exception as exc:
         try:
-            from src.health_turn import is_synthetic_owner
-            if is_synthetic_owner(user):  # ORW-1593: a synthetic owner has no game; that is not a failure to count
+            if _synthetic_no_game(user, exc):
+                logger.debug("[orwell] intent-first move: no game for synthetic owner %s (not counted)", user)
                 return None
             from src import log_rings
             log_rings.record_soft_failure("player-move:resolve-failed", exc,
@@ -366,8 +373,8 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         return res
     except Exception as exc:
         try:
-            from src.health_turn import is_synthetic_owner
-            if is_synthetic_owner(user):  # ORW-1593: a synthetic owner has no game; that is not a failure to count
+            if _synthetic_no_game(user, exc):
+                logger.debug("[orwell] zone join: no game for synthetic owner %s (not counted)", user)
                 return None
             from src import log_rings
             log_rings.record_soft_failure("zone-join:failed", exc, corrected="the zone stays where it was; the prompt states it as it is", user=user)
