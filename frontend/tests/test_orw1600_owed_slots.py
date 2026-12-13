@@ -135,6 +135,10 @@ def test_the_strict_gate_refuses_the_start_in_plain_words_and_the_retry_goes_thr
     monkeypatch.setattr(oe, "get_game_state", fake_state)
     monkeypatch.setattr(oe, "pre_seed_cast", fake_pre_seed)
     monkeypatch.setattr(G, "run_genesis", fake_run_genesis)
+
+    async def fake_restart_warm(*a, **k):
+        return {"restarted": True}   # the shared refusal wrapper restarts the cast warm and adds the way back in
+    monkeypatch.setattr(importlib.import_module("src.orwell_prewarm"), "restart_warm", fake_restart_warm)
     monkeypatch.setattr(importlib.import_module("src.orwell_cast_identity"), "kickoff_identity", lambda *a, **k: None)
     monkeypatch.setattr(importlib.import_module("src.orwell_zeitgeist"), "kickoff_capture", lambda *a, **k: None)
     monkeypatch.setattr(importlib.import_module("src.orwell_cast_identity"), "applied_for", lambda *a, **k: True)  # the identity belt is not under test
@@ -151,7 +155,7 @@ def test_the_strict_gate_refuses_the_start_in_plain_words_and_the_retry_goes_thr
     res = _run(asyncio.wait_for(ti.do_create_character('{"playerName":"P"}', owner="rhino"), timeout=30))
     assert res.get("exit_code") == 1 and calls["create"] == 0                 # refused at once, the engine did not start on a floor slot
     err = res.get("error", "")
-    assert "isn't ready yet" in err and "try again" in err   # plain, in-world, with the retry path (the way back in is added once, by the shared refusal wrapper)
+    assert "isn't ready yet" in err and "try again" in err and "createCharacter again" in err   # plain, in-world, with the retry path (added once, by the shared refusal wrapper once the cast warm restarts)
     assert not re.search(r"strict|provider|402|credit|retry list", err, re.I)  # no jargon to the player
     still_down[0] = False                                                      # the provider is back: the retry goes through
     res2 = _run(ti.do_create_character('{"playerName":"P"}', owner="rhino"))
