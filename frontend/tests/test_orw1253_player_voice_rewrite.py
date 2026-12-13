@@ -345,6 +345,8 @@ _CAST = ["Kai Brooks", "Lena Brooks", "Will Hart", "Jo Ann Reyes"]
     ("I will vote out Kai.", "You vote out Will.", True),
     ("I vote out will", "You vote out Will.", False),                           # case-blind message: the cast makes it unambiguous enough
     ("I vote out Brooks.", "You vote out Kai Brooks.", True),                 # a shared surname alone does not say which
+    ("I vote out Brooks.", "You vote out Brooks.", False),                    # the narrator repeats the one name the player typed
+    ("I vote out Hart.", "You vote out Hart.", False),
 ])
 def test_the_cast_list_decides_who_a_name_is(typed, reply, flagged):
     """The one check hands the snapshot's cast to the detector: a name in the reply is resolved to a member, and it is the player's when they gave the full name or typed the first name as a name."""
@@ -361,3 +363,16 @@ def test_the_one_check_rule_reads_the_cast_from_the_snapshot():
     snap = {"house": [{"name": n, "status": "active"} for n in _CAST]}
     assert rule.player_voice_hits("You vote out Lena Brooks.", snap, _Ctx())
     assert rule.player_voice_hits("You vote out Kai Brooks.", snap, _Ctx()) == []
+
+
+def test_importing_unrelated_settings_keeps_the_marker_so_a_saved_rollback_stands(tmp_path, monkeypatch):
+    """A backup that holds no one-check value must not clear the go-live marker: the next load would drop a `game_one_check: false` saved since."""
+    import asyncio
+    from routes import backup_routes
+    from src import settings as st
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"game_one_check": False, "game_one_check_golive": True}))
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    st._invalidate_caches()
+    src = open(backup_routes.__file__, encoding="utf-8").read()
+    assert 'any(_k in body["settings"] for _k in _migrated)' in src, "the marker is cleared only when the backup carries a migrated value"

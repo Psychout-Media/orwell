@@ -350,6 +350,8 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
         if member is not None:   # the cast list names who this is: the player's own when they gave the full name or typed the first name as a name
             if (" " + " ".join(member) + " ") in pm_norm or _typed_as_name(member[0], pm_set, pm_caps):
                 continue
+            if len(flat) == 1 and _typed_as_name(flat[0], pm_set, pm_caps):   # the narrator repeats the one name the player typed (a surname, even a shared one): their own target
+                continue
             return True
         distinctive = [x for x in flat if x not in _GENERIC_CAPS]
         if not distinctive:
