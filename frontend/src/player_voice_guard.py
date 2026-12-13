@@ -307,7 +307,7 @@ _PERFECT_RE = re.compile(r"\byou(?:['\u2019]ve|\s+have)\s+(?:(?:already|just|fin
 # "once" ("agreed to it before"). A word elsewhere in the sentence ("..., and nobody knows yet"), a time point ("before the ceremony", "this week") or a number in the act ("2-1") is not.
 _RECAP_OBJ_RE = re.compile(r"^\s+to\s+(?:\d+|every|each|nothing|no\s+one|nobody|none|two|three|four|five|six|several|many|a\s+few|few)\b", re.IGNORECASE)
 # "since" is a span only with a time anchor ("since then", "since week one", "since the premiere", "ever since"); "since he lied" is "because"
-_RECAP_ADV_RE = re.compile(r"\b(?:so\s+far|ever\s+since|since\s+(?:then|(?:week|day|night)\s+\w+|the\s+(?:start|beginning|premiere|first\s+\w+))|twice|thrice|again|\w+\s+times)\b|"
+_RECAP_ADV_RE = re.compile(r"\b(?:so\s+far|ever\s+since|since\s+(?:then|yesterday|last\s+\w+|(?:week|day|night)\s+\w+|the\s+(?:start|beginning|premiere|first\s+\w+))|twice|thrice|again|\w+\s+times)\b|"
                            r"\b(?:before|yet|ever|once)\s*$", re.IGNORECASE)
 _RECAP_TAIL_RE = re.compile(r"^[,;:\u2014]\s*(?:ever\s+since|since\s+then|so\s+far|before|again|twice|\w+\s+times)\s*[.!]?\s*$", re.IGNORECASE)   # "..., ever since."
 
@@ -492,8 +492,9 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
         cur = []
     named = [c for c in (cast or []) if _name_words(c)]
     members = [_name_words(c) for c in named]
-    pm_aux = _aux_slot(player_msg, {m[0] for m in members}) if pm_caps is None else set()
     pm_targets = _player_targets(player_msg)
+    # a word the player typed as one of their own acts' targets is a name even when the same word also sits in a helper slot ("i will vote out will")
+    pm_aux = (_aux_slot(player_msg, {m[0] for m in members}) - pm_targets) if pm_caps is None else set()
 
     def spaced_typed(words: List[str]) -> bool:   # a hyphenated name the player typed with a space ("Jo Ann"), capitalised unless they typed no capitals
         return len(words) > 1 and (" " + " ".join(words) + " ") in pm_norm_sp and (pm_caps is None or words[0] in pm_caps)
@@ -582,11 +583,15 @@ def _player_said_negative_feeling(verb: str, after: List[str], player_msg: Any) 
     narrator's object (`after`, the words past the feeling verb) names nobody the player's clause does not."""
     pm = str(player_msg or "").replace("\u2019", "'")
     for clause in re.split(r"[.!?;\n]", pm):
-        words = _norm_words(clause)
-        m = re.search(r"\b" + re.escape(verb) + r"\b", clause, re.IGNORECASE)
-        # ORW-1618 review round 3: the negative must sit before the feeling, in its own comma-clause ("I trust A, not B" holds no negative feeling about A)
-        if verb in words and m and _PM_NEG_RE.search(re.split(r",", clause[:m.start()])[-1]) and not _names_new_target(after, words, clause):
-            return True
+        prev = 0
+        for m in re.finditer(r"\b" + re.escape(verb) + r"\b", clause, re.IGNORECASE):
+            # ORW-1618 review rounds 3-4: each use of the feeling is read on its own. Its negative sits before it, after the previous use and in its own comma-clause ("I trust A, not B"
+            # holds no negative feeling about A); its target is what follows it up to the next comma ("I don't trust A, but I trust B" is negative about A only)
+            head = re.split(r",", clause[prev:m.start()])[-1]
+            prev = m.end()
+            piece = re.split(r",", clause[m.start():])[0]
+            if _PM_NEG_RE.search(head) and not _names_new_target(after, _norm_words(piece), piece):
+                return True
     return False
 
 
@@ -626,14 +631,25 @@ def _obj_key(words: List[str]) -> frozenset:
     return frozenset(named or flat)
 
 
+def _opens_i_clause(words: List[str], j: int) -> bool:
+    """ "I ..." at `j` opens the next clause, unless it is the letter of a role label after a capitalised word ("Houseguest I")."""
+    return bool(_I_WORD_RE.fullmatch(words[j])) and not (words[j] == "I" and j > 0 and words[j - 1][:1].isupper() and words[j - 1] not in _NOT_A_NAME)
+
+
 def _particle_object(words: List[str]) -> List[str]:
     """The object a particle takes: the words after it up to the clause's end, the next particle, an infinitive "to", or a clause joined by "and"."""
     out: List[str] = []
-    for w in _object_span(words):
-        if w.lower() in _ACT_PARTICLES or w.lower() == "to" or _I_WORD_RE.fullmatch(w):   # "I ..." opens the next clause
+    span = _object_span(words)
+    for j, w in enumerate(span):
+        if w.lower() in _ACT_PARTICLES or w.lower() == "to" or _opens_i_clause(span, j):   # "I ..." opens the next clause
             break
         out.append(w)
     return out
+
+
+def _same_target(a: frozenset, b: frozenset) -> bool:
+    """ORW-1618: two object keys name the same target when one holds the other whole ("A" and "A Surname"); a shared word alone ("Delta" in "Alpha Delta" and "Bravo Delta") does not."""
+    return bool(a) and bool(b) and (a <= b or b <= a)
 
 
 def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
@@ -648,11 +664,11 @@ def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
             if (prev[-1:] and prev[-1] in _NEG_TOKENS) or (len(prev) == 2 and prev[1] in _NEG_HELPERS and prev[0] in _NEG_TOKENS):
                 continue   # ORW-1618: "I'm not voting with A", "I won't vote with A": a refused act is not the player's
             for j in range(i + 1, min(len(words), i + 1 + _OBJ_SCAN_MAX)):   # the message is read whole; each act up to `_OBJ_SCAN_MAX` words
-                if _I_WORD_RE.fullmatch(words[j]):
+                if _opens_i_clause(words, j):
                     break   # "..., I vote out A": the next clause is its own act
                 act = _ACT_PARTICLES.get(words[j].lower())
-                if act is None:
-                    continue
+                if act is None or words[j - 1].lower().replace("'", "").replace("\u2019", "") in _NEG_TOKENS:
+                    continue   # "with A, not against B": a refused particle is not the player's act
                 obj = _particle_object(words[j + 1:j + 1 + _OBJ_SCAN_MAX]) or [x for x in words[i + 1:j] if x.lower() not in _ACT_PARTICLES]   # "vote A out": the object sits before the particle
                 if obj:
                     acts.append((act, _obj_key(obj)))
@@ -663,12 +679,18 @@ def _act_changed(verb: str, after: List[str], player_msg: Any) -> bool:
     """True when the narrator's decision applies one act to a houseguest the player gave the other act ("I vote with A" -> "You vote out A"). False when the narrator's particle is
     not judged, its object is not one the player named with the other act, or the player's verb took no judged particle."""
     mine = _ACT_PARTICLES.get(after[0].lower()) if after else None
-    if mine is None:
-        return False
-    key = _obj_key(_particle_object(after[1:]))
+    if mine is not None:
+        key = _obj_key(_particle_object(after[1:]))
+    else:   # "You vote A out": the particle after a named object (capitalised words only, so "vote for A out of loyalty" is not an eviction)
+        j = next((k for k, w in enumerate(after[:6]) if w.lower() in _ACT_PARTICLES), None)
+        if not j or not all(w[:1].isupper() and w not in _NOT_A_NAME for w in after[:j]):
+            return False
+        mine, key = _ACT_PARTICLES[after[j].lower()], _obj_key(after[:j])
     if not key:
         return False
-    return any(act != mine and key & theirs for act, theirs in _player_acts(verb, player_msg))
+    # the acts the player gave this very target: changed only when they gave it the other act and never this one ("with A and against B" then "out B" is their own)
+    same = {act for act, theirs in _player_acts(verb, player_msg) if _same_target(key, theirs)}
+    return bool(same) and mine not in same
 
 
 def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "", cast: Optional[List[str]] = None) -> Optional[str]:

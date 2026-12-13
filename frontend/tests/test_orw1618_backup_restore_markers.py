@@ -43,7 +43,8 @@ def box(tmp_path, monkeypatch):
     def load():
         st._invalidate_caches()
         return st.load_settings()
-    return TestClient(app), write, load
+    yield TestClient(app), write, load
+    st._invalidate_caches()   # the settings read from this file must not outlive the test (a 2 s cache)
 
 
 def _restore(client, settings):
@@ -123,3 +124,15 @@ def test_a_restore_without_settings_writes_no_settings(box):
     r = client.post("/api/import", json={"presets": {}})
     assert r.status_code == 200
     assert open(st.SETTINGS_FILE).read() == before
+
+
+# ── review of #4339: a backup with only one of the two switches migrates that switch only ──
+
+@pytest.mark.parametrize("restored,kept", [("game_one_check_judge", "game_one_check"), ("game_one_check", "game_one_check_judge")])
+def test_a_backup_with_one_switch_keeps_the_other_switchs_rollback(box, restored, kept):
+    client, write, load = box
+    write({"game_one_check_golive": True, kept: False, "game_one_check_go_live_rules_version": _V})   # this box rolled `kept` back
+    _restore(client, {restored: False})   # an older backup: one switch at its pre-go-live default, no marker
+    got = load()
+    assert got[kept] is False, "the switch the backup did not supply lost its rollback"
+    assert got[restored] is True, "the restored pre-go-live default is migrated"
