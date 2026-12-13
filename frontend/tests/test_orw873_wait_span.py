@@ -24,6 +24,9 @@ def test_no_words_from_the_engine_keeps_the_minutes():
 
 def test_a_named_span_that_is_not_the_engines_is_found():
     assert ch._wait_span_mismatch("Half an hour slips by on the couch.", 150) == 30
+    assert ch._wait_span_mismatch("Half an hour elapses on the couch.", 150) == 30   # "elapse" is a time-passing cue too
+    assert ch._wait_span_mismatch("Half an hour has elapsed on the couch.", 150) == 30
+    assert ch._wait_span_mismatch("Two and a half hours elapse on the couch.", 150) is None
     assert ch._wait_span_mismatch("Two and a half hours slip by on the couch.", 150) is None
     assert ch._wait_span_mismatch("The afternoon slips by on the couch.", 150) is None  # no span named
     assert ch._wait_span_mismatch("About 45 minutes pass.", 45) is None
