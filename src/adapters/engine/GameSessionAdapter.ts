@@ -8279,6 +8279,11 @@ export class GameSessionAdapter implements GameSession {
    * knowledge content names houseguests instead of echoing raw `npc:N` ids (audit R4-03 / C-01).
    * Empty before the house exists.
    */
+  /** ORW-1624: the per-game salt for the opaque outward event ids (a digest only; never shown). */
+  eventIdSalt(): string {
+    return `${this.gameSeed ?? 0}:event-id`;
+  }
+
   publicRoster(): { id: EntityId; name: string }[] {
     if (!this.house) return [];
     return [

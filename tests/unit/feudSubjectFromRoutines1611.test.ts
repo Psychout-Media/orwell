@@ -114,7 +114,7 @@ describe("the feud's authored words and markers (review)", () => {
     const core = buildEngineCore();
     core.events.record({ id: "roomlife:review", ts: 1, type: "conflict", initiator: "npc:1", witnessSet: ["npc:1", "npc:2", PLAYER], hidden: false, content: "two houseguests are back at it over the dishes", feud: "recur" } as Any);
     const svc = new VisibleStateService(core.events, core.knowledge);
-    const seen = svc.getVisibleStateFor(PLAYER).visibleEvents.find((e) => e.id === "roomlife:review")!;
+    const seen = svc.getVisibleStateFor(PLAYER).visibleEvents.find((e) => e.type === "conflict")!; // ORW-1624: the outward id is an opaque digest, so it is found by what it is
     expect(seen, "the player saw the quarrel").toBeDefined();
     expect("feud" in seen, "the marker would tell the player of earlier, unseen quarrels").toBe(false);
     expect(svc.visibleEventsSince(PLAYER, 0).some((e) => "feud" in e)).toBe(false);

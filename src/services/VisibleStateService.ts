@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { EventStore } from "../ports/EventStore";
 import type { KnowledgeService } from "../ports/KnowledgeService";
 import type { EntityId } from "../domain/ids";
@@ -16,10 +17,25 @@ export interface VisibleState {
 /** A public houseguest roster entry (id → public display name). Non-Vault: names are public facts. */
 export type RosterEntry = { id: EntityId; name: string };
 
-/** An event as it leaves for the player: the content scrubbed, and the engine-only `feud` marker dropped (ORW-1611: a quarrel marked `recur` would tell of earlier quarrels the player never saw). */
-function outwardEvent(e: GameEvent, scrub: (s: string) => string): GameEvent {
-  const { feud: _engineOnly, ...rest } = e;
-  return { ...rest, content: scrub(e.content) };
+/**
+ * ORW-1624: the fields of an event that may leave for the player. An ALLOW-LIST, never a strip-list: a field added to `GameEvent` stays inside until it is named here with a reason.
+ * (A strip-list leaked `interactionKind`, `sceneParties`, `compRound`, `baseContent` (raw ids that undo the content scrub), `reveal`, and `feud`/`houseLife`/`seenBy` rode the same road.)
+ * `witnessSet` is the player's own audience and `hidden` is false on everything that reaches here.
+ */
+export const OUTWARD_EVENT_KEYS = ["id", "ts", "type", "initiator", "witnessSet", "hidden", "content"] as const;
+
+/** ORW-1624: ids are minted from `events.count()` (and a hidden event takes a number too), so a raw id lets the player count the events they were not shown. Outward the id is an opaque, stable digest. */
+function outwardId(id: string, salt: string): string {
+  return `ev:${createHash("sha256").update(`${salt}|${id}`).digest("hex").slice(0, 16)}`;
+}
+
+/** An event as it leaves for the player: only the allow-listed fields, the content scrubbed, the id opaque. */
+function outwardEvent(e: GameEvent, scrub: (s: string) => string, salt = ""): GameEvent {
+  const out: Record<string, unknown> = {};
+  for (const k of OUTWARD_EVENT_KEYS) out[k] = (e as unknown as Record<string, unknown>)[k];
+  out.id = outwardId(e.id, salt);
+  out.content = scrub(e.content);
+  return out as unknown as GameEvent;
 }
 
 /**
@@ -44,6 +60,12 @@ export class VisibleStateService {
     private readonly events: EventStore,
     private readonly knowledge: KnowledgeService,
   ) {}
+
+  private idSalt: () => string = () => "";
+  /** ORW-1624: the per-game salt of the opaque outward event ids (so a digest cannot be rebuilt from a guessed id). */
+  setIdSalt(fn: () => string): void {
+    this.idSalt = fn;
+  }
 
   /** Wire the public roster so player-facing content names houseguests instead of echoing ids. */
   setRoster(fn: () => readonly RosterEntry[]): void {
@@ -94,7 +116,7 @@ export class VisibleStateService {
       forEntity: entity,
       visibleEvents: this.events
         .query({ witnessedBy: entity })
-        .map((e) => outwardEvent(e, scrub)),
+        .map((e) => outwardEvent(e, scrub, this.idSalt())),
       knowledge: this.knowledge
         .knownTo(entity)
         .map((k) => this.toPlayerKnowledge({ ...k, content: scrub(k.content), ...(k.gist !== undefined ? { gist: scrub(k.gist) } : {}) })),
@@ -114,7 +136,7 @@ export class VisibleStateService {
     return this.events
       .eventsSince(Math.max(0, fromIndex))
       .filter((e) => classify(e, entity) === "VISIBLE")
-      .map((e) => outwardEvent(e, scrub));
+      .map((e) => outwardEvent(e, scrub, this.idSalt()));
   }
 
   /**
