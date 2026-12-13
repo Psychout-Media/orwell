@@ -943,6 +943,7 @@
   // and mark the shared flag so models.js won't rewrite the "/setup" copy back into welcome-sub.
   function _hideWelcomeForStartedGame() {
     try { window._orwellGameStarted = true; } catch (_) {}
+    try { _castCueStop(); } catch (_) {}   // ORW-676: the interview progress cue ends when the season starts
     try {
       if (window.chatModule && typeof window.chatModule.hideWelcomeScreen === "function") {
         window.chatModule.hideWelcomeScreen();

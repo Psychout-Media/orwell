@@ -264,3 +264,13 @@ def test_an_in_flight_402_shrinks_the_queue_to_one_until_a_shot_lands(env, monke
     assert all(o == b"png" for o in out)
     assert P.billing_breaker_open() is False
     assert P.effective_image_parallel() == 3  # a landed shot lifts the back-pressure
+
+
+def test_orw676_the_interview_progress_cue_stops_when_the_season_starts():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "static" / "js" / "orwellOnboarding.js").read_text()
+    body = js[js.index("function _hideWelcomeForStartedGame"):]
+    body = body[:body.index("\n  }\n")]
+    assert "_castCueStop()" in body
+    # it rides the existing started gate + gamechanged listener, never a new dispatcher
+    assert "new CustomEvent(\"orwell:gamechanged\"" not in js
