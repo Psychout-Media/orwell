@@ -40,6 +40,7 @@
   var API_BASE = window.API_BASE || "";
   var PROTOCOL = 1;
   var HELLO_TIMEOUT_MS = 3000;   // ~3s to first `ack` (§6 negotiation)
+  var HELLO_SLOW_SERVER_MAX_MS = 15000;   // ORW-1587: an OPEN socket whose hello answer is late is waited out this long (game build) before the blocked-network fallback
   var RECONNECT_BASE_MS = 500;
   var RECONNECT_MAX_MS = 15000;
   var RECONNECT_GIVEUP = 6;      // consecutive failed reconnects → permanent fallback
@@ -960,8 +961,11 @@
     // ~3s upgrade budget: no `ack` in time ⇒ blocked proxy / dead route ⇒
     // permanent fallback (§6). We never hang the player on a wedged upgrade.
     _clearHelloTimer();
-    _helloTimer = setTimeout(function () {
+    _helloTimer = setTimeout(function onHelloTimeout() {
       if (_mode === "ws") return;
+      // ORW-1587: the socket OPENED and only the answer to its hello is late: a slow server (a reload on a busy box), not a network that blocks the connection. A first connect in the game build
+      // (no other transport) waits for it, bounded, instead of the permanent blocked-network fallback, which bounced a line queued before the reload back into the message box.
+      if (!_everLive && _gameBuild() && _sock === sock && sock.readyState === 1 && _now() - _connectStartedAt < HELLO_SLOW_SERVER_MAX_MS) { _helloTimer = setTimeout(onHelloTimeout, 250); return; }
       // ORW-308: a RECONNECT whose hello is unanswered is a flaky link, not a blocked proxy: close and let onclose schedule the retry.
       if (_everLive && _gameBuild()) { try { sock.close(); } catch (_) {} if (_sock === sock) _onSocketGone(sock); return; }
       try { sock.close(); } catch (_) {} _goFallback("proxy");
