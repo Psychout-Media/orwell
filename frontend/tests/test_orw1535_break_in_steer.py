@@ -11,3 +11,10 @@ def test_a_break_in_on_a_private_word_is_voiced_plainly_with_no_outcome():
 def test_an_ordinary_interruption_is_unchanged():
     s = H._interruption_steer({"interruption": {"npc": "Role A", "desire": "plea"}})
     assert "steps into the player's conversation" in s and "private word" not in s
+
+
+def test_a_break_in_that_also_confides_keeps_the_engine_authored_sentence():
+    """cubic/greptile on #4313: the breaksIn branch returned before the `tells` branch, so a disclosure the engine had already recorded as told was never voiced."""
+    s = H._interruption_steer({"interruption": {"npc": "Role A", "desire": "plea", "breaksIn": True, "tells": "Role A says they are seeing someone back home."}})
+    assert "breaks in on the private word" in s
+    assert "Role A says they are seeing someone back home." in s

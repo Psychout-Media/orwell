@@ -48,6 +48,10 @@ describe("nobody steps in on a private talk, except the one narrow break-in (TC-
     const head = SRC.slice(i, i + 12000);
     expect(head, "a talk already broken into admits nobody, before any ranking").toContain("if (privHold && live.talkHold?.brokeIn === true) return null;");
     expect(head.indexOf("if (privHold && live.talkHold?.brokeIn === true) return null;"), "that gate comes before any ranking").toBeLessThan(head.indexOf("rankApproaches"));
+    expect(head).toContain("const priv = live.playedGame === true ? this.talkHoldNow() : null;");
+    expect(head).toContain("const privHold = priv?.private ? priv : null;");
+    const hold = head.indexOf("const priv = live.playedGame === true ? this.talkHoldNow() : null;");
+    expect(hold, "the private-talk hold is read before ranking").toBeLessThan(head.indexOf("rankApproaches"));
     const gate = head.indexOf("const picked = privHold ?");
     expect(gate, "the private-talk gate exists").toBeGreaterThan(0);
     const body = head.slice(gate, gate + 900);

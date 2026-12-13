@@ -1110,11 +1110,15 @@ export interface LiveSeasonState {
   appointments?: Array<{ entry: string; npc: string; room: string; hour: number; /** set once the houseguest has reached the room */ there?: true }>;
   /** ORW-1313: invitations that ended without the player coming, waiting to be handed to the narrator once (engine-only, played games only). */
   invitationBroke?: Array<{ npc: string; why: "pulled-away" | "room-unavailable" | "lapsed" }>;
-  talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the hold came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true; /** ORW-1523: the game hour the talk began. */ since?: number; /** ORW-1535: an urgent want already broke into this talk (at most one per talk). */ brokeIn?: true; /** ORW-1523: who has walked in on it: `left` / `listening` gave it room (since `at`), `stayed` did not; no answer = not asked. */ joined?: Record<string, { at: number; answer?: "left" | "stayed" | "listening" }> };
+  talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the hold came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true; /** ORW-1523: the game hour the talk began. */ since?: number; /** ORW-1535: a break-in already happened in this talk (an urgent want, or ORW-1603's pull-away): at most one per talk. */ brokeIn?: true; /** ORW-1523: who has walked in on it: `left` / `listening` gave it room (since `at`), `stayed` did not; no answer = not asked. */ joined?: Record<string, { at: number; answer?: "left" | "stayed" | "listening" }> };
   /** ORW-727b (engine-only, persisted, played games only): a houseguest's OWN ask for a private word, standing until the hour it lapses; the player accepts it through the same lever (the room, when the houseguest has one in mind). */
   talkAsk?: { npc: string; until: number; /** ORW-1174: the room they have in mind (a new HOH's own room); the player's yes goes there unless they name another. */ room?: string };
-  /** ORW-1603 (engine-only, persisted, played games only): a houseguest asked to take the player's private-talk partner away. `turn` = the player turn whose reply shows the ask; the partner answers at a later turn (or at once when the player objects). `outcome` once answered, shown on `shownTurn` and then cleared. */
-  talkPull?: { npc: string; partner: string; room: string; turn: number; at: number; objected?: true; outcome?: "went" | "stayed"; shownTurn?: number };
+  /**
+   * ORW-1603 (engine-only, persisted, played games only): a houseguest (`npc`, the puller) asked to take the player's private-talk partner (`partner`) away, in `room`, at game hour `at` (absolute, `absHour`).
+   * `turn` = the player turn whose reply shows the ask; the partner answers two turns on (the player has a whole turn to object), or at once when the player objects (`objected`). `outcome` once answered, shown on
+   * `shownTurn`; after that turn the whole object is removed. `blocked` = how often the partner agreed but the two could not leave yet (a second time lapses the ask).
+   */
+  talkPull?: { npc: string; partner: string; room: string; turn: number; at: number; objected?: true; outcome?: "went" | "stayed"; shownTurn?: number; blocked?: number };
   /** ORW-701 (engine-only, persisted): the running sequence that keeps every aimed-at-player record's id unique. Only ever grows. */
   aimedSeq?: number;
   /** ORW-611: the last day the aimed-at-player tick ran (once a day). */

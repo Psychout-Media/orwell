@@ -4,6 +4,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { resolvePending } from "../../features/support/answerPending";
 import { PLAYER } from "../../src/domain/ids";
 import { PULL_AWAY, boldnessOf, partnerGoesWith, pullAwayWill } from "../../src/engine/talkWalkIn";
+import { HOUSE_ADJACENCY, roomDisplayName, type Room } from "../../src/domain/house";
 
 /**
  * ORW-1603 (ORW-1535 slice 2): a houseguest bonded to the player's talk partner, who reads the player as a danger to that bond, can come to take the partner away. Rare, once per talk, shown; the partner decides from
@@ -27,7 +28,7 @@ describe("ORW-1603: the pure rules", () => {
 });
 
 type S = any;
-afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(false));
+afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(null));
 type Lean = "puller" | "player" | "slight-puller";
 const step = (s: S): void => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 const set = (s: S, a: string, b: string, v: Record<string, number>): void => { Object.assign(s.rel.edge(a, b), v); };
@@ -70,6 +71,14 @@ function message(s: S, id: string, partner: string): { facts: S; board: S } {
   if (s.live.talkHold?.npc === partner) s.noteConversationPartners([partner]);
   return { facts, board };
 }
+/** The partner answers two turns after the ask: the next message only lets the player object (the ask still stands), the one after brings the answer. */
+function answer(s: S, partner: string, how: Lean, puller: string): { facts: S; board: S } {
+  lean(s, partner, puller, how);
+  message(s, "wait", partner);
+  expect(s.live.talkPull?.outcome, "the next message is the player's turn to object: no answer yet").toBeUndefined();
+  lean(s, partner, puller, how);
+  return message(s, "answer", partner);
+}
 /** Messages until the puller asks for the partner (null when they never did on this seed). */
 function untilAsked(t: { s: S; partner: string; puller: string; events: () => S[] }, how: Lean): { board: S } | null {
   for (let i = 0; i < 24; i++) {
@@ -97,8 +106,7 @@ describe("ORW-1603: through played seeds", () => {
       expect(s.presence.get(puller), "the one who asked came into the room").toBe(room);
       expect(s.presence.get(partner), "the partner has not moved yet").toBe(room);
       expect(s.live.talkHold.brokeIn, "once per talk").toBe(true);
-      lean(s, partner, puller, how);
-      const { facts, board } = message(s, "answer", partner);
+      const { facts, board } = answer(s, partner, how, puller);
       const out = s.live.talkPull?.outcome;
       expect(out, `seed ${seed}: answered`).toBeDefined();
       if (out === "went") {
@@ -134,15 +142,14 @@ describe("ORW-1603: through played seeds", () => {
       asks++;
       const { s, partner, puller } = t;
       const room = s.live.talkPull.room;
-      lean(s, partner, puller, "player");
-      message(s, "answer", partner);
+      answer(s, partner, "player", puller);
       expect(s.live.talkPull.outcome).toBe("stayed");
       expect(s.presence.get(partner)).toBe(room);
       expect(s.live.talkHold?.npc, "the talk goes on").toBe(partner);
       lean(s, partner, puller, "player");
       message(s, "after", partner);
       expect(s.live.talkPull, "told once, then cleared").toBeUndefined();
-      expect(s.presence.get(partner)).toBe(room);
+      if (s.live.talkHold?.npc === partner) expect(s.presence.get(partner), "while the talk holds, the partner is still in it").toBe(room);
     }
     expect(asks).toBeGreaterThan(0);
   }, 600_000);
@@ -156,7 +163,7 @@ describe("ORW-1603: through played seeds", () => {
       const { s, partner, puller } = t;
       lean(s, partner, puller, "player");
       const before = { ...s.rel.edge(puller, partner) };
-      message(s, "answer", partner);
+      answer(s, partner, "player", puller);
       if (s.live.talkPull?.outcome !== "stayed") continue;
       refusals++;
       const after = s.rel.edge(puller, partner);
@@ -174,8 +181,7 @@ describe("ORW-1603: through played seeds", () => {
     for (let seed = 1; seed < 60 && wentUnopposed < 2; seed++) { // the control: the same lean with no objection goes
       const t = talk(seed, n++);
       if (!t || !untilAsked(t, "slight-puller")) continue;
-      lean(t.s, t.partner, t.puller, "slight-puller");
-      message(t.s, "answer", t.partner);
+      answer(t.s, t.partner, "slight-puller", t.puller);
       if (t.s.live.talkPull?.outcome === "went") wentUnopposed++;
     }
     expect(wentUnopposed, "unopposed, a partner leaning slightly to the one asking goes").toBeGreaterThan(0);
@@ -194,5 +200,103 @@ describe("ORW-1603: through played seeds", () => {
       expect(s.live.talkPull.objected).toBe(true);
     }
     expect(objected).toBeGreaterThan(0);
+  }, 600_000);
+
+  /** Seeds with a standing ask from the puller, `count` of them, each handed to `body`. */
+  const withAsk = (how: Lean, count: number, body: (t: { s: S; partner: string; puller: string; events: () => S[] }) => boolean | void): number => {
+    let done = 0, n = 0;
+    for (let seed = 1; seed < 60 && done < count; seed++) {
+      const t = talk(seed, 1000 + n++);
+      if (!t || !untilAsked(t, how)) continue;
+      if (body(t) !== false) done++;
+    }
+    return done;
+  };
+
+  it("review: an objection made after the next message has been announced still counts (the narrator's askForPrivacy comes after the settle)", () => {
+    const done = withAsk("slight-puller", 2, ({ s, partner, puller }) => {
+      const room = s.live.talkPull.room;
+      lean(s, partner, puller, "slight-puller");
+      message(s, "objects", partner); // the player's next message is settled first ...
+      const r = s.askForPrivacy({ npcIds: [puller] }); // ... and only then does the narrator call the lever
+      expect(r.pull).toEqual({ puller: s.nameOf(puller), partner: s.nameOf(partner), outcome: "stayed" });
+      expect(s.presence.get(partner)).toBe(room);
+    });
+    expect(done).toBeGreaterThan(0);
+  }, 600_000);
+
+  it("review: the narrator may name the one who asked by their name, not only their id", () => {
+    const done = withAsk("slight-puller", 2, ({ s, partner, puller }) => {
+      lean(s, partner, puller, "slight-puller");
+      const r = s.askForPrivacy({ npcIds: [s.nameOf(puller)] });
+      expect(r.pull?.outcome).toBe("stayed");
+      expect(s.live.talkPull.objected).toBe(true);
+    });
+    expect(done).toBeGreaterThan(0);
+  }, 600_000);
+
+  it("review: both go or neither: when the one who asked cannot move, the partner who agreed stays put, and it is not a refusal (no hidden fold)", () => {
+    const done = withAsk("puller", 2, ({ s, partner, puller }) => {
+      const room = s.live.talkPull.room;
+      const kept = s.roomKeptFrom.bind(s);
+      s.roomKeptFrom = (id: string, r: Room) => id === puller ? true : kept(id, r); // the asker's move is refused by the one move path
+      const before = { ...s.rel.edge(puller, partner) };
+      answer(s, partner, "puller", puller);
+      expect(s.presence.get(partner), "the partner did not leave alone").toBe(room);
+      expect(s.presence.get(puller)).toBe(room);
+      expect(s.live.talkPull?.outcome, "not answered as a refusal").toBeUndefined();
+      expect(s.rel.edge(puller, partner).trust).toBe(before.trust);
+      expect(s.rel.edge(puller, partner).affinity).toBe(before.affinity);
+    });
+    expect(done).toBeGreaterThan(0);
+  }, 600_000);
+
+  it("review: a partner who agreed but has no door open to the two is not treated as refusing; a second try lapses the ask", () => {
+    const done = withAsk("puller", 2, ({ s, partner, puller }) => {
+      const room = s.live.talkPull.room as Room;
+      const access = s.roomAccessFor.bind(s);
+      s.roomAccessFor = (r: Room, id: string) => (HOUSE_ADJACENCY.get(room) ?? []).includes(r) ? "closed" : access(r, id);
+      const before = { ...s.rel.edge(puller, partner) };
+      answer(s, partner, "puller", puller);
+      expect(s.live.talkPull?.outcome).toBeUndefined();
+      expect(s.live.talkPull?.blocked).toBe(1);
+      expect(s.rel.edge(puller, partner).trust).toBe(before.trust);
+      lean(s, partner, puller, "puller");
+      message(s, "again", partner);
+      expect(s.live.talkPull, "lapsed").toBeUndefined();
+      expect(s.presence.get(partner)).toBe(room);
+    });
+    expect(done).toBeGreaterThan(0);
+  }, 600_000);
+
+  it("review: when an objection sends both away and nobody is left to ask, the answer is saved", () => {
+    const done = withAsk("puller", 2, ({ s, partner, puller }) => {
+      lean(s, partner, puller, "puller");
+      const others = [...s.presence].filter(([id, r]: [string, string]) => r === s.live.talkPull.room && id !== PLAYER && id !== partner && id !== puller);
+      if (others.length) return false; // only the case where the two leaving empties the room
+      let saves = 0;
+      const persist = s.persist.bind(s);
+      s.persist = () => { saves++; return persist(); };
+      const r = s.askForPrivacy({ npcIds: [puller] });
+      if (r.pull?.outcome !== "went") return false;
+      expect(r.outcome).toBe("nobody");
+      expect(saves, "the walk-out and the answer are persisted").toBeGreaterThan(0);
+    });
+    expect(done).toBeGreaterThan(0);
+  }, 600_000);
+
+  it("review: a talk that walks to another room with the two is still the same talk, so its one break-in stays spent", () => {
+    const done = withAsk("player", 2, ({ s, partner, puller }) => {
+      answer(s, partner, "player", puller); // the ask is answered (stayed): the talk's break-in is spent
+      if (!s.live.talkHold?.brokeIn) return false;
+      const here = s.presence.get(PLAYER) as Room;
+      const dest = (HOUSE_ADJACENCY.get(here) ?? []).find((r) => r !== "diary-room" && s.roomAccessFor(r, PLAYER) === "open" && s.roomAccessFor(r, partner) === "open" && !s.bedroomLocked(r)) as Room | undefined;
+      if (!dest) return false;
+      s.noteMessage({ messageId: "walk" });
+      s.resolvePlayerMove({ text: `Come with me, let's go to the ${roomDisplayName(dest)} together.` });
+      if (s.presence.get(partner) !== dest || s.live.talkHold?.npc !== partner) return false; // the partner did not come along on this seed
+      expect(s.live.talkHold.brokeIn, "still spent after the walk").toBe(true);
+    });
+    expect(done).toBeGreaterThan(0);
   }, 600_000);
 });

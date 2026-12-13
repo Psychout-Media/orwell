@@ -10,7 +10,7 @@ import { BREAK_IN, boldnessOf, breakInWill } from "../../src/engine/talkWalkIn";
  * ORW-1535: a houseguest with business that cannot wait can break in on a private word, rarely, with a reason, once per talk, and the board says so (the narrator shows it). Roles only.
  * The real session is parked at a quiet moment, the player asks a houseguest for a private word, and the clock is set to the hours before the next event.
  */
-afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(false));
+afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(null));
 const SEEDS = [3, 13, 17, 21, 25, 5, 8, 11];
 
 function privateTalk(seed: number, archetype: string, hoursBefore: number): any | null {
@@ -29,7 +29,7 @@ function privateTalk(seed: number, archetype: string, hoursBefore: number): any 
   const partner = s.livingIds().find((x: string) => x !== PLAYER);
   s.askToTalkAlone({ npcId: partner, private: true });
   if (!s.live.talkHold?.private) return null; // the houseguest did not agree to a private word on this seed
-  for (const n of s.house.npcs) n.character.archetype = archetype;
+  for (const n of s.house.npcs) { n.character.archetype = archetype; n.character.strategyStyle = "strategic"; } // a neutral style (no boldness shift), so the archetype alone is what is tested
   const m = nextMilestone(s.live);
   if (!m) return null;
   s.live.nightDepth = m.targetHour - hoursBefore;
@@ -76,5 +76,22 @@ describe("ORW-1535: through a real session", () => {
       }
     }
     expect(shown, "at least one seed showed the break-in on the board").toBeGreaterThan(0);
+  });
+});
+
+describe("ORW-1535 review: a break-in reached through a wait (hangOut) is still the talk's one break-in", () => {
+  it("the wait's approach marks the talk as broken into, so no second break-in or pull-away follows", () => {
+    let viaWait = 0;
+    for (const seed of SEEDS) {
+      const s = privateTalk(seed, "hothead", 1); if (!s) continue;
+      const pick = s.desireApproach.bind(s);
+      let broke = false;
+      s.desireApproach = (ids: string[]) => { const r = pick(ids); if (r?.breakIn && !r.capped) broke = true; return r; };
+      s.hangOut({ maxMinutes: 60 });
+      if (!broke) continue;
+      viaWait++;
+      if (s.live.talkHold) expect(s.live.talkHold.brokeIn, "the wait spent the talk's break-in").toBe(true);
+    }
+    expect(viaWait, "a wait reached a break-in on some seed").toBeGreaterThan(0);
   });
 });
