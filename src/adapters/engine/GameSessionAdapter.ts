@@ -27209,8 +27209,8 @@ export class GameSessionAdapter implements GameSession {
     const named = new Set(req.names.map((n) => String(n).trim().toLowerCase()));
     const room = pe.stage === "toast" ? pe.order : pe.order.slice(0, pe.arrived); // ORW-1573 slice 3: before the circle, never someone who has not walked in
     const witnesses = [...room]; // the knowledge wall: before the player has walked in (`arrived <= playerPos`) they are not in `room`, so they are not a witness and do not know it
-    const tell = (id: EntityId): void => {
-      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, witnesses, "toast-speech");
+    const tell = (id: EntityId, seen?: readonly string[]): void => {
+      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, seen ? [...seen] : witnesses, "toast-speech");
       (pe.toastShown ?? (pe.toastShown = [])).push(id);
       if (pe.introduced) this.recordIntroduction(id);
     };
@@ -27219,16 +27219,18 @@ export class GameSessionAdapter implements GameSession {
     let retracted = 0;
     const held = (pe.toastDraft ?? []) as EntityId[];
     if (!draft && held.length > 0) {
+      const seenThen = pe.toastDraftSeen ?? {};
       delete pe.toastDraft;
+      delete pe.toastDraftSeen;
       for (const id of held) {
-        if (named.has(this.nameOf(id).trim().toLowerCase())) tell(id); else retracted++;
+        if (named.has(this.nameOf(id).trim().toLowerCase())) tell(id, seenThen[id]); else retracted++; // told to who was in the room when it was voiced, not who is by now
       }
     }
     if (pe.stage !== "toast" && pe.stage !== "entrances") { if (held.length) this.backgroundPersist(); return { recorded: 0, ...(retracted ? { retracted } : {}) }; }
     const done = new Set([...toastDone(pe), ...(pe.toastDraft ?? [])]);
     const ids = room.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
     for (const id of ids) {
-      if (draft) (pe.toastDraft ??= []).push(id); else tell(id);
+      if (draft) { (pe.toastDraft ??= []).push(id); (pe.toastDraftSeen ??= {})[id] = witnesses.map(String); } else tell(id);
     }
     if (ids.length || retracted || held.length) this.backgroundPersist();
     return { recorded: ids.length, ...(retracted ? { retracted } : {}) };

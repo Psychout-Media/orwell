@@ -137,6 +137,31 @@ describe("ORW-1573: a toast shown ahead of its release is never released again",
     expect(checked, "the sample has seeds where houseguests walk in before the player").toBeGreaterThan(0);
   });
 
+  it("ORW-1616: a held toast is told to who was in the room when it was voiced, not to a houseguest who walked in before the reply was confirmed", () => {
+    let checked = 0;
+    for (const seed of [41, 44, 3, 5, 7, 9]) {
+      const sb = new GameSessionRegistry().sandboxFor(`t1573-${n++}`);
+      sb.session.setPremiereEntrancesEnabled(true);
+      sb.session.createCharacter({ playerName: "The Player", seed });
+      const pe = () => sb.session.snapshot().live!.premiereEntrance!;
+      for (let i = 0; i < 40 && pe().arrived < 2; i++) sb.session.advanceGame();
+      if (pe().stage !== "entrances") continue;
+      const early = sb.session.premiereIntros()!.entrance!.arrivedNames![0]!;
+      const before = pe().arrived;
+      sb.session.recordToastsShown({ names: [early], phase: "draft" });
+      for (let i = 0; i < 60 && pe().arrived < before + 2 && pe().stage === "entrances"; i++) sb.session.advanceGame(); // past the player's own walk-in, to the next houseguest
+      if (pe().arrived < before + 2) continue;
+      const late = pe().order[pe().arrived - 1]!;
+      if (late === PLAYER) continue;
+      sb.session.recordToastsShown({ names: [early] });
+      const ev = sb.engine.events.queryAll().find((e) => e.content === `${early} gives a toast`)!;
+      expect(ev, "the held toast is told once the reply confirms it").toBeDefined();
+      expect(ev.witnessSet, "someone who walked in after it was voiced did not hear it").not.toContain(late);
+      checked++;
+    }
+    expect(checked, "at least one seed walks a houseguest in between the draft and its confirmation").toBeGreaterThan(0);
+  });
+
   it("ORW-1616: a houseguest held back by a draft reading is told only when the shown reply confirms them, and released again (toasting once) when it does not", async () => {
     const { sb, server } = circle(41);
     const toasts = new Map<string, number>();
