@@ -960,7 +960,7 @@ def _frame_hang_out_wait(user, game_state, briefing=None) -> str:
 # ("an hour before dinner" is not the wait).
 _COMPOUND_SPAN_RE = re.compile(r"\b(an?|" + _WAIT_NUM_PAT + r")\s+hours?\s+and\s+(" + _WAIT_NUM_PAT + r")\s+(?:minutes?|mins?)\b", re.IGNORECASE)
 _TIME_PASSED_CUE_RE = re.compile(
-    r"\b(?:pass(?:es|ed|ing)?|slip(?:s|ped|ping)?|drift(?:s|ed|ing)?|(?:go(?:es)?|went|gone|going)\s+by|crawl(?:s|ed|ing)?|tick(?:s|ed|ing)?|stretch(?:es|ed|ing)?|"
+    r"\b(?:pass(?:es|ed|ing)?|slip(?:s|ped|ping)?|drift(?:s|ed|ing)?|(?:go(?:es)?|went|gone|going)\s+by|crawl(?:s|ed|ing)?|tick(?:s|ed|ing)?|stretch(?:es|ed|ing)?|elaps(?:e|es|ed|ing)|"
     r"spen[dt]|spending|wait(?:s|ed|ing)?|later|for)\b", re.IGNORECASE)
 
 
