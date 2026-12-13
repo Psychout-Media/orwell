@@ -85,6 +85,7 @@ def _stopped_overrun(stack, sid, tag, released):
     assert stopped, "the open reply was not stoppable"
     gate.set()
     t.join(timeout=90)
+    assert not t.is_alive(), "the stopped turn never finished"
     assert "error" not in out, out.get("error")
     shown = out.get("text") or ""
     return shown, [name for name in everyone if _line(name) in shown and name not in released]
