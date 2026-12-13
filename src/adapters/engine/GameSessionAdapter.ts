@@ -13189,6 +13189,7 @@ export class GameSessionAdapter implements GameSession {
       for (const g of gone) pe.spoke.push(g);
       batch = nextToastRelease(all, [...toastDone(pe), ...heldBack], me, TOAST_BATCH * batches);
       if (batch.length === 0) { // nobody left in the room to release: the circle closes now
+        if (heldBack.length > 0 && all.every((x) => toastDone(pe).includes(x) || heldBack.includes(x))) { this.persist(); return { ...this.advanceView(null) }; } // ORW-1616: only held-back houseguests remain (the absent ones passed): the circle waits for the shown reply's reading, it does not close on them
         if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS);
         pe.stage = "done";
         s.champagneCircle = "done";
