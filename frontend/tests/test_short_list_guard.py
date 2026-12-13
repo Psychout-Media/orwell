@@ -175,3 +175,14 @@ def test_the_sample_shapes_of_the_pre_2866_moment_prompt_are_found():
 def test_an_apostrophe_in_plain_prose_is_not_a_quoted_sample():
     prose = 'export const P = "The player\'s own words stay theirs; it isn\'t your place to speak, and the host\'s role isn\'t yours either.";\n'
     assert run({"ts": {"src/engine/p.ts": prose}}) == []
+
+
+def test_a_name_ending_in_choice_is_not_a_deal_but_the_real_ones_still_are():
+    # ORW-1591: `foo_choice(x, LIST)` is a helper whose name merely ends in "choice"; `random.choice(LIST)` and `_pick_one(LIST)` still deal
+    def py(call):
+        return {"py": {"frontend/src/p.py": f"import random\nITEMS = (\"a1\", \"b2\", \"c3\")\ndef f(x):\n    return {call}\n"}}
+
+    assert run(py("foo_choice(x, ITEMS)")) == []
+    assert run(py("_note_forced_choice(x, ITEMS)")) == []
+    assert len(run(py("random.choice(ITEMS)"))) == 1
+    assert len(run(py("_pick_one(ITEMS)"))) == 1
