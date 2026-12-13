@@ -9,6 +9,9 @@ import { PLAYER } from "../../src/domain/ids";
 import type { EntityId } from "../../src/domain/ids";
 import { answerPending } from "../support/answerPending";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
+import { defaultOnFrom } from "../../src/domain/flagDefaults";
+import { playToCrown } from "../../tests/support/playToCrown";
+import { expectedRoundtable } from "../../tests/support/juryRoundtableCheck";
 
 /**
  * Feature 0129 — the jury house (slices 1-4 built: the roster projection, jurors voiced from their own knowledge, the
@@ -446,25 +449,22 @@ Then("nothing the player or jurors said in the jury house reaches that active ho
 
 Given("the jury-house experience with the roundtable at its default", function (this: W) {
   // ORW-1609: the roundtable ships ON; it reads only the NPC jurors' own reads, so the player using the jury house still changes nothing seeded.
-  assert.equal(new GameSessionRegistry().sandboxFor("jh0129-rt-default").session.juryRoundtableEnabledNow(), process.env.ORWELL_JURY_ROUNDTABLE !== "0" && process.env.ORWELL_FLAGS_OFF !== "1");
+  assert.equal(new GameSessionRegistry().sandboxFor("jh0129-rt-default").session.juryRoundtableEnabledNow(), defaultOnFrom(process.env.ORWELL_JURY_ROUNDTABLE, process.env.ORWELL_FLAGS_OFF)); // the flag's own parser (0 / false / off)
 });
 
 // --- Scenario: the jury roundtable moves the NPC jurors' reads before the vote (ORW-1609) -----------------------
 
-type JuryWhy = { kind: string; by: string; options: Array<{ terms: Array<[string, number]> }> };
-interface RtState { rtOn?: Record<string, unknown>; rtOff?: Record<string, unknown> }
-function rtSeason(seed: number, on: boolean): Record<string, unknown> {
-  const s = new GameSessionRegistry().sandboxFor(`jh0129-rt-${seed}-${on}`).session;
+type JuryWhy = Parameters<typeof expectedRoundtable>[0][number];
+interface RtState { rtOn?: Record<string, unknown>; rtOff?: Record<string, unknown>; rtRel?: Parameters<typeof expectedRoundtable>[2] }
+function rtSeason(seed: number, on: boolean): { live: Record<string, unknown>; rel: Parameters<typeof expectedRoundtable>[2] } {
+  const sb = new GameSessionRegistry().sandboxFor(`jh0129-rt-${seed}-${on}`);
+  const s = sb.session;
   s.setJuryRoundtableEnabled(on);
   s.createCharacter({ playerName: "The Player", seed });
-  for (let i = 0; i < 9000; i++) {
-    const v = s.advanceGame();
-    if (v.pending) { const req = answerPending(v.pending); if (req) s.submitDecision(req); }
-    if (v.finished) break;
-  }
+  playToCrown(s); // the one shared driver (tests/support/playToCrown.ts), the same the unit test plays
   const live = s.snapshot().live as unknown as Record<string, unknown>;
   assert.ok(live.winner, "the season reached its crown");
-  return live;
+  return { live, rel: sb.engine.relationships as unknown as Parameters<typeof expectedRoundtable>[2] };
 }
 const rtWhys = (live: Record<string, unknown>): JuryWhy[] => ((live.decisionWhy ?? []) as JuryWhy[]).filter((w) => w.kind === "jury-vote");
 const rtParts = (w: JuryWhy): number[] => w.options.flatMap((o) => o.terms.filter(([n]) => n === "roundtable").map(([, v]) => v));
@@ -472,9 +472,10 @@ const rtParts = (w: JuryWhy): number[] => w.options.flatMap((o) => o.terms.filte
 Given("a seeded season played to its finale with the roundtable on and again with it off", function (this: W & RtState) {
   for (const seed of [1, 2, 3, 4, 5]) {
     const on = rtSeason(seed, true);
-    if (!rtWhys(on).some((w) => rtParts(w).length > 0)) continue;
-    this.rtOn = on;
-    this.rtOff = rtSeason(seed, false);
+    if (!rtWhys(on.live).some((w) => rtParts(w).some((v) => v !== 0))) continue;
+    this.rtOn = on.live;
+    this.rtRel = on.rel;
+    this.rtOff = rtSeason(seed, false).live;
     return;
   }
   assert.fail("no seed in 1..5 had an NPC juror who talks to another juror");
@@ -485,9 +486,17 @@ Then("everything before the finale vote is the same in both", function (this: W 
 });
 
 Then("with the roundtable on an NPC juror's recorded reason carries what the jurors they talk to think", function (this: W & RtState) {
-  const moved = rtWhys(this.rtOn!).filter((w) => rtParts(w).length > 0);
+  const whys = rtWhys(this.rtOn!);
+  const moved = whys.filter((w) => rtParts(w).some((v) => v !== 0));
   assert.ok(moved.length > 0);
-  for (const w of moved) assert.notEqual(w.by, PLAYER);
+  // review of #4335: the part is exactly half the capped pull of the mean pre-talk margin of the jurors this one talks to, toward the first finalist
+  const finalists = this.rtOn!.finalTwo as string[];
+  const want = expectedRoundtable(whys, finalists, this.rtRel!);
+  for (const w of whys) {
+    assert.notEqual(w.by, PLAYER);
+    const toFirst = (w.options.find((o) => o.option === finalists[0])?.terms ?? []).find(([n]) => n === "roundtable")?.[1] ?? 0;
+    assert.ok(Math.abs(toFirst - want.get(w.by)!) < 1e-9, `${w.by}: roundtable part ${toFirst}, expected ${want.get(w.by)}`);
+  }
 });
 
 Then("with it off no juror's reason carries the roundtable, and the player-juror is never moved by the room", function (this: W & RtState) {
