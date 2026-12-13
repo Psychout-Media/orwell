@@ -606,6 +606,26 @@ def _quote_then_you_say(part: str, outside: str, q_open_before: bool, pm_norm: s
     return bool(inner) and inner not in pm_norm
 
 
+# ORW-1618 slice 2: the particle a vote takes decides which act it is: "with" sides with the target, "out" / "against" / "off" evicts it. "to" (an infinitive carries the act), "for"
+# (it can mean either) and no particle are not judged.
+_ACT_PARTICLES = {"with": "with", "out": "evict", "against": "evict", "off": "evict"}
+
+
+def _act_changed(verb: str, after: List[str], player_msg: Any) -> bool:
+    """True when the narrator's decision takes a particle of one act and every particle the player typed after their own use of the same verb is of the other act
+    ("I vote with A" -> "You vote out A"). False when either side has no judged particle."""
+    mine = _ACT_PARTICLES.get(after[0].lower()) if after else None
+    if mine is None:
+        return False
+    theirs: set = set()
+    for clause in re.split(r"[.!?;\n]", str(player_msg or "")):
+        words = [w.lower() for w in _WORD_RE.findall(clause)]
+        for i, w in enumerate(words):
+            if verb in _player_forms([w]):
+                theirs.update(_ACT_PARTICLES[x] for x in words[i + 1:] if x in _ACT_PARTICLES)
+    return bool(theirs) and mine not in theirs
+
+
 def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "", cast: Optional[List[str]] = None) -> Optional[str]:
     """The kind of the first act this sentence writes for the player, or None."""
     if _reported(outside):
@@ -629,6 +649,8 @@ def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "", cast: Opt
             if verb in _DECISION_VERBS and _names_new_target(after, pm_words, player_msg, cast):   # ORW-1253: a target the player never named is not theirs, whatever verb they used
                 return FACT_DECISION
             if verb in pm_forms:   # the player's own message holds this act: it is theirs
+                if verb in _DECISION_VERBS and _act_changed(verb, after, player_msg):   # ORW-1618: unless the narrator turned it into the other act
+                    return FACT_DECISION
                 continue
             if verb == "lie":   # "You lie to A" is speech; "You lie awake / still" is not
                 if after[:1] and (after[0].lower() == "to" or after[0][:1].isupper()):
