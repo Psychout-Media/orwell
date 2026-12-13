@@ -15655,6 +15655,15 @@ async def _stream_agent_loop_impl(
                 result = {"error": "The player did not say they are going anywhere: they stay where they are. Do not move them; narrate this room.", "exit_code": 1, "blocked": True}
                 logger.info("[orwell] ORW-1578 moveTo refused: the player did not ask to go user=%s", owner)
             else:
+                if _is_live_game and block.tool_type == "advanceGame":
+                    # ORW-1573 (slice 2): the narrator's OWN advanceGame, mid-turn. Its reply so far may already voice toasts ahead of the circle's release; read them before the engine releases
+                    # the next speaker, or that houseguest is released after their toast was shown and toasts twice. after_turn reads nothing unless the circle is live and the reply names a
+                    # houseguest outside the current batch (bounded by its own timeout); the end-of-turn reading still reads whatever the reply adds after the call.
+                    try:
+                        from src import orwell_toasts_shown as _ts_pre_adv
+                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner)
+                    except Exception as _ts_pa_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
+                        logger.debug(f"[toasts-shown] pre-advance skipped: {_ts_pa_e}")
                 yield (
                     f'data: {json.dumps({"type": "tool_start", "tool": block.tool_type, "command": cmd_display, "round": round_num})}\n\n'
                 )
