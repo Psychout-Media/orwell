@@ -393,7 +393,7 @@ def _canon(stack) -> str:
 def _fresh_stub_script():
     """ORW-1392 root cause (second half): the scripted-reply queues are module-wide, so an entry a failed or skipped test never consumed (often a gated one) was taken by the next
     test's turn and never released. Each test starts with empty queues."""
-    for q in (STUB.script, STUB.reading_script, STUB.forced_script):
+    for q in (STUB.script, STUB.reading_script, STUB.forced_script, STUB.rewrite_script):
         q.clear()
     yield
 
