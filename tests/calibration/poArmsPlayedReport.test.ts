@@ -25,7 +25,7 @@ type Pending = { kind: string; options: Array<{ id: string; name: string }>; app
 
 describe.skipIf(!RUN)("ORW-1596 PO play styles through the played driver (pact on vs off, same seeds)", () => {
   for (const arm of ARMS) {
-    it(`${arm}: prints per-setting sums`, { timeout: 3_600_000 }, async () => {
+    it(`${arm}: prints per-setting sums`, { timeout: 14_400_000 }, async () => {
       for (const on of [true, false]) {
         const t = { seasons: 0, played: 0, finished: 0, pacts: 0, f2: 0, wins: 0 };
         for (let seed = FROM; seed < TO; seed++) {
