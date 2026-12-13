@@ -8604,12 +8604,15 @@ def _pd_qopen_pv(emitted: str) -> bool:
         return False
 
 
-async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: bool = False) -> "tuple[str, list]":
+async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: bool = False, oc_defer: bool = False) -> "tuple[str, list]":
     """ORW-725 - the player-voice net: withhold a whole sentence that speaks or decides for the player (first-person narration and the answer after it, `You say, "..."` the player never typed, a decision they never made)
     or that hands the player's own message to a houseguest as their speech. A detector only (never authors text; `src/player_voice_guard.py`), fail-open, one flag read per call (`ORWELL_PLAYER_VOICE_GUARD`),
     and only in a STARTED game on a fresh cached read (never fetches: a casting producer legitimately speaks in the first person). Returns (text, [(withheld, "")]) so the caller mirrors the cut into the raw buffer.
-    The belt is noted only when a sentence was actually withheld (success-gated)."""
+    The belt is noted only when a sentence was actually withheld (success-gated).
+    ORW-1253: with `oc_defer` (the one check judges this reply) and `player-voice` promoted, the cut stands down: the check rewrites the whole reply instead of the player reading what is left."""
     if not text or not str(player_msg or "").strip():
+        return text, []
+    if oc_defer and _oc_defers("player-voice"):
         return text, []
     try:
         from src import engine_read_cache, player_voice_guard as _pvg
@@ -11604,7 +11607,7 @@ async def _stream_agent_loop_impl(
         guarded, _held_cut = _hold_generic_cutaway(guarded, False, _is_live_game)
         cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg, oc_defer=True)  # ORW-1304: the rewrite is re-checked
         from src.player_voice_guard import PlayerVoiceState as _PVS2
-        pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False)  # a FRESH carry: the draft's open quote and recent words are not the rewrite's
+        pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False, oc_defer=True)  # ORW-1253: the rewrite is re-checked; a FRESH carry: the draft's open quote and recent words are not the rewrite's
         shown = await _knowledge_wall_guard(pv_text, owner, oc_defer=True)  # the rewrite is re-checked
         if not _oc_owns_pw:
             shown = await _presence_wall_guard(shown, owner, alt_state=_pre_bed_state)
@@ -12877,7 +12880,7 @@ async def _stream_agent_loop_impl(
                                     _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg, oc_defer=(_oc_on and not _oc_done))  # N-17; ORW-1304
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
-                                    _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
+                                    _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text), oc_defer=(_oc_on and not _oc_done))  # ORW-725; ORW-1253
                                     round_response = _mirror_confession_replace(round_response, _pv_ops)
                                     _guarded = _guarded._replace(text=_pv_text)
                                     _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
@@ -13232,7 +13235,7 @@ async def _stream_agent_loop_impl(
                 _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg, oc_defer=(_oc_on and not _oc_done))  # N-17; ORW-1304
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
-                _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
+                _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text), oc_defer=(_oc_on and not _oc_done))  # ORW-725; ORW-1253
                 round_response = _mirror_confession_replace(round_response, _pv_ops)
                 _guarded = _guarded._replace(text=_pv_text)
                 _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))

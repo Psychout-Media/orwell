@@ -1,31 +1,47 @@
 """ORW-1253 (Ryne, 2026-11-19: "the game never speaks for the player"): the one check's `player-voice` rule is live by default. A held reply that speaks, acts, feels or decides for the
-player is never shown: it is written again once with a content-free correction, and the reply the player sees (which is what the route saves) is the rewrite. Driven through the real
-`stream_agent_loop` with a stub narrator, rewrite and engine. Taking `player-voice` out of `game_one_check_go_live_rules` is the rollback: the reply is shown and only counted.
-Roles only, invented names."""
+player is never shown: it is written again once with a content-free correction, and the reply the player sees is the reply that is saved. Driven through the real `stream_agent_loop`
+with a stub narrator, rewrite and engine. Taking `player-voice` out of `game_one_check_go_live_rules` is the rollback: the reply is shown and only counted.
+
+Also here: the versioned migration that puts `player-voice` on a box that saved an older default go-live list, and the false-rejection cases (the player's own vote, deal or feeling,
+restated by the narrator, is never rewritten). Roles only."""
+import json
+
 import pytest
 
-from test_orw1235_whole_reply import _REDO, _run as _run_1235
+from test_a2_presence_wall import _house, _state
+from test_orw408_sentence_rewrite import _drive, _rewrite_on  # noqa: F401
+from test_orw1235_whole_reply import _shown, _frames
 from src import one_check
 
-_OPEN = "Ana Reed wipes down the counter. "
+_A, _B = "Houseguest A", "Houseguest B"
+_BOARD = _state("living-room", present=[_A], house=_house(active=[_A, _B]))
+_LIVE_BOARD = {**_BOARD, "started": True}  # the live way: a started game (the streaming player-voice cut reads `started`)
+_OPEN = f"{_A} wipes down the counter. "
+_REDO = f"{_A} tops up the kettle. She hums to herself."
 _SPOKEN_FOR = [  # the player only typed "I wait."
-    'You agree to vote out Bo Lane with her. ',                                   # a decision
-    '"I\'m with you all the way," you whisper to Ana Reed. ',                      # words the player never typed
-    'A wave of dread washes over you as you realise you can\'t trust Ana Reed. ',  # a feeling settled for the player
+    f'You agree to vote out {_B} with her. ',                                   # a decision
+    f'"I\'m with you all the way," you whisper to {_A}. ',                      # words the player never typed
+    f'A wave of dread washes over you as you realise you can\'t trust {_A}. ',  # a feeling settled for the player
 ]
 
 
-def _run(monkeypatch, scripts, redo):
-    """The 1235 driver, with the one check's own rewrite call stubbed: it answers `redo` and records the messages it was given."""
+def _run(monkeypatch, scripts, redo, *, board=_BOARD, user_msg="I wait.", rounds=None, extra=None):
+    """The 408 driver with a roles-only board, the one check's own rewrite call stubbed (it answers `redo` and records the messages it was given). Returns (shown, asked, extra)."""
     from src import agent_loop as al
+    from src import orwell_engine as oe
     asked = []
 
     async def fake_rewrite(msgs, *a, **k):
         asked.append(msgs)
         return redo
     monkeypatch.setattr(al, "_one_check_rewrite_text", fake_rewrite)
-    shown, _cont, stored = _run_1235(monkeypatch, scripts, redo)
-    return shown, asked, stored
+
+    async def get_board(user=None, timeout=None):
+        return dict(board)
+    monkeypatch.setattr(oe, "get_game_state", get_board)
+    extra = {} if extra is None else extra
+    _drive(monkeypatch, rounds_scripts=rounds or [{"deltas": scripts}], redo=redo, state=board, extra=extra, user_msg=user_msg)
+    return _shown(extra["chunks"]), asked, extra
 
 
 @pytest.fixture(autouse=True)
@@ -41,8 +57,8 @@ def test_player_voice_is_live_by_default_and_asks_for_a_rewrite():
 
 
 def test_the_correction_names_the_rule_and_carries_no_words():
-    line = one_check.build_correction("player-voice", {"present": ["Ana Reed"]}, 1)
-    assert "decides for the player" in line and "Ana Reed" not in line
+    line = one_check.build_correction("player-voice", {"present": [_A]}, 1)
+    assert "decides for the player" in line and _A not in line
 
 
 @pytest.mark.parametrize("bad", _SPOKEN_FOR)
@@ -52,11 +68,10 @@ def test_a_reply_that_speaks_for_the_player_is_rewritten_before_it_is_shown(monk
     assert shown.strip() == _REDO and len(cont) == 1
     note = str(cont[0][-1]["content"])
     assert "decides for the player" in note and bad.strip()[-15:] in note, "the rewrite is told which sentence and why"
-    # what is saved is these deltas (the chat route builds the narrator row from them); the harness's `stored` is the per-round text from BEFORE the check, so it is not read here
 
 
 def test_a_rewrite_that_speaks_for_the_player_again_is_never_shown(monkeypatch):
-    shown, cont, _ = _run(monkeypatch, [_OPEN, _SPOKEN_FOR[0]], "You agree to vote out Bo Lane. Ana Reed nods.")
+    shown, cont, _ = _run(monkeypatch, [_OPEN, _SPOKEN_FOR[0]], f"You agree to vote out {_B}. {_A} nods.")
     assert "You agree" not in shown and len(cont) == 1
 
 
@@ -71,3 +86,155 @@ def test_rollback_without_player_voice_in_the_go_live_list_the_reply_is_shown(mo
     monkeypatch.setenv("ORWELL_PLAYER_VOICE_GUARD", "0")  # the streaming cut off too, so only the check could act
     shown, cont, _ = _run(monkeypatch, [_OPEN, _SPOKEN_FOR[0]], _REDO)
     assert "You agree" in shown and not cont
+
+
+# -- (a) a box that saved an older default go-live list gets player-voice, once ------------------------------------------------------
+
+_OLD_DEFAULT = ["fact-judge", "scene-breaker"]  # the go-live list before ORW-1253 (persisted by any save made then)
+
+
+def _load(tmp_path, monkeypatch, saved):
+    from src import settings as st
+    path = tmp_path / "settings.json"
+    if saved is not None:  # None: load the file as it already is
+        path.write_text(json.dumps(saved))
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    monkeypatch.setattr(st, "_settings_cache", None)
+    got = st.load_settings()
+    monkeypatch.setattr(st, "_settings_cache", None)
+    return got, path
+
+
+def _live_rules_from(monkeypatch, got):
+    """What `one_check.go_live_rules` reads on a box whose settings load as `got`."""
+    from src import settings as st
+    monkeypatch.setattr(st, "get_setting", lambda k, d=None: got.get(k, d))
+    return one_check.go_live_rules()
+
+
+@pytest.mark.parametrize("old", [_OLD_DEFAULT, list(reversed(_OLD_DEFAULT)), _OLD_DEFAULT + ["player-voice"]])
+def test_a_box_that_saved_an_older_default_list_gets_player_voice_once(tmp_path, monkeypatch, old):
+    from src.settings import DEFAULT_SETTINGS
+    saved = {"game_one_check_golive": True, "game_one_check_go_live_rules": old, "default_model": "probe"}
+    got, path = _load(tmp_path, monkeypatch, saved)
+    assert "player-voice" in _live_rules_from(monkeypatch, got), "the rule is live after the migration"
+    assert got["game_one_check_go_live_rules"] == DEFAULT_SETTINGS["game_one_check_go_live_rules"]
+    on_disk = json.loads(path.read_text())
+    assert on_disk["game_one_check_go_live_rules"] == DEFAULT_SETTINGS["game_one_check_go_live_rules"] and on_disk["default_model"] == "probe"
+    assert on_disk["game_one_check_go_live_rules_version"] == DEFAULT_SETTINGS["game_one_check_go_live_rules_version"]
+    before = path.read_text()
+    again, _ = _load(tmp_path, monkeypatch, None)
+    assert path.read_text() == before and again["game_one_check_go_live_rules"] == got["game_one_check_go_live_rules"], "a second load changes nothing"
+
+
+def test_a_list_the_admin_chose_is_not_clobbered(tmp_path, monkeypatch):
+    custom = ["fact-judge"]  # matches no shipped default: chosen by hand
+    got, path = _load(tmp_path, monkeypatch, {"game_one_check_golive": True, "game_one_check_go_live_rules": custom})
+    assert got["game_one_check_go_live_rules"] == custom and json.loads(path.read_text())["game_one_check_go_live_rules"] == custom
+    assert "player-voice" not in _live_rules_from(monkeypatch, got)
+
+
+def test_a_rollback_saved_after_the_migration_stands(tmp_path, monkeypatch):
+    from src.settings import DEFAULT_SETTINGS
+    saved = {"game_one_check_golive": True, "game_one_check_go_live_rules": _OLD_DEFAULT,
+             "game_one_check_go_live_rules_version": DEFAULT_SETTINGS["game_one_check_go_live_rules_version"]}
+    got, path = _load(tmp_path, monkeypatch, saved)
+    assert got["game_one_check_go_live_rules"] == _OLD_DEFAULT and json.loads(path.read_text()) == saved
+    assert "player-voice" not in _live_rules_from(monkeypatch, got)
+
+
+def test_a_box_with_no_saved_list_keeps_the_default(tmp_path, monkeypatch):
+    from src.settings import DEFAULT_SETTINGS
+    got, path = _load(tmp_path, monkeypatch, {"default_model": "probe"})
+    assert got["game_one_check_go_live_rules"] == DEFAULT_SETTINGS["game_one_check_go_live_rules"]
+    assert "game_one_check_go_live_rules" not in json.loads(path.read_text()), "the default is not pinned into the file"
+
+
+# -- (b) the player's own vote, deal or feeling, restated, is never rewritten --------------------------------------------------------
+
+_KEEP = [  # (what the player typed, what the narrator wrote)
+    ("I'll vote to evict the nominee.", "You vote with the House."),
+    ("I vote with the house.", "You vote with the House."),
+    ("I agree to the deal.", f"You agree to the deal and {_A} nods."),
+    ("Fine. I agree.", f"You agree to the deal and {_A} nods."),
+    (f"I can't trust {_A}.", f"You can't trust {_A}."),
+    (f"Honestly I don't trust {_A} at all.", f"You don't trust {_A}, and it shows."),
+    ("I feel guilty about it.", "You feel guilty about it."),
+    (f"I vote out {_A}.", f"You vote out {_A}."),
+    ("I'm voting out the nominee.", "You vote out the Nominee."),
+    ("I'm volunteering.", "You volunteer for the punishment."),
+]
+_REJECT = [  # still speaking for the player
+    ("I wait.", "You vote with the House."),
+    ("I wait.", f"You agree to the deal and {_A} nods."),
+    (f"I'll vote out {_A}.", f"You agree to vote out {_B}."),
+    (f"I trust {_A}.", f"You can't trust {_A}."),
+    ("I wait.", "You feel guilty about it."),
+    ("I wait.", 'You say, "I am with you."'),
+    ("I wait.", f"You're voting out {_A}."),
+]
+
+
+@pytest.mark.parametrize("typed,reply", _KEEP)
+def test_the_players_own_act_restated_is_not_a_finding(typed, reply):
+    from src import player_voice_guard as pvg
+    assert pvg.spoken_for(reply, typed, pvg.PlayerVoiceState()) == []
+
+
+@pytest.mark.parametrize("typed,reply", _REJECT)
+def test_speaking_for_the_player_is_still_a_finding(typed, reply):
+    from src import player_voice_guard as pvg
+    assert pvg.spoken_for(reply, typed, pvg.PlayerVoiceState()), (typed, reply)
+
+
+@pytest.mark.parametrize("typed,reply", [_KEEP[0], ("I agree to work with her.", f"You agree to work with her and {_A} nods."), _KEEP[4]])
+def test_through_the_loop_the_players_own_act_is_shown_as_written(monkeypatch, typed, reply):
+    """The live way: a started game, the real loop, the player's own message. Nothing is cut and nothing is rewritten. (An agreed DEAL is not used here: with no deal on the
+    engine's record the closed-set `claim-deal` check rightly withholds it, which is a different rule.)"""
+    shown, cont, _ = _run(monkeypatch, [_OPEN, reply + " "], _REDO, board=_LIVE_BOARD, user_msg=typed)
+    assert shown.strip() == (_OPEN + reply).strip() and not cont
+
+
+# -- (c) the reply the player sees is the reply that is saved ---------------------------------------------------------------------
+
+def _save(sm, shown, metrics):
+    from routes.chat_helpers import save_assistant_response, _round_join_exact
+    import uuid
+    sid = f"orw1253-saved-{uuid.uuid4().hex[:8]}"
+    sm.create_session(sid, "n", "http://x", "m", owner="u")
+    sess = sm.get_session(sid)
+    save_assistant_response(sess, sm, sid, shown, metrics, tool_events=metrics.get("tool_events"), incognito=True, game=True, owner="u")
+    row = sess.history[-1]
+    return row.content, _round_join_exact((row.metadata or {}).get("round_texts") or [])
+
+
+@pytest.fixture
+def sm():
+    from core import models as core_models
+    from core.session_manager import SessionManager
+    from core.models import set_session_manager
+    manager = SessionManager()
+    prior = getattr(core_models, "_session_manager", None)
+    set_session_manager(manager)
+    yield manager
+    set_session_manager(prior)
+
+
+@pytest.mark.parametrize("redo,want", [(_REDO, _REDO), (f"You agree to vote out {_B}. {_A} nods.", None)], ids=["rewritten", "plain-line"])
+@pytest.mark.parametrize("board", [_BOARD, _LIVE_BOARD], ids=["board", "started"])
+def test_the_saved_row_and_its_reload_text_equal_what_the_player_saw(monkeypatch, sm, redo, want, board):
+    """Through the real loop with a tool round (so the row carries `round_texts`, what a reload paints): the route saves the deltas it relayed; the row's content and the reload join both
+    equal the shown text, and none of the discarded draft survives in either."""
+    from routes.chat_helpers import _round_join_exact
+    calls = [{"name": "advanceGame", "arguments": "{}"}]
+    rounds = [{"deltas": [], "calls": calls}, {"deltas": [_OPEN, _SPOKEN_FOR[0]]}]
+    shown, cont, extra = _run(monkeypatch, None, redo, board=board, rounds=rounds)
+    metrics = next(d.get("data") for _, d in _frames(extra["chunks"]) if d.get("type") == "metrics")
+    assert metrics.get("round_texts"), "the turn carries round texts (a tool round ran)"
+    if want is not None:
+        assert shown.strip() == want and len(cont) == 1
+    assert "You agree" not in shown and _OPEN.strip() not in shown
+    assert _round_join_exact(metrics["round_texts"]) == shown.strip(), "the loop's own round texts are the shown text before the route touches them"
+    content, reload = _save(sm, shown, metrics)
+    assert content.strip() == shown.strip() and reload == shown.strip()
+    assert "You agree" not in content + reload
