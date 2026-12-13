@@ -3748,11 +3748,19 @@ function startOrwellApp() {
 
   function handleSubmit(e) {
     if (e) e.preventDefault();
-    // Debounce: prevent double-submit while a request is being initiated
-    if (_submitting) return;
-    _submitting = true;
-    // Release after a short delay (stream start sets its own isStreaming guard)
-    setTimeout(() => { _submitting = false; }, 300);
+    // Debounce: prevent a double SEND of the same line (Enter and a click together) while a request is being initiated. ORW-1589: it held every submit
+    // for 300 ms, so a Stop (an empty composer while a reply is being written) armed it too, and a line sent within 300 ms of pressing Stop, or of the
+    // line before it, was dropped without a word (the line stayed in the box, nothing went out). Now only a submit that carries a line (or files) arms
+    // it, and it holds back only that same line.
+    const _submitBox = document.getElementById('message');
+    const _submitText = _submitBox ? _submitBox.value.trim() : '';
+    if (_submitText || _hasAttachments()) {
+      if (_submitting && _submitting.text === _submitText) return;
+      const _mark = { text: _submitText };
+      _submitting = _mark;
+      // Release after a short delay (stream start sets its own isStreaming guard)
+      setTimeout(() => { if (_submitting === _mark) _submitting = false; }, 300);
+    }
 
     // Compare mode: route submit to compare handler (same message to all panes)
     if (compareModule && compareModule.isActive()) {

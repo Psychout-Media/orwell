@@ -878,8 +878,8 @@ def _wait_stub_took(entry):
     assert not any(e is entry for e in STUB.script), "the turn never reached the narrator"
 
 
-# ORW-1589: "the turn after Stop never landed" (60 s wait, fe-browser-tests shard 7/10) failed 3 merge-queue runs on unrelated PRs and is not reproduced locally or on the CI-shard loop (7/7 green). Parked for at most a week while the cause is found; it runs in the nightly.
-@pytest.mark.quarantine(card="ORW-1589", added="2026-12-09")
+# ORW-1589: "the turn after Stop never landed" was the page, not the test: on a fast machine the next line went out under 300 ms after the Stop click, and the
+# Stop click had armed app.js's 300 ms double-send guard, so the line was dropped (nothing sent, still in the box). test_a_line_sent_right_after_stop_is_sent pins it.
 @pytest.mark.flaky(reruns=0)
 def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
     """ORW-1379: while its reply is held the SENDING window's button stays Stop; a late end-of-run signal of an older run changes nothing; pressing Stop
@@ -950,6 +950,42 @@ def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
                                      f"stub_left={[e.get('deltas') for e in STUB.script]}\n" + "\n".join(tail))
             page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
             assert "ownstop-00" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "a stopped held reply is never shown"
+            browser.close()
+    finally:
+        gate.set()
+
+
+@pytest.mark.flaky(reruns=0)
+def test_a_line_sent_right_after_stop_is_sent(_stack):
+    """ORW-1589: the player presses Stop on a held reply and sends a line at once (well inside 300 ms). The Stop click armed the composer's 300 ms
+    double-send guard, so the line was dropped without a word: nothing went out, it stayed in the box. The line must go out and be answered."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = _canon(_stack)
+    gate = threading.Event()
+    try:
+        with sync_playwright() as pw:
+            browser, page = _open_game_page(pw, fbase, canon)
+            entry = {"deltas": ["quickstop-00."], "delay": 0, "gate": gate}
+            STUB.script.append(entry)
+            _type_send(page, "Sweep the porch.")
+            _wait_stub_took(entry)
+            page.wait_for_function(_BUTTON_JS, timeout=20000)
+            STUB.script.append({"deltas": ["quickstop-next."], "delay": 0})
+            # Stop, then the next line, in the same task: the gap is a few milliseconds, as for a player who taps Stop and sends straight away.
+            page.evaluate("""() => { const m = document.querySelector('#message');
+                document.querySelector('.send-btn').click();
+                m.value = 'Sit on the steps instead.'; m.dispatchEvent(new Event('input', { bubbles: true }));
+                m.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }""")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).some(e => (e.textContent || '').includes('Sit on the steps'))",
+                                   timeout=10000)
+            assert page.evaluate("() => document.querySelector('#message').value") == "", "the line sent after Stop was left in the message box"
+            # the stopped reply stays held (its gate is closed) for the whole test: the stopped run ends without it, and the new line's own reply lands
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('quickstop-next'))",
+                                   timeout=60000)
+            assert "quickstop-00" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "a stopped held reply is never shown"
             browser.close()
     finally:
         gate.set()
