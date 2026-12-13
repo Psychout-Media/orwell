@@ -4973,6 +4973,10 @@ async def do_create_character(
     try:
         from src import enrichment_policy as _enrichment_g
         from src import orwell_cast_genesis as _genesis_gate
+        # ORW-1600: slots the provider failed (the cast committed without them) are asked again now; under strict the start waits until they are authored.
+        if _enrichment_g.is_strict() and _genesis_gate.slots_owed(owner) and not await _genesis_gate.redo_owed_slots(owner):
+            _enrichment_g.record_failure(owner, "cast-genesis", "casting finalize refused — some cast slots are still owed (the provider failed them)")
+            return {"error": await _refusal_with_warm(owner, _genesis_gate.owed_refusal_message()), "exit_code": 1}
         if _enrichment_g.is_strict() and _genesis_gate.strict_failed(owner):
             _enrichment_g.record_failure(
                 owner, "cast-genesis",
