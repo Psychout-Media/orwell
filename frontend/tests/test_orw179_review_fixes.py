@@ -52,6 +52,14 @@ def test_reissue_refuses_before_it_logs_in(monkeypatch, capsys):
     assert "plain http" in capsys.readouterr().err
 
 
+def test_reissue_with_a_malformed_base_url_exits_cleanly(monkeypatch, capsys):
+    monkeypatch.setenv("ORWELL_OPS_ADMIN_USER", "ops-admin")
+    monkeypatch.setenv("ORWELL_OPS_ADMIN_PASSWORD", "role-secret")
+    monkeypatch.delenv("ORWELL_OPS_ALLOW_PLAIN_HTTP", raising=False)
+    assert reissue.main(["--user", "role-user", "--day", "2", "--base-url", "http://[::1"]) == 2  # urlsplit raises ValueError on it
+    assert capsys.readouterr().err.strip()
+
+
 # -- 2. Ops._login against a real local stub ----------------------------------------------------------------------------
 
 class _Login(BaseHTTPRequestHandler):

@@ -49,7 +49,7 @@ def main(argv=None) -> int:
     base = args.base_url.rstrip("/")
     try:
         refuse_plain_http_login(base)
-    except RuntimeError as e:
+    except (RuntimeError, ValueError) as e:  # a malformed base URL (urlsplit raises ValueError) gets the same clean error
         print(str(e), file=sys.stderr)
         return 2
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
