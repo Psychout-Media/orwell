@@ -137,7 +137,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // mirroring formCampaigns/advanceCampaign/campaignTilt — self-gated by the session's own campaign flag.
   commands.setPlayerTalkNote((withIds, kind, named, parties) => session.notePlayerTalk(withIds, kind, named, parties));
   commands.setPlayerCampaignFold((target, holder) => session.foldPlayerCampaignMove(target, holder));
-  commands.setPlayerFeudPitch((holder, about, direction, witnesses) => session.notePlayerFeudPitch(holder, about, direction, witnesses)); // ORW-1611 slice 2
+  commands.setPlayerFeudPitch((holder, about, direction, witnesses, parties, wear) => session.notePlayerFeudPitch(holder, about, direction, witnesses, parties, wear)); // ORW-1611 slice 2
   // #1419 — the player-side social-fatigue fold: a recorded scene's INITIATOR moves the needle
   // ASYMMETRICALLY when sleep-deprived (WARMING folds dampened, SOURING amplified — "harder to scheme
   // if you aren't sleeping"). Reads the session's Vault-free rest-deficit valence; returns {1,1} (a

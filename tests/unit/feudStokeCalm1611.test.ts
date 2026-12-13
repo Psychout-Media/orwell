@@ -1,6 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { playMixGame } from "../support/houseMixDriver";
 import { feudStep, feudBoilsOver } from "../../src/engine/choreFeud";
+import { GameSessionRegistry } from "../../src/composition/registry";
+import { PLAYER } from "../../src/domain/ids";
 
 /**
  * ORW-1611 slice 2 (ORW-48): the player stokes or calms a feud in chat. Everything is said in words and recorded through `recordInteraction`'s model-proposed `aboutEdges`;
@@ -79,4 +82,70 @@ describe("the player stokes or calms a feud in words (ORW-1611 slice 2)", () => 
     }
     expect(compared).toBeGreaterThan(0);
   }, 1_800_000);
+});
+
+// ── review of #4334 ──
+
+describe("a calmed feud holds off, and a side taken is one metered reaction from one the player spoke with (review of #4334)", () => {
+  const warm = { affinity: 0.8, threat: 0 };
+  let clockWas: boolean;
+  beforeAll(() => { clockWas = (GameSessionAdapter as Any).timeOfDayEffective(); GameSessionAdapter.setTimeOfDayEnabled(true); });
+  afterAll(() => { GameSessionAdapter.setTimeOfDayEnabled(clockWas); });
+
+  it("a pair whose reads recovered never boils over, however many clashes (the clash count no longer outgrows the heat floor)", () => {
+    for (const n of [3, 4, 5, 6, 9]) expect(feudBoilsOver(n, feudStep(n, [warm, warm])), `clash ${n}`).toBe(false);
+    expect(feudBoilsOver(5, feudStep(5, [{ affinity: -0.5, threat: 0.6 }, { affinity: -0.5, threat: 0.6 }]))).toBe(true);
+  });
+
+  /** A played sandbox with a running feud between two houseguests, all three awake in one room. */
+  function feudSandbox(user: string) {
+    const sb = new GameSessionRegistry().sandboxFor(user);
+    sb.session.createCharacter({ playerName: "The Player", archetype: "floater", seed: 61 });
+    const sess = sb.session as Any;
+    sess.live.playedGame = true;
+    sess.messageMode = true; // setup: a played game in message mode (with the clock on, below), so the played-game meter has its window
+    sess.live.timeOfDay ??= "afternoon";
+    const [holder, about] = (sess.house.npcs as Any[]).slice(0, 2).map((n) => n.id as string) as [string, string];
+    sess.live.choreFeuds = { [[holder, about].sort().join("|")]: { n: 2, seen: 1 } };
+    return { sb, sess, holder, about };
+  }
+  const cool = (sb: Any, holder: string, about: string, edges: Any[], kind: string | undefined = "strategy"): number => {
+    const before = sb.engine.relationships.edge(about, PLAYER).affinity;
+    sb.commands.recordInteraction({ initiator: PLAYER, witnessSet: [PLAYER, holder, about], content: "The player talked with the two of them about the quarrel.", ...(kind ? { kind } : {}), consequence: { aboutEdges: edges } });
+    return before - sb.engine.relationships.edge(about, PLAYER).affinity;
+  };
+
+  /** The side-taking reaction alone: the cool with the pitch, less the same scene's cool without it (same sandbox name, so the same season and draws). */
+  const sideCool = (name: string, edges: (h: string, a: string) => Any[], scenes = 1, kind: string | undefined = "strategy"): number[] => {
+    const plain = feudSandbox(name), side = feudSandbox(name);
+    const out: number[] = [];
+    for (let i = 0; i < scenes; i++) out.push(cool(side.sb, side.holder, side.about, edges(side.holder, side.about), kind) - cool(plain.sb, plain.holder, plain.about, [], kind));
+    return out;
+  };
+
+  it("duplicate side-taking entries in one scene react once", () => {
+    const [once] = sideCool("feud-dup", (holder, about) => [{ holder, about, direction: "cooler" }]);
+    const [twice] = sideCool("feud-dup", (holder, about) => [{ holder, about, direction: "cooler" }, { holder, about, direction: "less-trust" }]);
+    expect(once!).toBeGreaterThan(0);
+    expect(twice!).toBeCloseTo(once!, 6);
+  });
+
+  it("the cool on the other one's read of the player is worn through the meter, like every player edge", () => {
+    const { sb, holder, about } = feudSandbox("feud-meter");
+    const meter = (sb.commands as Any).meterCounts as Map<string, number>;
+    expect((sb.commands as Any).foldWindowProvider?.(), "a played game has a meter window").not.toBeNull();
+    // a pitch-only scene (no kind): nothing else in it folds the other one's read of the player, so only the side-taking reaction can wear that edge's meter
+    cool(sb, holder, about, [{ holder, about, direction: "cooler" }], undefined);
+    expect(meter.get(`${about}->${PLAYER}`), "the cooled edge is counted on the meter").toBe(1);
+    cool(sb, holder, about, [{ holder, about, direction: "cooler" }], undefined);
+    expect(meter.get(`${about}->${PLAYER}`), "a repeat in the window counts again, so it lands smaller").toBe(2);
+  });
+
+  it("a holder the player did not speak with (not among the scene's parties) takes no side", () => {
+    const { sess, sb, holder, about } = feudSandbox("feud-bystander");
+    const before = sb.engine.relationships.edge(about, PLAYER).affinity;
+    expect(sess.notePlayerFeudPitch(holder, about, "cooler", [PLAYER, holder, about], [PLAYER, about])).toBe(false);
+    expect(sb.engine.relationships.edge(about, PLAYER).affinity).toBe(before);
+    expect(sess.notePlayerFeudPitch(holder, about, "cooler", [PLAYER, holder, about], [PLAYER, holder])).toBe(true);
+  });
 });

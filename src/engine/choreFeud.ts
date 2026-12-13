@@ -36,9 +36,13 @@ export function feudStep(n: number, reads: readonly FeudRead[]): number {
   return n + Math.max(c.heatFloor, Math.min(c.heatCeiling, c.readWeight * sore));
 }
 
-/** ORW-1611 slice 2: the feud boils over at this clash: the third or later on its subject, and its step at the top (a pair whose reads recovered holds off). */
+/**
+ * ORW-1611 slice 2: the feud boils over at this clash: the third or later on its subject, its step at the top, and the pair's reads still sore (the heat, `step - n`, not below 0).
+ * Review of #4334: with the step alone, the clash count outgrew the heat floor (from the fifth clash the step was at least 3 whatever the reads), so a pair whose reads recovered
+ * boiled over anyway. Now a pair whose reads recovered holds off for good, as the constants promise.
+ */
 export function feudBoilsOver(n: number, step: number): boolean {
-  return n >= CHORE_FEUD.blowUpAt && step >= CHORE_FEUD.blowUpAt;
+  return n >= CHORE_FEUD.blowUpAt && step >= CHORE_FEUD.blowUpAt && step - n >= 0;
 }
 
 /** ORW-1611 slice 2: the directions that take the holder's side against the other of the pair (stoking it); the rest calm it or leave it. */

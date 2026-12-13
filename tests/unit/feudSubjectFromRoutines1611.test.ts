@@ -4,7 +4,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { buildEngineCore } from "../../src/composition/engineRoot";
 import { VisibleStateService } from "../../src/services/VisibleStateService";
 import { PLAYER } from "../../src/domain/ids";
-import { choreSubject, routineWords } from "../../src/engine/choreFeud";
+import { choreSubject, routineWords, subjectFromWords } from "../../src/engine/choreFeud";
 import { cleanRoutineWords, validRoutine, type Routine } from "../../src/engine/routines";
 
 /**
@@ -84,6 +84,13 @@ describe("the feud subject comes from the pair's own routines (ORW-1611)", () =>
         const words = key.split("|").flatMap((id) => (sess.live.routines?.[id] ?? []).map(ownWords));
         expect(words.length, `seed ${seed}: the pair's routines are on record`).toBeGreaterThan(0);
         expect(words.some((w) => r.subject!.includes(w)), `seed ${seed}: the subject is written from the pair's own routines`).toBe(true);
+        // review of #4334: from the routine picked at the clash for each of the two (kept by key), not just any routine of theirs
+        const rr = r as { picks?: string[]; place?: string; subject?: string };
+        expect(rr.picks, `seed ${seed}: the picks are kept`).toBeDefined();
+        const ids = key.split("|");
+        const picked = rr.picks!.flatMap((k, i) => (k ? [(sess.live.routines?.[ids[i]!] ?? []).find((x: Routine) => `${x.slot}:${x.place}:${x.action}` === k) as Routine] : []));
+        expect(picked.every(Boolean), `seed ${seed}: each pick is one of that houseguest's routines`).toBe(true);
+        expect(r.subject, `seed ${seed}: the subject is exactly the picked routines' words`).toBe(subjectFromWords(picked.map((x) => routineWords(x)), rr.place!));
         traced++;
         subjects.add(r.subject!);
         const loud = events.filter((e) => e.id === `chore-blowup:${key}`);

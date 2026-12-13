@@ -48,6 +48,9 @@ const MAX_FOLDS_PER_PAIR_PER_BEAT = 3;
 /** ORW-401: each further fold on an edge in one in-game window counts this fraction of the previous (1, 1/2, 1/4 ...). */
 const METER_RATIO = 0.5;
 
+/** ORW-1611 slice 2: the session's feud side-taking check (true when it applied the reaction). */
+export type FeudPitchSink = (holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[], parties: readonly EntityId[], wear: (from: EntityId, to: EntityId) => void) => boolean;
+
 export class EngineCommandsAdapter implements EngineCommands {
   /** Save-on-mutation hook (0030); the registry wires it to persist the user's snapshot. */
   private onPersist?: () => void;
@@ -184,6 +187,13 @@ export class EngineCommandsAdapter implements EngineCommands {
     private readonly rng: RandomnessSource = new SeededRandom(1),
   ) {}
 
+  /**
+   * ORW-1611 slice 2: the player pitched one houseguest about another in a recorded scene (holder, about, direction, the scene's witnesses and the ones the player actually
+   * spoke with); the session decides whether it was a side taken in a feud, and calls `wear` on the edge it moves just before moving it (the played-game meter, ORW-1091).
+   */
+  private playerFeudPitch?: FeudPitchSink;
+  setPlayerFeudPitch(fn: FeudPitchSink): void { this.playerFeudPitch = fn; }
+
   /** Wire a persistence callback invoked after every state-mutating command (0030). */
   setOnPersist(fn: () => void): void {
     this.onPersist = fn;
@@ -268,9 +278,6 @@ export class EngineCommandsAdapter implements EngineCommands {
    * the campaign layer's own flag (see `GameSessionAdapter.foldPlayerCampaignMove`). Unwired ⇒ no-op
    * (byte-identical to before this phase).
    */
-  /** ORW-1611 slice 2: the player pitched one houseguest about another in a recorded scene (holder, about, direction, the scene's witnesses); the session decides whether it was a side taken in a feud. */
-  private playerFeudPitch?: (holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[]) => void;
-  setPlayerFeudPitch(fn: (holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[]) => void): void { this.playerFeudPitch = fn; }
   setPlayerCampaignFold(fn: (target: EntityId, holder: EntityId) => void): void {
     this.playerCampaignFold = fn;
   }
@@ -584,8 +591,15 @@ export class EngineCommandsAdapter implements EngineCommands {
           if (e.direction === "more-threatened" && moved.has(e.holder)) this.playerCampaignFold(e.about, e.holder);
         }
       }
-      // ORW-1611 slice 2: a side taken in a feud is seen by the other one, landed or not (the session gates it to a running feud the other one witnessed).
-      if (this.playerFeudPitch && req.initiator === PLAYER) for (const e of aboutEdges) this.playerFeudPitch(e.holder, e.about, e.direction, witnessSet);
+      // ORW-1611 slice 2: a side taken in a feud is seen by the other one, landed or not (the session gates it to a running feud the other one witnessed, with the holder one the player
+      // spoke with). One reaction per houseguest per scene (review of #4334: duplicates never stack), and the cool on their read of the player goes through the meter like every player edge.
+      if (this.playerFeudPitch && req.initiator === PLAYER) {
+        const reacted = new Set<EntityId>();
+        for (const e of aboutEdges) {
+          if (reacted.has(e.about)) continue;
+          if (this.playerFeudPitch(e.holder, e.about, e.direction, witnessSet, parties, (from, to) => { this.wearMeter(from, to); })) reacted.add(e.about);
+        }
+      }
     }
     // ORW-988: after the overhears above, so a houseguest who caught a fragment is counted as one. A staged fold (`foldOnto`) reads the recorded scene's own parties. Player acts only; the Diary Room never comes here.
     if (this.playerSceneSink && req.initiator === PLAYER) {

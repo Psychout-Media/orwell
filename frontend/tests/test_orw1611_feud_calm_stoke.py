@@ -52,3 +52,29 @@ def test_a_calming_word_to_one_of_a_feuding_pair_records_a_descriptor_on_the_pai
     assert len(recorded) == 1
     assert recorded[0]["consequence"]["aboutEdges"] == [
         {"holder": "npc:3", "about": "npc:7", "direction": "warmer", "emphasis": "notable"}]
+
+
+# ── review of #4334 ──
+
+def test_the_extraction_names_exactly_the_engines_side_taking_directions():
+    """The engine's side-taking reaction keys on exact direction strings (`takesSide` in src/engine/choreFeud.ts); the rule names those values, not 'a cooling direction'."""
+    import pathlib
+    import re
+    src = (pathlib.Path(__file__).resolve().parents[2] / "src" / "engine" / "choreFeud.ts").read_text()
+    body = src[src.index("export function takesSide"):]
+    body = body[:body.index("}")]
+    sides = set(re.findall(r'direction === "([a-z-]+)"', body))
+    assert sides == {"cooler", "less-trust", "more-threatened", "less-aligned"}
+    ins = al._SCENE_EXTRACT_INSTRUCTIONS
+    tail = ins[ins.index("ORW-1611"):ins.index("Propose only")]
+    side_clause = tail[tail.index("takes their side"):]
+    for d in sides:
+        assert d in side_clause, d
+
+
+def test_a_third_party_read_alone_is_reason_enough_to_add_consequence():
+    """The `consequence` omission rule (only when different houseguests move differently) must not suppress a calming word that moves only the listener's read of the other."""
+    ins = al._SCENE_EXTRACT_INSTRUCTIONS
+    rule = ins[ins.index("Add `consequence` ONLY when"):ins.index("Use `aboutEdges` SPECIFICALLY")]
+    assert "aboutEdges" in rule and "otherwise omit it" in rule
+    assert rule.index("aboutEdges") < rule.index("otherwise omit it")

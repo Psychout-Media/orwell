@@ -19087,11 +19087,17 @@ export class GameSessionAdapter implements GameSession {
    */
   private routinesOf(id: EntityId, character: AgendaCharacter, authoredHabits: readonly Habit[] | undefined, seed: number): Routine[] {
     const store = (this.live!.routines ??= {});
-    // ORW-978: the free-form routines the model wrote from the whole profile (validated when recorded) lead the ones mapped from the closed habit set; both are "authored" and both land when the traits do.
-    const written = this.live!.npcMindsAuthored?.traits?.[id]?.routines ?? [];
-    const authored = written.length || authoredHabits?.length ? [...written, ...(authoredHabits?.length ? routinesFromHabits(authoredHabits, id, seed) : [])] : [];
+    const authored = this.authoredRoutinesOf(id, authoredHabits, seed);
     if (store[id] && authored.length) return mergeAuthoredRoutines(store, id, authored);
     return store[id] ?? addRoutines(store, id, authored.length ? authored : floorRoutinesFor(character, id, seed));
+  }
+  /**
+   * ORW-978: a houseguest's authored routines: the free-form routines the model wrote from the whole profile (validated when recorded) lead the ones mapped from the closed habit set;
+   * both are "authored" and both land when the traits do. Pure read; shared by `routinesOf` and the feud subject's `feudSheetOf` (review of #4334: one composition, not two copies).
+   */
+  private authoredRoutinesOf(id: EntityId, authoredHabits: readonly Habit[] | undefined, seed: number): Routine[] {
+    const written = this.live?.npcMindsAuthored?.traits?.[id]?.routines ?? [];
+    return written.length || authoredHabits?.length ? [...written, ...(authoredHabits?.length ? routinesFromHabits(authoredHabits, id, seed) : [])] : [];
   }
   /**
    * ORW-651: the player is where a routine puts its holder, awake, on this day: count it. On the third separate day the player knows the routine, as a third-person fact the narrator may voice
@@ -19752,9 +19758,9 @@ export class GameSessionAdapter implements GameSession {
             if (roomPlans.has(p)) rec.seen++;
             quarrelled.add(key);
             // ORW-1611 slice 2: the step is read from the clashes and the pair's reads of each other; it boils over at the top, and "sharper" is said only of a step that rose
-            const step = this.feudStepOf(p.actor, partner, rec.n);
+            const step = Math.round(this.feudStepOf(p.actor, partner, rec.n) * 100) / 100; // kept as stored, so "sharper" compares like with like (review of #4334)
             sharper = rec.step === undefined || step > rec.step;
-            rec.step = Math.round(step * 100) / 100;
+            rec.step = step;
             if (feudBoilsOver(rec.n, step) && !rec.blown) { rec.blown = true; boil = true; }
           }
           if (rec.n >= 2) feud = "recur"; // ORW-1611: the pair is back on its sore point (what-fired counts it)
@@ -19885,15 +19891,18 @@ export class GameSessionAdapter implements GameSession {
   /**
    * ORW-1611 slice 2 (ORW-48): the player, in their own words, pitched one of a feuding pair about the other (a recorded scene's `aboutEdges`, model-proposed, engine-weighed).
    * Calming or stoking moves the holder's read of the other through the third-party fold already; here, a player who TAKES THE HOLDER'S SIDE in front of the other one is seen doing it,
-   * so the other one's read of the player cools by a bounded share of a conflict (its own keyed stream). Only a running feud between the two, only when the other one witnessed it; no number reaches anyone.
+   * so the other one's read of the player cools by a bounded share of a conflict (its own keyed stream). Only a running feud between the two, only when the other one witnessed it and the
+   * holder is one the player spoke with (`parties`, review of #4334: never a bystander named in a pitch); `wear` meters the cooled edge first. True when it applied; no number reaches anyone.
    */
-  notePlayerFeudPitch(holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[]): void {
+  notePlayerFeudPitch(holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[], parties: readonly EntityId[] = [], wear?: (from: EntityId, to: EntityId) => void): boolean {
     const s = this.live, me = this.house?.player.id;
-    if (!s || !me || s.playedGame !== true || holder === about) return;
+    if (!s || !me || s.playedGame !== true || holder === about) return false;
     const key = [holder, about].sort().join("|");
-    if (!s.choreFeuds?.[key] || !takesSide(direction) || !witnesses.includes(about) || !witnesses.includes(holder)) return;
+    if (!s.choreFeuds?.[key] || !takesSide(direction) || !witnesses.includes(about) || !witnesses.includes(holder) || !parties.includes(holder)) return false;
+    wear?.(about, me);
     const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:feud-side:${key}:${holder}:${this.inGameAbsHour() ?? s.dayNumber ?? s.week}`));
     this.rel.applyImpactDirected(about, me, scaleImpact(natureFoldImpact("conflict"), CHORE_FEUD.sideShare), rng);
+    return true;
   }
   /**
    * ORW-1611: a houseguest's own routine records for a feud's subject: the season's kept routines when composed, else what `routinesOf` would compose (the model's written routines and
@@ -19901,11 +19910,10 @@ export class GameSessionAdapter implements GameSession {
    */
   private feudSheetOf(id: EntityId, seed: number): readonly Routine[] {
     const kept = this.live?.routines?.[id];
-    if (kept?.length) return kept;
+    if (kept?.length) return kept; // a kept list already carries authored routines that landed later: the hour's planning (`routinesOf`) merges them before any clash is played
     const character = this.agendaCharacterOf(id);
     if (!character) return [];
-    const traits = this.live?.npcMindsAuthored?.traits?.[id];
-    const authored = [...(traits?.routines ?? []), ...(traits?.habits?.length ? routinesFromHabits(traits.habits, id, seed) : [])];
+    const authored = this.authoredRoutinesOf(id, this.live?.npcMindsAuthored?.traits?.[id]?.habits, seed);
     return authored.length ? authored : floorRoutinesFor(character, id, seed);
   }
   /**
