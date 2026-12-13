@@ -225,6 +225,20 @@ function presentedToken(headers: Record<string, string | string[] | undefined>):
  */
 const MAX_USER_ID_CHARS = 64;
 
+/**
+ * ORW-1594: one `tool.call` stall line per slow /call, on the engine's own clock: `bodyMs` from the request's headers being read to the end of
+ * its body, `queueMs` behind this user's earlier calls, `dispatchMs` the tool itself (resolve + callTool, after parsing and validation). The
+ * queue and dispatch times are also kept as their own `/health` counters (`tool.call.queue`, `tool.call.dispatch`), so the counters tell a
+ * queue block from a slow tool. Limit: the clock starts once Node has read the request's headers. Time the engine's thread spent blocked
+ * BEFORE that (or a request that never reached it) is not measured, so a missing line rules out only a delay inside this window, not a
+ * blocked engine process.
+ */
+function recordToolCall(tool: string, bodyMs: number, queueMs: number, dispatchMs: number, sizes: Record<string, number> = {}): void {
+  stallTimer.count("tool.call.queue", queueMs);
+  stallTimer.count("tool.call.dispatch", dispatchMs);
+  stallTimer.record("tool.call", bodyMs + queueMs + dispatchMs, sizes, { body: bodyMs, queue: queueMs, dispatch: dispatchMs }, { tool });
+}
+
 /** ORW-1594: a caller-sent tool name is printed on a stall line only when it is a plain identifier (tool names are); anything else prints as "other". */
 export function toolNameTag(name: string): string {
   return /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : "other";
@@ -341,6 +355,8 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
     });
   };
   const server = createServer((req, res) => {
+    // ORW-1594: the request's headers have been read; the stall line's `bodyMs` runs from here to the end of its body.
+    const acceptedAt = stallTimer.now();
     const send = (code: number, body: unknown): void => {
       // E30: the socket may be gone (request timeout, client abort) by the time a queued job
       // answers — writing then throws and used to surface as an unhandled rejection. A dead
@@ -495,15 +511,21 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
           const deadline = armResponseDeadline(send, "call");
           // ORW-1594: when the call entered this user's queue, so a slow call's line splits waiting from running.
           const enqueuedAt = stallTimer.now();
+          // The body is parsed ONCE, here, so a call refused while still queued is logged with its tool name too (the job below reuses it).
+          let parseOk = true;
+          let parsed: unknown;
+          try { parsed = JSON.parse(body || "{}"); } catch { parseOk = false; }
+          const rawName = parseOk && parsed !== null && typeof parsed === "object" ? (parsed as { name?: unknown }).name : undefined;
+          const toolTag = typeof rawName === "string" && rawName.length > 0 ? toolNameTag(rawName) : "unparsed";
           // E10: serialize per user — a player action can never race a sandbox swap/reset.
           enqueue(user, async () => {
             const queueMs = stallTimer.now() - enqueuedAt;
             if (deadline.refused()) {
-              stallTimer.record("tool.call", queueMs, { refused: 1 }, { queue: queueMs, dispatch: 0 });
+              recordToolCall(toolTag, enqueuedAt - acceptedAt, queueMs, 0, { refused: 1 });
               return; // #1713: already answered 503 — never ghost-dispatch
             }
-            let toolTag = "unparsed";
-            const dispatchAt = stallTimer.now();
+            // ORW-1594: set just before the tool runs (after parsing and validation), so `dispatchMs` is the call itself; 0 when it never ran.
+            let dispatchAt: number | null = null;
             // #1713: clear the deadline once this job is actually dispatching — whatever this job
             // does next may take a while (or fail), but the caller either already has its answer
             // (`send`'s dead-socket guard drops a duplicate) or is about to get a real one; either
@@ -511,14 +533,14 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
             // completed request.
             try {
               let name: unknown, args: unknown;
+              if (!parseOk) return send(400, { error: "invalid JSON body" });
               try {
-                ({ name, args } = JSON.parse(body || "{}") as { name?: unknown; args?: unknown });
+                ({ name, args } = parsed as { name?: unknown; args?: unknown });
               } catch {
                 return send(400, { error: "invalid JSON body" });
               }
               // E9: basic arg validation before anything touches the engine.
               if (typeof name !== "string" || name.length === 0) return send(400, { error: "a tool name is required" });
-              toolTag = toolNameTag(name);
               if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args))) {
                 return send(400, { error: "args must be an object" });
               }
@@ -529,6 +551,7 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
               // G1: per-call duration tracking starts here — the dispatch path proper (resolve +
               // callTool). Failures land in the /health ring as {ts, tool, errorClass, durationMs}.
               const dispatchStart = Date.now();
+              dispatchAt = stallTimer.now();
               // E10: the sandbox is resolved HERE, inside the serialized job — never at request start.
               // Resolving can fail (e.g. an unreadable save) — a server error (500), distinct from a
               // bad tool/args (400). Either way the process stays up.
@@ -572,10 +595,7 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
               }
             } finally {
               deadline.clear();
-              // ORW-1594: one line per slow call, on the engine's own clock: `queueMs` is the time spent behind this user's earlier calls, `dispatchMs` the
-              // call itself. If the engine shows neither while the front end measured minutes, the delay was outside the engine (its caller or the host).
-              const dispatchMs = stallTimer.now() - dispatchAt;
-              stallTimer.record("tool.call", queueMs + dispatchMs, {}, { queue: queueMs, dispatch: dispatchMs }, { tool: toolTag });
+              recordToolCall(toolTag, enqueuedAt - acceptedAt, queueMs, dispatchAt === null ? 0 : stallTimer.now() - dispatchAt);
             }
           });
         });

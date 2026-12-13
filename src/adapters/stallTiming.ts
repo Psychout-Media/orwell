@@ -30,11 +30,7 @@ export class StallTimer {
    */
   record(step: string, durationMs: number, sizes: Record<string, number> = {}, phases: Record<string, number> = {}, tags: Record<string, string> = {}): void {
     const d = Math.max(0, durationMs);
-    const s = this.stats.get(step) ?? { count: 0, slow: 0, totalMs: 0, maxMs: 0 };
-    s.count += 1;
-    s.totalMs += d;
-    if (d > s.maxMs) s.maxMs = d;
-    this.stats.set(step, s);
+    const s = this.bump(step, d);
     if (d <= this.thresholdMs(step)) return;
     s.slow += 1;
     const fields = [
@@ -45,6 +41,25 @@ export class StallTimer {
       ...Object.entries(sizes).map(([k, v]) => `${k}=${Math.round(v)}`),
     ];
     try { this.sink(`[orwell] SLOW ${fields.join(" ")}`); } catch { /* logging must never break the game */ }
+  }
+
+  /**
+   * ORW-1594: aggregate a sub-step into the `/health` counters (count / total / max, and `slow` above the step's threshold) without
+   * writing a line of its own: the parent step's line already carries it as a phase.
+   */
+  count(step: string, durationMs: number): void {
+    const d = Math.max(0, durationMs);
+    const s = this.bump(step, d);
+    if (d > this.thresholdMs(step)) s.slow += 1;
+  }
+
+  private bump(step: string, d: number): StallStat {
+    const s = this.stats.get(step) ?? { count: 0, slow: 0, totalMs: 0, maxMs: 0 };
+    s.count += 1;
+    s.totalMs += d;
+    if (d > s.maxMs) s.maxMs = d;
+    this.stats.set(step, s);
+    return s;
   }
 
   /** Counters for `/health`: per step count / slow / total / max (ms). No content, no ids. */
