@@ -2747,6 +2747,66 @@ _APP_API_BLOCKLIST_METHOD_PATH = (
 )
 
 
+# ORW-1613: the blocklists above are prefix checks, so they are only sound on
+# the path the server will actually route. httpx resolves dot segments and the
+# ASGI server percent-decodes the path, so a raw-string check can be walked
+# around with escapes, `..`, doubled slashes or an encoded `/`. Canonicalise
+# first, check the canonical path, and request exactly that path.
+_APP_API_ENCODED_DELIMITER = re.compile(r"%(?:2f|5c|00|3f|23)", re.IGNORECASE)
+
+
+def _canonical_app_api_path(raw: Any) -> tuple:
+    """Return ``(path, query_pairs, error)`` for an agent-supplied app_api path.
+
+    ``path`` is the canonical path to request (decoded until stable, dot
+    segments resolved, slashes collapsed); ``query_pairs`` is any literal
+    query string the caller embedded; ``error`` is a refusal reason (then the
+    other two are None). An encoded slash, backslash, NUL, `?` or `#`, a
+    control character, or a `%` left after decoding is refused outright.
+    """
+    import posixpath
+    from urllib.parse import parse_qsl, unquote
+
+    if not isinstance(raw, str) or not raw:
+        return None, None, "path must be a non-empty string"
+    if "#" in raw:
+        return None, None, "path must not contain a fragment"
+    path, _, qs = raw.partition("?")
+    decoded = path
+    for _ in range(8):
+        if _APP_API_ENCODED_DELIMITER.search(decoded):
+            return None, None, "path must not contain an encoded '/', '\\', '?', '#' or NUL"
+        nxt = unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+    else:
+        return None, None, "path is encoded too many times"
+    if "%" in decoded or "\\" in decoded or "?" in decoded or "#" in decoded:
+        return None, None, "path contains a character app_api does not allow"
+    if any(ord(c) <= 0x20 or ord(c) == 0x7F for c in decoded):
+        return None, None, "path must not contain whitespace or control characters"
+    if not decoded.startswith("/"):
+        decoded = "/" + decoded
+    decoded = re.sub(r"/{2,}", "/", decoded)
+    canonical = posixpath.normpath(decoded)
+    if canonical.startswith("//"):
+        canonical = "/" + canonical.lstrip("/")
+    if decoded.endswith("/") and canonical != "/":
+        canonical += "/"
+    return canonical, parse_qsl(qs, keep_blank_values=True), None
+
+
+def _app_api_path_blocked(path: str, method: Optional[str] = None) -> bool:
+    """Case-insensitive blocklist check on a canonical path (ORW-1613)."""
+    low = path.lower()
+    if any(low.startswith(p) for p in _APP_API_BLOCKLIST_PREFIXES):
+        return True
+    return method is not None and any(
+        method == m and low.startswith(p) for m, p in _APP_API_BLOCKLIST_METHOD_PATH
+    )
+
+
 async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
     """Generic loopback to allowed internal Orwell API endpoints. Lets the
     agent reach the full UI-button surface (cookbook, email, notes,
@@ -2820,15 +2880,17 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
     path = args.get("path") or ""
     if not path:
         return {"error": "path is required (e.g. '/api/cookbook/gpus')", "exit_code": 1}
-    if not path.startswith("/"):
-        path = "/" + path
-    if any(path.startswith(p) for p in _APP_API_BLOCKLIST_PREFIXES):
+    # ORW-1613: check (and later request) the canonical path, never the raw one.
+    path, embedded_query, path_error = _canonical_app_api_path(path)
+    if path_error:
+        return {"error": f"Path refused: {path_error}.", "exit_code": 1}
+    if _app_api_path_blocked(path):
         return {"error": f"Path blocked for safety: {path}. Sensitive endpoints are off-limits via app_api.", "exit_code": 1}
 
     method = (args.get("method") or "GET").upper()
     if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
         return {"error": f"Unsupported method: {method}", "exit_code": 1}
-    if any(method == m and path.startswith(p) for m, p in _APP_API_BLOCKLIST_METHOD_PATH):
+    if _app_api_path_blocked(path, method):
         if "/api/email/accounts" in path:
             return {"error": "Don't use /api/email/accounts via app_api — it is owner-filtered in tool context and may return empty. Use the `list_email_accounts` email tool, then pass `account` to list_emails/read_email.", "exit_code": 1}
         if "/api/cookbook/packages/install" in path:
@@ -2851,6 +2913,11 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
 
     body = args.get("body")
     query = args.get("query") or None
+    if embedded_query:
+        # A literal "?a=b" in `path` travels as params, so the URL path below
+        # is exactly the canonical path that was checked.
+        extra = list(query.items()) if isinstance(query, dict) else []
+        query = embedded_query + extra
     # Pass owner so the backend impersonates the user — without this,
     # POSTs (notes, calendar, todos, ...) get owner="internal-tool"
     # and the user that asked for them can't see the result.
@@ -4027,6 +4094,9 @@ async def do_edit_image(content: str, owner: Optional[str] = None) -> Dict:
     action = args.get("action", "")
     if not image_id or not action:
         return {"error": "image_id and action are required", "exit_code": 1}
+    if action not in ("upscale", "rembg", "inpaint", "harmonize"):
+        # ORW-1613: `action` becomes a URL path segment; only the schema's enum.
+        return {"error": f"Unknown edit action: {action!r}", "exit_code": 1}
     payload = {"image_id": image_id}
     if args.get("prompt"):
         payload["prompt"] = args["prompt"]
