@@ -319,12 +319,16 @@ def test_the_same_reply_failing_in_both_end_of_turn_hooks_owes_one_reading_and_s
     _written, _asked, oe, ts = circle
     _spy(monkeypatch, oe)
 
+    calls = []
+
     async def down(*a, **k):
+        calls.append(1)
         raise TimeoutError("no model")
 
     monkeypatch.setattr("src.llm_core.llm_tool_call_async", down)
     asyncio.run(ts.after_turn(REPLY, "o1573u"))
     asyncio.run(ts.after_turn(REPLY, "o1573u"))  # the second end-of-turn hook reads the same reply
+    assert len(calls) == 2, "both end-of-turn hooks attempted the read"
     (owed,) = ts._RETRY.values()
     assert owed["tries"] == 1
 
