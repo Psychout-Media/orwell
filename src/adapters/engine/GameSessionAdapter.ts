@@ -1450,6 +1450,7 @@ export class GameSessionAdapter implements GameSession {
     const id = String(req.messageId);
     if (this.seenMessageIds.includes(id)) return { accepted: false, beatSeq: this.beatSeq };
     this.seenMessageIds.push(id);
+    this.messagesNoted++; // ORW-1568: the tour's walking time with no clock running
     if (this.convoPartners?.pinned) { delete this.convoPartners.pinned; this.convoPartners.tick = this.presenceTickCount; } // the pin on a bare-next newcomer ends with the player's next message; the ordinary hold takes over
     if (this.seenMessageIds.length > 256) this.seenMessageIds.shift();
     this.worldFirstTurn = req.worldFirst === true ? id : null; // S0: the marker; S1: `engineMoveNpc` and `settleWorld` read it
@@ -9969,16 +9970,19 @@ export class GameSessionAdapter implements GameSession {
       if (hold && this.roomKeptFrom(n.id, room)) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : (hold.room === "living-room" ? "kitchen" : "living-room");
       if (this.presence.get(n.id) === room) { if (this.frozen !== null) this.supersedeQueued(n.id, "tour"); continue; }
       // ORW-1568: they WALK there, room by room along the floor plan (one room per `WALK_MINUTES_PER_ROOM` of game time, ORW-1280), so the house sees them pass through; never one jump
-      for (const leg of tourWalkLegs(this.presence.get(n.id) as Room, room, n.id === justIn ? 0 : steps)) if (!this.engineMoveNpc(n.id, leg, { category: "show-pacing", source: "tour" })) break;
+      // A room on the way that is kept closed (the player went off alone into it, ORW-1167 / ORW-1523) is never walked through: the walker waits before it (`show-pacing` skips that check, so it is made here)
+      for (const leg of tourWalkLegs(this.presence.get(n.id) as Room, room, n.id === justIn ? 0 : steps)) if ((hold && this.roomKeptFrom(n.id, leg)) || !this.engineMoveNpc(n.id, leg, { category: "show-pacing", source: "tour" })) break;
     }
   }
 
+  /** ORW-1568: the player messages noted since this session loaded (memory only, never capped): the walking time when no game clock runs. */
+  private messagesNoted = 0;
   /** ORW-1568: the game minute the tour's walking is accounted up to (memory only: after a restart the walkers wait one step before they move on). */
   private tourWalkMinute: number | null = null;
   /** ORW-1568: how many rooms each walking houseguest may step this pass: the game minutes since the last pass over `WALK_MINUTES_PER_ROOM` (with no clock running, `MINUTES_PER_MESSAGE` per player message). Idempotent at one minute. */
   private tourWalkSteps(): number {
     const h = this.inGameAbsHour();
-    const now = h !== undefined ? Math.round(h * 60) : this.seenMessageIds.length * MINUTES_PER_MESSAGE;
+    const now = h !== undefined ? Math.round(h * 60) : this.messagesNoted * MINUTES_PER_MESSAGE; // a monotonic count: `seenMessageIds` is capped at 256
     if (this.tourWalkMinute === null || now < this.tourWalkMinute) { this.tourWalkMinute = now; return 0; }
     const steps = Math.floor((now - this.tourWalkMinute) / WALK_MINUTES_PER_ROOM);
     this.tourWalkMinute += steps * WALK_MINUTES_PER_ROOM;

@@ -143,7 +143,7 @@ export function matchBedLayout(room: Room, look: string): string {
   const spec = BEDROOM_LAYOUT.find((b) => b.room === room);
   if (!spec) return look;
   const beds = spec.singles + spec.doubles;
-  const counted = new RegExp(`\\b${COUNT}\\s+((?:[a-z-]+\\s+){0,3}?)(beds|bunks|cots)\\b(?!\\s+for\\b)`, "gi");
+  const counted = new RegExp(`\\b${COUNT}(?!\\s+of\\b)\\s+((?:[a-z-]+\\s+){0,3}?)(beds|bunks|cots)\\b(?!\\s+for\\b)`, "gi"); // "one of the beds" is prose, not a count (ORW-1568 review)
   const forN = new RegExp(`\\b(beds|bunks|cots)\\s+for\\s+${COUNT}\\b`, "gi");
   const out = look
     .replace(counted, (all: string, n: string, adjectives: string, noun: string) => {

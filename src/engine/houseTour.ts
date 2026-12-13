@@ -48,7 +48,7 @@ export function arrivalSpotFor(seed: number | string, id: string, index: number)
   return POCKET_ROOMS[Math.floor(unit(`${seed}:tour:pocket:${id}`) * open)]!;
 }
 
-/** ORW-1568 (0206 left for later, Ryne 2026-12-08): where a houseguest walks in from - the front door opens into the living room. */
+/** ORW-1568 (0206 left for later, owner decision 2026-12-08): where a houseguest walks in from - the front door opens into the living room. */
 export const TOUR_ENTRY_ROOM: Room = "living-room";
 
 /**

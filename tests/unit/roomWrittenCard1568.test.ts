@@ -6,7 +6,7 @@ import { acceptHouseThemeDraft, acceptRoomCard, roomCardText, ROOM_CARD_CHARS } 
 import { advancePremiere } from "../support/premiereAdvance";
 
 /**
- * ORW-1568 (0206 "left for later", Ryne 2026-12-08: "I like 1 and 2"): every room of the season's authored house has its own written card, written by the writer with the house, and the first step into a
+ * ORW-1568 (0206 "left for later", owner decision 2026-12-08: "I like 1 and 2"): every room of the season's authored house has its own written card, written by the writer with the house, and the first step into a
  * room hands it to the narrator with the room card (the theme look stays the floor). Roles only.
  */
 const cardFor = (r: Room, tag: string): string => `Stepping into the ${r.replace(/-/g, " ")} feels like walking into a ${tag} story: soft light pools on the floor, a low hum fills the air, and one odd object catches the eye.`;
@@ -30,6 +30,10 @@ describe("ORW-1568 the room's own written card is read with the house", () => {
     expect(v.theme!.rooms.hallway.card).toBeTruthy();
     expect(acceptRoomCard("kitchen", "x".repeat(ROOM_CARD_CHARS.max + 1))).toEqual({ refused: true });
     expect(acceptRoomCard("kitchen", undefined)).toEqual({});
+  });
+  it("a bedroom card's ordinary prose is never rewritten as a bed count (\"One of the beds ...\" stays as written)", () => {
+    const prose = "One of the beds sits under a round window, and two of the cots are pushed together beside a lamp shaped like a lighthouse.";
+    for (const r of HOUSE_ROOMS) expect(acceptRoomCard(r, prose).card, r).toBe(prose);
   });
   it("a house written without cards (an older writer, or a library house) carries none: the look stays the floor", () => {
     const v = acceptHouseThemeDraft(draft("Wren", () => undefined));
@@ -61,5 +65,13 @@ describe("ORW-1568 the first step into a room hands the narrator that room's own
     expect(line).toContain(cardFor("kitchen", "Pelican"));
     const snap = s.snapshot();
     expect(snap.live!.houseThemeDef!.rooms.lounge.card).toBe(cardFor("lounge", "Pelican"));
+    // the save loads back: a fresh session restored from it hands over an unseen room's own card
+    const r = new GameSessionRegistry().sandboxFor("written-card-restored").session as GameSessionAdapter;
+    r.restore(JSON.parse(JSON.stringify(snap)));
+    r.noteMessage({ messageId: "m-after-load" });
+    r.movePlayer("lounge");
+    const after = r.whereabouts()!.roomCard!;
+    expect(after.room).toBe("lounge");
+    expect(after.card, "the restored game still has the room's written card").toBe(cardFor("lounge", "Pelican"));
   });
 });
