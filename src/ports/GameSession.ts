@@ -3362,6 +3362,8 @@ export interface HangOutView {
   beats: number;
   /** In-game minutes spent. */
   minutes: number;
+  /** ORW-873: `minutes` in plain words from the one shared `spanWords` ("two and a half hours", "45 minutes"); absent when no time passed. */
+  spanWords?: string;
   /** ORW-22: the player-facing line for the stop (public facts only), present for every stop kind. */
   stopLine?: string;
   /** Vault-free public detail of the stop (names, never ids/numbers). */

@@ -650,6 +650,9 @@ _PRODUCTION_HOLD_CAP = 150
 # "Hang out until X" (PO 2026-11-04): the player's safe fast-forward. A wait/chill-until intent is recognised HERE (FE-driven, not a model lever); the ENGINE runs the
 # short timed beats and decides the stop reason, and this one-turn steer hands the narrator that stop to voice. Same stash/pop shape as `_SCHEDULE_STEER`.
 _HANGOUT_STEER: dict = {}
+# ORW-873: the engine's minutes for the wait whose steer is armed (runway key -> minutes), and, once that steer frames a turn, (minutes, steer) for the post-turn span check.
+_HANGOUT_MINUTES: dict = {}
+_TURN_WAIT_TOLD: dict = {}
 # ORW-445: a wait length the player STATED in their own words ("a couple of hours", "an hour", "half an hour", "45 minutes"). Parsed FE-side into a hangOut target (minutes);
 # the engine stops at the EARLIER of it and its usual stop reasons and hard-caps at 3 h. No stated duration => no target => the hang-out runs exactly as before.
 _WAIT_NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty-five": 45, "sixty": 60, "ninety": 90}
@@ -927,11 +930,40 @@ def _hang_out_steer(res: dict, asked_minutes=None) -> str:
     cut = ""
     if isinstance(asked_minutes, (int, float)) and asked_minutes > 0 and reason != "max-beats" and mins < asked_minutes:
         cut = ("The wait was CUT SHORT: the player asked to wait about %d minutes but only about %d passed. Say plainly that the wait was interrupted; do NOT claim the full time went by. " % (asked_minutes, mins))
-    span = ""
-    if mins >= 60:  # ORW-734a: the elapsed time as the engine's own fact, in hours too, so the narration cannot shrink or stretch it
-        span = " (%d hour%s%s)" % (mins // 60, "" if mins // 60 == 1 else "s", " %d minutes" % (mins % 60) if mins % 60 else "")
-    return ("HANG OUT (engine-decided, not yours to change): the player chose to pass time socializing in the house. About %d in-game minutes passed%s. " % (mins, span)
+    # ORW-873: the elapsed time in the engine's own words (`spanWords`, the one shared helper: "two and a half hours", "45 minutes"), told FIRST, so the narration cannot shrink or stretch it
+    # (a reply said "half an hour" for a 150-minute wait told as "150 in-game minutes").
+    words = str(res.get("spanWords") or "").strip()
+    told = ("About %s passed (%d in-game minutes); if the reply names how long it was, it says %s, never a shorter or longer span. " % (words, mins, words) if words
+            else "About %d in-game minutes passed. " % mins)
+    return ("HANG OUT (engine-decided, not yours to change): the player chose to pass time socializing in the house. " + told
             + cut + "STOP: %s Voice the passage of time in a brief paragraph, then open the scene on that stop. Invent no ceremony, vote, or outcome beyond it." % line)
+
+
+def _wait_span_mismatch(narration: str, minutes: int) -> Optional[int]:
+    """ORW-873: the first span the reply names (in the stated-duration words the wait parser reads: "half an hour", "two and a half hours", "45 minutes") that is clearly not the engine's
+    `minutes` (off by more than a quarter and by more than 15 minutes), in minutes; None when every named span fits or none is named. Pure."""
+    for m in _STATED_DURATION_RE.finditer(str(narration or "")):
+        named = _stated_minutes(m.group(0))
+        if named > 0 and abs(named - minutes) > max(15, minutes * 0.25):
+            return named
+    return None
+
+
+def record_post_turn_wait_span_check(user, narration: str) -> None:
+    """ORW-873: after a wait turn, when the reply names a span that is not the time the engine passed, log what the wait steer told the narrator (the playtest turn that said "half an hour"
+    for 150 minutes had no record of it). Telemetry only: a log line and a season counter; the reply is never edited. Never raises."""
+    try:
+        told = _TURN_WAIT_TOLD.pop(_runway_key(user), None)
+        if not told or not narration:
+            return
+        minutes, steer = told
+        named = _wait_span_mismatch(narration, minutes)
+        if named is None:
+            return
+        _note_counter(user, "wait-span-mismatch", 1)
+        logger.warning("[orwell] ORW-873 wait span mismatch user=%s engine_minutes=%d reply_named_minutes=%d steer=%r", user, minutes, named, steer)
+    except Exception as e:
+        logger.warning("[orwell] post-turn wait span check skipped for user=%s: %s", user, e)
 
 
 # ORW-1054: the open-ended wait whose end is the next scheduled event ("hang out until production calls the next ceremony"). No stated length, band or clock time; the sentence names production, a call, the next
@@ -1025,6 +1057,7 @@ async def maybe_hang_out(user, game_state: dict, player_msg) -> bool:
             _steer += _wait_stopped_short_line(player_msg, (game_state or {}).get("daySchedule"),
                                                None if seen is None else ((seen["wait"] or {}).get("event") or ""))
         _HANGOUT_STEER[_runway_key(user)] = _steer
+        _HANGOUT_MINUTES[_runway_key(user)] = int(res.get("minutes") or 0)
         return True
     except Exception as e:  # never blocks a turn
         logger.warning("[orwell] hang-out skipped for user=%s: %s", user, e)
@@ -6447,6 +6480,8 @@ def _forget_season_pacing(user) -> None:
         _PREMIERE_ENTRANCE_STAGE.pop(rkey, None)
         _PREMIERE_RELEASED_THIS_TURN.discard(rkey)
         _HANGOUT_STEER.pop(rkey, None)  # review of #2287: an unconsumed hang-out steer belongs to the old season
+        _HANGOUT_MINUTES.pop(rkey, None)
+        _TURN_WAIT_TOLD.pop(rkey, None)
     except Exception:
         logger.debug("[orwell] season-pacing reset skipped for user=%s", user)
     try:  # ORW-202: the persisted copy follows the reset (a restart must not resurrect last season's queued re-ground)
@@ -12136,8 +12171,13 @@ async def apply_game_framing(
             logger.warning("[orwell] approach-held steer framing skipped for user=%s: %s", _gkey, e)
         try:
             _ho_steer = _HANGOUT_STEER.pop(_runway_key(user), None)
+            _ho_mins = _HANGOUT_MINUTES.pop(_runway_key(user), None)
+            _TURN_WAIT_TOLD.pop(_runway_key(user), None)
             if _ho_steer:
-                gm_prompt = gm_prompt + "\n\n" + _reconcile_hang_out_steer(_ho_steer, game_state, briefing=_b409)
+                _ho_framed = _reconcile_hang_out_steer(_ho_steer, game_state, briefing=_b409)
+                gm_prompt = gm_prompt + "\n\n" + _ho_framed
+                if _ho_mins:
+                    _TURN_WAIT_TOLD[_runway_key(user)] = (_ho_mins, _ho_framed)  # ORW-873: read back by the post-turn span check
         except Exception as e:
             logger.warning("[orwell] hang-out steer framing skipped for user=%s: %s", _gkey, e)
         try:

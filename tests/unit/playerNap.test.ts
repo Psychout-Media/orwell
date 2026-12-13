@@ -144,7 +144,7 @@ describe("0148 - the nap lever: waking", () => {
     const read = s.getMomentPrompt({ moment: "social" }).systemPrompt;
     const line = /- WHILE YOU SLEPT[^\n]*/.exec(read)?.[0] ?? "";
     expect(line).toMatch(/cut short/);
-    expect(line).toMatch(/about 20 minutes of the 2 hours you meant to/);
+    expect(line).toMatch(/about 20 minutes of the two hours you meant to/);
     expect(line).toMatch(/evening/);
   });
   it("ORW-477: a full-length nap is not described as cut short", () => {

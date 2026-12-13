@@ -16370,6 +16370,13 @@ async def _stream_agent_loop_impl(
         except Exception as _wr_err:
             logger.warning(f"[orwell] post-turn wrong-room check failed: {_wr_err}")
 
+        # ORW-873 - a wait turn whose reply names a span that is not the engine's: log what the wait steer said (telemetry only, never edits prose).
+        try:
+            from routes.chat_helpers import record_post_turn_wait_span_check
+            record_post_turn_wait_span_check(owner, _turn_narration_full)
+        except Exception as _ws_err:
+            logger.warning(f"[orwell] post-turn wait span check failed: {_ws_err}")
+
         # ORW-1009 - a houseguest's report of where someone else was seen must come from a recorded sighting: next-turn re-ground, closed-set, never edits prose.
         try:
             from routes.chat_helpers import record_post_turn_sighting_check
