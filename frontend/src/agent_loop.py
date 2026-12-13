@@ -6454,7 +6454,7 @@ def _faith_event_applied(ev: dict) -> bool:
             data = json.loads(out)
         except ValueError:
             return True
-        if isinstance(data, dict) and (data.get("held") or data.get("error")):
+        if isinstance(data, dict) and (data.get("held") or data.get("error") or data.get("moveRefused")):  # ORW-854 review: a refused moveTo moved nobody
             return False
     return True
 
@@ -9669,9 +9669,25 @@ def _landed_tool_events(tool_events):
     — otherwise the loop injects the "call advanceGame NOW" deliver nudge and can advance past a card
     the player has not confirmed (PR #1951 review)."""
     # ORW-706: a REFUSED scene record (recordInteraction/makeDeal/surfaceInformationTo, `exit_code != 0`) wrote nothing either - counting it as "recorded" suppressed the 0055 belt and lost the promise.
+    # ORW-854 review: a moveTo the tool layer refused (the Diary Room the player did not ask for) moved nobody, though it answers exit code 0: it is not the model's move.
     return [ev for ev in tool_events
             if not (isinstance(ev, dict) and ev.get("tool") in ("submitDecision", *_RECORD_TOOLS)
-                    and ev.get("exit_code") not in (None, 0))]
+                    and ev.get("exit_code") not in (None, 0))
+            and not _move_refused(ev)]
+
+
+def _move_refused(ev) -> bool:
+    """ORW-854 review: a moveTo event whose result is the tool layer's refusal (`moveRefused`, nothing moved)."""
+    if not isinstance(ev, dict) or ev.get("tool") != "moveTo":
+        return False
+    out = ev.get("output")
+    if not (isinstance(out, str) and '"moveRefused"' in out):
+        return False
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool(data.get("moveRefused"))
 
 
 def _scene_touched_houseguest(narration: str, messages, house_names) -> bool:

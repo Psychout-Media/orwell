@@ -72,3 +72,43 @@ def test_the_players_own_move_path_is_not_the_models(engine):
     finally:
         ti.PLAYER_TURN_TEXT.reset(tok)
     assert engine == ["diary-room"]
+
+
+# ── review of #4336 ──
+
+@pytest.mark.parametrize("room", ["dia room", "aryroom", "diar"])
+def test_every_spelling_the_engine_resolves_to_the_diary_room_is_guarded(engine, room):
+    """The guard reads the argument the way the engine's resolver does (src/domain/house.ts resolveRoom: per-word prefixes, the flat-form prefix and substring), so a
+    short or partial spelling the engine would walk into the Diary Room is refused too."""
+    desc, res = _model_moves(room, "what did everyone vote last night?")
+    assert engine == [], f"the model walked the player into the Diary Room on {room!r}"
+    assert json.loads(res["output"])["moveRefused"]["reason"] == "diary-room-not-asked"
+
+
+def _themed(monkeypatch, names):
+    import src.agent_loop as al
+    monkeypatch.setattr(al, "_season_room_names", lambda owner: names)
+
+
+def test_the_seasons_themed_diary_room_name_is_guarded(engine, monkeypatch):
+    _themed(monkeypatch, {"diary-room": "The Confessional Pod"})
+    _, res = _model_moves("The Confessional Pod", "what did everyone vote last night?")
+    assert engine == [] and json.loads(res["output"])["moveRefused"]["reason"] == "diary-room-not-asked"
+
+
+def test_another_rooms_themed_name_is_never_read_as_the_diary_room(engine, monkeypatch):
+    """'Booth' is one of the Diary Room's plain words, but a value that names another room (the Landing as 'the Ticket Booth') is that room."""
+    _themed(monkeypatch, {"landing": "the Ticket Booth", "diary-room": "The Confessional Pod"})
+    _model_moves("the Ticket Booth", "let's go up")
+    assert engine == ["the Ticket Booth"]
+
+
+def test_a_refused_move_is_not_an_applied_move_downstream():
+    """The refusal comes back with exit code 0; the agent loop must not count it as the model's move (`_moved`) or as a committed change."""
+    import src.agent_loop as al
+    refused = {"tool": "moveTo", "exit_code": 0, "output": json.dumps({"moved": False, "moveRefused": {"reason": "diary-room-not-asked", "detail": "x"}})}
+    moved = {"tool": "moveTo", "exit_code": 0, "output": json.dumps({"room": "kitchen", "present": []})}
+    assert [e["tool"] for e in al._landed_tool_events([refused])] == []
+    assert [e["tool"] for e in al._landed_tool_events([moved])] == ["moveTo"]
+    assert al._faith_event_applied(refused) is False
+    assert al._faith_event_applied(moved) is True

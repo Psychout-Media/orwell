@@ -5973,13 +5973,14 @@ def _names_diary_room(value, room_names=None) -> bool:
     """ORW-854: does a moveTo room argument name the Diary Room (its id, the engine's aliases "diary" / "dr", a loose prefix the engine's
     resolver would take, or this season's themed name)? A check on the MODEL's tool argument, never on the player's words."""
     from src.agent_loop import _player_named_diary_room
-    from src.house_rooms import room_id_of
+    from src.house_rooms import engine_loose_room, room_id_of
     text = str(value or "")
-    if room_id_of(text, room_names) == "diary-room" or _player_named_diary_room(text, room_names):
-        return True
-    flat = re.sub(r"^(?:the|a|an|my|our|your|to|into)\s+", "", text.strip().lower())
-    flat = re.sub(r"[\s_-]+", "", flat)
-    return len(flat) >= 3 and ("diaryroom".startswith(flat) or flat.startswith("diary"))
+    # Read the argument the way the engine will: a value that names a room (exactly, by this season's themed name, or by the resolver's loose match) is THAT room, so another
+    # room's themed name that happens to hold a Diary Room word ("the Ticket Booth") is never refused. Only a value that names no room falls back to the Diary Room's plain words.
+    named = room_id_of(text, room_names) or engine_loose_room(text)
+    if named is not None:
+        return named == "diary-room"
+    return _player_named_diary_room(text, room_names)
 
 
 def diary_room_move_refusal(room, owner=None) -> Optional[Dict]:
