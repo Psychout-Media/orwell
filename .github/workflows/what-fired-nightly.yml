@@ -28,9 +28,11 @@ permissions:
   contents: read
   actions: read   # to fetch the last report's artifact for the diff
 
+# Keyed on the ref: a hand dispatch on a branch gets its own group and can never cancel the scheduled run on main (ORW-1602).
+# Only a hand dispatch may cancel an older run of its own ref; a scheduled run is never cancelled.
 concurrency:
-  group: what-fired-nightly
-  cancel-in-progress: true
+  group: what-fired-nightly-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 env:
   ONNXRUNTIME_NODE_INSTALL: "skip"
