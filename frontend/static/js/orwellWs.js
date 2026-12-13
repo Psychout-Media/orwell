@@ -781,8 +781,13 @@
   // A previously-live socket that is already non-open (mode still "ws", onclose not yet run) is reconnecting too: the page must wait for it, not refuse the turn (review of #2719).
   // ORW-1587: is this page's FIRST connect still under way (a reload on a busy server)? A send waits for it like a reconnect: its line stays queued and shows it is sending.
   function isConnecting() { return !_everLive && _mode === "negotiating"; }
-  // ORW-1587: why the page fell back, and whether its socket had opened (a server that never answered is not a network that blocks the connection).
-  function lastFallback() { return _mode === "fallback" ? { reason: _fallbackReason, opened: _connectOpened } : null; }
+  // ORW-1587: the verdict a send that could not use the socket is told, so its refusal says what happened. kind: "blocked" (the socket never opened: a network or proxy that
+  // blocks it), "no-answer" (it opened but the server never answered, or closed or refused it), "not-ready" (the server answered that the game is not live yet, or the
+  // connection is still being set up). Review of #4318: an opened socket alone is not "no answer" - a not-live answer opened too.
+  function lastFallback() {
+    var notReady = _mode !== "fallback" || _fallbackReason === "pregame-not-live" || _fallbackReason === "pertab-pending";
+    return { reason: _mode === "fallback" ? _fallbackReason : null, opened: _connectOpened, kind: notReady ? "not-ready" : (_connectOpened ? "no-answer" : "blocked") };
+  }
   function isReconnecting() { return _everLive && (_mode === "negotiating" || (_mode === "ws" && !!_sock && _sock.readyState !== 1)); }
 
   // ORW-406 slice 2: send a turn that waits out a reconnect gap. Waits (up to maxMs) for the socket, then sends. Retries ONLY when the frame provably never left the device

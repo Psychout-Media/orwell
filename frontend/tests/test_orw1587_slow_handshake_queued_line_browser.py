@@ -111,8 +111,10 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
                     while slow["held"]:
                         w, m = slow["held"].pop(0)
                         w.send(m)
-                elif slow["until"] - time.time() < 1.0:
-                    out["states_during_hold"].append(page.evaluate(_BUBBLE_STATE, say2))  # the last second of the hold: the line is still owed
+                else:
+                    seen = page.evaluate(_BUBBLE_STATE, say2)  # the whole hold, not only its end (review of #4318); an unrendered bubble is skipped
+                    if seen:
+                        out["states_during_hold"].append((round(slow["until"] - time.time(), 2), seen))
             if tl["sending_at"] is None and ["sending"] in [st[:1] for st in page.evaluate(_BUBBLE_STATE, say2)]:
                 tl["sending_at"] = round(time.time() - tl["t0"], 2)  # the outbox handed the line to the send
             page.wait_for_timeout(50)  # also runs the route handlers
@@ -158,6 +160,12 @@ def test_a_queued_line_is_sent_when_the_new_pages_socket_answers_slowly(_stack):
 def test_a_queued_line_waits_out_a_ten_second_answer_and_shows_it_is_sending(_stack):  # noqa: F811
     out = _queued_line_through_a_slow_answer(_stack, 10.0, "10s")  # past the send's old 8 s wait for a first connect
     _assert_sent_not_bounced(out)
-    assert out["states_during_hold"], "no look at the line during the hold"
-    for states in out["states_during_hold"]:
-        assert states == [["sending", "sending…"]], f"the queued line did not read as sending while the server was slow: {states}"
+    samples = out["states_during_hold"]  # (seconds left in the hold, [[deliveryState, tag]]), the whole hold
+    sending = [["sending", "sending…"]]
+    first = next((i for i, (_, s) in enumerate(samples) if s == sending), None)
+    assert first is not None, f"the queued line never read as sending while the server was slow: {samples[-3:]}"
+    # Before the outbox hands it to the send (about 2-5 s after the reload) it reads queued; from then until the answer comes it must read sending, never anything else.
+    assert all(s[0][0] == "queued" for _, s in samples[:first]), f"before the hand-over the line read something other than queued: {samples[:first][-3:]}"
+    later = [(left, s) for left, s in samples[first:] if s != sending]
+    assert not later, f"once sending, the line stopped reading as sending during the hold: {later[:3]}"
+    assert samples[first][0] >= 3.0, f"the line read as sending only for the last {samples[first][0]} s of the hold"
