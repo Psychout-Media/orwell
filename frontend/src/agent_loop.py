@@ -4275,12 +4275,17 @@ def _cancel_display_settles(keys) -> int:
     return n
 
 
-def schedule_settle_at_display(owner, session_id, *, delay=None):
+# ORW-1240: the window's wait, one name so a test can drive it with a controlled clock (a plain alias of asyncio.sleep in the game).
+_display_settle_sleep = asyncio.sleep
+
+
+def schedule_settle_at_display(owner, session_id, *, delay=None, row_anchor=None):
     """ORW-1240 (TC-5.7): settle the folds this reply staged once it has stood for the window (`settings.settle_at_display_delay_s`) with no
     "Try again", instead of waiting for a next message that may not come. A front-end timer calling the same idempotent settle the next turn
     would; the engine reads no clock. `delay=0` settles at once (the player left: `settle_at_display_now`). Only ANCHORED entries settle (a draft
     whose row is not saved was never shown). A timer still waiting for this chat is replaced. Returns the task, or None when off or nothing is
-    staged. Never raises."""
+    staged. `row_anchor` binds the timer to the reply it was set for: when it wakes it settles up to that reply's fold and no further, and
+    nothing at all if that reply was truncated meanwhile (a re-told reply gets its own full window). Never raises."""
     try:
         from src import fold_ledger as _fl
         from src.settings import settle_at_display_delay_s
@@ -4296,10 +4301,10 @@ def schedule_settle_at_display(owner, session_id, *, delay=None):
 
         async def _run():
             if wait:
-                await asyncio.sleep(wait)
+                await _display_settle_sleep(wait)
             rec["settling"] = True
             try:
-                if await _settle_pending_fold(owner, session_id, at_display=True):
+                if await _settle_pending_fold(owner, session_id, at_display=True, upto_anchor=row_anchor):
                     from src import belt_state_persist as _bsp
                     # The "already settled" mark is on disk before anything else can happen, so a restart cannot fold this turn twice.
                     await asyncio.to_thread(_bsp.save_now, _bsp.prepare_save())
@@ -4317,6 +4322,19 @@ def schedule_settle_at_display(owner, session_id, *, delay=None):
         return None
 
 
+async def settle_before_delete(owner, session_id) -> bool:
+    """ORW-1240: every user-facing chat deletion (single, beacon, bulk, the assistant's manage-session tool) calls this BEFORE removing the rows:
+    the shown reply's staged scene settles while its row still exists (after the delete the settle finds the row gone and drops it). A no-op
+    when nothing is staged. Never raises."""
+    try:
+        from src import fold_ledger as _fl
+        if not session_id or not _fl.has_pending_fold(owner, session_id):
+            return False
+    except Exception:  # failsoft-ok: a deletion never fails on it
+        return False
+    return await settle_at_display_now(owner, session_id)
+
+
 async def settle_at_display_now(owner, session_id) -> bool:
     """ORW-1240: the player left (the socket closed, the chat is being deleted): settle the shown reply's folds at once rather than at the end of
     the window. Idempotent: nothing staged is a no-op, and a timer already settling is simply waited for (the per-chat lock). Never raises."""
@@ -4330,17 +4348,17 @@ async def settle_at_display_now(owner, session_id) -> bool:
     return False
 
 
-async def _settle_pending_fold(owner, session_id, *, at_display: bool = False) -> bool:
+async def _settle_pending_fold(owner, session_id, *, at_display: bool = False, upto_anchor=None) -> bool:
     """ORW-1240: serialized per chat so a display settle and the next turn's settle never interleave (FIFO order holds)."""
     locks = _SETTLE_LOCKS.setdefault(_belt_key(owner), {})
     lock = locks.get(session_id)
     if lock is None:
         lock = locks[session_id] = asyncio.Lock()
     async with lock:
-        return await _settle_pending_fold_locked(owner, session_id, at_display=at_display)
+        return await _settle_pending_fold_locked(owner, session_id, at_display=at_display, upto_anchor=upto_anchor)
 
 
-async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = False) -> bool:
+async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = False, upto_anchor=None) -> bool:
     """Commit every fold `_auto_record_scene` STAGED (`fold_ledger.stage_pending_fold`) on PRIOR
     turns, now that a NEW turn is beginning for this session — proof those prior takes were
     accepted, not regenerated. A "Try again" discards the SUPERSEDED take's staged fold as part of
@@ -4382,8 +4400,8 @@ async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = F
     retryable failure), whose truncate/settle checks are anchor-aware."""
     from src import fold_ledger as _fl
     from src import orwell_engine as _oe
-    if not at_display:
-        _fl.forget_settled_at_display(owner, session_id)  # ORW-1240: a new message began a turn; the prior reply is accepted
+    if at_display and upto_anchor and not _fl.has_entry_anchored(owner, session_id, upto_anchor):
+        return False  # ORW-1240: the reply this timer was set for is gone (truncated) or already settled; a newer reply has its own timer
     settled_any = False
     while True:
         entry = _fl.pop_oldest_pending_fold(owner, session_id)
@@ -4456,6 +4474,8 @@ async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = F
         logger.info(f"[orwell] settled deferred scene fold (kind={entry['kind']}, "
                     f"with={entry['with_ids']}) user={owner}")
         settled_any = True
+        if at_display and upto_anchor and entry.get("row_anchor") == upto_anchor:
+            break  # ORW-1240: this timer's own reply is settled; anything newer waits for its own window
     return settled_any
 
 

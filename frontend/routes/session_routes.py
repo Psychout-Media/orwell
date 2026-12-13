@@ -654,8 +654,8 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             if not _fl.has_pending_fold(user, sid):
                 return
             import anyio.from_thread
-            from src.agent_loop import settle_at_display_now
-            anyio.from_thread.run(settle_at_display_now, user, sid)
+            from src.agent_loop import settle_before_delete
+            anyio.from_thread.run(settle_before_delete, user, sid)
         except Exception:  # failsoft-ok: a delete never fails on it (the fold is dropped with its rows, as before)
             logger.debug("[orwell] ORW-1240: settle before delete skipped", exc_info=True)
 
@@ -687,6 +687,8 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
                 finally:
                     db.close()
 
+                from src.agent_loop import settle_before_delete
+                await settle_before_delete(effective_user(request), sid)  # ORW-1240: while the rows still exist
                 if session_manager.delete_session(sid):
                     deleted_count += 1
             except Exception:

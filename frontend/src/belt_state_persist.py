@@ -92,19 +92,21 @@ def _snapshot_folds() -> list:
 
 
 def _snapshot_settled() -> list:
-    """ORW-1240: the folds already settled at display, per chat: the settled reply's row anchor, whether that reply was then truncated (the
-    re-told take must not fold again), and the scene's houseguests for the next message's conversation tether. Kept across a restart so a
-    restart between a settle and a late "Try again" cannot fold the same turn twice. Vault-free: row ids and roster ids only."""
-    from src import fold_ledger
-    keys = set(fold_ledger._LAST_SETTLED) | set(fold_ledger._SUPERSEDED_SETTLED) | set(fold_ledger._SETTLED_TETHER)
-    return [{"owner": k[0], "session_id": k[1], "anchor": fold_ledger._LAST_SETTLED.get(k),
-             "superseded": k in fold_ledger._SUPERSEDED_SETTLED, "tether": list(fold_ledger._SETTLED_TETHER.get(k) or ())}
+    """ORW-1240: the folds already settled at display, per chat: the settled reply's row anchor, the "Try again" marks (a truncate removed
+    the settled reply: `superseded`; the turn now running re-tells it: `retelling`; each holds its cause, a row id or ""), and the scene's
+    houseguests for the next message's conversation tether. Kept across a restart so a restart between a settle and a late "Try again"
+    cannot fold the same turn twice. Vault-free: row ids and roster ids only."""
+    from src import fold_ledger as fl
+    keys = set(fl._LAST_SETTLED) | set(fl._SUPERSEDED_SETTLED) | set(fl._RETELLING) | set(fl._SETTLED_TETHER)
+    return [{"owner": k[0], "session_id": k[1], "anchor": fl._LAST_SETTLED.get(k),
+             "superseded": fl._SUPERSEDED_SETTLED.get(k), "retelling": fl._RETELLING.get(k),
+             "tether": list(fl._SETTLED_TETHER.get(k) or ())}
             for k in sorted(keys, key=lambda k: (str(k[0]), str(k[1])))]
 
 
 def _restore_settled(saved) -> int:
-    from src import fold_ledger
-    if fold_ledger._LAST_SETTLED or fold_ledger._SUPERSEDED_SETTLED or fold_ledger._SETTLED_TETHER or not isinstance(saved, list):
+    from src import fold_ledger as fl
+    if fl._LAST_SETTLED or fl._SUPERSEDED_SETTLED or fl._RETELLING or fl._SETTLED_TETHER or not isinstance(saved, list):
         return 0
     n = 0
     for item in saved:
@@ -115,11 +117,12 @@ def _restore_settled(saved) -> int:
             continue
         key = (owner, sid)
         if anchor:
-            fold_ledger._LAST_SETTLED[key] = anchor
-        if item.get("superseded") is True:
-            fold_ledger._SUPERSEDED_SETTLED.add(key)
+            fl._LAST_SETTLED[key] = anchor
+        for field, store in (("superseded", fl._SUPERSEDED_SETTLED), ("retelling", fl._RETELLING)):
+            if isinstance(item.get(field), str):
+                store[key] = item[field]
         if isinstance(tether, list) and tether and all(isinstance(x, str) for x in tether):
-            fold_ledger._SETTLED_TETHER[key] = list(tether)
+            fl._SETTLED_TETHER[key] = list(tether)
         n += 1
     return n
 
