@@ -510,8 +510,6 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
                 continue
             if _unique_surname(member, members) and member[-1] in pm_targets and _typed_as_name(member[-1], pm_set, pm_caps, pm_aux):   # ORW-1618: the player chose the surname only this member has
                 continue
-            if len(flat) == 1 and _typed_as_name(flat[0], pm_set, pm_caps):   # the narrator repeats the one name the player typed (a surname, even a shared one): their own target
-                continue
             return True
         distinctive = [x for x in flat if x not in _GENERIC_CAPS]
         if not distinctive:

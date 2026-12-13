@@ -231,3 +231,20 @@ _ROUND3_WRONGLY_FLAGGED = [  # (typed, reply, cast): the player's own act restat
 @pytest.mark.parametrize("typed,reply,cast", _ROUND3_WRONGLY_FLAGGED, ids=["will-is-the-target", "spaced-hyphenated-name", "late-in-a-long-message", "same-full-name"])
 def test_round_three_players_own_act_is_not_counted(typed, reply, cast):
     assert _found(reply, typed, cast) == [], f"counted: {reply!r} after {typed[-40:]!r}"
+
+
+# ── after the rebase onto #4326's 6ab0cdb28: a lone surname in the reply is the player's only when it is their chosen target (this PR's rule, kept over #4326's looser one) ──
+
+_CAST5 = _CAST + ["India Grant", "Will Hotel"]
+
+
+@pytest.mark.parametrize("typed,reply,flagged", [
+    ("I vote out Charlie, not Grant.", "You vote out Grant.", True),           # a surname the player refused
+    ("i grant charlie safety and vote out alpha", "You vote out Grant.", True),  # an everyday word that is also a surname
+    ("I like Hotel. I vote out Charlie.", "You vote out Hotel.", True),         # typed, but not as the vote's target
+    ("I vote out Grant.", "You vote out Grant.", False),                        # the player's chosen target
+    ("I vote out Delta.", "You vote out Delta.", False),                        # a shared surname the player typed, repeated as it is
+    ("we will see. i vote out charlie", "You vote out Will.", True),           # #4326's modal rule: "will" after a subject is not the houseguest
+])
+def test_a_lone_surname_after_the_rebase(typed, reply, flagged):
+    assert bool(_found(reply, typed, _CAST5)) is flagged, (typed, reply)
