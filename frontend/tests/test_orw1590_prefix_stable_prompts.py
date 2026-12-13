@@ -1,10 +1,5 @@
 """ORW-1590: the faithfulness check and the day condenser put their FIXED instructions first and the
 per-call material last, so a provider's prefix cache can hit across calls."""
-import os
-import sys
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
 from src import orwell_day_condense as dc
 from src.faithfulness import FaithfulnessJudge
 
