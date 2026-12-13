@@ -15,6 +15,8 @@ RULES = (RULE,)
 def player_voice_hits(text, snap, ctx):
     from src import player_voice_guard as pvg
     msg = getattr(ctx, "player_msg", "") or ""
+    if not pvg.enabled():   # ORWELL_PLAYER_VOICE_GUARD=0 is the documented opt-out: the promoted rule honours it too
+        return []
     if not msg.strip() or not (text or "").strip():
         return []
     found = pvg.spoken_for(text, msg, pvg.PlayerVoiceState(), in_quote=False)

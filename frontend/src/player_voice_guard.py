@@ -269,13 +269,38 @@ _GENERIC_CAPS = {"house", "houseguest", "houseguests", "nominee", "nominees", "j
 
 
 def _object_span(after: List[str]) -> List[str]:
-    """The decision's own object: the words after the verb up to the next clause joined by "and"/"then"/"but"/"while" ("agree to the deal and B nods" -> "to the deal")."""
+    """The decision's own object: the words after the verb up to the next clause joined by "then"/"but"/"while" or by an "and" that opens another clause ("agree to the deal and B nods" ->
+    "to the deal"). An "and" that joins two TARGETS is kept ("vote out A and B" -> "out A and B"): the capitalised run after it ends the clause or is itself joined by another "and"."""
     out: List[str] = []
-    for w in after:
-        if w.lower() in ("and", "then", "but", "while", "as", "before", "after"):
+    i = 0
+    while i < len(after):
+        w = after[i]
+        lw = w.lower()
+        if lw in ("then", "but", "while", "as", "before", "after"):
+            break
+        if lw == "and":
+            rest = after[i + 1:]
+            j = 0
+            while j < len(rest) and rest[j][:1].isupper() and rest[j] not in _NOT_A_NAME:
+                j += 1
+            if j > 0 and (j == len(rest) or rest[j].lower() == "and"):
+                out.append(w)
+                i += 1
+                continue
             break
         out.append(w)
+        i += 1
     return out
+
+
+# Names that are also everyday words: the player's lowercase "will" ("I will vote") does not make a houseguest called Will theirs; they must have typed it capitalised.
+_COMMON_WORD_NAMES = {"will", "may", "hope", "grace", "joy", "faith", "rose", "mark", "bill", "pat", "rob", "dawn", "summer", "june", "april", "art", "frank", "jack", "sue",
+                      "bob", "case", "chase", "dean", "heath", "lane", "major", "sunny", "ivy", "lily", "daisy", "iris", "olive", "pearl", "ruby"}
+
+
+def _player_caps(player_msg: Any) -> set:
+    """The words the player typed capitalised (lowercased), "I" excluded."""
+    return {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z'\u2019]*", str(player_msg or "")) if w[:1].isupper() and w not in ("I", "I'm", "I've", "I'll", "I'd")}
 
 
 def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "") -> bool:
@@ -283,11 +308,12 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
     "and" is another subject, never the target); generic house words ("the House", "the Nominee") are not names. A run is the player's own when its whole phrase is in their message,
     or any of its distinctive words (two letters or more, not generic) is ("I vote out A" covers "A Surname")."""
     pm_set = set(pm_words)
+    pm_caps = _player_caps(player_msg)
     pm_norm = " " + " ".join(pm_words) + " "
     runs: List[List[str]] = []
     cur: List[str] = []
     for w in _object_span(after) + [""]:
-        w2 = w.replace("\u2019", "'")
+        w2 = re.sub(r"'s$", "", w.replace("\u2019", "'"))   # "Houseguest A's" is Houseguest A
         if w2[:1].isupper() and w2 not in _NOT_A_NAME:
             cur.append(w2)
             continue
@@ -302,16 +328,36 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
             continue  # "the House", "the Nominee": a group or a role, not a houseguest the narrator picked
         if (" " + " ".join(flat) + " ") in pm_norm:
             continue
-        if any(len(x) >= 2 and x in pm_set for x in distinctive):
+        if any(len(x) >= 2 and x in pm_set and (x not in _COMMON_WORD_NAMES or x in pm_caps) for x in distinctive):
             continue
         return True
     return False
+
+
+_PAST_OF = {"committed": "commit", "committing": "commit", "flipped": "flip", "flipping": "flip", "swore": "swear", "sworn": "swear", "chose": "choose", "chosen": "choose",
+            "betrayed": "betray", "offered": "offer", "pledged": "pledge", "nominated": "nominate", "refused": "refuse", "volunteered": "volunteer", "resolved": "resolve",
+            "promised": "promise", "agreed": "agree", "accepted": "accept", "decided": "decide", "voted": "vote"}
+
+
+def _affirmed_words(player_msg: Any, pm_words: List[str]) -> List[str]:
+    """The player's words outside any negated clause: "I'm not volunteering" does not make "You volunteer" the player's own act."""
+    pm = str(player_msg or "").replace("\u2019", "'")
+    if not pm.strip():
+        return pm_words
+    out: List[str] = []
+    for clause in re.split(r"[.!?;,\n]|\bbut\b", pm, flags=re.IGNORECASE):
+        if _PM_NEG_RE.search(clause):
+            continue
+        out.extend(_norm_words(clause))
+    return out
 
 
 def _player_forms(pm_words: List[str]) -> set:
     """The player's own act words with the decision forms folded to their base ("voting" -> "vote", "volunteering" -> "volunteer"), so the narrator's restatement of the player's own act is theirs."""
     out = set(pm_words)
     for w in pm_words:
+        if w in _PAST_OF:
+            out.add(_PAST_OF[w])
         if w in _DECISION_ING:
             out.add(_DECISION_ING[w])
         if w in _DECISION_VERB_OF:
@@ -326,12 +372,13 @@ def _player_forms(pm_words: List[str]) -> set:
 _PM_NEG_RE = re.compile(r"\b(?:not|never|cannot|can'?t|don'?t|doesn'?t|couldn'?t|won'?t|no\s+longer)\b", re.IGNORECASE)
 
 
-def _player_said_negative_feeling(verb: str, player_msg: Any) -> bool:
-    """True when the player's own message holds the same feeling in the negative ("I can't trust A" / "I don't trust A" covers "You can't trust A")."""
+def _player_said_negative_feeling(verb: str, after: List[str], player_msg: Any) -> bool:
+    """True when the player's own message holds the same feeling in the negative about the same target ("I can't trust A" covers "You can't trust A", never "You can't trust B"): the
+    narrator's object (`after`, the words past the feeling verb) names nobody the player's clause does not."""
     pm = str(player_msg or "").replace("\u2019", "'")
     for clause in re.split(r"[.!?;\n]", pm):
         words = _norm_words(clause)
-        if verb in words and _PM_NEG_RE.search(clause):
+        if verb in words and _PM_NEG_RE.search(clause) and not _names_new_target(after, words, clause):
             return True
     return False
 
@@ -361,7 +408,8 @@ def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "") -> Option
     if _reported(outside):
         return None
     outside = _progressive_to_simple(outside)
-    pm_forms = _player_forms(pm_words)
+    aff_words = _affirmed_words(player_msg, pm_words)
+    pm_forms = _player_forms(aff_words)
     for m in _CLAUSE_YOU_RE.finditer(outside):
         if _COND_BEFORE_RE.search(outside[:m.start()]):
             continue
@@ -371,7 +419,7 @@ def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "") -> Option
         for verb, after in _clause_verbs(rest):
             verb = verb.replace("\u2019", "'")
             if verb in _NEG_AUX and after[:1] and after[0].lower() in _INNER_VERBS:   # "you can't trust A": a feeling settled for the player
-                if _player_said_negative_feeling(after[0].lower(), player_msg):   # unless the player typed that feeling themselves
+                if _player_said_negative_feeling(after[0].lower(), after[1:], player_msg):   # unless the player typed that feeling themselves
                     continue
                 return FACT_INNER
             if verb in _DECISION_VERBS and _names_new_target(after, pm_words, player_msg):   # ORW-1253: a target the player never named is not theirs, whatever verb they used
@@ -387,7 +435,7 @@ def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "") -> Option
                     return FACT_GESTURE
                 continue
             if verb in _DECISION_VERBS:
-                if verb in _DECISION_VERB_OF and any(w in _DECISION_FORMS[_DECISION_VERB_OF[verb]] for w in pm_words):
+                if verb in _DECISION_VERB_OF and any(w in _DECISION_FORMS[_DECISION_VERB_OF[verb]] for w in aff_words):
                     continue
                 return FACT_DECISION
             if verb in _SPEECH_VERBS:

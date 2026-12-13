@@ -180,6 +180,11 @@ def setup_backup_routes(memory_manager, preset_manager, skills_manager) -> APIRo
         if "settings" in body and isinstance(body["settings"], dict):
             current = load_settings()
             current.update(body["settings"])
+            # ORW-1253: a backup from before a one-time migration carries no version marker. The merged defaults would give it the CURRENT one and skip the migration, so the restored
+            # old values would stay; drop the marker the backup does not hold so the next load migrates them.
+            for _marker in ("game_one_check_golive", "game_one_check_go_live_rules_version"):
+                if _marker not in body["settings"]:
+                    current.pop(_marker, None)
             save_settings(current)
             imported.append("settings")
 

@@ -939,8 +939,21 @@ def _migrate_go_live_rules(saved: dict) -> dict:
         migrated[key] = list(DEFAULT_SETTINGS[key])
     migrated[vkey] = want
     try:
+        import json
         from core.atomic_io import atomic_write_json
-        atomic_write_json(SETTINGS_FILE, migrated, indent=2)
+        # Write the two fields onto a FRESH read of the file, not the snapshot this load took: a settings save that landed in between is kept.
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
+                fresh = json.load(fh)
+            if not isinstance(fresh, dict):
+                fresh = dict(saved)
+        except Exception:  # noqa: BLE001 - unreadable now: fall back to the snapshot
+            fresh = dict(saved)
+        out = dict(fresh)
+        if upgraded and fresh.get(key) == cur:   # only if nobody changed the list since this load
+            out[key] = list(DEFAULT_SETTINGS[key])
+        out[vkey] = want
+        atomic_write_json(SETTINGS_FILE, out, indent=2)
         if upgraded:
             logger.warning("settings: the saved go-live rules were an older default; upgraded to %s", ", ".join(migrated[key]))
     except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated

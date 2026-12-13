@@ -163,6 +163,11 @@ _KEEP = [  # (what the player typed, what the narrator wrote)
     (f"I vote out {_A}.", f"You vote out {_A}."),
     ("I'm voting out the nominee.", "You vote out the Nominee."),
     ("I'm volunteering.", "You volunteer for the punishment."),
+    (f"I vote out {_A} and {_B}.", f"You vote out {_A} and {_B}."),   # both targets are the player's own
+    (f"I vote for {_A}.", f"You vote for {_A}'s nomination."),          # a possessive is still that houseguest
+    ("I committed to it.", "You commit to the plan."),                  # irregular and doubled-consonant forms of the player's own act
+    ("I swore to it.", "You swear to it."),
+    ("I flipped my vote.", "You flip your vote."),
 ]
 _REJECT = [  # still speaking for the player
     ("I wait.", "You vote with the House."),
@@ -172,6 +177,11 @@ _REJECT = [  # still speaking for the player
     ("I wait.", "You feel guilty about it."),
     ("I wait.", 'You say, "I am with you."'),
     ("I wait.", f"You're voting out {_A}."),
+    (f"I agree to work with {_A}.", f"You agree to work with {_A} and {_B}."),   # an ADDED target is not theirs
+    (f"I vote out {_A}.", f"You vote out {_A} and {_B}."),
+    (f"I can't trust {_A}.", f"You can't trust {_B}."),                          # a feeling about someone else is not theirs
+    ("I'm not volunteering.", "You volunteer for the punishment."),             # a refused act is not theirs
+    ("I will vote out the nominee.", "You vote out Houseguest Will."),          # the player's "will" does not name a houseguest
 ]
 
 
@@ -198,13 +208,19 @@ def test_through_the_loop_the_players_own_act_is_shown_as_written(monkeypatch, t
 # -- (c) the reply the player sees is the reply that is saved ---------------------------------------------------------------------
 
 def _save(sm, shown, metrics):
+    """Saves through the real route helper (NOT incognito: it persists), then reloads the session from the store with a fresh manager: what a page reload would read."""
     from routes.chat_helpers import save_assistant_response, _round_join_exact
+    from core.session_manager import SessionManager
     import uuid
     sid = f"orw1253-saved-{uuid.uuid4().hex[:8]}"
     sm.create_session(sid, "n", "http://x", "m", owner="u")
     sess = sm.get_session(sid)
-    save_assistant_response(sess, sm, sid, shown, metrics, tool_events=metrics.get("tool_events"), incognito=True, game=True, owner="u")
-    row = sess.history[-1]
+    save_assistant_response(sess, sm, sid, shown, metrics, tool_events=metrics.get("tool_events"), incognito=False, game=True, owner="u")
+    sm.save_sessions()
+    reloaded = SessionManager().get_session(sid)
+    assert reloaded is not None, "the saved session is readable from the store"
+    row = reloaded.history[-1]
+    assert row.content == sess.history[-1].content, "what is persisted equals what was saved in memory"
     return row.content, _round_join_exact((row.metadata or {}).get("round_texts") or [])
 
 
@@ -238,3 +254,62 @@ def test_the_saved_row_and_its_reload_text_equal_what_the_player_saw(monkeypatch
     content, reload = _save(sm, shown, metrics)
     assert content.strip() == shown.strip() and reload == shown.strip()
     assert "You agree" not in content + reload
+
+
+# -- review fixes (PR #4326) --------------------------------------------------------------------------------------------------------
+
+def test_the_opt_out_flag_also_turns_the_one_checks_player_voice_rule_off(monkeypatch):
+    """ORWELL_PLAYER_VOICE_GUARD=0 is the documented opt-out: with player-voice promoted, the one check's rule honours it, not only the streaming cut."""
+    from src.one_check_rules import player_voice as rule
+
+    class _Ctx:
+        player_msg = "I wait."
+    text = "You agree to vote out Houseguest B."
+    monkeypatch.delenv("ORWELL_PLAYER_VOICE_GUARD", raising=False)
+    assert rule.player_voice_hits(text, None, _Ctx())
+    monkeypatch.setenv("ORWELL_PLAYER_VOICE_GUARD", "0")
+    assert rule.player_voice_hits(text, None, _Ctx()) == []
+
+
+def test_a_settings_save_that_lands_during_the_migration_is_kept(tmp_path, monkeypatch):
+    """The migration writes its two fields onto a fresh read of the file, so a settings change made after the load took its snapshot is not lost."""
+    from src import settings as st
+    path = tmp_path / "settings.json"
+    old = {"game_one_check_golive": True, "game_one_check_go_live_rules": _OLD_DEFAULT, "default_model": "before"}
+    path.write_text(json.dumps(old))
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    path.write_text(json.dumps({**old, "default_model": "saved-in-between"}))   # a concurrent save, after the snapshot `old` was read
+    st._migrate_go_live_rules(dict(old))
+    on_disk = json.loads(path.read_text())
+    assert on_disk["default_model"] == "saved-in-between"
+    assert on_disk["game_one_check_go_live_rules"] == st.DEFAULT_SETTINGS["game_one_check_go_live_rules"]
+
+
+def test_a_list_changed_after_the_snapshot_is_not_overwritten_by_the_upgrade(tmp_path, monkeypatch):
+    from src import settings as st
+    path = tmp_path / "settings.json"
+    old = {"game_one_check_golive": True, "game_one_check_go_live_rules": _OLD_DEFAULT}
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    path.write_text(json.dumps({**old, "game_one_check_go_live_rules": ["fact-judge"]}))   # the admin saved a list meanwhile
+    st._migrate_go_live_rules(dict(old))
+    assert json.loads(path.read_text())["game_one_check_go_live_rules"] == ["fact-judge"]
+
+
+def test_restoring_a_backup_from_before_the_migration_is_migrated(tmp_path, monkeypatch):
+    """The restore merges the backup into the current settings; a backup with no version marker must not inherit the current one, or its old list stays."""
+    import asyncio
+    from src import settings as st
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"game_one_check_golive": True, "game_one_check_go_live_rules_version": st.DEFAULT_SETTINGS["game_one_check_go_live_rules_version"]}))
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    st._invalidate_caches()
+    backup = {"settings": {"game_one_check_go_live_rules": _OLD_DEFAULT}}   # no marker, no version: an older backup
+    current = st.load_settings()
+    current.update(backup["settings"])
+    for marker in ("game_one_check_golive", "game_one_check_go_live_rules_version"):   # exactly what routes.backup_routes does
+        if marker not in backup["settings"]:
+            current.pop(marker, None)
+    st.save_settings(current)
+    st._invalidate_caches()
+    got = st.load_settings()
+    assert got["game_one_check_go_live_rules"] == st.DEFAULT_SETTINGS["game_one_check_go_live_rules"]
