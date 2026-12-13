@@ -225,6 +225,11 @@ function presentedToken(headers: Record<string, string | string[] | undefined>):
  */
 const MAX_USER_ID_CHARS = 64;
 
+/** ORW-1594: a caller-sent tool name is printed on a stall line only when it is a plain identifier (tool names are); anything else prints as "other". */
+export function toolNameTag(name: string): string {
+  return /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : "other";
+}
+
 /** ORW-404: the HTTP server plus a bounded wait for tool requests in flight (used by the graceful shutdown). */
 export type DrainableServer = Server & {
   /** Resolves when no tool request is in flight, or after `timeoutMs`; never rejects. */
@@ -488,9 +493,17 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
           // #1713: the response-budget watchdog — a queued call is ANSWERED (503, typed) within the
           // budget even when the per-user queue cannot dispatch it; a refused job never dispatches.
           const deadline = armResponseDeadline(send, "call");
+          // ORW-1594: when the call entered this user's queue, so a slow call's line splits waiting from running.
+          const enqueuedAt = stallTimer.now();
           // E10: serialize per user — a player action can never race a sandbox swap/reset.
           enqueue(user, async () => {
-            if (deadline.refused()) return; // #1713: already answered 503 — never ghost-dispatch
+            const queueMs = stallTimer.now() - enqueuedAt;
+            if (deadline.refused()) {
+              stallTimer.record("tool.call", queueMs, { refused: 1 }, { queue: queueMs, dispatch: 0 });
+              return; // #1713: already answered 503 — never ghost-dispatch
+            }
+            let toolTag = "unparsed";
+            const dispatchAt = stallTimer.now();
             // #1713: clear the deadline once this job is actually dispatching — whatever this job
             // does next may take a while (or fail), but the caller either already has its answer
             // (`send`'s dead-socket guard drops a duplicate) or is about to get a real one; either
@@ -505,6 +518,7 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
               }
               // E9: basic arg validation before anything touches the engine.
               if (typeof name !== "string" || name.length === 0) return send(400, { error: "a tool name is required" });
+              toolTag = toolNameTag(name);
               if (args !== undefined && (typeof args !== "object" || args === null || Array.isArray(args))) {
                 return send(400, { error: "args must be an object" });
               }
@@ -558,6 +572,10 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
               }
             } finally {
               deadline.clear();
+              // ORW-1594: one line per slow call, on the engine's own clock: `queueMs` is the time spent behind this user's earlier calls, `dispatchMs` the
+              // call itself. If the engine shows neither while the front end measured minutes, the delay was outside the engine (its caller or the host).
+              const dispatchMs = stallTimer.now() - dispatchAt;
+              stallTimer.record("tool.call", queueMs + dispatchMs, {}, { queue: queueMs, dispatch: dispatchMs }, { tool: toolTag });
             }
           });
         });

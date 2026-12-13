@@ -24,8 +24,11 @@ export class StallTimer {
 
   now(): number { return this.clock(); }
 
-  /** Record one step. `phases` are optional sub-durations (ms); `sizes` are plain numbers (bytes/chars/items). */
-  record(step: string, durationMs: number, sizes: Record<string, number> = {}, phases: Record<string, number> = {}): void {
+  /**
+   * Record one step. `phases` are optional sub-durations (ms); `sizes` are plain numbers (bytes/chars/items). `tags` are short
+   * identifiers (ORW-1594: the tool name of an engine call), printed on the line only; the caller vets them (never content).
+   */
+  record(step: string, durationMs: number, sizes: Record<string, number> = {}, phases: Record<string, number> = {}, tags: Record<string, string> = {}): void {
     const d = Math.max(0, durationMs);
     const s = this.stats.get(step) ?? { count: 0, slow: 0, totalMs: 0, maxMs: 0 };
     s.count += 1;
@@ -36,6 +39,7 @@ export class StallTimer {
     s.slow += 1;
     const fields = [
       `step=${step}`,
+      ...Object.entries(tags).map(([k, v]) => `${k}=${v}`),
       `ms=${Math.round(d)}`,
       ...Object.entries(phases).map(([k, v]) => `${k}Ms=${Math.round(v)}`),
       ...Object.entries(sizes).map(([k, v]) => `${k}=${Math.round(v)}`),
