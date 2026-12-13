@@ -2,6 +2,10 @@ import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
+import { FileSaveStore } from "../../src/adapters/engine/FileSaveStore";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PLAYER } from "../../src/domain/ids";
 import type { Room } from "../../src/domain/house";
 
@@ -10,8 +14,8 @@ import type { Room } from "../../src/domain/house";
  * instead of being greeted. A talk is private only when someone made it so. Roles only.
  */
 const ROOM: Room = "living-room";
-async function setup(seed: number, user: string, premiere: boolean) {
-  const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
+async function setup(seed: number, user: string, premiere: boolean, dir?: string) {
+  const reg = composeRuntime({ clock: new FakeClock(), seed, ...(dir ? { saveStore: new FileSaveStore(dir) } : {}) }).registry as GameSessionRegistry;
   const mcp = reg.resolver()("player", user);
   if (premiere) (reg.sandboxFor(user).session as any).setPremiereEntrancesEnabled(true);
   await mcp.callTool("createCharacter", { playerName: "P", seed, archetype: "floater" });
@@ -27,8 +31,9 @@ async function setup(seed: number, user: string, premiere: boolean) {
   put(PLAYER, ROOM);
   npcs.forEach((id, i) => put(id, id === first ? ROOM : away[i % away.length]!));
   sess.awakeNow = () => new Set([PLAYER, ...npcs]); sess.sendOccupancy = null; sess.sendAwake = null; sess.sendTalking = null; // the roster the next scene is heard by is the one placed here
-  return { sess, mcp, first, next, npcs };
+  return { sess, mcp, first, next, npcs, reg };
 }
+const witnessesOf = (reg: GameSessionRegistry, user: string, eventId: string): string[] => ((reg.sandboxFor(user) as any).engine.events.queryAll().find((e: any) => e.id === eventId)?.witnessSet ?? []) as string[];
 
 describe("a casual one-to-one is not a private talk (ORW-1604)", () => {
   it("premiere night: the player alone with the first entrant, a bonding chat is recorded, the next entrant arrives: no private talk, nobody is asked for a minute", async () => {
@@ -79,7 +84,7 @@ describe("a casual one-to-one is not a private talk (ORW-1604)", () => {
     expect(sess.live.talkHold).toMatchObject({ npc: first, private: true });
   });
   it("a fold landing on a private talk already going on gives it the scene's subject, even when someone else heard the scene", async () => {
-    const { sess, mcp, first, next, npcs } = await setup(11, "orw1604-fold-joined", false);
+    const { sess, mcp, first, next, npcs, reg } = await setup(11, "orw1604-fold-joined", false);
     sess.talkAloneConsent = () => true;
     expect(sess.askToTalkAlone({ npcId: first, private: true })?.outcome).toBe("accepted");
     const room = sess.live.talkHold.room as Room;
@@ -88,6 +93,7 @@ describe("a casual one-to-one is not a private talk (ORW-1604)", () => {
     const target = npcs.find((id: string) => id !== first && id !== next)!;
     const shown = await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word" }) as { eventId: string };
     expect(sess.live.talkHold?.private).toBe(true);
+    expect(witnessesOf(reg, "orw1604-fold-joined", shown.eventId), "the bystander heard the scene").toContain(next);
     await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word", kind: "strategy", foldOnto: shown.eventId, promise: { what: "keep it between us", subject: target } });
     expect(sess.live.talkHold).toMatchObject({ npc: first, private: true, topic: "strategy" });
     expect(sess.live.talkHold.about).toContain(target);
@@ -110,6 +116,30 @@ describe("a casual one-to-one is not a private talk (ORW-1604)", () => {
       await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word", kind: "strategy", foldOnto: shown.eventId });
       expect(sess.live.talkHold?.private).not.toBe(true);
     }
+  });
+  it("a strategy fold whose scene a bystander heard starts no private talk, even once the bystander has left", async () => {
+    const { sess, mcp, first, next, npcs, reg } = await setup(15, "orw1604-fold-heard", false);
+    sess.presence.set(next, ROOM); sess.presenceBase?.set(next, ROOM); sess.sendOccupancy = null;
+    const shown = await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word" }) as { eventId: string };
+    expect(witnessesOf(reg, "orw1604-fold-heard", shown.eventId)).toContain(next);
+    for (const id of npcs) if (id !== first && sess.presence.get(id) === ROOM) { sess.presence.set(id, "kitchen"); sess.presenceBase?.set(id, "kitchen"); } // the bystander (and anyone else) has gone: the two are alone now
+    await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word", kind: "strategy", foldOnto: shown.eventId });
+    expect(sess.live.talkHold?.private).not.toBe(true);
+  });
+  it("a strategy fold that lands after the engine reloaded the game from its save still makes the talk private (the scene's room and hour are kept with the game)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orw1604-fold-reload-"));
+    const user = "orw1604-fold-reload";
+    const a = await setup(16, user, false, dir);
+    const shown = await a.mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, a.first], content: "a word" }) as { eventId: string };
+    const reg2 = composeRuntime({ saveStore: new FileSaveStore(dir), clock: new FakeClock(), seed: 16 }).registry as GameSessionRegistry; // a fresh runtime resumes from the save
+    const mcp2 = reg2.resolver()("player", user);
+    const sess2 = reg2.sandboxFor(user).session as any;
+    expect(sess2.live.scenesShown?.some((x: any) => x.eventId === shown.eventId), "the scene's place and hour came back from the save").toBe(true);
+    const room = sess2.presence.get(PLAYER);
+    sess2.presence.set(a.first, room); sess2.presenceBase?.set(a.first, room);
+    for (const id of a.npcs) if (id !== a.first && sess2.presence.get(id) === room) { sess2.presence.set(id, "kitchen"); sess2.presenceBase?.set(id, "kitchen"); }
+    await mcp2.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, a.first], content: "a word", kind: "strategy", foldOnto: shown.eventId });
+    expect(sess2.live.talkHold).toMatchObject({ npc: a.first, private: true, topic: "strategy" });
   });
   it("asking the others for privacy makes a one-to-one that was not private a private talk", async () => {
     const { sess, first, next } = await setup(14, "orw1604-ask-promote", false);

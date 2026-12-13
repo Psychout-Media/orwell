@@ -61,8 +61,8 @@ export class EngineCommandsAdapter implements EngineCommands {
   private sceneSink?: (partners: EntityId[], kind?: string, about?: EntityId[], eventId?: string) => void;
   setSceneSink(fn: (partners: EntityId[], kind?: string, about?: EntityId[], eventId?: string) => void): void { this.sceneSink = fn; }
   /** ORW-1604: told the kind of a scene recorded at display once its staged fold lands on it (`foldOnto`): that is where a strategy, alliance or gossip scene's kind is first known, so where it makes the talk private. */
-  private foldedSceneSink?: (partners: EntityId[], kind: string, about: EntityId[], eventId: string) => void;
-  setFoldedSceneSink(fn: (partners: EntityId[], kind: string, about: EntityId[], eventId: string) => void): void { this.foldedSceneSink = fn; }
+  private foldedSceneSink?: (partners: EntityId[], kind: string, about: EntityId[], eventId: string, aloneAtScene: boolean) => void;
+  setFoldedSceneSink(fn: (partners: EntityId[], kind: string, about: EntityId[], eventId: string, aloneAtScene: boolean) => void): void { this.foldedSceneSink = fn; }
   /** ORW-668 (0210 C2): told that the player went to the Diary Room. Carries NOTHING from the entry (no text, no subject): the wall holds by the signature. */
   private diaryVisitSink?: () => void;
   setDiaryVisitSink(fn: () => void): void { this.diaryVisitSink = fn; }
@@ -451,7 +451,8 @@ export class EngineCommandsAdapter implements EngineCommands {
     if (this.foldedSceneSink && foldedOnto && req.kind) { // ORW-1604: the display record carried no kind, so the fold is where the talk's privacy is decided (privacy only: the display record already noted the partners)
       const talking = new Set<EntityId>(foldedOnto.sceneParties ?? foldedOnto.witnessSet); talking.add(req.initiator); talking.delete(PLAYER);
       const ids = [...talking].filter(isLiving);
-      if (ids.length) this.foldedSceneSink(ids, req.kind, sceneAbout(talking), foldedOnto.id); // the session knows where and when that scene was shown
+      // the session knows where and when that scene was shown; `aloneAtScene` is read from the stored event (it survives a restart): nobody but the two heard it
+      if (ids.length) this.foldedSceneSink(ids, req.kind, sceneAbout(talking), foldedOnto.id, foldedOnto.witnessSet.every((w) => w === PLAYER || talking.has(w)));
     }
     if (this.playerReadSink && !foldedOnto) {
       const partners = new Set<EntityId>(namedWitnesses);

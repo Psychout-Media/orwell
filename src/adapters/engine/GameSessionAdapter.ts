@@ -9369,29 +9369,29 @@ export class GameSessionAdapter implements GameSession {
   /** A recorded player scene's NPC partners: the houseguests the player is talking to (memory-only). */
   noteConversationPartners(ids: readonly EntityId[], kind?: string, about?: readonly EntityId[], eventId?: string): void {
     this.convoPartners = { ids: ids.filter((i) => i !== PLAYER), tick: this.presenceTickCount };
-    { const room = this.presence?.get(PLAYER); if (eventId !== undefined && room !== undefined) this.scenesShown = [...this.scenesShown, { eventId, partners: [...this.convoPartners.ids], room, hour: this.absHour() }].slice(-8); } // ORW-1604: where and when, for its later fold
+    { const room = this.presence?.get(PLAYER); const live = this.live; if (live && live.playedGame === true && eventId !== undefined && room !== undefined) live.scenesShown = [...(live.scenesShown ?? []), { eventId, partners: [...this.convoPartners.ids], room, hour: this.absHour() }].slice(-8); } // ORW-1604: where and when, for its later fold (persisted with the game)
     { const pe = this.live?.premiereEntrance; if (pe && pe.stage !== "done") { const seen = pe.spokeWithPlayer ?? (pe.spokeWithPlayer = []); for (const i of this.convoPartners.ids) if (!seen.includes(i)) seen.push(i); } } // ORW-1130: the circle does not introduce this houseguest to the player a second time
     this.tetherMark(ids); // ORW-1159: the same people are tethered to the room, bounded (a one-to-one talk is also the ORW-1169 hold, below)
     const topic = kind !== undefined && PRIVATE_TALK_TOPICS.has(kind) ? kind : undefined;
     this.holdPrivateTalk(this.convoPartners.ids, { ...(topic ? { topic } : {}), ...(about ? { about } : {}) }); // ORW-1604: private only when someone made it so
   }
-  /** ORW-1604: the recent recorded player scenes, by event id: who they were with, the room and the game hour they were shown in (memory-only; a fold of a scene not here starts no talk). */
-  private scenesShown: Array<{ eventId: string; partners: EntityId[]; room: Room; hour: number }> = [];
   /**
    * ORW-1604: a scene recorded at display (no kind) whose staged fold has now landed on it with the kind the player's take carried. The fold is where the scene's kind is first known, so it is where a strategy,
    * alliance or gossip scene makes the talk private. Privacy only: no partners, tether or premiere bookkeeping is redone (the display record did those).
    * A private talk already going on with that partner takes the scene's topic and whom it was about, whoever else is in the room now. A talk BEGINS from the fold only while that conversation is still going on:
-   * the player and the partner are still in the room it was shown in, it was shown within the last TALK_ALONE.sceneHours of game time, and the two are still alone there. A fold landing late (queued across turns)
-   * for a talk that has ended starts nothing.
+   * nobody but the two heard the scene (`aloneAtScene`, read from the stored event), the player and the partner are still in the room it was shown in, it was shown within the last TALK_ALONE.sceneHours of game time,
+   * and the two are still alone there. A fold landing late (queued across turns) for a talk that has ended starts nothing. Where and when the scene was shown is kept with the game (`live.scenesShown`), so a fold that
+   * lands after a restart decides the same way.
    */
-  noteFoldedSceneKind(ids: readonly EntityId[], kind: string, about: readonly EntityId[], eventId: string): void {
+  noteFoldedSceneKind(ids: readonly EntityId[], kind: string, about: readonly EntityId[], eventId: string, aloneAtScene: boolean): void {
     if (!PRIVATE_TALK_TOPICS.has(kind)) return;
     const partners = ids.filter((i) => i !== PLAYER);
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
     const cur = this.talkHoldNow();
     if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
-    const shown = this.scenesShown.find((x) => x.eventId === eventId);
+    if (!aloneAtScene) return; // someone else heard it: it was never the two alone
+    const shown = this.live.scenesShown?.find((x) => x.eventId === eventId);
     if (!shown || !shown.partners.includes(npc)) return;
     if (this.presence.get(PLAYER) !== shown.room || this.presence.get(npc) !== shown.room || this.absHour() - shown.hour > TALK_ALONE.sceneHours) return;
     this.holdPrivateTalk(partners, { topic: kind, about }); // begins only with the two alone in the room (the check inside)
