@@ -16,6 +16,7 @@ Off by `ORWELL_PLAYER_VOICE_GUARD=0`; default on. Pure, no rng, no I/O.
 """
 from __future__ import annotations
 
+import functools
 import os
 import re
 from typing import Any, List, Optional, Tuple
@@ -74,7 +75,7 @@ def _norm_words(s: Any) -> List[str]:
 
 def _player_questions(msg: Any) -> List[List[str]]:
     """The word lists of the question sentences in the player's own message."""
-    return [_norm_words(x) for x in re.findall(r"[^.!?\n]*\?", str(msg or ""))]
+    return [_norm_words(x) for x in re.split(r"(?<=[.!?\n])", str(msg or "")) if x.endswith("?")]
 
 
 def _has_run(words: List[str], player: List[List[str]], n: int, must_touch_from: int = 0) -> bool:
@@ -200,7 +201,11 @@ _WORD_RE = re.compile(r"[" + _UP + r"](?:[^\W\d_]|['’])*(?:-[" + _UP + r"](?:[
 
 
 def _name_words(s: Any) -> List[str]:
-    """ORW-1618: the words of a name, a hyphen read as a space, so "Jo-Ann" and a typed "Jo Ann" are the same name. Used only where names are compared."""
+    """ORW-1618: the words of a name, a hyphenated name kept whole ("Jo-Ann" -> "joann", never "jo"). `_spaced_words` is its spaced form, so a typed "Jo Ann" still reads as "Jo-Ann"."""
+    return _norm_words(s)
+
+
+def _spaced_words(s: Any) -> List[str]:
     return _norm_words(str(s or "").replace("-", " "))
 # the counter's own hedge list: the shared one also holds "promise", "swear" and "when", which would hide the very commitments it counts (a conditional before the clause is `_COND_BEFORE_RE`'s)
 _COUNTER_HEDGE_RE = re.compile(r"\b(?:maybe|perhaps|suppose|supposing|wonder\w*|what\s+if|hypothetical\w*|almost|nearly)\b", re.IGNORECASE)
@@ -295,17 +300,22 @@ def _strip_with_you(rest: str) -> str:
 _PERFECT_RE = re.compile(r"\byou(?:['\u2019]ve|\s+have)\s+(?:(?:already|just|finally|now)\s+)?(decided|resolved|chosen|agreed|promised|committed|pledged|sworn|volunteered)\b(?=\s+(?:to|that)\b|\s*[.!;]|\s*$)", re.IGNORECASE)
 
 
-# the grammar of a recap: a frequency or time adverbial, a counted or every-quantified object, or a commitment to nothing
-_RECAP_RE = re.compile(r"\b(?:so\s+far|every|each|all|since|twice|thrice|once|again|before|yet|ever|this\s+(?:season|week|game)|times?|(?:one|two|three|four|five|six|several|many|few)\s+\w+|\d+|"
-                       r"(?:to\s+)?(?:nothing|no\s+one|nobody|none))\b", re.IGNORECASE)
+# the grammar of a recap, read ONLY in the decision's own object (the words after the verb up to the clause's end): a counted, every-quantified or empty object right after "to"
+# ("agreed to two deals", "to every deal", "to nothing"), a frequency or span adverbial ("so far", "since", "twice", "again", "three times"), or a closing "before" / "yet" / "ever" /
+# "once" ("agreed to it before"). A word elsewhere in the sentence ("..., and nobody knows yet"), a time point ("before the ceremony", "this week") or a number in the act ("2-1") is not.
+_RECAP_OBJ_RE = re.compile(r"^\s+to\s+(?:every|each|both|nothing|no\s+one|nobody|none|one|two|three|four|five|six|several|many|a\s+few|few)\b", re.IGNORECASE)
+_RECAP_ADV_RE = re.compile(r"\b(?:so\s+far|since|twice|thrice|again|\w+\s+times)\b|\b(?:before|yet|ever|once)\s*$", re.IGNORECASE)
 
 
 def _perfect_to_simple(outside: str) -> str:
-    """ "you've decided to" / "you have agreed to" -> "you decide to" / "you agree to" (decision verbs only, only before "to", "that" or the sentence end). A sentence that recaps the
-    record ("you've agreed to every deal so far", "this season, you've agreed to two deals") or commits to nothing is left as it is."""
-    if _RECAP_RE.search(outside):
-        return outside
-    return _PERFECT_RE.sub(lambda m: "you " + _PAST_OF[m.group(1).lower()], outside)
+    """ "you've decided to" / "you have agreed to" -> "you decide to" / "you agree to" (decision verbs only, only before "to", "that" or the sentence end). A perfect whose own object
+    recaps the record ("you've agreed to every deal so far", "you've agreed to two deals") or commits to nothing is left as it is."""
+    def fold(m: "re.Match[str]") -> str:
+        obj = re.split(r"[,;:.!?\u2014]", outside[m.end():], maxsplit=1)[0]
+        if _RECAP_OBJ_RE.match(obj) or _RECAP_ADV_RE.search(obj):
+            return m.group(0)
+        return "you " + _PAST_OF[m.group(1).lower()]
+    return _PERFECT_RE.sub(fold, outside)
 
 
 def _progressive_to_simple(outside: str) -> str:
@@ -320,7 +330,7 @@ _GENERIC_CAPS = {"house", "houseguest", "houseguests", "nominee", "nominees", "j
 def _joined_targets(rest: List[str]) -> bool:
     """After an "and": a chain of capitalised runs joined by "and" that ENDS the clause is more targets ("out A and B"); the same chain followed by another word is the subject of
     a new clause ("and A and B nod")."""
-    k = 0
+    k = 1 if rest[:1] and rest[0].lower() == "then" else 0   # "and then B": a second target in order
     while True:
         j = k
         while j < len(rest) and rest[j][:1].isupper() and rest[j] not in _NOT_A_NAME:
@@ -346,9 +356,8 @@ def _object_span(after: List[str]) -> List[str]:
             break
         if lw == "and":
             if _joined_targets(after[i + 1:]):
-                out.append(w)
-                i += 1
-                continue
+                out.extend(after[i:])   # the chain runs to the clause's end: all of it is targets
+                break
             break
         out.append(w)
         i += 1
@@ -365,6 +374,7 @@ def _player_caps(player_msg: Any) -> Optional[set]:
             if n == 0 or not w[:1].isupper() or re.fullmatch(r"I(?:['\u2019](?:m|ve|ll|d))?", w):
                 continue
             caps.update(_name_words(re.sub(r"['\u2019]s$", "", w)))
+            caps.update(_spaced_words(re.sub(r"['\u2019]s$", "", w)))
     return caps or None
 
 
@@ -389,7 +399,15 @@ def _aux_slot(player_msg: Any) -> set:
     return out
 
 
-def _player_targets(player_msg: Any) -> set:
+_PM_SCAN_MAX = 4000   # ORW-1618: the player's message is read for its targets up to this many characters (a message is a turn, not a document)
+
+
+def _player_targets(player_msg: Any) -> frozenset:
+    return _player_targets_of(str(player_msg or "")[:_PM_SCAN_MAX])
+
+
+@functools.lru_cache(maxsize=32)
+def _player_targets_of(player_msg: str) -> frozenset:
     """ORW-1618: the words the player typed as the OBJECT of one of their own decision verbs ("I vote out Kai, not Grant" -> {"out", "kai"}; a word right after "not"/"never" is
     refused, not chosen). A surname counts as typed only from here: an everyday word elsewhere in the message ("I grant Kai safety") is not a target."""
     out: set = set()
@@ -401,7 +419,8 @@ def _player_targets(player_msg: Any) -> set:
                 for j, x in enumerate(span):
                     if not (j > 0 and span[j - 1].lower() in ("not", "never")):
                         out.update(_name_words(re.sub(r"['\u2019]s$", "", x)))
-    return out
+                        out.update(_spaced_words(re.sub(r"['\u2019]s$", "", x)))
+    return frozenset(out)
 
 
 def _unique_surname(member: List[str], members: List[List[str]]) -> bool:
@@ -438,6 +457,7 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
     pm_caps = _player_caps(player_msg)   # None when the player typed no capitals: then case says nothing
     pm_aux = _aux_slot(player_msg) if pm_caps is None else set()
     pm_norm = " " + " ".join(nm_words) + " "
+    pm_norm_sp = " " + " ".join(_spaced_words(re.sub(r"['\u2019]s\b", "", str(player_msg)))) + " "   # "Jo Ann" typed for "Jo-Ann"
     runs: List[List[str]] = []
     cur: List[str] = []
     for w in _object_span(after) + [""]:
@@ -448,13 +468,20 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
         if cur:
             runs.append(cur)
         cur = []
-    members = [m for m in ([_name_words(c) for c in (cast or [])]) if m]
+    named = [c for c in (cast or []) if _name_words(c)]
+    members = [_name_words(c) for c in named]
     pm_targets = _player_targets(player_msg)
+
+    def spaced_typed(words: List[str]) -> bool:   # a hyphenated name the player typed with a space ("Jo Ann"), capitalised unless they typed no capitals
+        return len(words) > 1 and (" " + " ".join(words) + " ") in pm_norm_sp and (pm_caps is None or words[0] in pm_caps)
     for run in runs:
         flat = [y for r in run for y in _name_words(r)]
         member = _resolve_member(flat, members)
         if member is not None:   # the cast list names who this is: the player's own when they gave the full name or typed the first name as a name
+            whole = named[members.index(member)]
             if (" " + " ".join(member) + " ") in pm_norm or _typed_as_name(member[0], pm_set, pm_caps, pm_aux):
+                continue
+            if (" " + " ".join(_spaced_words(whole)) + " ") in pm_norm_sp or spaced_typed(_spaced_words(whole.split()[0])):
                 continue
             if _unique_surname(member, members) and member[-1] in pm_targets and _typed_as_name(member[-1], pm_set, pm_caps, pm_aux):   # ORW-1618: the player chose the surname only this member has
                 continue
@@ -469,6 +496,8 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
         # the player's own when they typed the run's FIRST word as a name (capitalised, unless they typed no capitals at all): "I vote out Kai" covers "Kai" and "Kai Brooks", never
         # "Lena Brooks" (a shared surname is not the same houseguest), and a lowercase modal "will" is not the houseguest called Will
         if len(distinctive[0]) >= 2 and _typed_as_name(distinctive[0], pm_set, pm_caps, pm_aux):
+            continue
+        if spaced_typed([y for r in run for y in _spaced_words(r)]):
             continue
         return True
     return False

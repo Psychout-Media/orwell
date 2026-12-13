@@ -145,3 +145,51 @@ _REVIEW_WRONGLY_FLAGGED = [  # (typed, reply, cast): not speaking for the player
 @pytest.mark.parametrize("typed,reply,cast", _REVIEW_WRONGLY_FLAGGED)
 def test_review_wrongly_flagged_shapes_are_not_counted(typed, reply, cast):
     assert _found(reply, typed, cast) == [], f"counted: {reply!r} after {typed!r}"
+
+
+# ── review round 2 of #4338: each row was a wrong answer on 355100d6f ──
+
+_DECISIONS_WITH_RECAP_WORDS = [  # a decision made now, with a word that also appears in recaps: still a decision
+    f"You've agreed to a final two with {_A}.",
+    f"You've decided to vote out {_A} before the ceremony.",
+    f"You've decided to vote out {_A} this week.",
+    "You've chosen to trust all of them.",
+    "You've decided to flip, and nobody knows yet.",
+    f"You've decided to vote 2-1 to evict {_A}.",
+]
+
+
+@pytest.mark.parametrize("reply", _DECISIONS_WITH_RECAP_WORDS)
+def test_a_decision_with_a_recap_word_elsewhere_still_counts(reply):
+    assert _found(reply, "I'm not sure yet."), f"not counted: {reply!r}"
+
+
+_CAST3 = ["Kilo-Lima Mike", "Kilo Sierra"]   # a hyphenated first name and a first name equal to its first part
+
+
+@pytest.mark.parametrize("typed,reply,cast", [
+    ("I vote out Kilo Sierra.", "You vote out Kilo-Lima.", _CAST3),
+    ("I vote out Kilo.", "You vote out Kilo-Lima.", _CAST3),
+    ("I vote out Kilo.", "You vote out Kilo-Lima.", None),
+])
+def test_a_hyphenated_name_is_not_its_first_part(typed, reply, cast):
+    assert _found(reply, typed, cast), f"not counted: {reply!r} after {typed!r}"
+
+
+@pytest.mark.parametrize("typed,reply,cast", [
+    ("I vote out Kilo-Lima.", "You vote out Kilo-Lima.", _CAST3),
+    ("I vote out Kilo Lima.", "You vote out Kilo-Lima.", _CAST3),
+    ("I vote out Kilo Sierra.", "You vote out Kilo Sierra.", _CAST3),
+    ("I vote out Charlie and then Grant.", "You vote out India Grant.", _CAST2),   # 4. "and then" joins a second target
+])
+def test_round_two_players_own_target_is_not_counted(typed, reply, cast):
+    assert _found(reply, typed, cast) == [], f"counted: {reply!r} after {typed!r}"
+
+
+def test_a_long_player_message_is_read_in_bounded_time():
+    import time
+    typed = ("vote Charlie and " * 2700)[:32000]   # one long clause: many decision verbs, each with a long joined object
+    reply = "You vote out India Grant. You vote out Alpha Delta."
+    t0 = time.perf_counter()
+    _found(reply, typed, _CAST2)
+    assert time.perf_counter() - t0 < 1.0
