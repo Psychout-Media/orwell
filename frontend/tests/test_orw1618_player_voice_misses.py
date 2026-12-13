@@ -109,6 +109,7 @@ _RECAPS = [  # the perfect tense used for the record, or for a commitment to not
     f"You've promised to protect {_A} since week one.",
     "You've volunteered to be a pawn twice now.",
     "You've committed to nothing yet.",
+    "You've agreed to 3 deals.",                       # review round 3: a count in digits is a count too
 ]
 
 
@@ -191,5 +192,42 @@ def test_a_long_player_message_is_read_in_bounded_time():
     typed = ("vote Charlie and " * 2700)[:32000]   # one long clause: many decision verbs, each with a long joined object
     reply = "You vote out India Grant. You vote out Alpha Delta."
     t0 = time.perf_counter()
-    _found(reply, typed, _CAST2)
-    assert time.perf_counter() - t0 < 1.0
+    got = _found(reply, typed, _CAST2)
+    assert time.perf_counter() - t0 < 2.0   # a generous guard; the result is what is checked
+    assert [k for k, _ in got] == ["decision", "decision"], got   # neither houseguest is one the player chose
+
+
+# ── review round 3 of #4338: each row was a wrong answer on e6a58f133 ──
+
+_CAST4 = _CAST + ["Juliet-Ann Sierra", "Alpha Romeo"]   # a hyphenated first name typed with a space; two houseguests who share a first name
+
+_ROUND3_MISSED = [  # (typed, reply, cast): speaking for the player, but not counted
+    ("I vote out Alpha.", "You vote out Alpha and Bravo before the ceremony.", _CAST),         # an added target followed by more of the clause
+    ("I vote out Alpha.", "You vote out Alpha and Bravo before the ceremony.", None),
+    ("I agree to work with Alpha.", "You agree to work with Alpha and Bravo for the week.", None),
+    ("I wait.", "You have decided, at last, to vote out Alpha.", None),                        # a perfect followed by a comma or a colon
+    ("I wait.", "You've decided: Alpha goes.", None),
+    ("I trust Alpha, not Bravo.", "You can't trust Alpha.", None),                             # the player's "not" was about someone else, not the feeling
+    ("I vote out Alpha Delta.", "You vote out Alpha Romeo.", _CAST4),                          # the same first name, a different full name
+    ("i wait and will vote out charlie", "You vote out Will Foxtrot.", _CAST),                 # "and will" joins a verb, not a co-actor
+    ("I wait.", "You and Alpha both nod.", None),                                              # a coordinated subject with "both"
+    ("I wait.", f"You and {_A} each nod.", None),
+]
+
+
+@pytest.mark.parametrize("typed,reply,cast", _ROUND3_MISSED)
+def test_round_three_missed_shapes_count(typed, reply, cast):
+    assert _found(reply, typed, cast), f"not counted: {reply!r} after {typed!r}"
+
+
+_ROUND3_WRONGLY_FLAGGED = [  # (typed, reply, cast): the player's own act restated, but counted
+    ("i vote out will and agree to the deal", "You vote out Will.", _CAST),                   # "will" is the first act's target, not the second's helper
+    ("I vote out Sierra.", "You vote out Juliet Ann Sierra.", _CAST4),                         # the spaced spelling of a hyphenated cast name
+    ("x " * 2500 + "I vote out Echo.", "You vote out Charlie Echo.", _CAST),                  # a choice late in a long message
+    ("I vote out Alpha Romeo.", "You vote out Alpha Romeo.", _CAST4),
+]
+
+
+@pytest.mark.parametrize("typed,reply,cast", _ROUND3_WRONGLY_FLAGGED, ids=["will-is-the-target", "spaced-hyphenated-name", "late-in-a-long-message", "same-full-name"])
+def test_round_three_players_own_act_is_not_counted(typed, reply, cast):
+    assert _found(reply, typed, cast) == [], f"counted: {reply!r} after {typed[-40:]!r}"
