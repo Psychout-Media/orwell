@@ -222,7 +222,7 @@ describe("ORW-1603: through played seeds", () => {
       expect(r.pull).toEqual({ puller: s.nameOf(puller), partner: s.nameOf(partner), outcome: "stayed" });
       expect(s.presence.get(partner)).toBe(room);
     });
-    expect(done).toBeGreaterThan(0);
+    expect(done, "both requested seeds were played").toBe(2);
   }, 600_000);
 
   it("review: the narrator may name the one who asked by their name, not only their id", () => {
@@ -232,7 +232,7 @@ describe("ORW-1603: through played seeds", () => {
       expect(r.pull?.outcome).toBe("stayed");
       expect(s.live.talkPull.objected).toBe(true);
     });
-    expect(done).toBeGreaterThan(0);
+    expect(done, "both requested seeds were played").toBe(2);
   }, 600_000);
 
   it("review: both go or neither: when the one who asked cannot move, the partner who agreed stays put, and it is not a refusal (no hidden fold)", () => {
@@ -248,7 +248,7 @@ describe("ORW-1603: through played seeds", () => {
       expect(s.rel.edge(puller, partner).trust).toBe(before.trust);
       expect(s.rel.edge(puller, partner).affinity).toBe(before.affinity);
     });
-    expect(done).toBeGreaterThan(0);
+    expect(done, "both requested seeds were played").toBe(2);
   }, 600_000);
 
   it("review: a partner who agreed but has no door open to the two is not treated as refusing; a second try lapses the ask", () => {
@@ -266,7 +266,7 @@ describe("ORW-1603: through played seeds", () => {
       expect(s.live.talkPull, "lapsed").toBeUndefined();
       expect(s.presence.get(partner)).toBe(room);
     });
-    expect(done).toBeGreaterThan(0);
+    expect(done, "both requested seeds were played").toBe(2);
   }, 600_000);
 
   it("review: when an objection sends both away and nobody is left to ask, the answer is saved", () => {
@@ -282,7 +282,7 @@ describe("ORW-1603: through played seeds", () => {
       expect(r.outcome).toBe("nobody");
       expect(saves, "the walk-out and the answer are persisted").toBeGreaterThan(0);
     });
-    expect(done).toBeGreaterThan(0);
+    expect(done, "both requested seeds were played").toBe(2);
   }, 600_000);
 
   it("review: a talk that walks to another room with the two is still the same talk, so its one break-in stays spent", () => {
@@ -297,6 +297,6 @@ describe("ORW-1603: through played seeds", () => {
       if (s.presence.get(partner) !== dest || s.live.talkHold?.npc !== partner) return false; // the partner did not come along on this seed
       expect(s.live.talkHold.brokeIn, "still spent after the walk").toBe(true);
     });
-    expect(done).toBeGreaterThan(0);
+    expect(done, "both requested seeds were played").toBe(2);
   }, 600_000);
 });

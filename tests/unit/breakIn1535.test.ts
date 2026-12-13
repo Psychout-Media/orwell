@@ -90,7 +90,9 @@ describe("ORW-1535 review: a break-in reached through a wait (hangOut) is still 
       s.hangOut({ maxMinutes: 60 });
       if (!broke) continue;
       viaWait++;
-      if (s.live.talkHold) expect(s.live.talkHold.brokeIn, "the wait spent the talk's break-in").toBe(true);
+      expect(s.live.talkHold?.brokeIn, "the wait spent the talk's break-in (and the talk is still on)").toBe(true);
+      expect(s.desireApproach(others(s)), "a second break-in in the same talk never happens").toBeNull();
+      expect(s.live.talkPull, "a pull-away cannot follow the break-in").toBeUndefined();
     }
     expect(viaWait, "a wait reached a break-in on some seed").toBeGreaterThan(0);
   });
