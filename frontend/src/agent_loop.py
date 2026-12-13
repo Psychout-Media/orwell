@@ -15661,7 +15661,7 @@ async def _stream_agent_loop_impl(
                     # houseguest outside the current batch (bounded by its own timeout); the end-of-turn reading still reads whatever the reply adds after the call.
                     try:
                         from src import orwell_toasts_shown as _ts_pre_adv
-                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner, phase="draft")  # ORW-1616: the draft, before the one check and before a Stop: held back from the release, told only when the shown reply confirms it
+                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner, phase=("draft" if (_oc_on and not _oc_done) else "final"))  # ORW-1616: before the one check has run (or before a Stop) the reply is a draft: held back from the release, told only when the shown reply confirms it; once the check has run it is the shown text
                     except Exception as _ts_pa_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
                         logger.debug(f"[toasts-shown] pre-advance skipped: {_ts_pa_e}")
                 yield (

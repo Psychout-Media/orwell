@@ -23,6 +23,7 @@ def circle(monkeypatch):
     from src import orwell_toasts_shown as ts
     ts._LAST.clear()
     ts._DRAFT.clear()
+    ts._RETRY.clear()
     written, asked = [], []
 
     async def record(names, user=None, phase="final"):  # ORW-1616: `phase` rides along; `written` keeps the FINAL tells only (a draft only holds back)
@@ -135,6 +136,7 @@ def test_a_draft_reading_holds_back_and_the_shown_reply_that_lacks_the_toast_let
     cut = "Ana Reed raises her glass. \"To good locks.\" Cy Moss clinks her glass against his and laughs."  # the one check rewrote the reply: Bo's toast is gone
     asyncio.run(ts.after_turn(cut, "o1573u"))
     assert sent == [("draft", [BO]), ("final", [])], "the draft holds Bo back; the shown reply does not hold his toast, so the engine is told to let him go"
+    assert ts._DRAFT == {}, "the local hold is cleared with it"
 
 
 def test_a_draft_reading_is_confirmed_by_a_shown_reply_that_keeps_the_toast(monkeypatch, circle):
@@ -155,11 +157,19 @@ def test_a_final_reading_that_fails_keeps_the_hold_and_is_read_again_at_the_next
         raise TimeoutError("no model")
 
     monkeypatch.setattr("src.llm_core.llm_tool_call_async", down)
+    reads = []
+
+    async def counting_down(*a, **k):
+        reads.append(1)
+        raise TimeoutError("no model")
+
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", counting_down)
     with caplog.at_level("INFO"):
         asyncio.run(ts.after_turn(REPLY, "o1573u"))  # the end of the turn: the reading cannot run; the hold stays
         for _ in range(ts.MAX_RETRIES):
             assert sent == [("draft", [BO])], "a reading that could not run tells nothing and holds on"
             asyncio.run(ts.retry_pending("o1573u"))
+    assert len(reads) == 1 + ts.MAX_RETRIES, "the final reading is tried once and then retried MAX_RETRIES times, not fewer"
     assert sent[-1] == ("final", []) and ts._DRAFT == {} and ts._RETRY == {}, "the tries are spent: the hold is let go (nothing was ever told)"
     assert any("given up" in r.getMessage() for r in caplog.records), "the cap is logged"
     asyncio.run(ts.retry_pending("o1573u"))  # nothing left to retry: no loop
@@ -207,3 +217,99 @@ def test_orw1617_a_reading_that_keeps_failing_stops_at_the_cap_with_a_log_line(m
             asyncio.run(ts.retry_pending("o1573u"))
     assert written == [] and ts._RETRY == {}
     assert sum("given up" in r.getMessage() for r in caplog.records) == 1, "one line when it stops; no loop"
+
+
+def test_orw1617_the_retry_reading_at_the_start_of_a_message_has_its_own_3_second_cap_and_the_first_keeps_8(monkeypatch, circle):
+    written, _asked, oe, ts = circle
+    seen = []
+
+    async def slow(url, model, messages, tools, **kw):
+        seen.append(kw.get("timeout"))
+        raise TimeoutError("down")
+
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", slow)
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD)
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    assert (ts.TIMEOUT_S, ts.RETRY_TIMEOUT_S) == (8.0, 3.0)
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))
+    asyncio.run(ts.retry_pending("o1573u"))
+    assert seen == [8.0, 3.0], "the first reading keeps its 8 seconds; the retry reads under 3"
+
+
+def test_orw1617_a_retry_that_outlasts_its_cap_is_cut_off_and_counts_as_a_failed_try(monkeypatch, circle):
+    import time as _t
+    _written, _asked, oe, ts = circle
+    monkeypatch.setattr(ts, "RETRY_TIMEOUT_S", 0.05)
+
+    async def hang(url, model, messages, tools, **kw):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", hang)
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD)
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    ts._RETRY.clear()
+    key = __import__("routes.chat_helpers", fromlist=["x"])._runway_key("o1573u")
+    ts._RETRY[key] = {"text": REPLY, "phase": "final", "tries": 1}
+    t0 = _t.monotonic()
+    asyncio.run(ts.retry_pending("o1573u"))
+    assert _t.monotonic() - t0 < 2, "the retry did not wait out the hung model"
+    assert ts._RETRY[key]["tries"] == 2
+
+
+def test_a_draft_that_cannot_be_read_does_not_spend_the_final_readings_retries(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    sent = _spy(monkeypatch, oe)
+
+    async def down(*a, **k):
+        raise TimeoutError("no model")
+
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", down)
+    asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft"))
+    assert ts._RETRY == {}, "a draft is not retried: the final reading of the same reply follows it"
+    assert sent == []
+
+
+def test_a_final_whose_engine_write_fails_after_a_good_reading_is_retried(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    sent = _spy(monkeypatch, oe)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft")) == 1
+    good = oe.record_toasts_shown
+
+    async def broken(names, user=None, phase="final"):
+        raise ConnectionError("engine blip")
+
+    monkeypatch.setattr(oe, "record_toasts_shown", broken)
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))
+    assert ts._RETRY and ts._DRAFT, "the shown reply is kept and the hold stays"
+    monkeypatch.setattr(oe, "record_toasts_shown", good)
+    assert asyncio.run(ts.retry_pending("o1573u")) == 1
+    assert sent[-1] == ("final", [BO]) and ts._DRAFT == {} and ts._RETRY == {}
+
+
+def test_a_hold_the_engine_still_has_after_a_front_end_restart_is_settled_by_the_final_reading(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    sent = _spy(monkeypatch, oe)
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD, premiere={"entrance": dict(ENTRANCE, draftHeld=1)})
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    assert ts._DRAFT == {}, "this process remembers no draft"
+    asyncio.run(ts.after_turn("The glasses go round and Ana Reed laughs.", "o1573u"))
+    assert sent == [("final", [])], "the engine's own count of held houseguests is enough to settle them"
+
+
+def test_another_replys_success_does_not_clear_an_owed_reading(monkeypatch, circle):
+    _written, _asked, oe, ts = circle
+    _spy(monkeypatch, oe)
+    from routes import chat_helpers as ch
+    key = ch._runway_key("o1573u")
+    ts._RETRY[key] = {"text": "an earlier reply", "phase": "final", "tries": 1}
+    asyncio.run(ts.after_turn(REPLY, "o1573u"))  # a different reply reads fine
+    assert key in ts._RETRY, "the earlier reply is still owed its reading"

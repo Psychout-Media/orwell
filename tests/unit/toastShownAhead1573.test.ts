@@ -153,12 +153,14 @@ describe("ORW-1573: a toast shown ahead of its release is never released again",
     // the draft: both held back from the release, nothing told (no event, no introduction)
     const draft = (await server.callTool("recordToastsShown", { names: [kept, cut], phase: "draft" })) as { recorded: number };
     expect(draft.recorded).toBe(2);
-    expect(toasted().length).toBe(2);
+    expect(toasted().length, "a held houseguest is not a toast shown (it neither closes the circle nor introduces them)").toBe(0);
+    expect(sb.session.premiereIntros()!.entrance!.draftHeld).toBe(2);
     expect(told(kept) + told(cut), "a draft tells nothing").toBe(0);
     // the shown reply holds only one of them: that one is told, the other is let go
     const fin = (await server.callTool("recordToastsShown", { names: [kept] })) as { recorded: number; retracted?: number };
     expect(fin.retracted).toBe(1);
     expect(toasted().length).toBe(1);
+    expect(sb.session.premiereIntros()!.entrance!.draftHeld, "nothing is held any more").toBeUndefined();
     expect([told(kept), told(cut)], "the confirmed one is told now, the one let go never").toEqual([1, 0]);
     // the one let go is released later and toasts once; the confirmed one is never released
     for (let i = 0; i < 40 && sb.session.premiereIntros()?.entrance?.stage === "toast"; i++) release();
@@ -166,6 +168,29 @@ describe("ORW-1573: a toast shown ahead of its release is never released again",
     expect(toasts.get(cut), "let go, so it toasts once at its own release").toBe(1);
     // the guard: a toast kept in the final text stays recorded (a second final changes nothing)
     expect(((await server.callTool("recordToastsShown", { names: [kept] })) as { recorded: number }).recorded).toBe(0);
+  });
+
+  it("ORW-1616: a draft never closes the circle: with only held-back houseguests left the circle waits, and letting them go lets each toast once", async () => {
+    const { sb, server } = circle(41);
+    const toasts = new Map<string, number>();
+    const release = () => {
+      const v = sb.session.advanceGame();
+      for (const x of releasedIn(v)) if (!x.isPlayer) toasts.set(x.name, (toasts.get(x.name) ?? 0) + 1);
+      return v;
+    };
+    while (toasts.size < 2) release();
+    const everyone = sb.session.premiereIntros()!.entrance!.arrivedNames!;
+    const rest = everyone.filter((name) => !toasts.has(name));
+    expect(((await server.callTool("recordToastsShown", { names: rest, phase: "draft" })) as { recorded: number }).recorded).toBe(rest.length);
+    for (let i = 0; i < 6; i++) release(); // only held-back houseguests remain (and the player's own slot): nobody is released to them and the circle does not close
+    const stageNow = sb.session.premiereIntros()?.entrance?.stage;
+    expect(["toast"], "a draft never closes the circle").toContain(stageNow);
+    expect(rest.every((name) => !toasts.has(name)), "held back, so not released").toBe(true);
+    const fin = (await server.callTool("recordToastsShown", { names: [] })) as { retracted?: number };
+    expect(fin.retracted).toBe(rest.length);
+    for (let i = 0; i < 60 && sb.session.premiereIntros()?.entrance?.stage === "toast"; i++) release();
+    expect(sb.session.premiereIntros()?.entrance?.stage).toBe("done");
+    expect(everyone.every((name) => toasts.get(name) === 1), JSON.stringify([...toasts])).toBe(true);
   });
 
   it("ORW-1616: a malformed phase is refused", async () => {
