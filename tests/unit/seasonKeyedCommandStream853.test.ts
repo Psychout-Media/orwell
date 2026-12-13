@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import { hashSeed } from "../../src/engine/characterFactory";
-import type { SessionSnapshot } from "../../src/engine/sessionSnapshot";
+import { sessionCoreSupersetViolation, type SessionSnapshot } from "../../src/engine/sessionSnapshot";
 
 /**
  * ORW-853 (Coordinator ruling 2026-12-13): the player-action stream (the command seam's scene folds and next-door overhears) is keyed on
@@ -33,12 +33,38 @@ describe("ORW-853: the player-action stream is keyed on the season and the user"
     expect(draws(season("user-a", 404).sb)).not.toEqual(draws(season("user-b", 404).sb));
   });
 
-  it("a cast warm then createCharacter on the same seed keys the stream once (the warm's seed is adopted)", () => {
+  it("the stream is exactly commands:${seed}:${user}, hashed", () => {
+    const want = new SeededRandom(hashSeed("commands:808:keyed-player"));
+    expect(draws(season("keyed-player", 808).sb)).toEqual(Array.from({ length: 8 }, () => want.next()));
+  });
+
+  it("a cast warm then createCharacter with no seed adopts the warm's seed for the stream", () => {
     const reg = new GameSessionRegistry();
     const sb = reg.sandboxFor("warm-player");
     sb.session.preSeedCast({ seed: 505 });
-    sb.session.createCharacter({ playerName: "The Player", archetype: "floater", seed: 505 });
-    expect(draws(sb)).toEqual(draws(season("warm-player", 505).sb));
+    sb.session.createCharacter({ playerName: "The Player", archetype: "floater" });
+    const want = new SeededRandom(hashSeed("commands:505:warm-player"));
+    expect(draws(sb)).toEqual(Array.from({ length: 8 }, () => want.next()));
+  });
+
+  it("re-keying after draws keeps the stream's position (the new stream sought to where the old one was)", () => {
+    const reg = new GameSessionRegistry();
+    const sb = reg.sandboxFor("rekey-player");
+    draws(sb, 3); // the per-user stream, drawn before the season has a seed
+    sb.session.createCharacter({ playerName: "The Player", archetype: "floater", seed: 909 });
+    const want = new SeededRandom(hashSeed("commands:909:rekey-player"));
+    want.seekTo(3);
+    expect(draws(sb, 5)).toEqual(Array.from({ length: 5 }, () => want.next()));
+  });
+
+  it("the integrity check refuses a later save that lost the season-key marker, and lets an older save gain it", () => {
+    const { reg, sb } = season("marker-player", 111);
+    draws(sb, 2);
+    const keyed = reg.snapshot("marker-player");
+    expect(keyed.streamPos?.commandsSeason).toBe(true);
+    const lost: SessionSnapshot = { ...keyed, streamPos: { commands: keyed.streamPos?.commands ?? 0 } };
+    expect(sessionCoreSupersetViolation(lost, keyed)).toBe("streamPos.commandsSeason");
+    expect(sessionCoreSupersetViolation(keyed, lost)).toBeNull(); // a save from before the change upgrades
   });
 
   it("a restart continues the season-keyed stream where the save left it", () => {
