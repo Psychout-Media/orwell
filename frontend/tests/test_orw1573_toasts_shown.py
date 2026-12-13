@@ -352,3 +352,13 @@ def test_a_retry_that_fails_on_the_engine_read_still_spends_its_try_and_stops_at
             asyncio.run(ts.retry_pending("o1573u"))
     assert ts._RETRY == {} and written == []
     assert sum("given up" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_a_different_reply_failing_starts_its_own_count_of_tries(monkeypatch, circle):
+    """ORW-1617 (review): the retry count belongs to the reply; a new failing reply does not inherit the previous one's tries."""
+    _written, _asked, oe, ts = circle
+    from routes import chat_helpers as ch
+    key = ch._runway_key("o1573u")
+    ts._RETRY[key] = {"text": "an earlier reply", "phase": "final", "tries": 2}
+    asyncio.run(ts._defer(key, "o1573u", REPLY, "final", "no model"))
+    assert ts._RETRY[key]["text"] == REPLY and ts._RETRY[key]["tries"] == 1

@@ -11641,7 +11641,7 @@ async def note_player_message(client_msg_id, user, session_id=None, tether_ids=N
             from src import orwell_toasts_shown as _ts_retry
             await _ts_retry.retry_pending(user)
         except Exception as _ts_re:  # failsoft-ok: toasts-shown-retry (retry_pending records its own failures; this guards the import)
-            logger.debug(f"[toasts-shown] retry skipped: {_ts_re}")
+            _failsoft_note("chat_helpers:note_player_message:toasts-shown-retry", _ts_re)  # counted, so a broken import shows on the admin status, not only at DEBUG
         from src.settings import world_first_enabled as _wf_enabled
         from src.settings import zone_follows_player_enabled as _zone_on
         if _zone_on():
