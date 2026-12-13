@@ -4,36 +4,75 @@
 (`OSError: [Errno 98] Address already in use` at fixture setup). An in-process server must bind ("127.0.0.1", 0) and read the real
 port from `server_address`. (Subprocess stacks such as uvicorn still need `free_port()`: they cannot inherit a bound socket.)
 """
+import ast
 import pathlib
-import re
 import socketserver
 import http.server
 import threading
 
 TESTS = pathlib.Path(__file__).resolve().parent
+_GUARDS = {pathlib.Path(__file__).name, "test_orw414_no_fixed_browser_ports.py"}  # guards whose samples quote the bad shape
+_SERVERS = {"TCPServer", "HTTPServer", "ThreadingHTTPServer", "_Q"}
 
-# an in-process server class instantiated with a name/number port instead of 0
-_BIND = re.compile(r"""(?:TCPServer|HTTPServer|ThreadingHTTPServer|\b_Q)\(\s*\(\s*["'][\d.]*["']\s*,\s*([^),]+)\)""")
+
+def _bad_binds(source: str):
+    """Line numbers of in-process server constructions whose (host, port) address is not an explicit port 0.
+
+    Parsed with `ast`, so a call split over several lines and any host expression (an IPv4 literal, "localhost", "::1", a variable) are
+    all seen. The port element must be the literal 0; anything else (a number, a name, a call) fails. A server whose port comes from
+    the command line of a child script carries `# port-from-argv` on its call line and is allowed.
+    """
+    lines = source.splitlines()
+    out = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        name = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+        if name not in _SERVERS or not node.args or not isinstance(node.args[0], ast.Tuple) or len(node.args[0].elts) != 2:
+            continue
+        port = node.args[0].elts[1]
+        if isinstance(port, ast.Constant) and port.value == 0:
+            continue
+        if "port-from-argv" in lines[node.lineno - 1]:
+            continue
+        out.append(node.lineno)
+    return out
 
 
 def test_no_fixture_server_binds_a_pre_chosen_port():
     offenders = []
     for p in sorted(TESTS.glob("*.py")):
-        if p.name in {pathlib.Path(__file__).name, "test_orw414_no_fixed_browser_ports.py"}:  # guards whose samples quote the bad shape
+        if p.name in _GUARDS:
             continue
-        for n, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
-            if line.lstrip().startswith("#"):
-                continue
-            m = _BIND.search(line)
-            if m and m.group(1).strip() != "0" and "sys.argv" not in m.group(1):
-                offenders.append(f"{p.name}:{n}: {line.strip()}")
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        try:
+            bad = _bad_binds(text)
+        except SyntaxError:
+            continue
+        offenders += [f"{p.name}:{n}" for n in bad]
     assert not offenders, "bind port 0 and read server_address[1]:\n" + "\n".join(offenders)
 
 
-def test_the_guard_sees_the_bad_shape():
-    assert _BIND.search('httpd = _Q(("127.0.0.1", _PORT), handler)').group(1).strip() != "0"
-    assert _BIND.search('s = ThreadingHTTPServer(("127.0.0.1", stub_port), H)').group(1).strip() != "0"
-    assert _BIND.search('srv = HTTPServer(("127.0.0.1", 0), H)').group(1).strip() == "0"
+def test_the_guard_sees_the_bad_shapes():
+    bad = [
+        'httpd = _Q(("127.0.0.1", _PORT), handler)',
+        'ThreadingHTTPServer(("127.0.0.1", 8801), H)',
+        'ThreadingHTTPServer(\n    ("127.0.0.1", stub_port),\n    H)',          # split over lines
+        'http.server.HTTPServer(("localhost", 8801), H)',                           # non-numeric host
+        'socketserver.TCPServer(("::1", free_port()), H)',                          # IPv6 host, looked-up port
+        'HTTPServer((host, port), H)',                                              # host variable
+    ]
+    for src in bad:
+        assert _bad_binds(src), src
+    good = [
+        'HTTPServer(("127.0.0.1", 0), H)',
+        'ThreadingHTTPServer(\n    ("localhost", 0),\n    H)',
+        'HTTPServer(("127.0.0.1", int(sys.argv[1])), H)  # port-from-argv',
+        'foo(("127.0.0.1", 80))',
+    ]
+    for src in good:
+        assert not _bad_binds(src), src
 
 
 def test_back_to_back_port_zero_servers_never_share_a_port():
