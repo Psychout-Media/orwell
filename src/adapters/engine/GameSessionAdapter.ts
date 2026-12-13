@@ -75,7 +75,7 @@ import { whisperScarce, whisperConspicuousPairings, whisperLongDiaryStay, type D
 import { issueNightBatch, publicTraits, validateAllianceName, normName, type TraitTable } from "../../engine/allianceNaming";
 import { pairKey, isClosePair, inDebriefWindow, habitRoom, nicknameOf, allianceNameFromHouse, noteIdentity, noteWords, validateGroupIdentity, GROUP_IDENTITY, type PairCloseness } from "../../engine/groupIdentity";
 import { runJuryHouseStretch, bearingWord, mannerGrudge } from "../../engine/juryHouse";
-import { JURY_HOUSE, JURY_LIFE, JURY_HOUSE_PACING } from "../../engine/juryHouseConstants";
+import { JURY_HOUSE, JURY_LIFE, JURY_HOUSE_PACING, JURY_GOSSIP, JURY_NEWS_PREFIX } from "../../engine/juryHouseConstants";
 import { juryFadeRate, juryEaseFactor, juryPersonalityMult, type JuryPersonality } from "../../engine/juryFade";
 import { planJuryNotes } from "../../engine/juryNotes";
 import type { KnowledgeService } from "../../ports/KnowledgeService";
@@ -18226,6 +18226,7 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     if (this.live.playedGame === true) this.juryLife(jurors);
+    if (this.live.playedGame === true) this.juryGossip(events, knowledge, jurors);
     // #1790 AC1 — TRAITORS' FURY: route the POSSIBLY-WRONG deduced blame into each juror's knowledge,
     // then diffuse it through the jury-house gossip graph as named-blame grievance. FLAG-GATED: with the
     // flag OFF this entire block is a no-op (zero draws, zero beliefs, zero diffuse) — byte-identical.
@@ -18336,6 +18337,88 @@ export class GameSessionAdapter implements GameSession {
     }
     // Lie discovery: a juror who now holds that the breaker lied to them learns of the quiet break once (the ORW-597 gate).
     if (heardLie.size > 0) for (const deal of this.deals.all) if (deal.parties.some((p) => heardLie.has(p))) this.learnBreakIfCaught(deal as Deal, this.gameSeed ?? 0);
+  }
+
+  /**
+   * ORW-1609 (0129 jury gossip): stamp each NPC juror's seat once, at the beat that seated them (the event-record length after it), so the jury house knows what each juror missed.
+   * A juror who returns to the house loses the stamp (and their place among the news-bringers), so a second eviction seats them afresh. Played games with the jury house on only; no rng.
+   */
+  private stampJurySeats(): void {
+    const live = this.live;
+    if (!this.juryHouseEnabled || !live || live.playedGame !== true || !this.record || !this.house) return;
+    const seated = new Set(this.jurorsNow().filter((id) => id !== this.house!.player.id));
+    if (seated.size === 0 && !live.juryGossip) return;
+    const g = live.juryGossip ??= { seatedAt: {}, told: [] };
+    const at = this.record.events().length;
+    for (const id of Object.keys(g.seatedAt)) if (!seated.has(id)) delete g.seatedAt[id];
+    g.told = g.told.filter((id) => seated.has(id));
+    for (const id of seated) if (g.seatedAt[id] === undefined) g.seatedAt[id] = at;
+  }
+
+  /**
+   * ORW-1609 (0129 jury gossip), played games only, once per new juror's arrival (inside the 0100 stretch): the newcomer brings the house's news, like the show.
+   * (1) Each juror already seated is TOLD the public ceremony results they missed (the broadcast record between their own seat and the newcomer's; at most `JURY_GOSSIP.newsLines`, the most
+   * recent), through the newcomer (`told-by:<newcomer>`, a hidden juror-to-juror telling, lineage `jury-news:<event>`). Public record only: no ballot attribution, no hidden scene.
+   * (2) The newcomer's own freshest house reads (what they witnessed or were told before THEIR eviction; never the Diary Room class, a sealed attribution, a reputation belief or another
+   * jury-house lineage) start spreading through the jury-house graph by retelling (0038: `diffuseGossip`, each hop less sure and drifting). Jurors only: the player is never a node, so nothing
+   * reaches the player except when a juror later chooses to say it (`askJuror`). No relationship fold (no `rel`/`subjects`), so no edge moves and the finale vote is untouched. Its own seeded
+   * side stream `jury-gossip:<seed>:<stretch>`; the 0100 and 0189 streams are unchanged.
+   */
+  private juryGossip(events: EventStore, knowledge: KnowledgeService, jurors: readonly EntityId[]): void {
+    const g = this.live?.juryGossip;
+    if (!g) return;
+    const inSeat = jurors.filter((id) => g.seatedAt[id] !== undefined);
+    if (inSeat.length < 2) return;
+    // The newcomer: the latest seat (a double eviction seats two at once; the later in eviction order brings the news).
+    const teller = inSeat.reduce((a, b) => (g.seatedAt[b]! >= g.seatedAt[a]! ? b : a));
+    if (g.told.includes(teller)) return; // a newcomer brings their news once (a double eviction runs two stretches back to back)
+    g.told.push(teller);
+    const until = g.seatedAt[teller]!;
+    const log = events.queryAll();
+    for (const listener of inSeat) {
+      if (listener === teller) continue;
+      const from = g.seatedAt[listener]!;
+      if (from >= until) continue;
+      const held = new Set(knowledge.knownTo(listener).map((f) => f.factId));
+      const lines = log.slice(from, until).filter(GameSessionAdapter.isPublicSeasonLine).filter((e) => !held.has(`${JURY_NEWS_PREFIX}${e.id}`)).slice(-JURY_GOSSIP.newsLines);
+      for (const e of lines) {
+        const content = e.content.trim().slice(0, 240);
+        knowledge.transmitGossip(teller, listener, {
+          content, originalContent: content, factId: `${JURY_NEWS_PREFIX}${e.id}`, confidence: JURY_GOSSIP.newsConfidence, source: teller, hops: 1, distortion: 0,
+        }, `told-by:${teller}`);
+      }
+    }
+    // (2) the newcomer's freshest reads, retold through the jury house.
+    const others = inSeat.filter((id) => id !== teller);
+    const heldBy = new Map(others.map((id) => [id, new Set(knowledge.knownTo(id).map((f) => f.factId))] as const));
+    const reads: Array<{ factId: string; content: string; subject?: EntityId }> = [];
+    for (const f of [...knowledge.knownTo(teller)].reverse()) {
+      if (reads.length >= JURY_GOSSIP.readsPerArrival) break;
+      const id = f.factId;
+      if (!id || f.pathway === NO_NPC_PATHWAY || GameSessionAdapter.isSealedAttribution(f) || id.startsWith(RELIABLE_FACT_PREFIX) || id.startsWith("jury-") || id.startsWith("canary:")) continue;
+      if (reads.some((r) => r.factId === id) || others.every((o) => heldBy.get(o)!.has(id))) continue;
+      reads.push({ factId: id, content: f.content, ...(f.subject !== undefined ? { subject: f.subject } : {}) });
+    }
+    if (reads.length === 0) return;
+    const rel = { edge: (a: EntityId, b: EntityId) => this.rel.edge(a, b) };
+    const edges: Array<readonly [EntityId, EntityId]> = [];
+    for (let i = 0; i < inSeat.length; i++) {
+      for (let j = i + 1; j < inSeat.length; j++) {
+        if (gossipEdgeAffinity(rel, inSeat[i]!, inSeat[j]!) > JURY_HOUSE.affinityEdge) edges.push([inSeat[i]!, inSeat[j]!] as const);
+      }
+    }
+    if (edges.length === 0) return;
+    const graph = makeSocialGraph(edges);
+    const rng = new SeededRandom(hashSeed(`jury-gossip:${this.gameSeed ?? ""}:${this.juryHouseTickCount}`));
+    const voiceOf = this.gossipDriftEnabled ? (id: EntityId) => this.house?.npcs.find((n) => n.id === id)?.character.voice : undefined;
+    for (const r of reads) {
+      diffuseGossip({
+        knowledge, graph, rng, origin: teller, factId: r.factId,
+        fact: { content: r.content, ...(r.subject !== undefined ? { subject: r.subject } : {}) },
+        rounds: JURY_GOSSIP.rounds, transmitProb: JURY_HOUSE.transmitProb, decay: JURY_HOUSE.decay,
+        ...(voiceOf ? { voiceOf } : {}),
+      });
+    }
   }
 
   /** Turn the JURY-HOUSE grudge layer on/off (0100). Off by default — the calibration harness leaves it off
@@ -21382,6 +21465,7 @@ export class GameSessionAdapter implements GameSession {
     const heldText = new Set(playerHolds.map((k) => k.content));
     const candidates = this.npcKnowledge.known(jurorId)
       .filter((f) => f.factId && f.pathway !== "diary-room" && !GameSessionAdapter.isSealedAttribution(f)
+        && !f.factId.startsWith(JURY_NEWS_PREFIX) // ORW-1609: a public result a newcomer told them is the broadcast the player already has (the catch-up), not a juror's read
         && !heldIds.has(f.factId) && !heldText.has(f.content));
     const roll = rng.next();
     const none: AskJurorResult = { told: false, bearing: juror.bearing };
@@ -21458,8 +21542,12 @@ export class GameSessionAdapter implements GameSession {
   /** The PUBLIC season lines (the broadcast record: ceremony and competition results, not each knock-out round; never a hidden scene), from event index `from` to `to`. */
   private publicSeasonLines(from: number, to?: number): string[] {
     return (this.record?.events() ?? []).slice(from, to)
-      .filter((e) => !e.hidden && e.id.startsWith("season:") && e.type === "house-event" && !e.compRound && e.content.trim().length > 0)
+      .filter(GameSessionAdapter.isPublicSeasonLine)
       .map((e) => e.content.trim().slice(0, 240));
+  }
+  /** One line of the broadcast record: a public `season:` ceremony or competition result, not a knock-out round, never a hidden scene. */
+  private static isPublicSeasonLine(e: { hidden: boolean; id: string; type: string; compRound?: true; content: string }): boolean {
+    return !e.hidden && e.id.startsWith("season:") && e.type === "house-event" && !e.compRound && e.content.trim().length > 0;
   }
   /**
    * ORW-745 (0129): the narration-only jury-house lines for THIS prompt. `news` = each juror who arrived AFTER the player, once (who, the week, and the public ceremony lines that name them);
@@ -24196,6 +24284,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.couchWatchEnabled && this.live?.spectator && this.live.couchFromEvent === undefined) this.live.couchFromEvent = (this.record?.events().length ?? 0) + (ev && this.onEvent ? 1 : 0);
     if (ev?.lastDrops) this.onEvent?.({ ...ev.lastDrops, content: this.humanize(ev.lastDrops.content) }); // ORW-830: a staged comp's last batch of drops, told just before the crown (inert, no step)
     if (ev) this.onEvent?.({ beat: ev.beat, content: this.humanize(ev.content), participants: ev.participants });
+    this.stampJurySeats();
     // 0039/E42: a binding ceremony beat may honor or break open deals — the engine adjudicates
     // EVERY binding actor's action (NPC votes and tie-breaks included), never only the player's.
     if (ev) for (const action of this.bindingActionsFor(ev)) { this.reconcileDeals(action); this.reconcileAllianceBetrayals(action); }

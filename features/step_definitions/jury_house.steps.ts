@@ -8,6 +8,7 @@ import type { GameEvent } from "../../src/domain/event";
 import { PLAYER } from "../../src/domain/ids";
 import type { EntityId } from "../../src/domain/ids";
 import { answerPending } from "../support/answerPending";
+import { FakeClock } from "../../src/adapters/time/FakeClock";
 
 /**
  * Feature 0129 — the jury house (slices 1-4 built: the roster projection, jurors voiced from their own knowledge, the
@@ -328,7 +329,10 @@ Then("it contains no off-screen scene and no confessional recorded after their e
     .filter((e) => (e.hidden || e.type === "confessional") && !e.witnessSet.includes(juror.id) && e.content.length >= 16);
   assert.ok(unseen.length > 0 && unseen.some((e) => e.type === "confessional"), "precondition: hidden scenes and confessionals happened");
   const block = blockOf(this.jhPrompt!, juror.name);
-  const held = sb.engine.knowledge.knownTo(juror.id).map((f) => f.content);
+  // Slice 5 (jury gossip, ORW-1609): a later juror who was in the house may tell what they themselves held before THEIR eviction; that is an in-game
+  // pathway (told-by a juror), not the live house. Everything else the juror holds must predate their seat.
+  const jurorIds = new Set(this.jhJurors!.map((j) => j.id));
+  const held = sb.engine.knowledge.knownTo(juror.id).filter((f) => { const t = /^told-by:(.+)$/.exec(f.pathway)?.[1]; return !(t && jurorIds.has(t)); }).map((f) => f.content);
   const tellings = JSON.stringify(this.jhTold);
   for (const e of unseen) {
     assert.ok(!block.includes(e.content), "a post-eviction hidden scene rode the juror's voice");
@@ -469,10 +473,114 @@ Then("the eviction order, the finalists, and the jury result are byte-identical"
   assert.equal(this.jhRuns![0], this.jhRuns![1]);
 });
 
+// --- Scenario: the jury-house picture updates as new evictees arrive (slice 5, jury gossip, ORW-1609) ----------------
+
+/** Each NPC juror's seat (the event-record length at the beat that seated them), as the engine stamped it. */
+const seatsOf = (sb: UserSandbox): Record<EntityId, number> => sb.session.snapshot().live?.juryGossip?.seatedAt ?? {};
+/** The public results a juror was told by another juror (`jury-news:<event>`, told-by the newcomer). */
+const newsOf = (sb: UserSandbox, holder: EntityId) => sb.engine.knowledge.knownTo(holder).filter((f) => f.factId?.startsWith("jury-news:"));
+/** A newcomer (seated after the player) whose arrival has run: the jury house holds news they told someone. */
+function arrivalAfterPlayer(sb: UserSandbox): EntityId | undefined {
+  const live = sb.session.snapshot().live;
+  const g = live?.juryGossip;
+  if (!g || live?.juryFromEvent === undefined || sb.session.getGameState().player?.status !== "jury") return undefined;
+  return g.told.find((t) => (g.seatedAt[t] ?? -1) >= live.juryFromEvent! && Object.keys(g.seatedAt).some((h) => newsOf(sb, h).some((f) => f.pathway === `told-by:${t}`)));
+}
+
+/**
+ * A PLAYED game (the player sends a message each turn, so the jury house's played-game life runs), driven like tests/support/playedGame: a message, an advance, the pending answered,
+ * hang out through a held day and turn in at night, the real orchestrator committing each turn. Returns the sandbox stopped at `stop`, or null if the season ends first.
+ */
+function playedUntil(seed: number, stop: (sb: UserSandbox) => boolean): UserSandbox | null {
+  const reg = new GameSessionRegistry();
+  const sb = reg.sandboxFor(`jh0129-played-${seed}`);
+  const s = sb.session;
+  s.createCharacter({ playerName: "The Player", seed });
+  const orch = new Orchestrator(reg, new FakeClock(), { seed, turnDriven: true, auxTicksNever: true });
+  reg.setCommit((u) => orch.commitPlayerTurn(u));
+  let msg = 0, playing = false;
+  for (let i = 0; i < 8000; i++) {
+    if (!s.getGameState().pending && stop(sb)) return sb;
+    if (playing) s.noteMessage({ messageId: `turn-${msg++}` });
+    const v = s.advanceGame();
+    if (!playing && v.started && v.status?.phase !== "premiere") { s.noteMessage({ messageId: `turn-${msg++}` }); playing = true; }
+    if (v.finished) return null;
+    if (v.pending) { answer(sb, v.pending); continue; }
+    if (v.held) { if (v.held.reason === "schedule") { if (!s.hangOut().ok) s.turnIn(); } else s.turnIn(); }
+  }
+  return null;
+}
+
+Given("the player is a juror and another houseguest is then evicted", function (this: W) {
+  const cached = seedCache.get("arrival-after-player");
+  for (const seed of cached !== undefined ? [cached] : Array.from({ length: 12 }, (_, i) => i + 1)) {
+    const sb = playedUntil(seed, (x) => arrivalAfterPlayer(x) !== undefined);
+    if (!sb) continue;
+    seedCache.set("arrival-after-player", seed);
+    this.jhSb = sb;
+    this.jhMarks = { arrival: arrivalAfterPlayer(sb)! };
+    return;
+  }
+  assert.fail("no seed in 1..12 seats the player on the jury and then sees a newcomer bring the news");
+});
+
+When("the new evictee joins the jury house", function (this: W) {
+  this.jhJurors = this.jhSb!.session.getGameState().juryHouse!.jurors;
+});
+
+Then("the jury-house picture updates with the new arrival's fresh read and the shared broadcast", function (this: W) {
+  const arrival = this.jhMarks!.arrival!;
+  assert.ok(this.jhJurors!.some((j) => j.id === arrival), "the new arrival is in the jury-house roster");
+  const live = this.jhSb!.session.snapshot().live!;
+  assert.ok(live.juryGossip!.told.includes(arrival), "the new arrival has brought their news to the jury house");
+});
+
+Then("the jurors already seated are told the public results they missed by the new arrival", function (this: W) {
+  const sb = this.jhSb!;
+  const arrival = this.jhMarks!.arrival!;
+  const seats = seatsOf(sb);
+  const log = sb.engine.events.queryAll();
+  let told = 0;
+  for (const holder of Object.keys(seats)) {
+    for (const f of newsOf(sb, holder).filter((x) => x.pathway === `told-by:${arrival}`)) {
+      told++;
+      const at = log.findIndex((e) => `jury-news:${e.id}` === f.factId);
+      assert.ok(at >= seats[holder]! && at < seats[arrival]!, "the news is something that happened after the listener left and before the arrival did");
+      const e = log[at]!;
+      assert.ok(!e.hidden && e.id.startsWith("season:") && !e.compRound, "only the public broadcast record is news");
+      const telling = log.find((x) => x.id === f.sourceEventId)!;
+      assert.deepEqual([...telling.witnessSet].sort(), [arrival, holder].sort(), "a juror-to-juror telling, the player not present");
+    }
+  }
+  assert.ok(told > 0, "a seated juror was told the news");
+  assert.ok(!sb.engine.knowledge.knownTo(PLAYER).some((f) => f.factId?.startsWith("jury-news:")), "the player is never told the news by the jury house");
+});
+
+Then("what the new arrival brought spreads juror to juror, retold, and never to the player as a listener", function (this: W) {
+  const sb = this.jhSb!;
+  const seats = seatsOf(sb);
+  const jurorSet = new Set(Object.keys(seats));
+  const log = sb.engine.events.queryAll();
+  // Every juror-to-juror retelling after a listener's seat is a hidden telling between two jurors, one hop on and less sure.
+  for (const holder of jurorSet) {
+    for (const f of sb.engine.knowledge.knownTo(holder)) {
+      const teller = /^told-by:(.+)$/.exec(f.pathway)?.[1];
+      if (!teller || !jurorSet.has(teller) || !f.factId || f.factId.startsWith("jury-")) continue;
+      const at = log.findIndex((e) => e.id === f.sourceEventId);
+      if (at < seats[holder]!) continue;
+      assert.ok((f.hops ?? 0) >= 1 && (f.confidence ?? 1) < 1, "a retold read is at least one hop on and less sure");
+      assert.ok(!log[at]!.witnessSet.includes(PLAYER), "the player is not a listener in the jury-house retelling");
+    }
+  }
+  const told = sb.engine.knowledge.knownTo(PLAYER).filter((f) => { const t = /^told-by:(.+)$/.exec(f.pathway)?.[1]; return t !== undefined && jurorSet.has(t); });
+  for (const f of told) {
+    const ev = log.find((e) => e.id === f.sourceEventId);
+    assert.ok(ev && ev.type === "surfacing", "anything a juror passed the player came through askJuror's telling, never the gossip pass");
+  }
+});
+
 // --- @pending placeholders (the scenarios are skipped by the shared @pending Before hook; these never run) ------
 
 When("a juror has fresh news or a pick to lobby for", function () { return "pending"; });
 Then("that juror approaches the player unprompted", function () { return "pending"; });
-Given("the player is a juror and another houseguest is then evicted", function () { return "pending"; });
-When("the new evictee joins the jury house", function () { return "pending"; });
-Then("the jury-house picture updates with the new arrival's fresh read and the shared broadcast", function () { return "pending"; });
+

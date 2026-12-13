@@ -1,0 +1,69 @@
+import { describe, it, expect } from "vitest";
+import { PLAYER } from "../../src/domain/ids";
+import type { KnowledgeFact } from "../../src/domain/knowledge";
+import { JURY_GOSSIP, JURY_NEWS_PREFIX } from "../../src/engine/juryHouseConstants";
+import { firstStop, type Stop } from "../realpath/playedSeason";
+
+/**
+ * ORW-1609 (0129 jury gossip), reached by PLAYING: the scripted talking player plays the season on the production runtime (one message per turn, advanceGame, every pending answered;
+ * the real orchestrator runs the jury house between turns), nothing hidden written by hand, deploy defaults. When a newcomer joins the jury: (1) each juror already seated is told the
+ * public results they missed, through the newcomer; (2) the newcomer's own house reads spread juror to juror, retold (one hop on at least, less sure); (3) the player is never a node.
+ * On main a juror's knowledge stops growing at their eviction, so the precondition is never reached and the test fails. HEAVY LANE (real-path leg). Roles only.
+ */
+const seatsOf = (s: Stop): Record<string, number> => s.sess.live?.juryGossip?.seatedAt ?? {};
+const tellerOf = (f: KnowledgeFact): string | undefined => /^told-by:(.+)$/.exec(f.pathway)?.[1];
+const at = (s: Stop, id: string | undefined): number => (id ? s.engine.events.queryAll().findIndex((e) => e.id === id) : -1);
+
+/** The public results a juror was told by a later juror. */
+const news = (s: Stop): Array<{ holder: string; fact: KnowledgeFact }> =>
+  Object.keys(seatsOf(s)).flatMap((holder) => s.engine.knowledge.knownTo(holder).filter((f) => f.factId?.startsWith(JURY_NEWS_PREFIX)).map((fact) => ({ holder, fact })));
+/** A juror's fact that another juror told them after their own seat, other than the news: a house read retold in the jury house. */
+const spread = (s: Stop): Array<{ holder: string; fact: KnowledgeFact }> => {
+  const seats = seatsOf(s);
+  return Object.keys(seats).flatMap((holder) => s.engine.knowledge.knownTo(holder)
+    .filter((f) => { const t = tellerOf(f); return !!t && seats[t] !== undefined && !!f.factId && !f.factId.startsWith("jury-") && !f.factId.startsWith("traitors-fury") && at(s, f.sourceEventId) >= seats[holder]!; })
+    .map((fact) => ({ holder, fact })));
+};
+
+describe("ORW-1609 - jury gossip, played", () => {
+  it("a newcomer tells the seated jurors the public results they missed, their own reads spread juror to juror, and the player is never a node", async () => {
+    const s = await firstStop((x) => !x.sess.getGameState().pending && news(x).length > 0 && spread(x).length > 0,
+      { from: 1, to: 12, hint: [1, 2, 3], sandbox: (n) => `wf-${n}`, what: "a jury house where a newcomer has told the news and one of their reads has been retold" },
+      { maxMessages: 8000 });
+    const seats = seatsOf(s);
+    const log = s.engine.events.queryAll();
+    // (1) the news: a public season line recorded between the listener's seat and the teller's, told by a juror seated later, at most newsLines per pair.
+    const perPair = new Map<string, number>();
+    for (const { holder, fact } of news(s)) {
+      const teller = tellerOf(fact)!;
+      expect(seats[teller], "the teller is a juror").toBeDefined();
+      expect(seats[teller]!, "a later juror brings the news").toBeGreaterThan(seats[holder]!);
+      const i = log.findIndex((e) => `${JURY_NEWS_PREFIX}${e.id}` === fact.factId);
+      expect(i, "after the listener left").toBeGreaterThanOrEqual(seats[holder]!);
+      expect(i, "before the teller left").toBeLessThan(seats[teller]!);
+      const e = log[i]!;
+      expect(e.hidden, "public record only").toBe(false);
+      expect(e.id.startsWith("season:") && e.type === "house-event" && !e.compRound, "a broadcast line, not a knock-out round").toBe(true);
+      expect(fact.content).toBe(String(e.content).trim().slice(0, 240));
+      const k = `${holder}>${teller}`; perPair.set(k, (perPair.get(k) ?? 0) + 1);
+    }
+    for (const n of perPair.values()) expect(n).toBeLessThanOrEqual(JURY_GOSSIP.newsLines);
+    // (2) the spread: retold, so at least one hop on and less sure than a firsthand read; never the Diary Room class.
+    for (const { fact } of spread(s)) {
+      expect(fact.hops ?? 0).toBeGreaterThanOrEqual(1);
+      expect(fact.confidence ?? 1).toBeLessThan(1);
+      expect(fact.pathway).not.toBe("diary-room");
+    }
+    // (3) the player is never a node: every jury-house telling is hidden and out of the player's sight, and none of the news is the player's knowledge.
+    for (const x of [...news(s), ...spread(s)]) {
+      const ev = log.find((e) => e.id === x.fact.sourceEventId)!;
+      expect(ev.witnessSet).not.toContain(PLAYER);
+      expect(ev.hidden).toBe(true);
+    }
+    expect(s.engine.knowledge.knownTo(PLAYER).some((f) => f.factId?.startsWith(JURY_NEWS_PREFIX))).toBe(false);
+    // The jury house's record survives a save.
+    const before = JSON.stringify(s.sess.live.juryGossip);
+    s.sess.restore(JSON.parse(JSON.stringify(s.sess.snapshot())));
+    expect(JSON.stringify(s.sess.live.juryGossip)).toBe(before);
+  }, 3_600_000);
+});
