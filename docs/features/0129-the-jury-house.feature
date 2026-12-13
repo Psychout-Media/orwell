@@ -3,7 +3,7 @@
 # steps in features/step_definitions/jury_house.steps.ts): the roster projection, jurors voiced from their own knowledge, the
 # askJuror lever, the informed juror-vote card (slice 4 confirmed as built, no regard shown; ORW-1609), and jury gossip (slice 5,
 # ORW-1609: a newcomer tells the seated jurors the public results they missed, and their own reads spread juror to juror).
-# Still @pending (skipped): the jurors-approach scenario (ORW-1390's unit gate covers the approach). Not built: the roundtable (ORW-1609).
+# Still @pending (skipped): the jurors-approach scenario (ORW-1390's unit gate covers the approach). The roundtable (ORWELL_JURY_ROUNDTABLE, ORW-1609) is built and ON.
 # Spec authored 2026-07-13 during the 0046 PO review; wired ORW-385.
 
 Feature: The jury house (living with the evicted)
@@ -72,8 +72,15 @@ Feature: The jury house (living with the evicted)
     When an active houseguest still in the game acts
     Then nothing the player or jurors said in the jury house reaches that active houseguest
 
-  # STATUS: BUILT (the projection and askJuror draw no seeded rng; no roundtable is built)
+  # STATUS: BUILT (the projection and askJuror draw no seeded rng; the roundtable reads only the NPC jurors' own reads, never the player's talk)
   Scenario: The player's jury-house experience touches no seeded outcome by default
-    Given the jury-house experience with no optional roundtable vote-nudging enabled
+    Given the jury-house experience with the roundtable at its default
     When a seeded season is played to its finale with and without the player using the jury house
     Then the eviction order, the finalists, and the jury result are byte-identical
+
+  # STATUS: BUILT (ORW-1609, ORWELL_JURY_ROUNDTABLE, default ON; tests/unit/juryRoundtable1609.test.ts)
+  Scenario: The jury roundtable moves the NPC jurors' reads before the vote
+    Given a seeded season played to its finale with the roundtable on and again with it off
+    Then everything before the finale vote is the same in both
+    And with the roundtable on an NPC juror's recorded reason carries what the jurors they talk to think
+    And with it off no juror's reason carries the roundtable, and the player-juror is never moved by the room

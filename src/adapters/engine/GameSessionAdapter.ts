@@ -16122,6 +16122,7 @@ export class GameSessionAdapter implements GameSession {
       ...(this.compMixedEnabled ? { mixedComps: true as const } : {}),
       ...(this.finalHohThreePartEnabled ? { finalHohThreePart: true as const } : {}),
       ...(this.jurorProfilesEnabled ? { jurorProfiles: true as const, jurorProfileSalt: this.gameSeed ?? 0 } : {}),
+      ...(this.juryRoundtableEnabled ? { juryRoundtable: true as const } : {}), // ORW-1609 (0129): the jury roundtable (`roundtableNudges`)
       // ORW-318 (ORW-253 slice 6): juror style and the NPC Final HOH's choice from CHARACTER.
       ...(this.npcMindsEndgameEnabled ? {
         jurorArchetypeFor: (juror: EntityId) => { const c = this.agendaCharacterOf(juror); return c ? jurorArchetypeFor(c, juror, this.gameSeed ?? 0) : undefined; },
@@ -16177,6 +16178,10 @@ export class GameSessionAdapter implements GameSession {
   finalHohThreePartEnabledNow(): boolean { return this.finalHohThreePartEnabled; }
   /** A2 - turn per-juror vote profiles on/off for this session (tests/BDD; the deploy sets `ORWELL_JUROR_PROFILES`). */
   setJurorProfilesEnabled(on: boolean): void { this.jurorProfilesEnabled = on; }
+  /** ORW-1609 (0129, `ORWELL_JURY_ROUNDTABLE`, default ON; `=0` = the finale vote without it, byte-identical): before the vote each NPC juror's read leans a little toward how the jurors they talk to see the finalists. */
+  private juryRoundtableEnabled = flagDefaultOn("ORWELL_JURY_ROUNDTABLE");
+  setJuryRoundtableEnabled(on: boolean): void { this.juryRoundtableEnabled = on; }
+  juryRoundtableEnabledNow(): boolean { return this.juryRoundtableEnabled; }
   jurorProfilesEnabledNow(): boolean { return this.jurorProfilesEnabled; }
   /** Turn the hang-out lever on/off for this session (tests/BDD; the deploy sets `ORWELL_HANGOUT`). */
   setHangOutEnabled(on: boolean): void { this.hangOutEnabled = on; }
