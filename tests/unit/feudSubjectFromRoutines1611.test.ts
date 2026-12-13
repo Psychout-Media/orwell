@@ -1,0 +1,98 @@
+import { describe, it, expect, vi } from "vitest";
+import { playMixGame } from "../support/houseMixDriver";
+import { choreSubject, routineWords } from "../../src/engine/choreFeud";
+import type { Routine } from "../../src/engine/routines";
+
+/**
+ * ORW-1611 (ORW-48 leftovers). (1) A chore feud's subject is written from the pair's own routine records (the 11-17 no-short-lists rule: no table of objects).
+ * (2) A pair's boiling-over goes through the 0091 trigger check as a spark for both of them. (3) The feud's steps carry the what-fired kinds feud-recur and feud-blowup.
+ * Played seasons through the real orchestrator; roles only.
+ */
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** Each houseguest the 0091 check weighed, with the spark it weighed them against (`strain` reads the soul, then `shouldFire` takes the spark). */
+const evaluated: Array<{ soul: unknown; spark: number }> = [];
+vi.mock("../../src/engine/triggers", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/engine/triggers")>();
+  let soul: unknown;
+  return {
+    ...real,
+    strain: (s: unknown, ...rest: unknown[]) => { soul = s; return (real.strain as (...a: unknown[]) => number)(s, ...rest); },
+    shouldFire: (...a: unknown[]) => { evaluated.push({ soul, spark: a[2] as number }); return (real.shouldFire as (...x: unknown[]) => boolean)(...a); },
+  };
+});
+
+/** A routine's own words as the record holds them: the authored words, else its time, act and room. */
+const ownWords = (r: Routine): string => (r.gist?.trim() ? r.gist.trim() : `${r.slot} ${r.action} in the ${r.place}`.replace(/-/g, " "));
+
+const routine = (over: Partial<Routine>): Routine => ({ slot: "morning", place: "kitchen", action: "cook", company: "alone", strength: 0.7, source: "floor", ...over });
+
+describe("the feud subject comes from the pair's own routines (ORW-1611)", () => {
+  it("two casts with different routine sheets get different subjects, each traced to their own records", () => {
+    const clash = { place: "kitchen", timeOfDay: "morning" };
+    const castA = [[routine({ gist: "makes the first pot of coffee before anyone is up" })], [routine({ slot: "night", action: "tell-stories", place: "living-room" })]];
+    const castB = [[routine({ slot: "evening", action: "work-out", place: "backyard" })], [routine({ slot: "afternoon", action: "nap", place: "bedroom-a" })]];
+    const a = choreSubject(castA, clash, () => 0.5), b = choreSubject(castB, clash, () => 0.5);
+    expect(a).not.toBe(b);
+    for (const [cast, subject] of [[castA, a], [castB, b]] as const) for (const sheet of cast) expect(subject).toContain(routineWords(sheet[0]!));
+    expect(choreSubject([[], []], clash, () => 0.5), "no routine behind it: the plain chores in the room").toContain("kitchen");
+  });
+
+  it("on played seasons every recorded subject is in the pair's own routine words, feud steps are marked, and a boiling-over sparks the 0091 check", async () => {
+    let traced = 0, recur = 0, blowups = 0, sparkedOnlyByFeud = 0;
+    const missed: string[] = [];
+    const subjects = new Set<string>();
+    for (const seed of [8, 11, 3]) {
+      let sess: Any, armed = false, seenEvents = 0;
+      await playMixGame(seed, 2500, {
+        advanceEvery: 6, stopAtWeek: 8,
+        onStep: (s) => {
+          sess = s;
+          if (armed || !sess.house) return;
+          armed = true;
+          // every houseguest carries a trigger that never fires (volatility 0), so the 0091 check is seen weighing them without changing the season (re-armed each tick: a character can be re-authored)
+          const arm = (): void => {
+            for (const n of sess.house.npcs) {
+              const el = n.character.hiddenElements.find((e: Any) => e.kind === "trigger") ?? n.character.hiddenElements[0];
+              if (el) Object.assign(el, { kind: "trigger", eruptionKind: "blow-up", volatility: 0, fired: undefined });
+            }
+          };
+          const real = sess.runTriggerEruptions.bind(sess);
+          sess.runTriggerEruptions = (events: Any, given: ReadonlyMap<string, number>) => {
+            arm();
+            const all = events.queryAll() as Any[];
+            const fresh = all.slice(seenEvents).filter((e) => e.feud === "blowup");
+            seenEvents = all.length;
+            const awake = sess.awakeNow?.();
+            const want = fresh.flatMap((e) => String(e.id).slice("chore-blowup:".length).split("|"))
+              .filter((id: string) => (given.get(id) ?? 0) < 1 && (!awake || awake.has(id)) && !sess.live.evictionOrder.includes(id));
+            evaluated.length = 0;
+            real(events, given);
+            if (sess.eruptionCount >= 3) return; // the season's eruption cap stops the check before it weighs anyone
+            const soulOf = new Map(sess.house.npcs.map((n: Any) => [n.soul, n.id] as const));
+            const got = new Map(evaluated.map((x) => [soulOf.get(x.soul), x.spark] as const));
+            for (const id of want) { sparkedOnlyByFeud++; if (got.get(id) !== 1) missed.push(`seed ${seed}: weighed at ${got.get(id) ?? "nothing"} (spark given by the tick: ${given.get(id) ?? "none"})`); } // collected, not thrown: the tick is fail-closed and would swallow a throw
+          };
+        },
+      });
+      const events = sess.record.events() as Any[];
+      for (const [key, r] of Object.entries((sess.live.choreFeuds ?? {}) as Record<string, { n: number; subject?: string; blown?: true }>)) {
+        const words = key.split("|").flatMap((id) => (sess.live.routines?.[id] ?? []).map(ownWords));
+        expect(words.length, `seed ${seed}: the pair's routines are on record`).toBeGreaterThan(0);
+        expect(words.some((w) => r.subject!.includes(w)), `seed ${seed}: the subject is written from the pair's own routines`).toBe(true);
+        traced++;
+        subjects.add(r.subject!);
+        const loud = events.filter((e) => e.id === `chore-blowup:${key}`);
+        for (const e of loud) expect(e.feud).toBe("blowup");
+        blowups += loud.length;
+      }
+      recur += events.filter((e) => e.feud === "recur").length;
+    }
+    expect(traced).toBeGreaterThan(0);
+    expect(subjects.size, "subjects vary with the houseguests, not a dozen fixed phrases").toBeGreaterThan(13);
+    expect(recur, "feud-recur fires").toBeGreaterThan(0);
+    expect(blowups, "feud-blowup fires").toBeGreaterThan(0);
+    expect(missed, "a boiling-over is a full spark in the 0091 check for each of the pair").toEqual([]);
+    expect(sparkedOnlyByFeud, "some boiling-over was weighed by the 0091 check at a spark it would not have had without the feud").toBeGreaterThan(0);
+  }, 1_800_000);
+});

@@ -493,6 +493,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const evs = events();
   for (const e of evs) {
     rec.eventTypes[e.type] = (rec.eventTypes[e.type] ?? 0) + 1;
+    if (e.feud) rec.eventTypes[`feud-${e.feud}`] = (rec.eventTypes[`feud-${e.feud}`] ?? 0) + 1; // ORW-1611 (ORW-48): a chore feud back on its sore point, and its boiling-over
     for (const f of Object.keys(e)) rec.eventFields[f] = (rec.eventFields[f] ?? 0) + 1;
     if (e.houseLife) {
       const a = String(e.houseLife.action);
