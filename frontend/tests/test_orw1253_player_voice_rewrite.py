@@ -390,13 +390,35 @@ def test_the_one_check_rule_reads_the_cast_from_the_snapshot():
 
 
 def test_importing_unrelated_settings_keeps_the_marker_so_a_saved_rollback_stands(tmp_path, monkeypatch):
-    """A backup that holds no one-check value must not clear the go-live marker: the next load would drop a `game_one_check: false` saved since."""
-    import asyncio
-    from routes import backup_routes
+    """A backup that holds no one-check value must not clear the go-live marker: the next load would drop a `game_one_check: false` saved since. Driven through the real import route."""
+    import json as _json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routes.backup_routes import setup_backup_routes
     from src import settings as st
+
+    class _Nothing:
+        def load_all(self):
+            return []
+
+        def get_all(self):
+            return {}
+
+        def save(self, *_a, **_k):
+            pass
+    monkeypatch.setenv("AUTH_ENABLED", "false")
     path = tmp_path / "settings.json"
-    path.write_text(json.dumps({"game_one_check": False, "game_one_check_golive": True}))
+    path.write_text(_json.dumps({"game_one_check": False, "game_one_check_golive": True}))
     monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
     st._invalidate_caches()
-    src = open(backup_routes.__file__, encoding="utf-8").read()
-    assert 'any(_k in body["settings"] for _k in _migrated)' in src, "the marker is cleared only when the backup carries a migrated value"
+    app = FastAPI()
+    app.include_router(setup_backup_routes(_Nothing(), _Nothing(), _Nothing()))
+    try:
+        r = TestClient(app).post("/api/import", json={"settings": {"default_model": "m"}})
+        assert r.status_code == 200, r.text
+        st._invalidate_caches()
+        saved = st.load_settings()
+        assert saved.get("game_one_check") is False, "the saved rollback stands"
+        assert saved.get("game_one_check_golive") is True, "the marker was kept"
+    finally:
+        st._invalidate_caches()
