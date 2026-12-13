@@ -1,0 +1,70 @@
+import { GameSessionRegistry } from "../../src/composition/registry";
+import { answerPending } from "../../features/support/answerPending";
+import { PLAYER } from "../../src/domain/ids";
+
+/**
+ * ORW-1622: the played-season driver and read-only watcher for the evicted-twice check (see evictedTwiceAfterReturn1622.test.ts). Roles only.
+ *
+ * STAGED: right after `createCharacter` the season's sealed twist plan is set (through the session's own snapshot/restore, as tests/unit/reactiveTwistsLive.test.ts
+ * does) so the battle-back fires at the first juror and the double eviction is armed. Everything after is the engine's: a passive player sends a message while the
+ * premiere runs, then answers every pending, advances, turns in at night and otherwise lets the day pass with a message. Who wins the battle-back, who is evicted and
+ * when are all the season's own draws.
+ */
+export const FORCED_PLAN = { doubleEvictionAtActive: 8, doubleEvictionArmed: true, secretVetoStreak: 3, secretVetoArmed: false, battleBackAtJury: 1, battleBackArmed: true } as const;
+export interface Return { id: string; step: number; twist: boolean; event: boolean; inHouse: boolean }
+export interface Seen { reEvicted: string; first: number; second: number; returns: Return[]; unexplained: string[] }
+
+export function playToSecondEviction(seed: number, user: string): Seen | undefined {
+  const sb = new GameSessionRegistry().sandboxFor(user);
+  const sess = sb.session as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  sess.createCharacter({ playerName: "The Player", seed });
+  const core = sess.snapshot();
+  core.live.twistPlan = { ...FORCED_PLAN };
+  sess.restore(core);
+  const evictedAt = new Map<string, number[]>();
+  const returns: Return[] = [];
+  const unexplained: string[] = [];
+  let order: string[] = [], fired = 0, records = 0, evCount = 0, msgs = 0, finished = false;
+  let found: Seen | undefined;
+  for (let m = 0; m < 40000 && !finished && !found; m++) {
+    const g = sess.getGameState();
+    if (g.phase === "premiere" || !sess.live?.evictionOrder) sess.noteMessage({ messageId: `m${msgs++}` });
+    const r = g.pending && g.pending.kind !== "ceremony-step" ? answerPending(g.pending) : undefined;
+    if (r) finished = !!sess.submitDecision(r)?.finished;
+    else {
+      const v = sess.advanceGame();
+      finished = !!v.finished;
+      if (v.held) { if (["night", "late-night"].includes(sess.live?.timeOfDay)) sess.turnIn(); else sess.noteMessage({ messageId: `m${msgs++}` }); }
+    }
+
+    const live = sess.live;
+    if (!live) continue;
+    const nowOrder: string[] = [...(live.evictionOrder ?? [])];
+    const twists = (live.firedTwists ?? []) as Array<{ kind: string }>;
+    const newBattleBack = twists.slice(fired).some((t) => t.kind === "battle-back");
+    fired = twists.length;
+    const events = sb.engine.events.queryAll() as Array<{ type?: string; hidden?: boolean; witnessSet?: readonly string[]; content?: string }>;
+    const fresh = events.slice(evCount);
+    evCount = events.length;
+    // a houseguest who left the eviction order this message came back into the game
+    for (const id of order.filter((h) => !nowOrder.includes(h))) {
+      returns.push({ id, step: m, twist: newBattleBack, inHouse: (live.active ?? []).includes(id),
+        event: fresh.some((e) => !e.hidden && (e.witnessSet ?? []).includes(id) && /re-enters/i.test(e.content ?? "")) });
+    }
+    order = nowOrder;
+    const vr = (live.voteRecord ?? []) as Array<{ evictee: string }>;
+    for (const rec of vr.slice(records)) {
+      const prior = evictedAt.get(rec.evictee) ?? [];
+      if (prior.length) {
+        const back = returns.find((r) => r.id === rec.evictee && r.step >= prior[prior.length - 1]! && r.step <= m);
+        if (!back) unexplained.push(`${rec.evictee === PLAYER ? "the player" : "a houseguest"} evicted again at step ${m} with no return since step ${prior[prior.length - 1]}`);
+        else if (!found) found = { reEvicted: rec.evictee, first: prior[prior.length - 1]!, second: m, returns: [...returns], unexplained };
+      }
+      evictedAt.set(rec.evictee, [...prior, m]);
+    }
+    records = vr.length;
+    if (unexplained.length) return { reEvicted: "", first: -1, second: m, returns, unexplained };
+  }
+  return found;
+}
+
