@@ -230,8 +230,8 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
     # state forced the browser tests to run one at a time).
     fe_data = tempfile.mkdtemp(prefix="orwell-m03-data-")
 
-    stub_port = _free_port()
-    stub = ThreadingHTTPServer(("127.0.0.1", stub_port), _StubHandler)
+    stub = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)  # ORW-1605: bind port 0, read the real port back
+    stub_port = stub.server_address[1]
     threading.Thread(target=stub.serve_forever, daemon=True).start()
 
     engine_port = _free_port()
