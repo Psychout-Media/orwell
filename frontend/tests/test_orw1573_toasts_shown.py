@@ -146,7 +146,7 @@ def test_a_draft_reading_is_confirmed_by_a_shown_reply_that_keeps_the_toast(monk
     assert ts._DRAFT == {}, "nothing is held any more"
 
 
-def test_a_final_reading_that_fails_keeps_the_hold_and_reads_again_next_turn_a_few_times_then_lets_go(monkeypatch, circle):
+def test_a_final_reading_that_fails_keeps_the_hold_and_is_read_again_at_the_next_message_then_given_up(monkeypatch, circle, caplog):
     _written, _asked, oe, ts = circle
     sent = _spy(monkeypatch, oe)
     assert asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft")) == 1
@@ -154,21 +154,56 @@ def test_a_final_reading_that_fails_keeps_the_hold_and_reads_again_next_turn_a_f
     async def down(*a, **k):
         raise TimeoutError("no model")
 
-    for _ in range(ts.MAX_RETRIES):
-        asyncio.run(ts.after_turn(REPLY, "o1573u", call=down))
-        assert sent == [("draft", [BO])], "a reading that could not run tells nothing and holds on"
-    asyncio.run(ts.after_turn(REPLY, "o1573u"))  # the retries are spent: the hold is let go (nothing was ever told)
-    assert sent[-1] == ("final", []) and ts._DRAFT == {}
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", down)
+    with caplog.at_level("INFO"):
+        asyncio.run(ts.after_turn(REPLY, "o1573u"))  # the end of the turn: the reading cannot run; the hold stays
+        for _ in range(ts.MAX_RETRIES):
+            assert sent == [("draft", [BO])], "a reading that could not run tells nothing and holds on"
+            asyncio.run(ts.retry_pending("o1573u"))
+    assert sent[-1] == ("final", []) and ts._DRAFT == {} and ts._RETRY == {}, "the tries are spent: the hold is let go (nothing was ever told)"
+    assert any("given up" in r.getMessage() for r in caplog.records), "the cap is logged"
+    asyncio.run(ts.retry_pending("o1573u"))  # nothing left to retry: no loop
+    assert len(sent) == 2
 
 
-def test_a_failed_final_reading_that_reads_next_turn_confirms(monkeypatch, circle):
-    _written, _asked, oe, ts = circle
-    sent = _spy(monkeypatch, oe)
-    assert asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft")) == 1
+def test_orw1617_a_failed_reading_with_no_draft_is_read_at_the_next_message_and_recorded_then(monkeypatch, circle):
+    written, asked, oe, ts = circle
+    calls = {"n": 0}
+
+    async def flaky(url, model, messages, tools, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise TimeoutError("utility model down")
+        return [{"name": ts.TOOL_NAME, "arguments": {"toasts": [{"name": BO, "words": "Bo, welder, and here is"}]}}]
+
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", flaky)
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD)
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u")) == 0 and written == [], "the first reading failed: nothing recorded yet"
+    assert ts._RETRY, "the shown text is kept to read again"
+    assert asyncio.run(ts.retry_pending("o1573u")) == 1 and written == [[BO]], "recorded at the next message, before anyone is released"
+    assert ts._RETRY == {}
+    assert asyncio.run(ts.retry_pending("o1573u")) == 0 and written == [[BO]], "nothing owed, nothing read again"
+
+
+def test_orw1617_a_reading_that_keeps_failing_stops_at_the_cap_with_a_log_line(monkeypatch, circle, caplog):
+    written, _asked, oe, ts = circle
 
     async def down(*a, **k):
-        raise TimeoutError("no model")
+        raise TimeoutError("utility model down")
 
-    asyncio.run(ts.after_turn(REPLY, "o1573u", call=down))
-    asyncio.run(ts.after_turn(REPLY, "o1573u"))
-    assert sent == [("draft", [BO]), ("final", [BO])]
+    monkeypatch.setattr("src.llm_core.llm_tool_call_async", down)
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD)
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    with caplog.at_level("INFO"):
+        asyncio.run(ts.after_turn(REPLY, "o1573u"))
+        for _ in range(ts.MAX_RETRIES + 3):
+            asyncio.run(ts.retry_pending("o1573u"))
+    assert written == [] and ts._RETRY == {}
+    assert sum("given up" in r.getMessage() for r in caplog.records) == 1, "one line when it stops; no loop"

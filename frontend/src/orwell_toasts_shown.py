@@ -63,8 +63,13 @@ async def _read(text: str, names: list, endpoint, call) -> list:
     return out
 
 
-_DRAFT: dict = {}  # ORW-1616: runway key -> {"text": the draft read, "tries": deferred final re-reads so far}; present while the engine holds houseguests back from a draft reading
-MAX_RETRIES = 2  # a final reading that fails is retried at the next end-of-turn this many times, then the hold is let go (nothing was told)
+_DRAFT: dict = {}  # ORW-1616: runway key -> {"text": the draft read}; present while the engine holds houseguests back from a draft reading
+_RETRY: dict = {}  # ORW-1617: runway key -> {"text", "phase", "tries"}: a reading that could not run (no model, a timeout, any error), kept to be read again at the start of the next message
+MAX_RETRIES = 2  # a reading that keeps failing is tried again this many times (at the start of the next messages), then given up with a log line: no loop
+
+
+class _CouldNotRead(Exception):
+    """The reading could not run (no utility model, a timeout, a failed call). Not a verdict: nothing is recorded and the shown text is kept to read again."""
 
 
 async def _settle(owner, shown: list, key) -> int:
@@ -79,64 +84,60 @@ async def _settle(owner, shown: list, key) -> int:
     return n
 
 
-async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: str = "final") -> int:
+async def _defer(key, owner, text: str, phase: str, why: str) -> None:
+    """ORW-1617: the reading could not run. Keep the shown text and read it again at the start of the next message (before the engine's own release), up to MAX_RETRIES; then give up. A draft hold that is
+    given up on is let go (nothing was ever told), so the houseguest toasts at their own release."""
+    prev = _RETRY.get(key)
+    tries = (prev["tries"] + 1) if prev else 1
+    if tries > MAX_RETRIES:
+        _RETRY.pop(key, None)
+        logger.info("[orwell] champagne circle: the toast reading could not run (%s) after %d tries; given up for user=%s", why, MAX_RETRIES, owner)
+        if key in _DRAFT:
+            await _settle(owner, [], key)
+        return
+    _RETRY[key] = {"text": text, "phase": phase, "tries": tries}
+    logger.info("[orwell] champagne circle: the toast reading could not run (%s); the shown reply is read again at the next message (try %d of %d) for user=%s", why, tries, MAX_RETRIES, owner)
+
+
+async def retry_pending(owner) -> int:
+    """ORW-1617: the start of a message, before the engine steps (and so before it releases anyone): read again a reply whose reading could not run. Never raises; one reading, bounded by its own timeout."""
+    try:
+        from routes import chat_helpers as ch
+        key = ch._runway_key(owner)
+        entry = _RETRY.get(key)
+        if not entry:
+            return 0
+        return await after_turn(entry["text"], owner, phase=entry["phase"], force=True)
+    except Exception as e:  # failsoft-ok: recorded below; the circle runs as before
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("toasts-shown:retry-failed", e, corrected="the reading is not retried; the circle runs as before", user=owner)
+        except Exception:  # failsoft-ok: recorder-self
+            pass
+        return 0
+
+
+async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: str = "final", force: bool = False) -> int:
     """The live hook, given the PLAYER-VISIBLE reply. Returns how many toasts the engine newly recorded; never raises.
 
     ORW-1616: ``phase="draft"`` is a reading of a reply that may still change (the narrator's own advanceGame comes before the one check and before a Stop): the engine holds those houseguests back from the
-    release and tells nothing yet. The reading of the reply the player was actually shown (``final``, the default) then tells the engine who is in it, and lets go of any it holds that are not. A final
-    reading that cannot run (no model, a timeout) keeps the hold, and is tried again at the next end-of-turn, a few times, then the hold is let go."""
+    release and tells nothing yet. The reading of the reply the player was actually shown (``final``, the default) then tells the engine who is in it, and lets go of any it holds that are not.
+    ORW-1617: a reading that cannot run keeps the shown text and is read again at the start of the next message (``retry_pending``), a few times, then given up. ``force`` skips the read-once marker for that retry."""
+    key = None
+    text = (narration or "").strip()
     try:
         from routes import chat_helpers as ch
-        text = (narration or "").strip()
         key = ch._runway_key(owner)
-        held = _DRAFT.get(key)
-        if phase == "final" and held is not None and held.get("tries", 0) >= MAX_RETRIES and held.get("failed"):
-            logger.info("[orwell] champagne circle: a draft toast could not be confirmed after %d tries; the hold is let go for user=%s", MAX_RETRIES, owner)
-            return await _settle(owner, [], key)
-        if not ch.premiere_entrance_active(owner):
-            return await _settle(owner, [], key) if (phase == "final" and held is not None) else 0
-        if not text and not (phase == "final" and held is not None):
-            return 0
-        mark = (phase, text)
-        if text and _LAST.get(key) == mark:
-            return 0
-        from src import orwell_engine
-        state = await orwell_engine.get_game_state(owner)
-        ent = ((state or {}).get("premiere") or {}).get("entrance") or {}
-        if ent.get("stage") not in ("toast", "entrances"):  # ORW-1573 slice 3: a toast voiced while the entrances still run is read too (the engine counts only those who have walked in)
-            return await _settle(owner, [], key) if (phase == "final" and held is not None) else 0
-        current = {str(x.get("name") or "") for x in ent.get("speakers") or [] if isinstance(x, dict)}
-        names = [str(n) for n in ent.get("arrivedNames") or [] if str(n) not in current and ch._name_voiced_in(text, str(n))]  # only skips a pointless call; who toasted is the model's reading
-        if not names:
-            return await _settle(owner, [], key) if (phase == "final" and held is not None) else 0
-        ep = endpoint or _endpoint(owner)
-        if not ep:
-            return _keep_for_retry(held, key, owner, "no model")
-        if call is None:
-            from src.llm_core import llm_tool_call_async as call
-        _LAST[key] = mark  # marked before the call: a reading that times out is not paid for twice in one turn
-        try:
-            shown = await _read(text, names, ep, call)
-        except asyncio.CancelledError:  # a Stop mid-reading: the reading never finished, so the stop path may read this same reply again
-            if _LAST.get(key) == mark:
-                _LAST.pop(key, None)
-            raise
-        except Exception as e:  # failsoft-ok: a failed reading keeps the hold and is retried below; nothing is told
-            if phase == "final" and held is not None:
-                return _keep_for_retry(held, key, owner, type(e).__name__)
-            raise
-        if phase == "draft":
-            if not shown:
-                return 0
-            res = await orwell_engine.record_toasts_shown(shown, user=owner, phase="draft")
-            n = int((res or {}).get("recorded") or 0)
-            if n:
-                _DRAFT[key] = {"text": text, "tries": 0}
-                logger.info("[orwell] champagne circle: %d toast(s) in a draft reply held back from their release for user=%s", n, owner)
-            return n
-        if not shown and held is None:
-            return 0
-        return await _settle(owner, shown, key)
+        n = await _read_and_record(ch, key, text, owner, call=call, endpoint=endpoint, phase=phase, force=force)
+        _RETRY.pop(key, None)  # it ran (or had nothing to read): nothing is owed
+        return n
+    except _CouldNotRead as e:
+        if key is not None and phase in ("draft", "final"):
+            try:
+                await _defer(key, owner, text, phase, str(e) or "no reading")
+            except Exception as e2:  # failsoft-ok: recorded below
+                logger.debug(f"[toasts-shown] defer skipped: {e2}")
+        return 0
     except Exception as e:  # failsoft-ok: recorded below; the circle runs as before
         try:
             from src import log_rings
@@ -146,12 +147,48 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: 
         return 0
 
 
-def _keep_for_retry(held, key, owner, why: str) -> int:
-    """A final reading that could not run: the draft hold stays (the player may have been shown the toast) and the next end-of-turn reads again, a few times."""
-    if held is None:
+async def _read_and_record(ch, key, text: str, owner, *, call, endpoint, phase: str, force: bool) -> int:
+    held = _DRAFT.get(key)
+    if not ch.premiere_entrance_active(owner):
+        return await _settle(owner, [], key) if (phase == "final" and held is not None) else 0
+    if not text and not (phase == "final" and held is not None):
         return 0
-    held["tries"] = held.get("tries", 0) + 1
-    held["failed"] = True
-    _LAST.pop(key, None)
-    logger.info("[orwell] champagne circle: the shown reply could not be read (%s); the held draft toast is kept and read again next turn (try %d of %d) for user=%s", why, held["tries"], MAX_RETRIES, owner)
-    return 0
+    mark = (phase, text)
+    if text and _LAST.get(key) == mark and not force:
+        return 0
+    from src import orwell_engine
+    state = await orwell_engine.get_game_state(owner)
+    ent = ((state or {}).get("premiere") or {}).get("entrance") or {}
+    if ent.get("stage") not in ("toast", "entrances"):  # ORW-1573 slice 3: a toast voiced while the entrances still run is read too (the engine counts only those who have walked in)
+        return await _settle(owner, [], key) if (phase == "final" and held is not None) else 0
+    current = {str(x.get("name") or "") for x in ent.get("speakers") or [] if isinstance(x, dict)}
+    names = [str(n) for n in ent.get("arrivedNames") or [] if str(n) not in current and ch._name_voiced_in(text, str(n))]  # only skips a pointless call; who toasted is the model's reading
+    if not names:
+        return await _settle(owner, [], key) if (phase == "final" and held is not None) else 0
+    ep = endpoint or _endpoint(owner)
+    if not ep:
+        raise _CouldNotRead("no utility model")
+    if call is None:
+        from src.llm_core import llm_tool_call_async as call
+    _LAST[key] = mark  # marked before the call: a reading that times out is not paid for twice in one turn
+    try:
+        shown = await _read(text, names, ep, call)
+    except asyncio.CancelledError:  # a Stop mid-reading: the reading never finished, so the stop path may read this same reply again
+        if _LAST.get(key) == mark:
+            _LAST.pop(key, None)
+        raise
+    except Exception as e:  # failsoft-ok: the reading could not run; the shown text is kept and read again at the next message
+        _LAST.pop(key, None)
+        raise _CouldNotRead(type(e).__name__) from e
+    if phase == "draft":
+        if not shown:
+            return 0
+        res = await orwell_engine.record_toasts_shown(shown, user=owner, phase="draft")
+        n = int((res or {}).get("recorded") or 0)
+        if n:
+            _DRAFT[key] = {"text": text}
+            logger.info("[orwell] champagne circle: %d toast(s) in a draft reply held back from their release for user=%s", n, owner)
+        return n
+    if not shown and held is None:
+        return 0
+    return await _settle(owner, shown, key)
