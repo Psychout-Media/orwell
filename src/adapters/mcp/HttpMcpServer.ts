@@ -331,7 +331,6 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
     const timer = setTimeout(() => {
       refused = true;
       metrics.recordFailure(label, "ResponseBudgetExceeded", responseBudgetMs);
-      try { onRefuse?.(); } catch { /* diagnostics must never block the 503 */ }
       send(503, {
         error:
           `engine busy: no response within the ${responseBudgetMs}ms response budget — a call still ` +
@@ -339,6 +338,8 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
           "so re-ground from getGameState before retrying",
         code: "engine-busy",
       });
+      // after the answer is written: a slow or blocked diagnostic sink must never delay the 503 past the budget
+      try { onRefuse?.(); } catch { /* diagnostics must never block the 503 */ }
     }, responseBudgetMs);
     timer.unref?.();
     return { refused: () => refused, clear: () => clearTimeout(timer) };
