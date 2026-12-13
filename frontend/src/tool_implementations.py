@@ -2918,8 +2918,11 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
         # is exactly the canonical path that was checked.
         extra = list(query.items()) if isinstance(query, dict) else []
         query = embedded_query + extra
-    # Pass owner so the backend impersonates the user — without this,
-    # POSTs (notes, calendar, todos, ...) get owner="internal-tool"
+    # Pass owner so the call acts for that account (ORW-179/ORW-1613). The
+    # tool call is trusted as admin only when it acts for no account or for
+    # an admin account; for a non-admin, unknown or deleted account, admin
+    # routes are refused and the call gets that account's own rights. With
+    # no owner, writes (notes, calendar, todos, ...) belong to no account,
     # and the user that asked for them can't see the result.
     headers = {**_internal_headers(owner=owner), "Content-Type": "application/json"}
 
