@@ -90,13 +90,13 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None) -> int:
         _LAST[key] = text  # marked before the call: a reading that times out is not paid for twice in one turn
         try:
             shown = await _read(text, names, ep, call)
-        except asyncio.CancelledError:  # a Stop mid-reading: the reading never finished, so the stop path may read this same reply again
+            res = await orwell_engine.record_toasts_shown(shown, user=owner) if shown else None
+        except asyncio.CancelledError:  # a Stop mid-reading or mid-write: nothing reached the engine for certain, so the stop path may read this same reply again
             if _LAST.get(key) == text:
                 _LAST.pop(key, None)
             raise
         if not shown:
             return 0
-        res = await orwell_engine.record_toasts_shown(shown, user=owner)
         n = int((res or {}).get("recorded") or 0)
         if n:
             logger.info("[orwell] champagne circle: %d toast(s) shown ahead of their release recorded for user=%s", n, owner)

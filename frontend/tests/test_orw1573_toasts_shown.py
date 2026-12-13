@@ -95,3 +95,32 @@ def test_a_reading_cut_short_by_stop_does_not_block_the_stop_path_reading_the_sa
         return await ts.after_turn(REPLY, "o1573u")  # the stop path, same reply
 
     assert asyncio.run(stopped_mid_reading()) == 1 and written == [[BO]]
+
+
+def test_a_stop_while_the_engine_write_waits_lets_the_stop_path_read_the_same_reply(monkeypatch, circle):
+    """ORW-1573 slice 1 (review of #4329): Stop can land after the reading finished but while the write to the engine has not gone out; nothing was recorded, so the reply must not stay marked as read."""
+    written, _asked, oe, ts = circle
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD)
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    real_record = oe.record_toasts_shown
+
+    async def stopped_mid_write():
+        started = asyncio.Event()
+
+        async def hang(*a, **k):
+            started.set()
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(oe, "record_toasts_shown", hang)
+        task = asyncio.ensure_future(ts.after_turn(REPLY, "o1573u"))
+        await started.wait()  # the reading is done and the write is waiting to go out
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        monkeypatch.setattr(oe, "record_toasts_shown", real_record)
+        return await ts.after_turn(REPLY, "o1573u")  # the stop path, same reply
+
+    assert asyncio.run(stopped_mid_write()) == 1 and written == [[BO]]
