@@ -58,8 +58,8 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** The live occupancy ground truth (0049); when unset, scenes are placeless (standalone — prior behavior). */
   private presenceProvider?: () => Occupancy | null;
   /** ORW-212: told the NPC partners of each recorded player scene (who the player is actually talking to). */
-  private sceneSink?: (partners: EntityId[], kind?: string) => void;
-  setSceneSink(fn: (partners: EntityId[], kind?: string) => void): void { this.sceneSink = fn; }
+  private sceneSink?: (partners: EntityId[], kind?: string, about?: EntityId[]) => void;
+  setSceneSink(fn: (partners: EntityId[], kind?: string, about?: EntityId[]) => void): void { this.sceneSink = fn; }
   /** ORW-668 (0210 C2): told that the player went to the Diary Room. Carries NOTHING from the entry (no text, no subject): the wall holds by the signature. */
   private diaryVisitSink?: () => void;
   setDiaryVisitSink(fn: () => void): void { this.diaryVisitSink = fn; }
@@ -440,7 +440,9 @@ export class EngineCommandsAdapter implements EngineCommands {
     if (this.sceneSink && !foldedOnto) {
       const talking = new Set<EntityId>(namedWitnesses); talking.add(req.initiator); talking.delete(PLAYER);
       const ids = [...talking].filter(isLiving);
-      if (ids.length) this.sceneSink(ids, req.kind);
+      // ORW-1604: who the scene is about, when it names someone outside the talk (a pact's target, a statement's subject, a promise's subject); the session keeps it engine-only to tell who the talk must not be heard by
+      const about = [...new Set<EntityId>([req.pact?.target, req.statement?.about, req.statement?.object, req.statement?.tellsAbout, req.promise?.subject].filter((x): x is EntityId => typeof x === "string" && x !== PLAYER && !talking.has(x) && isLiving(x)))];
+      if (ids.length) this.sceneSink(ids, req.kind, about);
     }
     if (this.playerReadSink && !foldedOnto) {
       const partners = new Set<EntityId>(namedWitnesses);

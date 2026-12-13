@@ -1930,7 +1930,10 @@ export function playerGenderRule(g: "man" | "woman" | "nonbinary" | undefined | 
 /** ORW-1523: the lines of the player's one-to-one talk. */
 function privateTalkLines(t: NonNullable<NonNullable<GameStateView["whereabouts"]>["privateTalk"]>): string[] {
   const who = t.with.name;
-  const asked = (t.asked ?? []).map((a) => `    JUST NOW (engine truth, voice it in one short beat): ${who} asked ${a.name} to give the two of you a moment, and ${a.name} ${a.left ? "stepped out" : "stayed"}.`);
+  const asked = [
+    ...(t.asked ?? []).map((a) => `    JUST NOW (engine truth, voice it in one short beat): ${who} asked ${a.name} to give the two of you a moment, and ${a.name} ${a.left ? "stepped out" : "stayed"}.`),
+    ...(t.drawnIn ?? []).map((n) => `    JUST NOW (engine truth, voice it in one short beat, in ${who}'s own words): ${n} walked in and ${who} drew them into the talk; ${n} is part of it now.`), // ORW-1604
+  ];
   if (!t.others?.length) return [...asked, `    PRIVATE TALK (engine truth): you are talking one to one with ${who} and nobody else is in earshot right now. Nothing locks the room: a houseguest may walk in. ${who} stays for the talk; write nobody else into the room unless the With-you list names them.`];
   const names = t.others.map((o) => o.name).join(", ");
   return [...asked, `    PRIVATE TALK, JOINED (engine truth): you were talking one to one with ${who}; ${names} is here too now and hears every word said. The player may ask for privacy in their own words: when they do, call askForPrivacy and voice only its answer. Nobody leaves on your say-so.`];
