@@ -2224,6 +2224,10 @@ def setup_chat_routes(
                                 # ORW-1616: nothing of the reply was shown (the hold was on and the Stop came first), yet the narrator's own advanceGame may have held houseguests back from a draft: let them go (nothing was told)
                                 from src import orwell_toasts_shown as _ts_stopped_none
                                 await _ts_stopped_none.after_turn("", ctx.user)
+                        elif ctx.game_active and not _final_saved:
+                            # ORW-1616: the Stop came before the first public delta: nothing was shown at all, so a draft hold the narrator's advanceGame left is let go the same way
+                            from src import orwell_toasts_shown as _ts_stopped_early
+                            await _ts_stopped_early.after_turn("", ctx.user)
                     except Exception:
                         logger.exception("Failed to save partial response on disconnect (session %s)", session)
                     raise

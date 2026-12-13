@@ -14171,7 +14171,7 @@ async def _stream_agent_loop_impl(
                             logger.debug(f"[comp-repeat] skipped: {_cr_e}")
                         try:  # ORW-1573: banked BEFORE any end-of-turn silent advance, so a toast this reply showed early is never released after it
                             from src import orwell_toasts_shown as _ts_shown
-                            await _ts_shown.after_turn(_turn_narration_visible, owner, phase=("draft" if (_oc_on and not _oc_done) else "final"))  # ORW-1616: a reply the one check has not read yet may still be rewritten: held, not told
+                            await _ts_shown.after_turn(_turn_narration_visible, owner, phase=("draft" if (_hold_prose and not (_oc_on and _oc_done)) else "final"))  # ORW-1616: a reply the player has not been shown yet (held until checked, and the one check has not run) may still be rewritten or stopped: held, not told
                         except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
                             logger.debug(f"[toasts-shown] skipped: {_ts_e}")
                         try:
@@ -15661,7 +15661,7 @@ async def _stream_agent_loop_impl(
                     # houseguest outside the current batch (bounded by its own timeout); the end-of-turn reading still reads whatever the reply adds after the call.
                     try:
                         from src import orwell_toasts_shown as _ts_pre_adv
-                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner, phase=("draft" if (_oc_on and not _oc_done) else "final"))  # ORW-1616: before the one check has run (or before a Stop) the reply is a draft: held back from the release, told only when the shown reply confirms it; once the check has run it is the shown text
+                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner, phase=("draft" if (_hold_prose and not (_oc_on and _oc_done)) else "final"))  # ORW-1616: before the one check has run (or before a Stop) the reply is a draft: held back from the release, told only when the shown reply confirms it; once the check has run it is the shown text
                     except Exception as _ts_pa_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
                         logger.debug(f"[toasts-shown] pre-advance skipped: {_ts_pa_e}")
                 yield (
