@@ -107,6 +107,36 @@ describe("ORW-1573: a toast shown ahead of its release is never released again",
     expect([...intro].sort()).toEqual([...pe().order].sort());
   });
 
+  it("slice 3, the knowledge wall: a toast recorded before the player has walked in is not the player's (not a witness, not journal-visible); after the player walks in it is", async () => {
+    let checked = 0;
+    for (const seed of [41, 44, 3, 5, 7, 9, 11, 13]) {
+      const sb = new GameSessionRegistry().sandboxFor(`t1573-${n++}`);
+      sb.session.setPremiereEntrancesEnabled(true);
+      sb.session.createCharacter({ playerName: "The Player", seed });
+      const pe = () => sb.session.snapshot().live!.premiereEntrance!;
+      if (pe().playerPos < 2) continue; // the player walks in too early for a houseguest to be inside before them
+      for (let i = 0; i < 40 && pe().arrived < 2; i++) sb.session.advanceGame();
+      expect(pe().arrived, "still before the player's walk-in").toBeLessThanOrEqual(pe().playerPos);
+      const early = sb.session.premiereIntros()!.entrance!.arrivedNames![0]!;
+      const inside = pe().order.slice(0, pe().arrived);
+      expect(sb.session.recordToastsShown({ names: [early] }).recorded).toBe(1);
+      const ev = sb.engine.events.queryAll().find((e) => e.content === `${early} gives a toast`)!;
+      expect(ev, "the toast is recorded").toBeDefined();
+      expect(ev.witnessSet, "the player was not there").not.toContain(PLAYER);
+      expect([...ev.witnessSet].sort(), "the witnesses are those inside at the time").toEqual([...inside].sort());
+      expect(JSON.stringify(sb.player.getVisibleState()), "not in the player's knowledge").not.toContain(`${early} gives a toast`);
+      for (let i = 0; i < 40 && pe().arrived <= pe().playerPos; i++) sb.session.advanceGame();
+      expect(pe().stage).toBe("entrances");
+      const later = sb.session.premiereIntros()!.entrance!.arrivedNames!.find((x) => x !== early)!;
+      expect(sb.session.recordToastsShown({ names: [later] }).recorded).toBe(1);
+      const ev2 = sb.engine.events.queryAll().find((e) => e.content === `${later} gives a toast`)!;
+      expect(ev2.witnessSet, "after walking in, the player is a witness").toContain(PLAYER);
+      expect(JSON.stringify(sb.player.getVisibleState()), "and it is the player's knowledge").toContain(`${later} gives a toast`);
+      checked++;
+    }
+    expect(checked, "the sample has seeds where houseguests walk in before the player").toBeGreaterThan(0);
+  });
+
   it("before the premiere or after the circle nothing is recorded, and a malformed call is refused", async () => {
     const sb = new GameSessionRegistry().sandboxFor(`t1573-${n++}`);
     sb.session.setPremiereEntrancesEnabled(true);

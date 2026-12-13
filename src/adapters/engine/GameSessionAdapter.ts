@@ -27195,7 +27195,7 @@ export class GameSessionAdapter implements GameSession {
   /**
    * ORW-1573 - see the port doc. A reply the player was shown had these houseguests give their toast before the engine released them: that is a fact of what the player saw, so it is recorded (the same
    * witnessed event and introduction a release records) and they are never released again. While the toast runs, or (slice 3) while the entrances still run: then only a houseguest who has already
-   * walked in counts, witnessed by those inside and the player (the introduction comes when the circle arms, `armMeetTheCast`). Only houseguests of the circle not already released or recorded; never the
+   * walked in counts, witnessed only by those inside at that moment (the player only once they have walked in; the introduction comes when the circle arms, `armMeetTheCast`). Only houseguests of the circle not already released or recorded; never the
    * player or the host. No rng on the season spine, no clock, no beatSeq bump.
    */
   recordToastsShown(req: RecordToastsShownReq): RecordToastsShownResult {
@@ -27205,7 +27205,7 @@ export class GameSessionAdapter implements GameSession {
     const named = new Set(req.names.map((n) => String(n).trim().toLowerCase()));
     const done = new Set(toastDone(pe));
     const room = pe.stage === "toast" ? pe.order : pe.order.slice(0, pe.arrived); // ORW-1573 slice 3: before the circle, never someone who has not walked in
-    const witnesses = pe.stage === "toast" ? [...pe.order] : [...new Set([...room, me])];
+    const witnesses = [...room]; // the knowledge wall: before the player has walked in (`arrived <= playerPos`) they are not in `room`, so they are not a witness and do not know it
     const ids = room.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
     for (const id of ids) {
       this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, witnesses, "toast-speech");
