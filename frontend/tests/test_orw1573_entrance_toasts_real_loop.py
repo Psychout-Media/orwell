@@ -42,7 +42,7 @@ def test_toasts_shown_during_the_entrances_are_never_released_again_at_the_circl
     monkeypatch.setattr(STUB, "toast_reader", _reader)
     _set_hold(_stack, False)
     try:
-        shown, released, everyone = _run(_stack, "off")
+        shown, released, everyone, _inside = _run(_stack, "off")
     finally:
         _set_hold(_stack, True)
     assert len(shown) >= 3, f"the running-ahead reply must have been shown: {len(shown)}"
@@ -51,7 +51,10 @@ def test_toasts_shown_during_the_entrances_are_never_released_again_at_the_circl
 def test_with_the_hold_on_a_toast_the_player_never_saw_costs_no_houseguest_their_own_toast(_stack, monkeypatch):  # noqa: F811
     """Hold on (the default): what the player is shown is the checked reply. A houseguest whose toast it does not carry is still released for their own toast at the circle."""
     monkeypatch.setattr(STUB, "toast_reader", _reader)
-    shown, released, everyone = _run(_stack, "on")
+    shown, released, everyone, inside = _run(_stack, "on")
+    removed = set(inside) - set(shown)
+    assert removed, "the check must have taken at least one scripted toast out of the delivered reply, or this guard proves nothing"
+    assert removed <= released, f"a houseguest whose toast the check took out lost their own toast: {sorted(removed - released)}"
     missing = set(everyone) - set(shown) - released
     assert not missing, f"a houseguest the player never saw toast lost their own toast: {sorted(missing)}"
 
@@ -69,7 +72,7 @@ def _run(_stack, tag):  # noqa: F811
         _tick(_stack, f"{tag}-{k}")
         k += 1
     inside = list(ent["arrivedNames"])
-    STUB.script.append({"deltas": [f'@[{name}] - "{_line(name)}."\n\n' for name in inside], "delay": 0})
+    STUB.script.append({"deltas": [f"The {tag} night goes on.\n\n"] + [f'@[{name}] - "{_line(name)}."\n\n' for name in inside], "delay": 0})  # distinct per run: the reading's per-game dedupe (`_LAST`) is never fed the same reply twice
     body = _send(_stack, sid, "What a crowd.", f"o1573c-{tag}-ahead")
     shown = [name for name in inside if _line(name) in body]
     assert _entrance(_stack).get("stage") == "entrances", "the reply ran ahead before the circle was called"
@@ -97,4 +100,4 @@ def _run(_stack, tag):  # noqa: F811
     assert not again, f"released at the circle after their toast was already shown in the entrances: {sorted(again)}"
     assert ent.get("stage") == "done" and player_slot, f"the circle closes and the player keeps their slot: {ent.get('stage')} {player_slot}"
     assert set(later) <= released, f"a houseguest who walked in after the early reply still gets their own toast: missing {sorted(set(later) - released)}"
-    return shown, released, list(ent["arrivedNames"])
+    return shown, released, list(ent["arrivedNames"]), inside

@@ -140,6 +140,7 @@ describe("ORW-1573: a toast shown ahead of its release is never released again",
   it("before the premiere or after the circle nothing is recorded, and a malformed call is refused", async () => {
     const sb = new GameSessionRegistry().sandboxFor(`t1573-${n++}`);
     sb.session.setPremiereEntrancesEnabled(true);
+    expect(sb.session.recordToastsShown({ names: ["Anyone"] }), "before the premiere exists (no game yet)").toEqual({ recorded: 0 });
     sb.session.createCharacter({ playerName: "The Player", seed: 41 });
     const server = new McpServer("player", { player: sb.player, admin: sb.admin, summary: sb.summary, commands: sb.commands, session: sb.session });
     for (let i = 0; i < 80 && sb.session.premiereIntros()?.entrance?.stage !== "done"; i++) sb.session.advanceGame();
