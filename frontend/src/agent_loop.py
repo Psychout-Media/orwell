@@ -8,6 +8,7 @@ The LLM decides when to use tools by writing fenced code blocks.
 
 from src import gate_log as _gate_log  # ORW-1156 part 3
 import asyncio
+import weakref
 import contextvars
 import collections
 import collections.abc
@@ -4252,8 +4253,12 @@ async def _record_scene_event_at_display(owner, content, ids, actor, key) -> Opt
         return None
 
 
-_SETTLE_LOCKS: dict = {}  # ORW-1240: (owner, session) -> asyncio.Lock; the display settle and the next turn's settle never interleave
-_SETTLE_TASKS: set = set()  # ORW-1240: strong refs to the scheduled display settles
+class _DisplaySettle:
+    """ORW-1240: runtime handles, not game state (so not in `_SEASON_PACING_STORES`: a season reset must never drop a held lock or a
+    running task). `locks`: (owner, session) -> asyncio.Lock, so the display settle and the next turn's settle never interleave; weak values, so
+    an idle chat's lock goes away. `tasks`: strong refs to the scheduled display settles until they finish."""
+    locks: "weakref.WeakValueDictionary" = weakref.WeakValueDictionary()
+    tasks: set = set()
 
 
 def schedule_settle_at_display(owner, session_id):
@@ -4277,8 +4282,8 @@ def schedule_settle_at_display(owner, session_id):
                 logger.warning("[orwell] ORW-1240: settle at display failed: %s", type(_e).__name__)
 
         task = asyncio.get_running_loop().create_task(_run())
-        _SETTLE_TASKS.add(task)
-        task.add_done_callback(_SETTLE_TASKS.discard)
+        _DisplaySettle.tasks.add(task)
+        task.add_done_callback(_DisplaySettle.tasks.discard)
         return task
     except Exception as _e:  # failsoft-ok: no timer means the next message settles, as before
         logger.warning("[orwell] ORW-1240: settle at display not scheduled: %s", type(_e).__name__)
@@ -4287,7 +4292,9 @@ def schedule_settle_at_display(owner, session_id):
 
 async def _settle_pending_fold(owner, session_id, *, at_display: bool = False) -> bool:
     """ORW-1240: serialized per (owner, session) so a display settle and the next turn's settle never interleave (FIFO order holds)."""
-    lock = _SETTLE_LOCKS.setdefault((owner, session_id), asyncio.Lock())
+    lock = _DisplaySettle.locks.get((owner, session_id))
+    if lock is None:
+        lock = _DisplaySettle.locks[(owner, session_id)] = asyncio.Lock()
     async with lock:
         return await _settle_pending_fold_locked(owner, session_id, at_display=at_display)
 
