@@ -444,8 +444,55 @@ Then("nothing the player or jurors said in the jury house reaches that active ho
 
 // --- Scenario: the jury-house experience touches no seeded outcome ---------------------------------------------
 
-Given("the jury-house experience with no optional roundtable vote-nudging enabled", function (this: W) {
-  assert.equal(process.env.ORWELL_JURY_ROUNDTABLE, undefined, "no roundtable flag is set (none is built)");
+Given("the jury-house experience with the roundtable at its default", function (this: W) {
+  // ORW-1609: the roundtable ships ON; it reads only the NPC jurors' own reads, so the player using the jury house still changes nothing seeded.
+  assert.equal(new GameSessionRegistry().sandboxFor("jh0129-rt-default").session.juryRoundtableEnabledNow(), process.env.ORWELL_JURY_ROUNDTABLE !== "0" && process.env.ORWELL_FLAGS_OFF !== "1");
+});
+
+// --- Scenario: the jury roundtable moves the NPC jurors' reads before the vote (ORW-1609) -----------------------
+
+type JuryWhy = { kind: string; by: string; options: Array<{ terms: Array<[string, number]> }> };
+interface RtState { rtOn?: Record<string, unknown>; rtOff?: Record<string, unknown> }
+function rtSeason(seed: number, on: boolean): Record<string, unknown> {
+  const s = new GameSessionRegistry().sandboxFor(`jh0129-rt-${seed}-${on}`).session;
+  s.setJuryRoundtableEnabled(on);
+  s.createCharacter({ playerName: "The Player", seed });
+  for (let i = 0; i < 9000; i++) {
+    const v = s.advanceGame();
+    if (v.pending) { const req = answerPending(v.pending); if (req) s.submitDecision(req); }
+    if (v.finished) break;
+  }
+  const live = s.snapshot().live as unknown as Record<string, unknown>;
+  assert.ok(live.winner, "the season reached its crown");
+  return live;
+}
+const rtWhys = (live: Record<string, unknown>): JuryWhy[] => ((live.decisionWhy ?? []) as JuryWhy[]).filter((w) => w.kind === "jury-vote");
+const rtParts = (w: JuryWhy): number[] => w.options.flatMap((o) => o.terms.filter(([n]) => n === "roundtable").map(([, v]) => v));
+
+Given("a seeded season played to its finale with the roundtable on and again with it off", function (this: W & RtState) {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const on = rtSeason(seed, true);
+    if (!rtWhys(on).some((w) => rtParts(w).length > 0)) continue;
+    this.rtOn = on;
+    this.rtOff = rtSeason(seed, false);
+    return;
+  }
+  assert.fail("no seed in 1..5 had an NPC juror who talks to another juror");
+});
+
+Then("everything before the finale vote is the same in both", function (this: W & RtState) {
+  for (const k of ["evictionOrder", "finalTwo", "jury"]) assert.deepEqual(this.rtOn![k], this.rtOff![k], `${k} differs`);
+});
+
+Then("with the roundtable on an NPC juror's recorded reason carries what the jurors they talk to think", function (this: W & RtState) {
+  const moved = rtWhys(this.rtOn!).filter((w) => rtParts(w).length > 0);
+  assert.ok(moved.length > 0);
+  for (const w of moved) assert.notEqual(w.by, PLAYER);
+});
+
+Then("with it off no juror's reason carries the roundtable, and the player-juror is never moved by the room", function (this: W & RtState) {
+  for (const w of rtWhys(this.rtOff!)) assert.deepEqual(rtParts(w), [], "off: no roundtable part");
+  for (const w of rtWhys(this.rtOn!)) if (w.by === PLAYER) assert.deepEqual(rtParts(w), []);
 });
 
 When("a seeded season is played to its finale with and without the player using the jury house", function (this: W) {
