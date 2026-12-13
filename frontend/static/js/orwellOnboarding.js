@@ -546,10 +546,11 @@
         if (_authorWarmKicked) return;   // already kicked this pre-game pass — the endpoint is idempotent
         _authorWarmKicked = true;
       }
+      const warmGen = _castGen;
       const p = fetch("/api/orwell/" + path, { method: "POST", credentials: "same-origin" });
       if (path === "prewarm-cast") {
         p.then((r) => (r && r.ok ? r.json() : null))
-          .then((resp) => { _orwellShowSeedingIndicator(resp); if (resp && resp.warmed) _castCueStart(); })
+          .then((resp) => { _orwellShowSeedingIndicator(resp); if (resp && resp.warmed) _castCueStart(warmGen); })
           .catch(() => {});
       } else {
         p.catch(() => {});
@@ -565,6 +566,7 @@
   let _castCue = null;
   let _castCueTimer = null;
   let _castCuePolls = 0;
+  let _castGen = 0;   // ORW-676: bumped by every stop, so an in-flight poll/warm response from before it cannot revive the cue
   function _castCueText(p) {
     if (!p || !p.total) return "";
     const n = p.total;
@@ -581,6 +583,7 @@
     _castCue = null;
   }
   function _castCueStop() {
+    _castGen += 1;
     if (_castCueTimer) { clearTimeout(_castCueTimer); _castCueTimer = null; }
     try { const _pc = window.OrwellProgress && window.OrwellProgress.get("cast"); if (_pc) _pc.done(); } catch (_) {}
     _castCueHide();
@@ -598,13 +601,16 @@
   async function _castCuePoll() {
     _castCueTimer = null;
     _castCuePolls += 1;
+    const gen = _castGen;
     if (_castCuePolls > 360) { _castCueStop(); return; }          // ~30 minutes at 5 s: the interview is long over
     let stop = false;
     const pc = _castProgressCtrl();
     try {
       const r = await fetch("/api/orwell/cast-progress", { credentials: "same-origin" });
+      if (gen !== _castGen) return;                                 // stopped while the request was in flight
       if (!r || !r.ok) throw new Error("cast-progress " + (r && r.status));
       const p = await r.json();
+      if (gen !== _castGen) return;
       _castFails = 0;
       const text = _castCueText(p);
       if (pc && p && p.stage && window.OrwellProgress.isStageEvent(p.stage)) {
@@ -625,13 +631,15 @@
         _castCue.setBody(text);
       }
     } catch (_) {
+      if (gen !== _castGen) return;
       _castFails += 1;
       if (pc && _castFails >= 3) { pc.fail("Can't reach production's casting progress. The cast is still being built."); return; }
     }
     if (stop) { _castCueStop(); return; }
     _castCueTimer = setTimeout(_castCuePoll, 5000);
   }
-  function _castCueStart() {
+  function _castCueStart(gen) {
+    if (gen !== undefined && gen !== _castGen) return;               // the season started before the warm answered
     if (_castCueTimer || _castCue) return;
     _castCuePolls = 0;
     _castCueTimer = setTimeout(_castCuePoll, 2000);
