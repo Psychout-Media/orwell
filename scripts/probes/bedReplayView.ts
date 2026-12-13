@@ -5,6 +5,10 @@
  * server adds it to a call's result only when THAT call committed beats, for the front end's sync ledger. The first bed commits
  * beats (it carries the count); the replay commits none (it carries no count). It is accounting for the ledger, not part of the
  * wake-up the player is shown. Every other field must match byte for byte, so a real change in the replayed view still fails N3.
+ * Why the replay must NOT repeat the first count: the ledger SUMS `beatsCommitted` per tool (frontend/src/orwell_sync_ledger.py,
+ * `_note_window_beats`), so a repeat that carried it would count the first bed's beats twice whenever both replies arrive. A repeat
+ * with no count falls back to the ledger's cap of two per call (`classify_gap`), and a bed dispatched inside a ledgered turn is never
+ * summed at all (`note_engine_write` returns first).
  */
 export const BED_REPLAY_ACCOUNTING_FIELDS = ["beatsCommitted"] as const;
 
