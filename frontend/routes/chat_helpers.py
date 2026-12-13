@@ -10548,6 +10548,25 @@ def _interruption_steer(game_state) -> str:
 
 
 @_counted_steer
+def _talk_pull_steer(game_state) -> str:
+    """ORW-1603: a houseguest came to take the player's private-talk partner away. The engine decided who asked and (later) whether the partner went; the narrator shows it, never silently, and decides nothing.
+    Names only: no reason, no number. The player may object in words; the objection reaches the engine through askForPrivacy, and only the engine's answer is voiced."""
+    p = game_state.get("talkPull") if isinstance(game_state, dict) else None
+    if not isinstance(p, dict) or not p.get("puller") or not p.get("partner"):
+        return ""
+    who, partner, outcome = p["puller"], p["partner"], p.get("outcome")
+    if outcome == "went":
+        return (f"A PULL-AWAY, ANSWERED (engine truth): {partner} went with {who}; the two of them have left the room together and are not here now. Say so plainly on the page: who left with whom. "
+                f"Write neither of them back into the room. Invent no reason, outcome, vote or secret.")
+    if outcome == "stayed":
+        return (f"A PULL-AWAY, ANSWERED (engine truth): {partner} told {who} no and stayed in the talk with the player. Show the refusal in a short beat, in {partner}'s own way; "
+                f"{who}'s reaction is theirs to show, without a reason or a number. Invent no outcome, vote or secret.")
+    return (f"A PULL-AWAY (engine-decided): {who} comes in on the private word and asks to borrow {partner} for a minute. Show it plainly on the page: the ask, who is looking at whom. "
+            f"{partner} has NOT answered yet: do not have them go or stay. If the player objects in their own words (asks {who} to give them a minute, says not now), call askForPrivacy naming {who} "
+            "and voice only the answer it returns. Invent no reason, outcome, vote or secret.")
+
+
+@_counted_steer
 def _approach_held_steer(game_state) -> str:
     """ORW-443: the engine's approach cap withheld a houseguest this turn (`approachHeld`). One-turn, closed-set: the room settles; no new request goes to the player. Never a count, never a time."""
     if not isinstance(game_state, dict) or game_state.get("approachHeld") is not True:
@@ -12131,6 +12150,12 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _int_steer
         except Exception as e:
             logger.warning("[orwell] interruption steer framing skipped for user=%s: %s", _gkey, e)
+        try:
+            _tp_steer = _talk_pull_steer(game_state)  # ORW-1603
+            if _tp_steer:
+                gm_prompt = gm_prompt + "\n\n" + _tp_steer
+        except Exception as e:
+            logger.warning("[orwell] talk-pull steer framing skipped for user=%s: %s", _gkey, e)
         try:
             _ah_steer = _approach_held_steer(game_state)
             if _ah_steer:
