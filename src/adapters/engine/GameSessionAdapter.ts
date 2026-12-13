@@ -8281,17 +8281,17 @@ export class GameSessionAdapter implements GameSession {
     return this.house.npcs.find((n) => n.id === id)?.name;
   }
 
+  /** ORW-1624: the per-game salt for the opaque outward event ids (a digest only; never shown). */
+  eventIdSalt(): string {
+    return (this.eventSalt ??= GameSessionAdapter.mintEventSalt());
+  }
+
   /**
    * The PUBLIC house roster (id → public name) — non-Vault: names are public roster facts, nothing
    * else crosses. Wired into the outward `VisibleStateService` (registry) so player-facing event /
    * knowledge content names houseguests instead of echoing raw `npc:N` ids (audit R4-03 / C-01).
    * Empty before the house exists.
    */
-  /** ORW-1624: the per-game salt for the opaque outward event ids (a digest only; never shown). */
-  eventIdSalt(): string {
-    return (this.eventSalt ??= GameSessionAdapter.mintEventSalt());
-  }
-
   publicRoster(): { id: EntityId; name: string }[] {
     if (!this.house) return [];
     return [

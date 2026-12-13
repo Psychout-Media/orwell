@@ -21,7 +21,10 @@ function loaded(type: string, n: number): GameEvent {
 
 describe("the outward event is an allow-list (ORW-1624)", () => {
   const core = buildEngineCore();
-  TYPES.forEach((t, i) => core.events.record(loaded(t, i * 2))); // the odd numbers belong to events the player was not shown
+  TYPES.forEach((t, i) => {
+    core.events.record(loaded(t, i * 2));
+    core.events.record({ id: `hidden:${i}`, ts: i * 2 + 1, type: "conversation", initiator: npc(5), witnessSet: [npc(5), npc(6)], hidden: true, content: "an off-screen scene" }); // the odd numbers belong to events the player was not shown
+  });
   const vss = new VisibleStateService(core.events, core.knowledge);
   vss.setIdSalt(() => "salt");
   const state = vss.getVisibleStateFor(PLAYER).visibleEvents;
@@ -30,11 +33,13 @@ describe("the outward event is an allow-list (ORW-1624)", () => {
   for (const [label, events] of [["the visible state", state], ["the delta tail", delta]] as const) {
     it(`${label}: every event of every type carries only the allow-listed keys`, () => {
       expect(events.length).toBe(TYPES.length);
-      for (const e of events) expect(Object.keys(e).sort(), `${e.type}`).toEqual([...OUTWARD_EVENT_KEYS].sort());
+      for (const e of events) expect(Object.keys(e).sort(), `${e.type}`).toEqual(["content", "hidden", "id", "initiator", "ts", "type", "witnessSet"]); // the seven safe keys, spelled out so widening the constant cannot turn this green
+      expect([...OUTWARD_EVENT_KEYS].sort()).toEqual(["content", "hidden", "id", "initiator", "ts", "type", "witnessSet"]);
     });
     it(`${label}: no outward id carries the event count, and none shows the gaps`, () => {
       for (const e of events) expect(e.id).toMatch(/^ev:[0-9a-f]{16}$/);
       expect(new Set(events.map((e) => e.id)).size).toBe(events.length);
+      expect(events.map((e) => e.ts), "ts is the place among the shown events, with no gap for the hidden ones").toEqual(events.map((_, i) => i));
     });
   }
 
