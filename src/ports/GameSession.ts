@@ -2368,6 +2368,8 @@ export interface PremiereIntrosView {
     playerToast?: "later" | "now" | "done";
     /** ORW-368: toast speakers (the player's slot included) still to be released AFTER the latest batch, from the engine's done list. The toast is over only when this reaches 0 and the stage reads done. Toast stage only. */
     toastRemaining?: number;
+    /** ORW-1616: how many houseguests a draft reading holds back from the release, waiting for the shown reply to confirm or let them go (a count only). */
+    draftHeld?: number;
     /** ORW-1129: the latest release follows straight on from the player's own toast slot, so the player's last message was their toast (or their pass); the room answers it first. Toast stage only. */
     playerJustToasted?: true;
     /** ORW-997: set only on a narration view when the caller (`getMomentPrompt` with `entranceVoiced`) reports that an earlier reply already voiced what this view shows (the latest arrival, or the latest toast batch). */
