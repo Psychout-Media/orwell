@@ -362,3 +362,26 @@ def test_a_different_reply_failing_starts_its_own_count_of_tries(monkeypatch, ci
     ts._RETRY[key] = {"text": "an earlier reply", "phase": "final", "tries": 2}
     asyncio.run(ts._defer(key, "o1573u", REPLY, "final", "no model"))
     assert ts._RETRY[key]["text"] == REPLY and ts._RETRY[key]["tries"] == 1
+
+
+def test_a_season_reset_clears_the_pending_toast_marks_of_that_owner_only(circle):
+    """ORW-1617 (review): the maps are keyed by owner, so without a reset hook a held draft or an owed reading of the old season would be retried against the next one."""
+    _written, _asked, oe, ts = circle
+    from routes import chat_helpers as ch
+    mine, other = ch._runway_key("o1573u"), ch._runway_key("o1573other")
+    for key in (mine, other):
+        ts._LAST[key] = "a reply"; ts._DRAFT[key] = {"text": "a draft"}; ts._RETRY[key] = {"text": "a reply", "phase": "final", "tries": 1}
+    for fn in list(oe._SEASON_RESET_LISTENERS):
+        fn("o1573u")
+    assert mine not in ts._LAST and mine not in ts._DRAFT and mine not in ts._RETRY
+    assert other in ts._LAST and other in ts._DRAFT and other in ts._RETRY, "another owner's marks stay"
+
+
+def test_both_end_of_turn_toast_hooks_read_one_shown_text():
+    """ORW-1573/1616 (review): the mid-turn and end-of-turn hooks name the same source for 'the reply the player was shown': the check's final text when it ran, else the visible reply."""
+    from src import agent_loop as al
+    import inspect
+    assert al._toasts_shown_text(False, ["a draft"], "the visible reply") == al._visible_move_narration("the visible reply")
+    assert al._toasts_shown_text(True, ["the checked reply"], "an older draft") == al._oc_narration(["the checked reply"])
+    src = inspect.getsource(al)
+    assert src.count("_toasts_shown_text(_oc_on and _oc_done, round_texts, full_response)") == 2, "both hooks use the one source"
