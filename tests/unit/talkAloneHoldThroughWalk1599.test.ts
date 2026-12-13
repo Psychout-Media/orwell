@@ -69,4 +69,33 @@ describe("ORW-1599: the private room holds only the two the moment they arrive",
     sess.live.talkHold.since = sess.absHour() - (TALK_WALK_IN.arriveHours + 0.01); // the same mark crossed, the window passed
     expect(sess.talkWalkInSweep().length, "a nosy neighbour may drift in now (the control)").toBe(1);
   }, 120_000);
+
+  it("a walk two rooms long keeps the arrival protection through its own save, across a quarter-hour mark", async () => {
+    const { mcp, sess, npcs, partner, put } = await staged("orw1599-long-walk");
+    put(PLAYER, "kitchen"); put(partner, "kitchen");
+    for (const id of npcs.slice(1)) put(id, "living-room"); // next to the bathroom, two rooms from the kitchen
+    sess.talkSheetOf = () => ({ nosiness: 1, candor: 0.5 }); // everyone as nosy as can be: the window, not the dice, is what keeps them out
+    sess.setPerConversationClockEnabled(true);
+    const start = sess.absHour();
+    const mark = (Math.floor(start / TALK_WALK_IN.slotHours) + 2) * TALK_WALK_IN.slotHours;
+    sess.live.nightDepth += mark - 0.01 - start; // a hair under a quarter-hour mark: the walk crosses it
+    const before = sess.absHour();
+    const saves: Array<{ walked: number; others: string[] }> = [];
+    const persist = sess.persist.bind(sess);
+    let asking = false;
+    sess.persist = () => {
+      const out = persist();
+      if (asking) saves.push({ walked: sess.absHour() - before, others: inRoom(sess, "bathroom").filter((id) => id !== PLAYER && id !== partner) });
+      return out;
+    };
+    asking = true;
+    const r = (await mcp.callTool("askToTalkAlone", { npcId: partner, room: "bathroom" })) as AskToTalkAloneResult;
+    asking = false;
+    expect(r.outcome).toBe("accepted");
+    expect(r.room).toBe("bathroom");
+    expect(saves.length).toBeGreaterThan(1); // the walk's own save, then the ask's
+    expect(Math.max(...saves.map((s) => s.walked)), "the walk takes longer than the arrival window").toBeGreaterThan(TALK_WALK_IN.arriveHours);
+    for (const s of saves) expect(s.others, "nobody else is in the room at any save of the ask").toEqual([]);
+    expect(inRoom(sess, "bathroom")).toEqual([PLAYER, partner].sort());
+  }, 120_000);
 });
