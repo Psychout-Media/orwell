@@ -18342,17 +18342,27 @@ export class GameSessionAdapter implements GameSession {
   /**
    * ORW-1609 (0129 jury gossip): stamp each NPC juror's seat once, at the beat that seated them (the event-record length after it), so the jury house knows what each juror missed.
    * A juror who returns to the house loses the stamp (and their place among the news-bringers), so a second eviction seats them afresh. Played games with the jury house on only; no rng.
+   * The record starts at the game's first commit, before anyone is seated. A save from before jury gossip (no record, jurors already seated) makes those seats a BASELINE: their true seat
+   * is unknown, so they never tell and are not caught up; only a later arrival does (review of #4323). The first juror of a season has nobody to bring news to, so they are marked told.
    */
   private stampJurySeats(): void {
     const live = this.live;
     if (!this.juryHouseEnabled || !live || live.playedGame !== true || !this.record || !this.house) return;
-    const seated = new Set(this.jurorsNow().filter((id) => id !== this.house!.player.id));
-    if (seated.size === 0 && !live.juryGossip) return;
-    const g = live.juryGossip ??= { seatedAt: {}, told: [] };
+    const seated = this.jurorsNow().filter((id) => id !== this.house!.player.id);
     const at = this.record.events().length;
-    for (const id of Object.keys(g.seatedAt)) if (!seated.has(id)) delete g.seatedAt[id];
-    g.told = g.told.filter((id) => seated.has(id));
-    for (const id of seated) if (g.seatedAt[id] === undefined) g.seatedAt[id] = at;
+    if (!live.juryGossip) {
+      live.juryGossip = { seatedAt: Object.fromEntries(seated.map((id) => [id, at])), told: [...seated], ...(seated.length > 0 ? { baseline: [...seated] } : {}) };
+      return;
+    }
+    const g = live.juryGossip;
+    const inSeat = new Set(seated);
+    for (const id of Object.keys(g.seatedAt)) if (!inSeat.has(id)) delete g.seatedAt[id];
+    g.told = g.told.filter((id) => inSeat.has(id));
+    if (g.baseline) { g.baseline = g.baseline.filter((id) => inSeat.has(id)); if (g.baseline.length === 0) delete g.baseline; }
+    const nobodyBefore = Object.keys(g.seatedAt).length === 0;
+    const fresh = seated.filter((id) => g.seatedAt[id] === undefined);
+    for (const id of fresh) g.seatedAt[id] = at;
+    if (nobodyBefore && fresh.length > 0) g.told.push(fresh[0]!); // the season's first juror (the earlier of a pair seated together): nobody is seated before them to tell
   }
 
   /**
@@ -18369,14 +18379,15 @@ export class GameSessionAdapter implements GameSession {
     if (!g) return;
     const inSeat = jurors.filter((id) => g.seatedAt[id] !== undefined);
     if (inSeat.length < 2) return;
-    // The newcomer: the latest seat (a double eviction seats two at once; the later in eviction order brings the news).
-    const teller = inSeat.reduce((a, b) => (g.seatedAt[b]! >= g.seatedAt[a]! ? b : a));
-    if (g.told.includes(teller)) return; // a newcomer brings their news once (a double eviction runs two stretches back to back)
+    // The newcomer: the earliest seat that has not brought its news yet. One stretch runs per arrival, so a double eviction (two seated by one beat, two stretches back to back) has BOTH
+    // newcomers tell, one stretch each, in seat order and then the jurors' own order (the earlier evicted first): no rng, nothing reordered (review of #4323, Coordinator default).
+    const teller = inSeat.filter((id) => !g.told.includes(id)).sort((a, b) => g.seatedAt[a]! - g.seatedAt[b]! || inSeat.indexOf(a) - inSeat.indexOf(b))[0];
+    if (teller === undefined) return; // every seated juror has brought their news
     g.told.push(teller);
     const until = g.seatedAt[teller]!;
     const log = events.queryAll();
     for (const listener of inSeat) {
-      if (listener === teller) continue;
+      if (listener === teller || g.baseline?.includes(listener)) continue; // a seat from before jury gossip is not caught up (its true seat is unknown)
       const from = g.seatedAt[listener]!;
       if (from >= until) continue;
       const held = new Set(knowledge.knownTo(listener).map((f) => f.factId));

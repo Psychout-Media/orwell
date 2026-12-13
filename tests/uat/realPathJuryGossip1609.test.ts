@@ -22,11 +22,24 @@ const at = (s: Stop, id: string | undefined): number => (id ? s.engine.events.qu
 /** The public results a juror was told by a later juror. */
 const news = (s: Stop): Array<{ holder: string; fact: KnowledgeFact }> =>
   npcJurors(s).flatMap((holder) => s.engine.knowledge.knownTo(holder).filter((f) => f.factId?.startsWith(JURY_NEWS_PREFIX)).map((fact) => ({ holder, fact })));
-/** A juror's fact that another juror told them after their own seat, other than the news: a house read retold in the jury house. */
+/**
+ * A newcomer's own house read retold in the jury house: a juror told it by ANOTHER seated juror after the listener's own seat, other than the news and the traitors-fury blame, whose
+ * lineage the teller themselves held from the house (not from a juror) from before THEIR seat (review of #4323: unrelated jury-house gossip cannot satisfy it).
+ */
 const spread = (s: Stop): Array<{ holder: string; fact: KnowledgeFact }> => {
   const seats = seatsOf(s);
+  const heldBeforeSeat = (teller: string, factId: string): boolean => s.engine.knowledge.knownTo(teller).some((g) => {
+    if (g.factId !== factId) return false;
+    const by = tellerOf(g);
+    if (by && seats[by] !== undefined) return false;
+    const i = at(s, g.sourceEventId);
+    return i >= 0 && i < seats[teller]!;
+  });
   return Object.keys(seats).flatMap((holder) => s.engine.knowledge.knownTo(holder)
-    .filter((f) => { const t = tellerOf(f); return !!t && seats[t] !== undefined && !!f.factId && !f.factId.startsWith("jury-") && !f.factId.startsWith("traitors-fury") && at(s, f.sourceEventId) >= seats[holder]!; })
+    .filter((f) => {
+      const t = tellerOf(f);
+      return !!t && t !== holder && seats[t] !== undefined && !!f.factId && !f.factId.startsWith("jury-") && !f.factId.startsWith("traitors-fury") && at(s, f.sourceEventId) >= seats[holder]! && heldBeforeSeat(t, f.factId);
+    })
     .map((fact) => ({ holder, fact })));
 };
 
@@ -61,7 +74,10 @@ describe("ORW-1609 - jury gossip, played", () => {
     for (const { fact } of spread(s)) {
       expect(fact.hops ?? 0).toBeGreaterThanOrEqual(1);
       expect(fact.confidence ?? 1).toBeLessThan(1);
-      expect(fact.pathway).not.toBe("diary-room");
+      // the lineage is never one of the excluded classes: no juror holds it as Diary Room content, and it is never a sealed ballot attribution
+      // (each excluded class is checked directly on the engine's pass in tests/unit/juryGossipArrivals1609.test.ts)
+      expect(npcJurors(s).some((j) => s.engine.knowledge.knownTo(j).some((g) => g.factId === fact.factId && g.pathway === "diary-room")), "never the Diary Room class").toBe(false);
+      expect(fact.factId!.startsWith("traitors-fury:blame") || fact.pathway.startsWith("jury-house:blame"), "never a sealed attribution").toBe(false);
     }
     // (3) the player is never a node: every jury-house telling is hidden and out of the player's sight, and none of the news is the player's knowledge.
     for (const x of [...news(s), ...spread(s)]) {
