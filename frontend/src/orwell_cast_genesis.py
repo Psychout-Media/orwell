@@ -1875,8 +1875,9 @@ async def redo_owed_slots(owner: Optional[str]) -> bool:
 
 
 def owed_refusal_message() -> str:
-    return ("Casting can't finalize yet: some houseguests' slots could not be model-authored (the provider failed them), and the cast would fall back to generic floor slots for them. "
-            "Retry once the model provider is working again; the slots that did land are kept.")
+    """The casting-finalize refusal while slots are owed. It goes to the producer voice, which says it to the player: plain and in-world, with the way to try again (never a hang, never jargon)."""
+    return ("The house isn't ready yet: a few of the housemates are still being finished. Tell the player so in the producer's voice, in plain words, with no technical talk: "
+            "the house isn't ready yet, give it a moment and try again. Then call createCharacter again once they say they are ready. The housemates already cast are kept.")
 
 
 async def _redo_slot(owner: Optional[str], item: str, payload: dict) -> None:

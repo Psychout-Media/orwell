@@ -10,6 +10,8 @@ from src import orwell_cast_genesis as G
 from src import orwell_retry_policy as RP
 from src import orwell_provider_credit
 from tests.test_orw1478_genesis_retry import ROSTER, _npc, idx, Model
+from tests.test_oobe_observability import post_reset_settings, rhino_is_admin  # noqa: F401  (fixtures: the live post-reset settings, an admin owner)
+from tests.test_oobe_default_endpoint_fix import _seed_single_openrouter_endpoint
 
 SEED = 41
 
@@ -94,3 +96,52 @@ def test_a_refused_write_leaves_the_slot_owed(monkeypatch):
         return {"accepted": False, "committed": 0, "violations": [], "varianceOk": True, "reason": "a season is already running"}
     monkeypatch.setattr(G, "_make_write", lambda owner: refuse)
     assert _run(G.redo_owed_slots("u")) is False and G.slots_owed("u") == ["npc:3"]
+
+
+def test_the_strict_gate_refuses_the_start_in_plain_words_and_the_retry_goes_through(post_reset_settings, rhino_is_admin, monkeypatch):
+    """The player-visible side: owed slots refuse the start with a plain in-world 'the house isn't ready yet, try again' (an error result at once, not a hang), and the retry starts once the slots land."""
+    import importlib
+    monkeypatch.setenv("ORWELL_ENRICHMENT_POLICY", "strict")
+    _seed_single_openrouter_endpoint(owner="pre-reset-ghost")
+    monkeypatch.delenv("ORWELL_ALLOW_FLOOR_START", raising=False)
+    oe = importlib.import_module("src.orwell_engine")
+    ti = importlib.import_module("src.tool_implementations")
+    calls = {"create": 0}
+
+    async def fake_create(*a, **k):
+        calls["create"] += 1
+        return {"started": True, "house": [], "portraitPrompts": []}
+
+    async def fake_state(*a, **k):
+        return {"started": False}
+
+    async def fake_pre_seed(*a, **k):
+        return {"warmed": True, "seed": SEED, "house": ROSTER, "portraitPrompts": []}
+
+    async def fake_run_genesis(*a, **k):
+        return {"committed": 5}
+    monkeypatch.setattr(oe, "create_character", fake_create)
+    monkeypatch.setattr(oe, "get_game_state", fake_state)
+    monkeypatch.setattr(oe, "pre_seed_cast", fake_pre_seed)
+    monkeypatch.setattr(G, "run_genesis", fake_run_genesis)
+    monkeypatch.setattr(importlib.import_module("src.orwell_cast_identity"), "kickoff_identity", lambda *a, **k: None)
+    monkeypatch.setattr(importlib.import_module("src.orwell_zeitgeist"), "kickoff_capture", lambda *a, **k: None)
+    monkeypatch.setattr(importlib.import_module("src.orwell_cast_identity"), "applied_for", lambda *a, **k: True)  # the identity belt is not under test
+    G.reset_state("rhino")
+    G._OWED["rhino"] = {"seed": SEED, "ids": ["npc:3"]}
+    still_down = [True]
+
+    async def redo(owner):
+        if still_down[0]:
+            return False
+        G._OWED.pop("rhino", None)
+        return True
+    monkeypatch.setattr(G, "redo_owed_slots", redo)
+    res = _run(asyncio.wait_for(ti.do_create_character('{"playerName":"P"}', owner="rhino"), timeout=30))
+    assert res.get("exit_code") == 1 and calls["create"] == 0                 # refused at once, the engine did not start on a floor slot
+    err = res.get("error", "")
+    assert "isn't ready yet" in err and "try again" in err and "createCharacter again" in err   # plain, in-world, with the retry path
+    assert not re.search(r"strict|provider|402|credit|retry list", err, re.I)  # no jargon to the player
+    still_down[0] = False                                                      # the provider is back: the retry goes through
+    res2 = _run(ti.do_create_character('{"playerName":"P"}', owner="rhino"))
+    assert res2.get("exit_code") == 0 and calls["create"] == 1
