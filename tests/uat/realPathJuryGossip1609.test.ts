@@ -3,12 +3,14 @@ import { PLAYER } from "../../src/domain/ids";
 import type { KnowledgeFact } from "../../src/domain/knowledge";
 import * as juryHouse from "../../src/engine/juryHouseConstants";
 import { firstStop, type Stop } from "../realpath/playedSeason";
+import { tellerHoldsItSealed } from "../support/juryGossipChecks";
 
 /**
  * ORW-1609 (0129 jury gossip), reached by PLAYING: the scripted talking player plays the season on the production runtime (one message per turn, advanceGame, every pending answered;
  * the real orchestrator runs the jury house between turns), nothing hidden written by hand, deploy defaults. When a newcomer joins the jury: (1) each juror already seated is told the
  * public results they missed, through the newcomer; (2) the newcomer's own house reads spread juror to juror, retold (one hop on at least, less sure); (3) the player is never a node.
- * The scan stops at the first season where a retold read is found, or else once six NPC jurors are seated (the news has had five arrivals to happen). On main a juror's knowledge
+ * The scan stops at the first season where a seated juror has been told the news AND a newcomer's read has been retold (both behaviours, so one season shows them), or else once six NPC
+ * jurors are seated (the news has had five arrivals to happen). On main a juror's knowledge
  * stops growing at their eviction, so the season stops at six jurors and the first assertion fails: no seated juror holds any `jury-news:` fact. HEAVY LANE (real-path leg). Roles only.
  */
 /** The lineage of a public result one juror told another (the contract the engine writes; spelled here so the test reads the same on any code). */
@@ -38,7 +40,9 @@ const spread = (s: Stop): Array<{ holder: string; fact: KnowledgeFact }> => {
   return Object.keys(seats).flatMap((holder) => s.engine.knowledge.knownTo(holder)
     .filter((f) => {
       const t = tellerOf(f);
-      return !!t && t !== holder && seats[t] !== undefined && !!f.factId && !f.factId.startsWith("jury-") && !f.factId.startsWith("traitors-fury") && at(s, f.sourceEventId) >= seats[holder]! && heldBeforeSeat(t, f.factId);
+      // (no traitors-fury exclusion here (review of #4335): a sealed blame is written in the jury house, so it is never held from the house before the seat, and if one ever were, the
+      // sealed-attribution check below must see it)
+      return !!t && t !== holder && seats[t] !== undefined && !!f.factId && !f.factId.startsWith("jury-") && at(s, f.sourceEventId) >= seats[holder]! && heldBeforeSeat(t, f.factId);
     })
     .map((fact) => ({ holder, fact })));
 };
@@ -46,7 +50,7 @@ const spread = (s: Stop): Array<{ holder: string; fact: KnowledgeFact }> => {
 describe("ORW-1609 - jury gossip, played", () => {
   it("a newcomer tells the seated jurors the public results they missed, their own reads spread juror to juror, and the player is never a node", async () => {
     const s = await firstStop((x) => !x.sess.getGameState().pending && ((news(x).length > 0 && spread(x).length > 0) || npcJurors(x).length >= 6),
-      { from: 1, to: 12, hint: [1, 2, 3], sandbox: (n) => `wf-${n}`, what: "a jury house where a newcomer's read has been retold, or six NPC jurors are seated" },
+      { from: 1, to: 12, hint: [1, 2, 3], sandbox: (n) => `wf-${n}`, what: "a jury house where a seated juror was told the news and a newcomer's read has been retold, or six NPC jurors are seated" },
       { maxMessages: 8000 });
     expect(npcJurors(s).length, "precondition: at least two NPC jurors are seated").toBeGreaterThanOrEqual(2);
     // The behaviour: a juror already seated has been told, by a later juror, the public results they missed. (On main: none, a juror's knowledge stops at their eviction.)
@@ -77,7 +81,7 @@ describe("ORW-1609 - jury gossip, played", () => {
       // the lineage is never one of the excluded classes: no juror holds it as Diary Room content, and it is never a sealed ballot attribution
       // (each excluded class is checked directly on the engine's pass in tests/unit/juryGossipArrivals1609.test.ts)
       expect(npcJurors(s).some((j) => s.engine.knowledge.knownTo(j).some((g) => g.factId === fact.factId && g.pathway === "diary-room")), "never the Diary Room class").toBe(false);
-      expect(fact.factId!.startsWith("traitors-fury:blame") || fact.pathway.startsWith("jury-house:blame"), "never a sealed attribution").toBe(false);
+      expect(tellerHoldsItSealed(s.engine.knowledge.knownTo(tellerOf(fact)!), fact.factId!), "never a sealed attribution (read on the teller's own copy, where it would sit)").toBe(false);
     }
     // (3) the player is never a node: every jury-house telling is hidden and out of the player's sight, and none of the news is the player's knowledge.
     for (const x of [...news(s), ...spread(s)]) {

@@ -939,7 +939,7 @@ export interface LiveSeasonState {
    * gossip was loaded (they never tell and are not caught up: their true seat is unknown). Played games with `ORWELL_JURY_HOUSE` on only (from the first commit of the game); absent
    * otherwise, so a headless state is byte-identical.
    */
-  juryGossip?: { seatedAt: Record<EntityId, number>; told: EntityId[]; baseline?: EntityId[] };
+  juryGossip?: { seatedAt: Record<EntityId, number>; told: EntityId[]; baseline?: EntityId[]; /** ORW-1609 review: how many facts each seated juror held before any juror could tell them anything (their own house reads are the first `heldAt` of their knowledge, which only grows) */ heldAt?: Record<EntityId, number> };
   weekDigests?: WeekDigest[];
   finaleInterview?: { stance: ExitStance; message?: string };
   /**

@@ -18345,6 +18345,19 @@ export class GameSessionAdapter implements GameSession {
    * The record starts at the game's first commit, before anyone is seated. A save from before jury gossip (no record, jurors already seated) makes those seats a BASELINE: their true seat
    * is unknown, so they never tell and are not caught up; only a later arrival does (review of #4323). The first juror of a season has nobody to bring news to, so they are marked told.
    */
+  /**
+   * Review of #4323/#4335: a save from before jury gossip (jurors seated, no `juryGossip`) is given its baseline WHEN IT IS LOADED, from the jurors seated in the save. Stamping it at the
+   * first commit instead swept in a juror that commit seated (an old save loaded just before an eviction), and that newcomer then never told or heard. Called after a restore; no rng.
+   */
+  baselineRestoredJurySeats(): void {
+    const live = this.live;
+    if (!this.juryHouseEnabled || !live || live.playedGame !== true || live.juryGossip || !this.house) return;
+    const seated = this.jurorsNow().filter((id) => id !== this.house!.player.id);
+    if (seated.length === 0) return; // nobody seated yet: the first commit starts the record as for a new season
+    const at = this.record?.events().length ?? 0;
+    live.juryGossip = { seatedAt: Object.fromEntries(seated.map((id) => [id, at])), told: [...seated], baseline: [...seated] };
+  }
+
   private stampJurySeats(): void {
     const live = this.live;
     if (!this.juryHouseEnabled || !live || live.playedGame !== true || !this.record || !this.house) return;
@@ -18357,6 +18370,7 @@ export class GameSessionAdapter implements GameSession {
     const g = live.juryGossip;
     const inSeat = new Set(seated);
     for (const id of Object.keys(g.seatedAt)) if (!inSeat.has(id)) delete g.seatedAt[id];
+    if (g.heldAt) for (const id of Object.keys(g.heldAt)) if (!inSeat.has(id)) delete g.heldAt[id]; // a returnee's reads are counted afresh at their next seat
     g.told = g.told.filter((id) => inSeat.has(id));
     if (g.baseline) { g.baseline = g.baseline.filter((id) => inSeat.has(id)); if (g.baseline.length === 0) delete g.baseline; }
     const nobodyBefore = Object.keys(g.seatedAt).length === 0;
@@ -18378,6 +18392,10 @@ export class GameSessionAdapter implements GameSession {
     const g = this.live?.juryGossip;
     if (!g) return;
     const inSeat = jurors.filter((id) => g.seatedAt[id] !== undefined);
+    // Review of #4323/#4335: what each newly seated juror held before the jury house could tell them anything, counted at the first stretch after their seat and before any telling in it
+    // (a juror's knowledge only grows). A double eviction runs two stretches: the second newcomer's own reads are what they held here, never what the first newcomer told them a stretch ago.
+    const heldAt = (g.heldAt ??= {});
+    for (const id of inSeat) if (heldAt[id] === undefined) heldAt[id] = knowledge.knownTo(id).length;
     if (inSeat.length < 2) return;
     // The newcomer: the earliest seat that has not brought its news yet. One stretch runs per arrival, so a double eviction (two seated by one beat, two stretches back to back) has BOTH
     // newcomers tell, one stretch each, in seat order and then the jurors' own order (the earlier evicted first): no rng, nothing reordered (review of #4323, Coordinator default).
@@ -18403,7 +18421,7 @@ export class GameSessionAdapter implements GameSession {
     const others = inSeat.filter((id) => id !== teller);
     const heldBy = new Map(others.map((id) => [id, new Set(knowledge.knownTo(id).map((f) => f.factId))] as const));
     const reads: Array<{ factId: string; content: string; subject?: EntityId }> = [];
-    for (const f of [...knowledge.knownTo(teller)].reverse()) {
+    for (const f of knowledge.knownTo(teller).slice(0, heldAt[teller]).reverse()) { // only what the teller held before the jury house (review of #4323/#4335)
       if (reads.length >= JURY_GOSSIP.readsPerArrival) break;
       const id = f.factId;
       if (!id || f.pathway === NO_NPC_PATHWAY || GameSessionAdapter.isSealedAttribution(f) || id.startsWith(RELIABLE_FACT_PREFIX) || id.startsWith("jury-") || id.startsWith("canary:")) continue;
