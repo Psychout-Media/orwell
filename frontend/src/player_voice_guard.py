@@ -194,7 +194,7 @@ _PERSON_NOUNS = {"houseguest", "houseguests", "group", "room", "house", "others"
 _REPORT_VERBS = {"says", "said", "reminds", "reminded", "tells", "told", "claims", "claimed", "insists", "insisted", "whispers", "whispered", "recalls", "recalled", "notes",
                  "noted", "adds", "added", "announces", "announced", "reads", "jokes", "joked", "thinks", "believes", "swears", "swore", "hears", "heard", "points"}
 _CLAUSE_YOU_RE = re.compile(r"(?:^\s*(?:[*_]+\s*)?|[,;:]\s+(?:and\s+|then\s+|but\s+)?|\s(?:and|then)\s+|\b(?:realize|realise|know|understand|sense)\s+(?:that\s+)?)you\s+", re.IGNORECASE)
-_WORD_RE = re.compile(r"[^\W\d_](?:[^\W\d_]|['’])*")
+_WORD_RE = re.compile(r"[^\W\d_](?:[^\W\d_]|['’]|-(?=[^\W\d_]))*")  # ORW-1618: a hyphen between letters keeps a word whole ("Jo-Ann" is one name)
 # the counter's own hedge list: the shared one also holds "promise", "swear" and "when", which would hide the very commitments it counts (a conditional before the clause is `_COND_BEFORE_RE`'s)
 _COUNTER_HEDGE_RE = re.compile(r"\b(?:maybe|perhaps|suppose|supposing|wonder\w*|what\s+if|hypothetical\w*|almost|nearly)\b", re.IGNORECASE)
 
@@ -259,6 +259,19 @@ _NEG_AUX = {"can't", "cannot", "cant", "don't", "dont", "couldn't", "couldnt"}
 _NOT_A_NAME = {"I", "I'm", "I've", "I'll", "I'd", "HOH", "Head", "Household", "Veto", "Power", "Diary", "Room"}
 
 
+# ORW-1618: "you and A (and B) <verb>": the player is part of the subject, so the verb after the coordinated names is the player's act too
+_NAME_RUN = r"(?:the\s+)?[A-Z][\w'\u2019-]*(?:\s+[A-Z][\w'\u2019-]*)*"
+_WITH_YOU_RE = re.compile(r"^and\s+" + _NAME_RUN + r"(?:,?\s+and\s+" + _NAME_RUN + r")*\s+(?=[a-z])")
+# ORW-1618: a decision in the perfect ("you've decided to ...", "you have agreed to ...") is made now, like the present; a perfect followed by anything else is the record
+# ("you've voted with the majority every week") and stays a recollection
+_PERFECT_RE = re.compile(r"\byou(?:['\u2019]ve|\s+have)\s+(?:(?:already|just|finally|now)\s+)?(decided|resolved|chosen|agreed|promised|committed|pledged|sworn|volunteered)\b(?=\s+(?:to|that)\b|\s*[.!;]|\s*$)", re.IGNORECASE)
+
+
+def _perfect_to_simple(outside: str) -> str:
+    """ "you've decided to" / "you have agreed to" -> "you decide to" / "you agree to" (decision verbs only, only before "to", "that" or the sentence end)."""
+    return _PERFECT_RE.sub(lambda m: "you " + _PAST_OF[m.group(1).lower()], outside)
+
+
 def _progressive_to_simple(outside: str) -> str:
     """ "you're voting" / "you are voting" -> "you vote" (decision verbs only), so the clause reader sees the act."""
     return _PROGRESSIVE_RE.sub(lambda m: "you " + _DECISION_ING[m.group(1).lower()], outside)
@@ -266,6 +279,23 @@ def _progressive_to_simple(outside: str) -> str:
 
 _GENERIC_CAPS = {"house", "houseguest", "houseguests", "nominee", "nominees", "jury", "juror", "jurors", "hoh", "head", "household", "veto", "power", "diary", "room",
                  "big", "brother", "america", "week", "day", "night", "final", "block", "eviction", "everyone", "the"}
+
+
+def _joined_targets(rest: List[str]) -> bool:
+    """After an "and": a chain of capitalised runs joined by "and" that ENDS the clause is more targets ("out A and B"); the same chain followed by another word is the subject of
+    a new clause ("and A and B nod")."""
+    k = 0
+    while True:
+        j = k
+        while j < len(rest) and rest[j][:1].isupper() and rest[j] not in _NOT_A_NAME:
+            j += 1
+        if j == k:
+            return False
+        if j == len(rest):
+            return True
+        if rest[j].lower() != "and":
+            return False
+        k = j + 1
 
 
 def _object_span(after: List[str]) -> List[str]:
@@ -279,11 +309,7 @@ def _object_span(after: List[str]) -> List[str]:
         if lw in ("then", "but", "while", "as", "before", "after"):
             break
         if lw == "and":
-            rest = after[i + 1:]
-            j = 0
-            while j < len(rest) and rest[j][:1].isupper() and rest[j] not in _NOT_A_NAME:
-                j += 1
-            if j > 0 and (j == len(rest) or rest[j].lower() == "and"):
+            if _joined_targets(after[i + 1:]):
                 out.append(w)
                 i += 1
                 continue
@@ -306,19 +332,41 @@ def _player_caps(player_msg: Any) -> Optional[set]:
     return caps or None
 
 
-def _typed_as_name(word: str, pm_set: set, pm_caps: Optional[set]) -> bool:
-    """The player's message holds `word`, capitalised mid-sentence unless it carries no such capital at all (then case says nothing)."""
-    return word in pm_set and (pm_caps is None or word in pm_caps)
+def _typed_as_name(word: str, pm_set: set, pm_caps: Optional[set], pm_aux: Optional[set] = None) -> bool:
+    """The player's message holds `word`, capitalised mid-sentence unless it carries no such capital at all (then case says nothing). ORW-1618: with no capitals to read, a word that
+    sits in the two places right before one of the player's own decision verbs ("I will vote") is that verb's helper or subject, never its target."""
+    if word not in pm_set:
+        return False
+    if pm_caps is None:
+        return word not in (pm_aux or ())
+    return word in pm_caps
+
+
+def _aux_slot(player_msg: Any) -> set:
+    """ORW-1618: the words in the two places right before a decision verb in the player's own message ("I will vote" -> {"i", "will"})."""
+    out: set = set()
+    for clause in re.split(r"[.!?;,\n]", str(player_msg or "")):
+        toks = _norm_words(clause)
+        for i, t in enumerate(toks):
+            if t in _DECISION_VERB_OF or t in _DECISION_ING or t in _PAST_OF or t in _DECISION_VERBS:
+                out.update(toks[max(0, i - 2):i])
+    return out
+
+
+def _unique_surname(member: List[str], members: List[List[str]]) -> bool:
+    """ORW-1618: the member's surname names only them on the cast list (a surname two houseguests share says neither)."""
+    return len(member) > 1 and sum(1 for m in members if len(m) > 1 and m[-1] == member[-1]) == 1
 
 
 def _resolve_member(flat: List[str], members: List[List[str]]) -> Optional[List[str]]:
-    """The cast member (a normalised full name) a run of capitalised words names: the full name, its first word, or a lone surname. None when the run is nobody on the cast list."""
+    """The cast member (a normalised full name) a run of capitalised words names: the full name, its first word, or a lone surname only one member has. None when the run is nobody
+    on the cast list, or a surname several members share."""
     for m in members:
         if flat == m or (flat and flat[0] == m[0] and len(flat) <= len(m) and m[:len(flat)] == flat):
             return m
     if len(flat) == 1:
         for m in members:
-            if len(m) > 1 and flat[0] == m[-1]:
+            if flat[0] == m[-1] and _unique_surname(m, members):
                 return m
     return None
 
@@ -337,6 +385,7 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
     if _is_modal and all(_is_modal):
         pm_set.discard("will")
     pm_caps = _player_caps(player_msg)   # None when the player typed no capitals: then case says nothing
+    pm_aux = _aux_slot(player_msg) if pm_caps is None else set()
     pm_norm = " " + " ".join(nm_words) + " "
     runs: List[List[str]] = []
     cur: List[str] = []
@@ -354,7 +403,9 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
         flat = [x[0] for x in words]
         member = _resolve_member(flat, members)
         if member is not None:   # the cast list names who this is: the player's own when they gave the full name or typed the first name as a name
-            if (" " + " ".join(member) + " ") in pm_norm or _typed_as_name(member[0], pm_set, pm_caps):
+            if (" " + " ".join(member) + " ") in pm_norm or _typed_as_name(member[0], pm_set, pm_caps, pm_aux):
+                continue
+            if _unique_surname(member, members) and _typed_as_name(member[-1], pm_set, pm_caps, pm_aux):   # ORW-1618: the player typed the surname only this member has
                 continue
             if len(flat) == 1 and _typed_as_name(flat[0], pm_set, pm_caps):   # the narrator repeats the one name the player typed (a surname, even a shared one): their own target
                 continue
@@ -362,11 +413,11 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
         distinctive = [x for x in flat if x not in _GENERIC_CAPS]
         if not distinctive:
             continue  # "the House", "the Nominee": a group or a role, not a houseguest the narrator picked
-        if (" " + " ".join(flat) + " ") in pm_norm and (pm_caps is None or flat[0] in pm_caps or len(flat) > 1):
+        if (" " + " ".join(flat) + " ") in pm_norm and (len(flat) > 1 or (flat[0] not in pm_aux if pm_caps is None else flat[0] in pm_caps)):
             continue
         # the player's own when they typed the run's FIRST word as a name (capitalised, unless they typed no capitals at all): "I vote out Kai" covers "Kai" and "Kai Brooks", never
         # "Lena Brooks" (a shared surname is not the same houseguest), and a lowercase modal "will" is not the houseguest called Will
-        if len(distinctive[0]) >= 2 and _typed_as_name(distinctive[0], pm_set, pm_caps):
+        if len(distinctive[0]) >= 2 and _typed_as_name(distinctive[0], pm_set, pm_caps, pm_aux):
             continue
         return True
     return False
@@ -454,13 +505,14 @@ def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "", cast: Opt
     """The kind of the first act this sentence writes for the player, or None."""
     if _reported(outside):
         return None
-    outside = _progressive_to_simple(outside)
+    outside = _perfect_to_simple(_progressive_to_simple(outside))
     aff_words = _affirmed_words(player_msg, pm_words)
     pm_forms = _player_forms(aff_words)
     for m in _CLAUSE_YOU_RE.finditer(outside):
         if _COND_BEFORE_RE.search(outside[:m.start()]):
             continue
         rest = outside[m.end():]
+        rest = _WITH_YOU_RE.sub("", rest, count=1)
         if _FUTURE_AFTER_RE.match(rest):
             continue
         for verb, after in _clause_verbs(rest):
@@ -493,7 +545,7 @@ def _you_acts(outside: str, pm_words: List[str], player_msg: Any = "", cast: Opt
                 return FACT_INNER
             if verb == "want" and after[:1] and (after[0].lower() in ("to", "this", "that", "him", "her", "them", "it", "out", "in") or after[0][:1].isupper()):
                 return FACT_INNER
-            if verb == "feel" and after[:1] and after[0].lower() in _FEEL_ADJ and (len(after) == 1 or after[1].lower() in ("about", "that", "for", "at", "toward", "towards", "when", "because", "and", "as", "to", "with", "of")):
+            if verb == "feel" and after[:1] and after[0].lower() in _FEEL_ADJ and (len(after) == 1 or after[1].lower() in ("about", "that", "for", "at", "toward", "towards", "when", "because", "and", "as", "to", "with", "of", "by")):
                 return FACT_INNER
     return None
 
