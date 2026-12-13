@@ -1412,7 +1412,7 @@ export function renderGameContext(view: GameStateView): string {
           })()
         : []),
       // ORW-1169 / ORW-1523: a one-to-one talk, told as it stands: not locked, so anyone may walk in; either of the two may ask for privacy.
-      ...(wa.privateTalk ? privateTalkLines(wa.privateTalk) : []),
+      ...(wa.privateTalk ? privateTalkLines(wa.privateTalk, wbOn) : []),
       // ORW-1167: the player went off alone; the engine holds the room closed.
       ...(wa.alone
         ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
@@ -1928,9 +1928,10 @@ export function playerGenderRule(g: "man" | "woman" | "nonbinary" | undefined | 
 }
 
 /** ORW-1523: the lines of the player's one-to-one talk. */
-function privateTalkLines(t: NonNullable<NonNullable<GameStateView["whereabouts"]>["privateTalk"]>): string[] {
+function privateTalkLines(t: NonNullable<NonNullable<GameStateView["whereabouts"]>["privateTalk"]>, wbOn = false): string[] {
   const who = t.with.name;
-  const asked = [
+  // ORW-1604: with world first on, the THIS TURN block already carries who was asked for a minute and who was drawn in (must voice), so those beats are told once, there
+  const asked = wbOn ? [] : [
     ...(t.asked ?? []).map((a) => `    JUST NOW (engine truth, voice it in one short beat): ${who} asked ${a.name} to give the two of you a moment, and ${a.name} ${a.left ? "stepped out" : "stayed"}.`),
     ...(t.drawnIn ?? []).map((n) => `    JUST NOW (engine truth, voice it in one short beat, in ${who}'s own words): ${n} walked in and ${who} drew them into the talk; ${n} is part of it now.`), // ORW-1604
   ];

@@ -26,7 +26,7 @@ async function setup(seed: number, user: string, premiere: boolean) {
   const put = (id: string, room: Room): void => { sess.presence.set(id, room); sess.presenceBase?.set(id, room); };
   put(PLAYER, ROOM);
   npcs.forEach((id, i) => put(id, id === first ? ROOM : away[i % away.length]!));
-  sess.awakeNow = () => new Set([PLAYER, ...npcs]);
+  sess.awakeNow = () => new Set([PLAYER, ...npcs]); sess.sendOccupancy = null; sess.sendAwake = null; sess.sendTalking = null; // the roster the next scene is heard by is the one placed here
   return { sess, mcp, first, next, npcs };
 }
 
@@ -56,6 +56,26 @@ describe("a casual one-to-one is not a private talk (ORW-1604)", () => {
       b.sess.noteConversationPartners([b.first], kind);
       expect(b.sess.live.talkHold?.private, kind).not.toBe(true);
     }
+  });
+  it("the default FE path: a scene recorded at display (no kind), then its strategy fold landing on it (foldOnto), makes the talk private at the fold; a bonding fold does not", async () => {
+    for (const kind of ["strategy", "bonding"]) {
+      const { sess, mcp, first } = await setup(9, `orw1604-fold-${kind}`, false);
+      const shown = await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word" }) as { eventId: string };
+      expect(sess.live.talkHold?.private, kind).not.toBe(true); // nothing folds at display, and no kind is known yet
+      await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word", kind, foldOnto: shown.eventId });
+      if (kind === "strategy") expect(sess.live.talkHold, kind).toMatchObject({ npc: first, private: true, topic: "strategy" });
+      else expect(sess.live.talkHold?.private, kind).not.toBe(true);
+    }
+  });
+  it("the player's accepted ask for privacy that leaves them alone with the one they were talking to starts a private talk (no hold before)", async () => {
+    const { sess, first, next } = await setup(10, "orw1604-ask-privacy", false);
+    sess.presence.set(next, ROOM); sess.presenceBase?.set(next, ROOM);
+    sess.noteConversationPartners([first], "bonding"); // a casual talk: tethered, no hold
+    expect(sess.talkHoldNow()).toBeFalsy();
+    sess.answerPrivacyAsk = (id: string) => { sess.presence.set(id, "kitchen"); sess.presenceBase?.set(id, "kitchen"); return "left"; }; // the one asked gives them the room
+    const r = sess.askForPrivacy({ npcIds: [next] });
+    expect(r?.answers).toMatchObject([{ id: next, left: true }]);
+    expect(sess.live.talkHold).toMatchObject({ npc: first, private: true });
   });
   it("asking for a word still makes a private talk (the explicit route)", async () => {
     const { sess, first } = await setup(8, "orw1604-ask", false);

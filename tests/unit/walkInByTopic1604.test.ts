@@ -6,6 +6,8 @@ import { HOUSE_ADJACENCY, WALKABLE_ROOMS, areAdjacent, areVisible, isPrivateRoom
 import { PLAYER } from "../../src/domain/ids";
 import type { EntityId } from "../../src/domain/ids";
 import { walkInTake } from "../../src/engine/talkWalkIn";
+import { renderGameContext } from "../../src/engine/momentPrompts";
+import { buildWorldBlock, renderWorldBlock } from "../../src/engine/worldBlock";
 
 /**
  * ORW-1604 slice 2 (Ryne, live play): in a mundane talk a walk-in simply joins; in a private strategy, deal or secret talk an ally is drawn in, while a rival, an outsider or the one the talk is about is asked for a minute
@@ -63,6 +65,11 @@ describe("the pure rule", () => {
     expect(walkInTake({ ...base, topic: "strategy", isTarget: true, allyOfPartner: true })).toBe("deflect");
     expect(walkInTake({ ...base, topic: "strategy" })).toBe("open");
   });
+  it("an ally the partner is working to get out is not drawn in; an ally the partner merely fears or cools on still is", () => {
+    expect(walkInTake({ ...base, topic: "strategy", allyOfPartner: true, partnerAgainst: true })).toBe("deflect");
+    expect(walkInTake({ ...base, topic: "strategy", allyOfPartner: true, partnerThreat: 0.9 })).toBe("welcome");
+    expect(walkInTake({ ...base, topic: "strategy", allyOfPartner: true, partnerAffinity: 0.1 })).toBe("welcome");
+  });
 });
 
 describe("a walk-in by what the talk is (ORW-1604)", () => {
@@ -84,7 +91,8 @@ describe("a walk-in by what the talk is (ORW-1604)", () => {
   it("(b) a strategy talk: an ally of the partner, or of the player, who walks in is drawn in, not asked to leave, and the turn says so", async () => {
     for (const side of ["partner", "player"] as const) {
       const t = await talk(72, `w1604-ally-${side}`, "strategy", undefined, CLOSED_PARTNER);
-      t.sess.alliances.add("pact", side === "partner" ? t.partner : PLAYER, side === "partner" ? [t.partner, t.walker] : [PLAYER, t.walker], 0);
+      const al = t.sess.alliances.add("pact", side === "partner" ? t.partner : PLAYER, side === "partner" ? [t.partner, t.walker] : [PLAYER, t.walker], 0);
+      if (side === "player") t.sess.alliances.reveal(al.id, t.partner); // the partner knows of the player's alliance (a member knows their own)
       await t.record();
       expect(t.sess.live.talkHold).toMatchObject({ npc: t.partner, private: true, topic: "strategy" });
       t.walkIn();
@@ -98,6 +106,22 @@ describe("a walk-in by what the talk is (ORW-1604)", () => {
       expect(pt.asked, side).toBeUndefined();
       expect(JSON.stringify(pt)).not.toMatch(/alliance|threat|affinity|rival|ally|\d\.\d/);
     }
+  }, 120_000);
+
+  it("the drawn-in beat is told once: in the game context when world first is off, only in the THIS TURN block when it is on", async () => {
+    const t = await talk(79, "w1604-drawn-once", "strategy", undefined, CLOSED_PARTNER);
+    t.sess.alliances.add("pact", t.partner, [t.partner, t.walker], 0);
+    await t.record();
+    t.walkIn();
+    t.sess.talkWalkInSweep();
+    const name = t.sess.nameOf(t.walker);
+    const view = t.sess.getGameState();
+    expect(view.whereabouts.privateTalk.drawnIn).toEqual([name]);
+    const justNow = new RegExp(`JUST NOW[^\\n]*${name} walked in and [^\\n]*drew them into the talk`);
+    expect(renderGameContext(view as never)).toMatch(justNow);
+    expect(renderGameContext({ ...view, worldBlockOn: true } as never)).not.toMatch(justNow);
+    const block = renderWorldBlock(buildWorldBlock({ snapshotId: "1:m1", room: ROOM, roomName: "the living room", here: [], asleep: [], moves: [], privateTalk: { with: t.sess.nameOf(t.partner), others: [name], drawnIn: [name] } } as never));
+    expect(block.match(new RegExp(`drew ${name} into the talk`, "g"))?.length).toBe(1);
   }, 120_000);
 
   it("(c) a strategy talk: a rival of the partner who walks in is asked for a minute, through the turn's facts like any ask", async () => {
@@ -130,12 +154,38 @@ describe("a walk-in by what the talk is (ORW-1604)", () => {
     expect(JSON.stringify(t.sess.whereabouts())).not.toMatch(/"about"/);
   }, 120_000);
 
-  it("(c) an outsider: one in a named alliance neither of the two is in is asked for a minute", async () => {
+  it("(c) an outsider: one in a named alliance neither of the two is in, that the partner knows of, is asked for a minute", async () => {
     const t = await talk(75, "w1604-outsider", "gossip");
-    t.sess.alliances.add("other", t.walker, [t.walker, t.third], 0);
+    const al = t.sess.alliances.add("other", t.walker, [t.walker, t.third], 0);
+    t.sess.alliances.reveal(al.id, t.partner);
     await t.record();
     t.walkIn();
     t.sess.talkWalkInSweep();
     expect(askedOf(t.sess, t.walker)).toBeDefined();
+  }, 120_000);
+
+  it("a secret alliance the partner has never learned of makes nobody an outsider, and a player's alliance the partner does not know draws nobody in", async () => {
+    const o = await talk(76, "w1604-secret-outsider", "gossip"); // an open partner who would never ask by their own wish
+    o.sess.alliances.add("other", o.walker, [o.walker, o.third], 0); // known only to its members
+    await o.record();
+    o.walkIn();
+    for (let i = 0; i < 3; i++) o.sess.talkWalkInSweep();
+    expect(askedOf(o.sess, o.walker), "not asked for an alliance the partner cannot know").toBeUndefined();
+    const p = await talk(77, "w1604-secret-player-ally", "strategy", undefined, CLOSED_PARTNER);
+    p.sess.alliances.add("pact", PLAYER, [PLAYER, p.walker], 0); // the partner is not told
+    await p.record();
+    p.walkIn();
+    p.sess.talkWalkInSweep();
+    expect(p.sess.live.talkHold.joined[p.walker]?.drawnIn, "not drawn in for an alliance the partner cannot know").toBeUndefined();
+  }, 120_000);
+
+  it("a strategy pitch about a third party (consequence.aboutEdges): when that one walks in, even as the partner's ally, they are asked for a minute", async () => {
+    const t = await talk(78, "w1604-about-edge", "strategy");
+    t.sess.alliances.add("pact", t.partner, [t.partner, t.walker], 0);
+    await t.mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, t.partner], content: "a strategy talk", kind: "strategy", consequence: { aboutEdges: [{ holder: t.partner, about: t.walker, direction: "more-threatened" }] } });
+    expect(t.sess.live.talkHold.about).toContain(t.walker);
+    t.walkIn();
+    t.sess.talkWalkInSweep();
+    expect(askedOf(t.sess, t.walker), "the one the pitch was about is asked for a minute").toBeDefined();
   }, 120_000);
 });

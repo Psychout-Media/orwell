@@ -175,7 +175,7 @@ import type { StatedReasonView } from "../../ports/GameSession";
 import { ASK_TOPICS } from "../../ports/GameSession";
 import type { AskToTalkAloneReq, AskToTalkAloneResult, AskForPrivacyReq, AskForPrivacyResult,AskTopic, DisposeAskReq, DisposeAskResult, DisposePromiseReq, DisposePromiseResult } from "../../ports/GameSession";
 import { TALK_ALONE, decideTalkAlone, talkAloneRoom } from "../../engine/talkAlone";
-import { TALK_WALK_IN, candorOf, nosinessOf, partnerAsksForPrivacy, privacyAnswer, talkDriftChance, walkInTake, type WalkInTake } from "../../engine/talkWalkIn";
+import { PRIVATE_TALK_TOPICS, TALK_WALK_IN, candorOf, nosinessOf, partnerAsksForPrivacy, privacyAnswer, talkDriftChance, walkInTake, type WalkInTake } from "../../engine/talkWalkIn";
 import { tetherHolds, type TetherMark } from "../../engine/conversationTether";
 import { PARTNER_PULL, PRE_EXIT_CUE, firstHopToward, preExitDue, routinePullAllowed, slotStartsWithin } from "../../engine/partnerPull";
 import { decideZoneJoin, zoneApproachText } from "../../engine/zoneJoin";
@@ -1186,9 +1186,6 @@ function napSpanWords(hours: number): string {
 
 /** ORW-1076: how warm the HOH's own read of the player (trust and affinity, averaged) must be to open the door to an uninvited knock. An ordinary stranger-neutral read clears it; a soured one does not. */
 const HOH_DOOR_WELCOME = 0.4;
-
-/** ORW-1604: the recorded scenes that are private by what they are (a deal or alliance pitch, a plan, a secret); any other recorded one-to-one is a normal talk. */
-const PRIVATE_SCENE_KINDS: ReadonlySet<string> = new Set(["alliance", "strategy", "gossip"]);
 
 export class GameSessionAdapter implements GameSession {
   private house: GameHouse | null = null;
@@ -9374,16 +9371,25 @@ export class GameSessionAdapter implements GameSession {
     this.convoPartners = { ids: ids.filter((i) => i !== PLAYER), tick: this.presenceTickCount };
     { const pe = this.live?.premiereEntrance; if (pe && pe.stage !== "done") { const seen = pe.spokeWithPlayer ?? (pe.spokeWithPlayer = []); for (const i of this.convoPartners.ids) if (!seen.includes(i)) seen.push(i); } } // ORW-1130: the circle does not introduce this houseguest to the player a second time
     this.tetherMark(ids); // ORW-1159: the same people are tethered to the room, bounded (a one-to-one talk is also the ORW-1169 hold, below)
-    const topic = kind !== undefined && PRIVATE_SCENE_KINDS.has(kind) ? kind : undefined;
-    this.holdPrivateTalk(this.convoPartners.ids, topic, about); // ORW-1604: private only when someone made it so
+    const topic = kind !== undefined && PRIVATE_TALK_TOPICS.has(kind) ? kind : undefined;
+    this.holdPrivateTalk(this.convoPartners.ids, { ...(topic ? { topic } : {}), ...(about ? { about } : {}) }); // ORW-1604: private only when someone made it so
+  }
+  /**
+   * ORW-1604: a scene recorded at display (no kind) whose staged fold has now landed on it with the kind the player's take carried. The fold is where the scene's kind is first known, so it is where a strategy,
+   * alliance or gossip scene makes the talk private. Privacy only: no partners, tether or premiere bookkeeping is redone (the display record did those). The talk begins private when the two were alone when the scene
+   * was shown (`aloneAtScene`: nobody else heard it); one who has walked in since is then a walk-in like any other, and the walk-in rules decide them.
+   */
+  noteFoldedSceneKind(ids: readonly EntityId[], kind: string, about: readonly EntityId[], aloneAtScene: boolean): void {
+    if (!PRIVATE_TALK_TOPICS.has(kind) || !aloneAtScene) return;
+    this.holdPrivateTalk(ids.filter((i) => i !== PLAYER), { topic: kind, about, sinceScene: true });
   }
   /**
    * ORW-1169: a talk the player has with exactly ONE houseguest who is alone with them in the room is a private talk: the partner stays for it (the same hold askToTalkAlone writes, so the belt, the schedule wants, the off-screen
    * plans, a C3 plan move and a narrated move leave the partner be). It is NOT locked (ORW-1523): others may walk in. It lapses after TALK_ALONE.sceneHours without a new recorded scene, or when the player leaves the room.
    * Played games only; reads the clock and the floor, draws no rng. An existing hold on someone else is left alone.
    */
-  private holdPrivateTalk(ids: readonly EntityId[], topic?: string, about?: readonly EntityId[]): void {
-    const madePrivate = topic !== undefined;
+  private holdPrivateTalk(ids: readonly EntityId[], made: { topic?: string; about?: readonly EntityId[]; asked?: true; /** the talk began alone, earlier (a folded scene): who is here now walked in since */ sinceScene?: true } = {}): void {
+    const { topic, about } = made;
     const live = this.live;
     if (!live || live.playedGame !== true || !this.presence || ids.length !== 1) return;
     const npc = ids[0]!;
@@ -9393,12 +9399,13 @@ export class GameSessionAdapter implements GameSession {
     if (cur && cur.npc !== npc) return;
     // ORW-1604 (Ryne, live play: a casual first chat on premiere night became "private", so the next arrival was told to give them a minute): being alone in a room is not wanting privacy. A recorded scene makes
     // a talk private only when someone made it so: a talk already private (the player asked for a word, or a houseguest's own ask was accepted) stays private, or the scene itself is a deal, an alliance pitch, a plan or a
-    // secret (`madePrivate`). A casual chat is a normal talk (the tether still keeps the partner), and an arrival is greeted. During the premiere entrances no private talk BEGINS from a scene at all.
+    // secret (`topic`), or the player's own accepted ask for privacy left the two alone (`asked`). A casual chat is a normal talk (the tether still keeps the partner), and an arrival is greeted. During the premiere
+    // entrances no private talk BEGINS from a scene at all (an explicit ask still makes one).
     const pe = live.premiereEntrance;
     const premiere = !!pe && pe.stage !== "done";
-    if (!cur?.private && (!madePrivate || premiere)) return;
+    if (!cur?.private && !made.asked && (topic === undefined || premiere)) return;
     // a private talk BEGINS only with the two of them (a "come here" hold too); one already going on is renewed whoever has since walked in
-    if (!cur?.private && [...this.presence].some(([id, where]) => id !== PLAYER && id !== npc && where === here && this.presenceActive().includes(id))) return;
+    if (!cur?.private && !made.sinceScene && [...this.presence].some(([id, where]) => id !== PLAYER && id !== npc && where === here && this.presenceActive().includes(id))) return;
     const until = Math.max(cur?.until ?? 0, this.absHour() + TALK_ALONE.sceneHours);
     live.talkHold = cur ? { ...live.talkHold!, until, private: true } : { npc, room: here, until, private: true, scene: true as const, since: this.absHour() };
     // ORW-1604: what the talk is (the private kind of its latest such scene; a casual scene inside a private talk does not make it casual) and whom its scenes were about, for whoever walks in (engine-only)
@@ -9446,7 +9453,9 @@ export class GameSessionAdapter implements GameSession {
    * scenes were about, and what the talk is). No rng, no model call; read inside the engine only, and only what the partner then does is told.
    */
   private walkInTakeOf(id: EntityId, partner: EntityId, hold: { topic?: string; about?: string[] }): WalkInTake {
-    const allied = (a: EntityId, b: EntityId): boolean => this.alliances.shared(a, b).length > 0 || this.deals.open().some((d) => d.parties.includes(a) && d.parties.includes(b));
+    // what the PARTNER knows of: an alliance counts only when they are aware of it (`knownTo`); a deal only when they are a party to it (a deal between two others is theirs alone)
+    const knows = (a: { knownTo: readonly EntityId[]; members: readonly EntityId[] }): boolean => a.members.includes(partner) || a.knownTo.includes(partner);
+    const allied = (a: EntityId, b: EntityId): boolean => this.alliances.shared(a, b).some(knows) || this.deals.open().some((d) => d.parties.includes(a) && d.parties.includes(b) && d.parties.includes(partner));
     const mine = new Set([...this.alliances.forMember(partner), ...this.alliances.forMember(PLAYER)].map((a) => a.id));
     const e = this.rel.edge(partner, id);
     return walkInTake({
@@ -9457,7 +9466,7 @@ export class GameSessionAdapter implements GameSession {
       partnerThreat: e.threat,
       partnerAffinity: e.affinity,
       partnerAgainst: (this.live?.agendas?.[partner]?.goals ?? []).some((g) => g.status === "active" && g.target === id && (g.kind === "get-them-out" || g.kind === "revenge" || g.kind === "long-con")),
-      outsider: this.alliances.forMember(id).some((a) => !mine.has(a.id)),
+      outsider: this.alliances.forMember(id).some((a) => !mine.has(a.id) && knows(a)),
     });
   }
   /** `id`, in `room`, is asked by `asker` for some privacy and answers by who they are and how they feel about the asker. One who goes (or only seems to) steps next door; with no door open to them they stay. */
@@ -9550,7 +9559,7 @@ export class GameSessionAdapter implements GameSession {
     if (asked.length === 0) return finish({ outcome: "nobody", answers: [] });
     const answers = asked.map((id) => ({ id, answer: this.answerPrivacyAsk(id, PLAYER, here) }));
     const stayedHere = this.companionsOfPlayer(here);
-    if (!partner && stayedHere.length === 1 && talking.has(stayedHere[0]!)) this.holdPrivateTalk([stayedHere[0]!]); // two left alone after the ask are in a private talk from now
+    if (!partner && stayedHere.length === 1 && talking.has(stayedHere[0]!)) this.holdPrivateTalk([stayedHere[0]!], { asked: true }); // two left alone after the ask are in a private talk from now
     const held = this.talkHoldNow() ? live.talkHold : undefined;
     for (const a of answers) {
       if (held && held.npc !== a.id) (held.joined ??= {})[a.id] = { at: this.absHour(), answer: a.answer };

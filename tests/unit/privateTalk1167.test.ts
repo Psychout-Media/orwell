@@ -3,6 +3,7 @@ import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { resolvePending } from "../../features/support/answerPending";
 import { renderGameContext } from "../../src/engine/momentPrompts";
+import { productionMinuteHasCome } from "../support/premiereAdvance";
 import { isPrivateRoom, WALKABLE_ROOMS, type Room } from "../../src/domain/house";
 
 /**
@@ -14,7 +15,7 @@ import { isPrivateRoom, WALKABLE_ROOMS, type Room } from "../../src/domain/house
  */
 type Live = { playedGame?: boolean; talkHold?: { npc: string; room: string; private: boolean; alone?: true } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
+const step = (s: GameSessionAdapter) => { productionMinuteHasCome(s); const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 let n = 0;
 
 /** A played game where the player stands in a shared (non-private) room `here` with exactly `company` houseguests, everyone else elsewhere. */
@@ -30,7 +31,7 @@ function inCompany(company: number): { s: GameSessionAdapter; here: Room; with: 
     for (let i = 0; i < 60 && s.whereabouts()?.houseEvent; i++) step(s);
     const w = s.whereabouts();
     if (!w || w.houseEvent || (w.present?.length ?? 0) < company) continue;
-    { const pe = (s as unknown as { live: { premiereEntrance?: { stage: string } } }).live.premiereEntrance; if (pe) pe.stage = "done"; } // ORW-1604: no private talk begins during the entrances, so this staging ends them // ORW-1604: no private talk begins during the entrances
+    { const pe = (s as unknown as { live: { premiereEntrance?: { stage: string } } }).live.premiereEntrance; if (pe && pe.stage !== "done") continue; } // ORW-1604: no private talk begins during the entrances, so a seed whose premiere did not finish is skipped
     const here = w.room as Room;
     if (isPrivateRoom(here)) continue;
     const occ = s.occupancy()! as unknown as Map<string, Room>;

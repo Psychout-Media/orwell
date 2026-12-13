@@ -78,9 +78,12 @@ export function partnerAsksForPrivacy(partner: { candor: number; affinityToWalkI
  * What the houseguest in a private talk does when someone walks in, read from what the engine already holds: who is allied with whom, how the partner feels about them, whom the talk is about, and what the talk is.
  * Pure: no rng, no I/O, no model call. The reason never crosses to the player; only what the partner then did (drew them in, or asked for a minute) is told.
  */
+/** ORW-1604: the recorded scene kinds that make a talk private by what it is (a deal or alliance pitch, a plan, a secret). The one set both the session (does a scene start a private talk) and `walkInTake` read. */
+export const PRIVATE_TALK_TOPICS: ReadonlySet<string> = new Set<string>(["alliance", "strategy", "gossip"]);
+
 export const WALK_IN_TAKE = {
-  /** The recorded scene kinds that make a talk private by what it is about (the same set the session holds a talk private by). */
-  privateTopics: new Set<string>(["alliance", "strategy", "gossip"]) as ReadonlySet<string>,
+  /** The recorded scene kinds that make a talk private by what it is about (`PRIVATE_TALK_TOPICS`). */
+  privateTopics: PRIVATE_TALK_TOPICS,
   /** The partner finds the one who walked in a rival when their own threat read of them reaches this, */
   rivalThreat: 0.65,
   /** or their own affinity for them is this low. */
@@ -100,7 +103,7 @@ export interface WalkInRelation {
   partnerThreat: number;
   partnerAffinity: number;
   partnerAgainst: boolean;
-  /** In a named alliance that neither the partner nor the player is in. */
+  /** In a named alliance that neither the partner nor the player is in, and that the partner knows of. */
   outsider: boolean;
 }
 
@@ -110,8 +113,9 @@ export type WalkInTake = "welcome" | "deflect" | "open";
 export function walkInTake(r: WalkInRelation): WalkInTake {
   if (!WALK_IN_TAKE.privateTopics.has(r.topic ?? "strategy")) return "welcome"; // a mundane talk: a walk-in just joins
   if (r.isTarget) return "deflect"; // the one it is about does not get to hear it
-  if (r.allyOfPartner) return "welcome";
-  if (r.partnerAgainst || clamp01(r.partnerThreat) >= WALK_IN_TAKE.rivalThreat || clamp01(r.partnerAffinity) <= WALK_IN_TAKE.rivalAffinity) return "deflect"; // a rival
+  if (r.partnerAgainst) return "deflect"; // the partner is working to get them out (an active goal on them): even an ally of theirs is not pulled into a plan
+  if (r.allyOfPartner) return "welcome"; // an ally is trusted with the talk even when the partner's feelings about them are mixed
+  if (clamp01(r.partnerThreat) >= WALK_IN_TAKE.rivalThreat || clamp01(r.partnerAffinity) <= WALK_IN_TAKE.rivalAffinity) return "deflect"; // a rival
   if (r.allyOfPlayer) return "welcome";
   if (r.outsider) return "deflect";
   return "open";
