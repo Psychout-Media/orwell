@@ -195,9 +195,13 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
 
   // ORW-836 (found under ORW-812): the picker chooses an EMPTY private room, and only the two are there the moment they arrive, on every seed (the player's walk persists, and the movement tick that runs
   // inside that persist used to seat others in the room because the hold was written after the walk).
-  it("real path: the private room holds only the two at the moment they arrive, on seeds 3, 5 and 11", async () => {
-    for (const seed of [3, 5, 11]) {
-      const { yes: { at, npc, r } } = await untilYes(seed);
+  // ORW-1599: three DIFFERENT seasons, picked by one scan. The old loop ran a one-seed scan per hint, and CI's seed index (ORW-1013) puts its own seeds before every hint, so in CI all three
+  // iterations played the index's first seed, and seed 5 was never played there. Seed 5 showed two engine faults (both fixed, ORW-1599): the tick inside the player's walk dropped the hold
+  // (the houseguest was placed after the walk), and a nosy houseguest drifted in during the arrival window (the talk began a hair under a quarter-hour mark).
+  it("real path: the private room holds only the two at the moment they arrive, in three different seasons", async () => {
+    const found = await firstSeedsWhere(3, (seed) => playOne(seed), wfScan([3, 5, 11], "a free moment where a houseguest says yes to the ask"));
+    expect(new Set(found.map((f) => f.seed)).size).toBe(3);
+    for (const { seed, at: { yes: { at, npc, r } } } of found) {
       expect(inRoom(at, r.room!), `seed ${seed}: only the two, the moment they arrive`).toEqual([PLAYER, npc].sort());
       expect(roomOf(at, PLAYER)).toBe(r.room);
     }

@@ -9465,7 +9465,10 @@ export class GameSessionAdapter implements GameSession {
     const away = this.notInHouseNow();
     const others = this.presenceActive().filter((id) => id !== PLAYER && id !== h.npc && this.presence!.has(id) && (!awake || awake.has(id)) && !away?.has(id)).sort();
     const slot = Math.floor(now / TALK_WALK_IN.slotHours);
-    if (slot > Math.floor((hold.since ?? 0) / TALK_WALK_IN.slotHours) && !others.some((id) => this.presence!.get(id) === h.room)) {
+    // ORW-1599: and never while the two are still arriving (TALK_WALK_IN.arriveHours, the window enforceTalkHold keeps for the house's other movement). A talk begun a moment before a quarter-hour mark
+    // (or one whose start hour sits a hair under the mark in floating point: 81.49999999999996 read as slot 325) otherwise had its first drift-in in the very tick of the arrival.
+    const arriving = hold.since !== undefined && now - hold.since < TALK_WALK_IN.arriveHours;
+    if (!arriving && slot > Math.floor((hold.since ?? 0) / TALK_WALK_IN.slotHours) && !others.some((id) => this.presence!.get(id) === h.room)) {
       const tethered = this.tetheredIds();
       for (const id of others) {
         const from = this.presence.get(id) as Room;
@@ -10472,8 +10475,10 @@ export class GameSessionAdapter implements GameSession {
     this.notePairDeparture(priv ? [here, theirRoom] : [theirRoom], npc, dest);
     // ORW-836: the hold is written BEFORE the walk. The walk persists (the commit funnel runs the movement tick), and a hold written after it meant the tick seated others into the room the two were walking into.
     live.talkHold = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv, since: now };
-    if (priv && dest !== here) this.movePlayer(dest); // the player walks there too (one move, witnessed along the way like any other)
+    // ORW-1599: the houseguest is placed BEFORE the player's walk. That walk persists, and in the live runtime the commit runs the movement tick right there; a houseguest still in
+    // the old room then read as "the partner left" (ORW-1194), the hold was dropped mid-walk, and the tick seated others in the room the two were walking into.
     if (theirRoom !== dest) { this.presence.set(npc, dest); this.presenceBase?.set(npc, dest); this.presenceTenure?.set(npc, 0); this.presenceZone?.delete(npc); }
+    if (priv && dest !== here) this.movePlayer(dest); // the player walks there too (one move, witnessed along the way like any other)
     this.sendOccupancy = null; this.sendAwake = null; this.sendTalking = null; // they are here now: the scene that follows is theirs, not the roster the player spoke to
     if (live.talkAsk?.npc === npc) delete live.talkAsk;
     this.noteConversationPartners([npc]);
