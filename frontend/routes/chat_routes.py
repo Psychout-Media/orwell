@@ -2162,6 +2162,9 @@ def setup_chat_routes(
                                         logger.warning(
                                             f"Fold-ledger row-anchor attach failed session={session}: "
                                             f"{_anchor_e}")
+                                    # ORW-1240 (TC-5.7): the reply is shown; its staged fold settles a short window from now, not at the next message.
+                                    from src.agent_loop import schedule_settle_at_display
+                                    schedule_settle_at_display(ctx.user, session)
                                 if _saved_id:
                                     # ADR 0012 §2.2/§3.3: server-minted timestamp (see the chat-mode
                                     # save above) so all windows render the identical time string.

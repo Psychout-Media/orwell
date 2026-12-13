@@ -4252,7 +4252,47 @@ async def _record_scene_event_at_display(owner, content, ids, actor, key) -> Opt
         return None
 
 
-async def _settle_pending_fold(owner, session_id) -> bool:
+_SETTLE_LOCKS: dict = {}  # ORW-1240: (owner, session) -> asyncio.Lock; the display settle and the next turn's settle never interleave
+_SETTLE_TASKS: set = set()  # ORW-1240: strong refs to the scheduled display settles
+
+
+def schedule_settle_at_display(owner, session_id):
+    """ORW-1240 (TC-5.7): settle the folds this reply staged a short window after it was saved (shown), instead of waiting for a next message that may not
+    come. A front-end timer (`settings.settle_at_display_delay_s`) calling the same idempotent settle the next turn would; the engine reads no clock. Only
+    ANCHORED entries settle (a draft whose row is not saved was never shown). Returns the task, or None when off or nothing is staged. Never raises."""
+    try:
+        from src import fold_ledger as _fl
+        from src.settings import settle_at_display_delay_s
+        delay = settle_at_display_delay_s()
+        if delay is None or not session_id or not _fl.has_pending_fold(owner, session_id):
+            return None
+
+        async def _run():
+            await asyncio.sleep(delay)
+            try:
+                if await _settle_pending_fold(owner, session_id, at_display=True):
+                    from src import belt_state_persist as _bsp
+                    _bsp.save_soon()  # the persisted copy follows the drained queue
+            except Exception as _e:  # failsoft-ok: the next message's settle still commits what is left
+                logger.warning("[orwell] ORW-1240: settle at display failed: %s", type(_e).__name__)
+
+        task = asyncio.get_running_loop().create_task(_run())
+        _SETTLE_TASKS.add(task)
+        task.add_done_callback(_SETTLE_TASKS.discard)
+        return task
+    except Exception as _e:  # failsoft-ok: no timer means the next message settles, as before
+        logger.warning("[orwell] ORW-1240: settle at display not scheduled: %s", type(_e).__name__)
+        return None
+
+
+async def _settle_pending_fold(owner, session_id, *, at_display: bool = False) -> bool:
+    """ORW-1240: serialized per (owner, session) so a display settle and the next turn's settle never interleave (FIFO order holds)."""
+    lock = _SETTLE_LOCKS.setdefault((owner, session_id), asyncio.Lock())
+    async with lock:
+        return await _settle_pending_fold_locked(owner, session_id, at_display=at_display)
+
+
+async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = False) -> bool:
     """Commit every fold `_auto_record_scene` STAGED (`fold_ledger.stage_pending_fold`) on PRIOR
     turns, now that a NEW turn is beginning for this session — proof those prior takes were
     accepted, not regenerated. A "Try again" discards the SUPERSEDED take's staged fold as part of
@@ -4294,10 +4334,16 @@ async def _settle_pending_fold(owner, session_id) -> bool:
     retryable failure), whose truncate/settle checks are anchor-aware."""
     from src import fold_ledger as _fl
     from src import orwell_engine as _oe
+    if not at_display:
+        _fl.forget_settled_at_display(owner, session_id)  # ORW-1240: a new message began a turn; the prior reply is accepted
     settled_any = False
     while True:
         entry = _fl.pop_oldest_pending_fold(owner, session_id)
         if entry is None:
+            break
+        if at_display and not entry.get("row_anchor"):
+            # ORW-1240: an unanchored entry belongs to a reply that is not saved yet (a draft the player has not seen): the next settle takes it.
+            _fl.requeue_pending_fold_front(owner, session_id, entry)
             break
         if not _fl.entry_exists_at_settle(session_id, entry.get("row_anchor")):
             logger.warning(
@@ -4311,6 +4357,8 @@ async def _settle_pending_fold(owner, session_id) -> bool:
             # Its ids now name different people, so it is dropped, never settled and never re-queued.
             _fl_softfail("fold-ledger:earlier-season-fold-dropped", f"kind={entry.get('kind')} with={entry.get('with_ids')}", owner)
             continue
+        if at_display:
+            _fl.note_settled_at_display(owner, session_id, entry)  # ORW-1240: before the engine call, so a truncate during it counts
         try:
             # #1728 (B2, PR #1825 fix #4 — SINGLE CUSTODY): defer_fold=False, DELIBERATELY, unlike
             # every OTHER fold-bearing `_backfill_with_cas` call site in this file. An anchored
@@ -4335,10 +4383,14 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 **({"fold_onto": entry["fold_onto"]} if entry.get("fold_onto") else {}))
         except Exception as _e:
             from src.orwell_roster_guard import UnknownHouseguestError
+            if at_display:
+                _fl.unnote_settled_at_display(owner, session_id, entry.get("row_anchor"))
             if isinstance(_e, UnknownHouseguestError):
                 # ORW-1206: the content names someone not in this season's house. Retrying cannot fix it: drop it (the guard already logged the soft-fail).
                 continue
             logger.warning(f"[orwell] settle deferred fold failed, re-queuing at front for retry: {_e}")
+            if at_display:
+                _fl.unnote_settled_at_display(owner, session_id, entry.get("row_anchor"))
             _fl.requeue_pending_fold_front(owner, session_id, entry)
             break  # never settle a newer entry ahead of this one still stuck retrying
         if result is None:
@@ -4349,6 +4401,8 @@ async def _settle_pending_fold(owner, session_id) -> bool:
             logger.warning(
                 f"[orwell] settle deferred fold hit a double stale-beat conflict, re-queuing at "
                 f"front for retry (kind={entry['kind']}) user={owner}")
+            if at_display:
+                _fl.unnote_settled_at_display(owner, session_id, entry.get("row_anchor"))
             _fl.requeue_pending_fold_front(owner, session_id, entry)
             break
         logger.info(f"[orwell] settled deferred scene fold (kind={entry['kind']}, "

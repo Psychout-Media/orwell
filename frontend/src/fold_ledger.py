@@ -12,7 +12,8 @@ even saw kept (F6).
 longer committed at proposal time. It is *staged* here — a small, Vault-free, in-memory, per-
 (owner, session) **bounded FIFO queue** — and only actually applied ("settled") once the take that
 produced it is confirmed to have survived, i.e. once a NEW turn begins for that same session
-(`agent_loop._settle_pending_fold`, called before the new turn generates anything). A regenerate
+(`agent_loop._settle_pending_fold`, called before the new turn generates anything; since ORW-1240 also
+a short window after the reply is saved, see the ORW-1240 section below). A regenerate
 truncates the superseded row BEFORE any new turn ever starts, and the truncate route
 (`routes/history_routes.py::truncate_session`) discards every staged fold ANCHORED to a row that
 truncate is about to remove — so a superseded take's fold can never reach the engine.
@@ -227,6 +228,11 @@ def stage_pending_fold(owner: Optional[str], session_id: Optional[str], *, conte
     `attach_row_anchor` once the row is actually persisted."""
     key = _key(owner, session_id)
     _STAGED_THIS_TURN.add(key)
+    if key in _SUPERSEDED_SETTLED:
+        # ORW-1240: this turn re-tells a reply whose fold already settled at display (a late "Try again"). The shown take's
+        # consequence stands; a second fold for the same turn would double it. Marked as staged so the E22 guard stands down.
+        logger.info("[orwell] ORW-1240: a re-told turn staged no fold; the shown take's fold already settled (kind=%s) session=%r", kind, session_id)
+        return
     q = _PENDING.setdefault(key, [])
     q.append(_make_entry(content=content, with_ids=with_ids, kind=kind, consequence=consequence,
                          felt_minutes=felt_minutes, idempotency_key=idempotency_key,
@@ -254,6 +260,7 @@ def attach_row_anchor(owner: Optional[str], session_id: Optional[str], saved_row
 
     Returns True iff an anchor was actually attached."""
     key = _key(owner, session_id)
+    _SUPERSEDED_SETTLED.discard(key)  # ORW-1240: the re-told turn's reply is saved; the next turn folds normally
     q = _PENDING.get(key)
     if not q or q[-1]["row_anchor"] is not None:
         return False
@@ -359,6 +366,7 @@ def discard_pending_fold(owner: Optional[str], session_id: Optional[str], keep_c
 
     Returns the number of entries actually discarded (0 if none)."""
     key = _key(owner, session_id)
+    _note_truncated_settled(key, session_id, keep_count)
     q = _PENDING.get(key)
     if not q:
         return 0
@@ -399,6 +407,63 @@ def discard_pending_fold(owner: Optional[str], session_id: Optional[str], keep_c
     return discarded_count
 
 
+# ── ORW-1240 (TC-5.7): a shown reply's fold settles at display, not at the next message ───────────
+# `agent_loop.schedule_settle_at_display` settles a turn's anchored folds a short window after the reply
+# is saved (`settings.settle_at_display_delay_s`). A "Try again" inside the window truncates first and
+# `discard_pending_fold` drops the entry exactly as before. A "Try again" AFTER the window would let the
+# new take stage a second fold for the same turn, so the settle remembers the anchor it committed
+# (`_LAST_SETTLED`, set before the engine call, so an in-flight commit counts); a truncate that removes
+# that row marks the key (`_SUPERSEDED_SETTLED`) and the re-told take stages nothing: at most one fold
+# per turn, and it is the shown take's (a shown reply is final; "try again" never un-records). The mark
+# ends when the re-told reply is saved (`attach_row_anchor`). The next player message closes the
+# window for good (`forget_settled_at_display`), so an older-row edit later behaves as it always did.
+# The scene's houseguests are kept for the next message's conversation tether (ORW-1159), which used
+# to read them off the still-staged entry.
+_LAST_SETTLED: dict = {}  # key -> the row anchor whose fold settled at display, until the next message
+_SUPERSEDED_SETTLED: set = set()  # keys whose settled-at-display reply was then truncated
+_SETTLED_TETHER: dict = {}  # key -> houseguest ids of the folds settled at display, until the next message
+
+
+def note_settled_at_display(owner: Optional[str], session_id: Optional[str], entry: dict) -> None:
+    key = _key(owner, session_id)
+    if entry.get("row_anchor"):
+        _LAST_SETTLED[key] = entry["row_anchor"]
+    ids = _SETTLED_TETHER.setdefault(key, [])
+    for i in (entry.get("with_ids") or []):
+        if isinstance(i, str) and i and i != "player" and i not in ids:
+            ids.append(i)
+
+
+def unnote_settled_at_display(owner: Optional[str], session_id: Optional[str], row_anchor: Optional[str]) -> None:
+    """The display settle failed and re-queued the entry: it is staged again, not settled."""
+    key = _key(owner, session_id)
+    if row_anchor and _LAST_SETTLED.get(key) == row_anchor:
+        _LAST_SETTLED.pop(key, None)
+
+
+def forget_settled_at_display(owner: Optional[str], session_id: Optional[str]) -> None:
+    """A new player message began a turn: the prior reply is accepted and the supersede window is over."""
+    key = _key(owner, session_id)
+    _LAST_SETTLED.pop(key, None)
+    _SETTLED_TETHER.pop(key, None)
+
+
+def is_superseded_settled(owner: Optional[str], session_id: Optional[str]) -> bool:
+    return _key(owner, session_id) in _SUPERSEDED_SETTLED
+
+
+def _note_truncated_settled(key: tuple, session_id: Optional[str], keep_count: int) -> None:
+    anchor = _LAST_SETTLED.get(key)
+    if not anchor:
+        return
+    pos = _resolve_positions_for_ids(session_id, [anchor]).get(anchor) if session_id else None
+    if pos is not None and pos < keep_count:
+        return  # the settled reply survives this truncate
+    _LAST_SETTLED.pop(key, None)
+    _SUPERSEDED_SETTLED.add(key)
+    logger.info("[orwell] ORW-1240: a reply whose fold settled at display was truncated; the re-told take will not fold again session=%r", session_id)
+
+
 def has_pending_fold(owner: Optional[str], session_id: Optional[str]) -> bool:
     return bool(_PENDING.get(_key(owner, session_id)))
 
@@ -410,7 +475,7 @@ def pending_fold_count(owner: Optional[str], session_id: Optional[str]) -> int:
 def pending_fold_with_ids(owner: Optional[str], session_id: Optional[str]) -> list:
     """ORW-1159: the houseguest ids named by the scene folds still staged for this (owner, session), in order, deduplicated. A read only (nothing is popped): the next player message announces
     them to the engine so the houseguests in the conversation stay in the player's room through the tick that message steps."""
-    out: list = []
+    out: list = list(_SETTLED_TETHER.get(_key(owner, session_id), ()))  # ORW-1240: folds that already settled at display
     for entry in _PENDING.get(_key(owner, session_id), ()):
         for i in (entry.get("with_ids") or []):
             if isinstance(i, str) and i and i != "player" and i not in out:
@@ -516,6 +581,9 @@ def clear_all() -> None:
     _SCENE_NOBODY.clear()
     _STAGED_THIS_TURN.clear()
     _WALKED_OUT.clear()
+    _LAST_SETTLED.clear()
+    _SUPERSEDED_SETTLED.clear()
+    _SETTLED_TETHER.clear()
 
 
 # ── ORW-1206: nothing staged in one season may settle in the next ────────────────────────────────
@@ -527,7 +595,8 @@ def clear_all() -> None:
 #     per-owner store in this module, for every chat of that owner;
 #   * `entry_in_current_season` is the durable one (it needs no reset to have fired): an entry whose anchored
 #     row sits ABOVE the chat's newest `season_start` row belongs to an earlier season and never settles.
-SEASON_STORES = ("_PENDING", "_STAGED_THIS_TURN", "_BELT_DECLINED", "_SCENE_NOBODY", "_WALKED_OUT")
+SEASON_STORES = ("_PENDING", "_STAGED_THIS_TURN", "_BELT_DECLINED", "_SCENE_NOBODY", "_WALKED_OUT",
+                 "_LAST_SETTLED", "_SUPERSEDED_SETTLED", "_SETTLED_TETHER")
 
 
 def forget_owner(owner: Optional[str]) -> int:
@@ -537,7 +606,10 @@ def forget_owner(owner: Optional[str]) -> int:
     try:
         for k in [k for k in _PENDING if k[0] == owner]:
             dropped += len(_PENDING.pop(k, ()) or ())
-        for store in (_STAGED_THIS_TURN, _BELT_DECLINED):
+        for k in [k for k in list(_LAST_SETTLED) + list(_SETTLED_TETHER) if k[0] == owner]:  # ORW-1240
+            _LAST_SETTLED.pop(k, None)
+            _SETTLED_TETHER.pop(k, None)
+        for store in (_STAGED_THIS_TURN, _BELT_DECLINED, _SUPERSEDED_SETTLED):
             for k in [k for k in store if isinstance(k, tuple) and k and k[0] == owner]:
                 store.discard(k)
         _SCENE_NOBODY.discard(owner)

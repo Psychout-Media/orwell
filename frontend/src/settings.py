@@ -646,6 +646,22 @@ def world_first_startup_line() -> str:
     return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
 
 
+def settle_at_display_delay_s():
+    """ORW-1240 (TC-5.7): seconds after a game reply is saved (shown) before its staged scene fold settles, without waiting for the next message. A "Try again"
+    inside the window discards the fold as before; one after it keeps the shown take's fold and the new take folds nothing (`fold_ledger`). ON by default, 1.5 s;
+    ``ORWELL_SETTLE_AT_DISPLAY=0|false|no|off`` turns it off (the next message settles, as before), ``ORWELL_SETTLE_AT_DISPLAY_DELAY_S`` sets the window (0..30);
+    the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Returns None when off. A front-end timer only: the engine never reads a clock for it."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return None
+    if str(os.getenv("ORWELL_SETTLE_AT_DISPLAY", "")).strip().lower() in ("0", "false", "no", "off"):
+        return None
+    try:
+        delay = float(os.getenv("ORWELL_SETTLE_AT_DISPLAY_DELAY_S", "1.5"))
+    except ValueError:
+        delay = 1.5
+    return min(max(delay, 0.0), 30.0)
+
+
 def scene_roster_claims_enabled() -> bool:
     """ORW-1382: the scene breaker also reports the roster-and-claim-form contradictions (`src/scene_claims.py`). ON by default (built means on; a blind check reported 1 of 120 honest sentences). ``ORWELL_SCENE_ROSTER_CLAIMS=0|false|no|off``
     turns it off, read per call; the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
