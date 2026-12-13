@@ -168,6 +168,12 @@ _KEEP = [  # (what the player typed, what the narrator wrote)
     ("I committed to it.", "You commit to the plan."),                  # irregular and doubled-consonant forms of the player's own act
     ("I swore to it.", "You swear to it."),
     ("I flipped my vote.", "You flip your vote."),
+    (f"I grab a drink and don't look at {_A}.", "You grab a drink."),            # a negation elsewhere in the message does not void the act before it
+    (f"I vote out {_A} because I can't trust them.", f"You vote out {_A}."),
+    (f"I'm voting out {_A} and never looking back.", f"You vote out {_A}."),
+    (f"I accept {_A}'s deal.", f"You accept {_A}'s deal."),                                    # a possessive on the player's side too
+    (f"I vote out {_A} Brooks.", f"You vote out {_A} Brooks."),
+    ("i vote out kai", "You vote out Kai."),                                                   # typed in lower case: case says nothing
 ]
 _REJECT = [  # still speaking for the player
     ("I wait.", "You vote with the House."),
@@ -182,6 +188,10 @@ _REJECT = [  # still speaking for the player
     (f"I can't trust {_A}.", f"You can't trust {_B}."),                          # a feeling about someone else is not theirs
     ("I'm not volunteering.", "You volunteer for the punishment."),             # a refused act is not theirs
     ("I will vote out the nominee.", "You vote out Houseguest Will."),          # the player's "will" does not name a houseguest
+    ("I will vote out Kai.", "You vote out Will."),
+    ("I vote out Kai Brooks.", "You vote out Lena Brooks."),                    # a shared surname is not the same houseguest
+    ("I vote out the nominee.", "You vote out \u00c9mile."),                      # an accented first letter is still a name
+    ("I wait.", "You vote out \u00c9mile."),
 ]
 
 

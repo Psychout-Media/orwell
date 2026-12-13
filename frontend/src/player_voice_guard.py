@@ -69,7 +69,7 @@ _LABELLED_QUOTE_RE = re.compile(r"[\w'’.\- ]{2,40}[—–-]\s*[\"“]")  # `Na
 
 
 def _norm_words(s: Any) -> List[str]:
-    return re.sub(r"[^a-z0-9\s]", "", str(s or "").lower().replace("’", "'").replace("'", "")).split()
+    return re.sub(r"[^\w\s]|_", "", str(s or "").lower().replace("’", "'").replace("'", "")).split()
 
 
 def _player_questions(msg: Any) -> List[List[str]]:
@@ -194,7 +194,7 @@ _PERSON_NOUNS = {"houseguest", "houseguests", "group", "room", "house", "others"
 _REPORT_VERBS = {"says", "said", "reminds", "reminded", "tells", "told", "claims", "claimed", "insists", "insisted", "whispers", "whispered", "recalls", "recalled", "notes",
                  "noted", "adds", "added", "announces", "announced", "reads", "jokes", "joked", "thinks", "believes", "swears", "swore", "hears", "heard", "points"}
 _CLAUSE_YOU_RE = re.compile(r"(?:^\s*(?:[*_]+\s*)?|[,;:]\s+(?:and\s+|then\s+|but\s+)?|\s(?:and|then)\s+|\b(?:realize|realise|know|understand|sense)\s+(?:that\s+)?)you\s+", re.IGNORECASE)
-_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’]*")
+_WORD_RE = re.compile(r"[^\W\d_](?:[^\W\d_]|['’])*")
 # the counter's own hedge list: the shared one also holds "promise", "swear" and "when", which would hide the very commitments it counts (a conditional before the clause is `_COND_BEFORE_RE`'s)
 _COUNTER_HEDGE_RE = re.compile(r"\b(?:maybe|perhaps|suppose|supposing|wonder\w*|what\s+if|hypothetical\w*|almost|nearly)\b", re.IGNORECASE)
 
@@ -293,23 +293,23 @@ def _object_span(after: List[str]) -> List[str]:
     return out
 
 
-# Names that are also everyday words: the player's lowercase "will" ("I will vote") does not make a houseguest called Will theirs; they must have typed it capitalised.
-_COMMON_WORD_NAMES = {"will", "may", "hope", "grace", "joy", "faith", "rose", "mark", "bill", "pat", "rob", "dawn", "summer", "june", "april", "art", "frank", "jack", "sue",
-                      "bob", "case", "chase", "dean", "heath", "lane", "major", "sunny", "ivy", "lily", "daisy", "iris", "olive", "pearl", "ruby"}
-
-
 def _player_caps(player_msg: Any) -> set:
-    """The words the player typed capitalised (lowercased), "I" excluded."""
-    return {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z'\u2019]*", str(player_msg or "")) if w[:1].isupper() and w not in ("I", "I'm", "I've", "I'll", "I'd")}
+    """The words the player typed capitalised (lowercased), "I" excluded. A message with no capital letter at all (typed in lower case, even "i") returns None: case says nothing there."""
+    if not any(ch.isupper() for ch in str(player_msg or "")):
+        return None
+    caps = {w.lower() for w in _WORD_RE.findall(str(player_msg or "")) if w[:1].isupper() and w not in ("I", "I'm", "I've", "I'll", "I'd")}
+    return caps
 
 
 def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "") -> bool:
     """True when the decision's object names a houseguest the player's own message does not. A name is a run of capitalised words in the object span (a coordinated clause after
     "and" is another subject, never the target); generic house words ("the House", "the Nominee") are not names. A run is the player's own when its whole phrase is in their message,
     or any of its distinctive words (two letters or more, not generic) is ("I vote out A" covers "A Surname")."""
-    pm_set = set(pm_words)
-    pm_caps = _player_caps(player_msg)
-    pm_norm = " " + " ".join(pm_words) + " "
+    # the player's own words with a possessive taken off ("Kai's deal" -> "Kai"), so it matches the narrator's "Kai's" stripped the same way
+    nm_words = _norm_words(re.sub(r"['\u2019]s\b", "", str(player_msg))) if str(player_msg or "").strip() else pm_words
+    pm_set = set(nm_words)
+    pm_caps = _player_caps(player_msg)   # None when the player typed no capitals: then case says nothing
+    pm_norm = " " + " ".join(nm_words) + " "
     runs: List[List[str]] = []
     cur: List[str] = []
     for w in _object_span(after) + [""]:
@@ -326,9 +326,12 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
         distinctive = [x for x in flat if x not in _GENERIC_CAPS]
         if not distinctive:
             continue  # "the House", "the Nominee": a group or a role, not a houseguest the narrator picked
-        if (" " + " ".join(flat) + " ") in pm_norm:
+        if (" " + " ".join(flat) + " ") in pm_norm and (pm_caps is None or flat[0] in pm_caps or len(flat) > 1):
             continue
-        if any(len(x) >= 2 and x in pm_set and (x not in _COMMON_WORD_NAMES or x in pm_caps) for x in distinctive):
+        # the player's own when they typed the run's FIRST word as a name (capitalised, unless they typed no capitals at all): "I vote out Kai" covers "Kai" and "Kai Brooks", never
+        # "Lena Brooks" (a shared surname is not the same houseguest), and a lowercase modal "will" is not the houseguest called Will
+        first = distinctive[0]
+        if len(first) >= 2 and first in pm_set and (pm_caps is None or first in pm_caps):
             continue
         return True
     return False
@@ -339,16 +342,21 @@ _PAST_OF = {"committed": "commit", "committing": "commit", "flipped": "flip", "f
             "promised": "promise", "agreed": "agree", "accepted": "accept", "decided": "decide", "voted": "vote"}
 
 
+_NEG_TOKENS = {"not", "never", "no", "cannot", "cant", "dont", "doesnt", "didnt", "couldnt", "wont", "wouldnt", "shouldnt", "nor"}
+
+
 def _affirmed_words(player_msg: Any, pm_words: List[str]) -> List[str]:
-    """The player's words outside any negated clause: "I'm not volunteering" does not make "You volunteer" the player's own act."""
-    pm = str(player_msg or "").replace("\u2019", "'")
+    """The player's words minus any word a negation sits right before (within three words, inside one clause): "I'm not volunteering" does not make "You volunteer" their act, while
+    "I grab a drink and don't look at A" still makes "You grab a drink" theirs."""
+    pm = str(player_msg or "")
     if not pm.strip():
         return pm_words
     out: List[str] = []
-    for clause in re.split(r"[.!?;,\n]|\bbut\b", pm, flags=re.IGNORECASE):
-        if _PM_NEG_RE.search(clause):
-            continue
-        out.extend(_norm_words(clause))
+    for clause in re.split(r"[.!?;,\n]", pm):
+        toks = _norm_words(clause)
+        for i, t in enumerate(toks):
+            if not any(x in _NEG_TOKENS for x in toks[max(0, i - 3):i]):
+                out.append(t)
     return out
 
 
@@ -386,7 +394,7 @@ def _player_said_negative_feeling(verb: str, after: List[str], player_msg: Any) 
 _SPEECH_INFLECT = {"said": "say", "says": "say", "told": "tell", "tells": "tell", "replied": "reply", "replies": "reply", "whispered": "whisper", "whispers": "whisper",
                    "asked": "ask", "asks": "ask", "answered": "answer", "answers": "answer", "added": "add", "adds": "add", "admitted": "admit", "admits": "admit",
                    "murmur": "murmur", "murmurs": "murmur", "murmured": "murmur", "mutter": "mutter", "mutters": "mutter", "muttered": "mutter"}
-_AFTER_QUOTE_YOU_RE = re.compile(r"^[\s,;:]*(?:and\s+)?you\s+([A-Za-z]+)\b", re.IGNORECASE)
+_AFTER_QUOTE_YOU_RE = re.compile(r"^[\s,;:]*(?:and\s+)?you\s+([^\W\d_]+)\b", re.IGNORECASE)
 
 
 def _quote_then_you_say(part: str, outside: str, q_open_before: bool, pm_norm: str) -> bool:
