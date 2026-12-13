@@ -21,6 +21,17 @@ def _run(coro):
 
 
 @pytest.fixture(autouse=True)
+def _no_leftover_endpoint():
+    yield
+    from core.database import SessionLocal, ModelEndpoint
+    db = SessionLocal()
+    try:
+        db.query(ModelEndpoint).delete(); db.commit()
+    finally:
+        db.close()
+
+
+@pytest.fixture(autouse=True)
 def clean(monkeypatch):
     G._OWED.clear(); G._UNAUTHORED.clear(); G._COMMITTED.clear()
     G._IN_FLIGHT.clear() if hasattr(G, "_IN_FLIGHT") else None
@@ -140,8 +151,48 @@ def test_the_strict_gate_refuses_the_start_in_plain_words_and_the_retry_goes_thr
     res = _run(asyncio.wait_for(ti.do_create_character('{"playerName":"P"}', owner="rhino"), timeout=30))
     assert res.get("exit_code") == 1 and calls["create"] == 0                 # refused at once, the engine did not start on a floor slot
     err = res.get("error", "")
-    assert "isn't ready yet" in err and "try again" in err and "createCharacter again" in err   # plain, in-world, with the retry path
+    assert "isn't ready yet" in err and "try again" in err   # plain, in-world, with the retry path (the way back in is added once, by the shared refusal wrapper)
     assert not re.search(r"strict|provider|402|credit|retry list", err, re.I)  # no jargon to the player
     still_down[0] = False                                                      # the provider is back: the retry goes through
     res2 = _run(ti.do_create_character('{"playerName":"P"}', owner="rhino"))
     assert res2.get("exit_code") == 0 and calls["create"] == 1
+
+
+def test_after_a_restart_the_debt_is_read_back_from_the_retry_list_and_a_settled_slot_closes_its_item(monkeypatch, tmp_path):
+    items = {}
+    monkeypatch.setattr(RP, "defer_now", lambda step, why, **kw: items.__setitem__(kw["item"], kw["kind"]) or True)
+    monkeypatch.setattr(RP, "resolve", lambda kind, owner, item: items.pop(item, None) is not None)
+    monkeypatch.setattr(RP, "open_faults", lambda now=None: [{"kind": k, "owner": "u", "item": i} for i, k in items.items()])
+    down = [1]
+    m = _model(down); w = Writes(); _install(monkeypatch, m, w)
+    _run(G._run_genesis_once(ROSTER, SEED, "u", write=w))
+    assert list(items) == [f"{SEED}:npc:3"]
+    G._OWED.clear()                                                           # a restart: process memory is gone
+    assert G.slots_owed("u") == ["npc:3"]                                     # the gate still knows what is owed
+    down.clear()
+    assert _run(G.redo_owed_slots("u")) is True
+    assert items == {}                                                        # the settled slot's retry item is closed, so the worker never writes it again
+
+
+def test_an_old_seasons_debt_is_dropped_not_asked_for_and_a_new_season_starts_clean(monkeypatch):
+    down = [1]
+    m = _model(down); w = Writes(); _install(monkeypatch, m, w)
+    _run(G._run_genesis_once(ROSTER, SEED, "u", write=w))
+    import src.orwell_engine as E
+
+    async def other_cast(seed=None, user=None):
+        return {"warmed": True, "house": ROSTER, "seed": SEED + 1}
+    monkeypatch.setattr(E, "pre_seed_cast", other_cast)
+    calls = sum(m.calls.values())
+    assert _run(G.redo_owed_slots("u")) is True and G.slots_owed("u") == [] and sum(m.calls.values()) == calls
+    G._OWED["u"] = {"seed": SEED, "ids": ["npc:3"]}
+    G.reset_state("u")
+    assert G.slots_owed("u") == []                                            # a new-season reset clears the debt
+
+
+def test_an_answer_that_is_only_an_id_is_not_an_authored_slot(monkeypatch):
+    def plan(hid, n):
+        return {"id": hid} if hid == "npc:3" else _npc(hid, idx(hid))
+    m = Model(plan); w = Writes(); _install(monkeypatch, m, w)
+    _run(G._run_genesis_once(ROSTER, SEED, "u", write=w))
+    assert G.slots_owed("u") == ["npc:3"]
