@@ -1,8 +1,9 @@
 # Feature 0129 — The jury house. Expands 0046 (juror seat) + pairs with its ceremonies-as-broadcast model.
-# HARD rule: roles only (player, juror, finalist, active houseguest). SLICES 1-5 BUILT and wired into the BDD gate (cucumber.cjs;
+# HARD rule: roles only (player, juror, finalist, active houseguest). SLICES 1-6 BUILT and wired into the BDD gate (cucumber.cjs;
 # steps in features/step_definitions/jury_house.steps.ts): the roster projection, jurors voiced from their own knowledge, the
-# askJuror lever, the informed juror-vote card (slice 4 confirmed as built, no regard shown; ORW-1609), and jury gossip (slice 5,
-# ORW-1609: a newcomer tells the seated jurors the public results they missed, and their own reads spread juror to juror).
+# askJuror lever, the informed juror-vote card (slice 4 confirmed as built, no regard shown; ORW-1609), jury gossip (slice 5,
+# ORW-1609: a newcomer tells the seated jurors the public results they missed, and their own reads spread juror to juror), and the
+# jury roundtable (slice 6, ORW-1609).
 # Still @pending (skipped): the jurors-approach scenario (ORW-1390's unit gate covers the approach). The roundtable (ORWELL_JURY_ROUNDTABLE, ORW-1609) is built and ON.
 # Spec authored 2026-07-13 during the 0046 PO review; wired ORW-385.
 

@@ -56,7 +56,7 @@ carries into their 0037 finale vote. Losing stays engaging, and the vote stops b
 **Out:** the finale vote *mechanic* itself (0037 — unchanged; this feeds the player's read, it doesn't change
 the validated seam); the broadcast knowledge model (0046 — reused, not replaced); NPC-juror **vote formation**
 (the show's roundtable also moves *other* jurors' votes — that is **calibration-sensitive** and is called out
-as an **optional flagged sub-scope / deferred follow-on** in §4, not the core of this feature); changing how (ORW-618)
+as an **optional flagged sub-scope** in §4, not the core of this feature; built and shipped ON as slice 6, ORW-1609); changing how (ORW-618)
 NPCs are evicted (0045).
 
 ## 4. Design
@@ -124,7 +124,7 @@ ORWELL_JURY_ROUNDTABLE (built ORW-1609, default ON) = NPC-juror vote nudging (ca
       player (extend the 0001 canary to the jury-house projection); jurors share only broadcast + own memory +
       jury gossip; no number crosses; the player's jury-house talk reaches no active houseguest.
 - [ ] **Calibration-neutral core:** the seeded spine (juryReach/gradient/UAT/golden) is **byte-identical**
-      (the core mutates no seeded state); any NPC-vote-nudging is behind default-off `ORWELL_JURY_ROUNDTABLE`.
+      (the core mutates no seeded state); the NPC-vote-nudging roundtable is behind `ORWELL_JURY_ROUNDTABLE`, shipped ON (slice 6, ORW-1609), and `=0` restores the finale byte-identical.
 - [ ] Seed-deterministic; name-agnostic (roles only — juror/evictee/finalist); restart mid-jury-house resumes
       (0030); `0129` added to `cucumber.cjs`; `npm test` green.
 
@@ -135,7 +135,7 @@ and hands the enriched read to **0037** (the finale juror vote, unchanged). Reus
 (each juror's shareable knowledge is already witness-bounded), the **0036/0049** social-approach seam (the
 Q&A), the recorded eviction **manner** (0037/0014), and **0038** belief/gossip (jurors hold biased,
 contradictory reads). Under **0001** (Vault Wall) and **0030** (restart), framed by **0018/momentPrompts**.
-The optional roundtable sub-scope touches the finale calibration (juryReach), hence its default-off flag.
+The roundtable sub-scope touches the finale calibration (juryReach), hence its own flag (`ORWELL_JURY_ROUNDTABLE`, shipped ON with the juryReach / finale re-check in band; slice 6, ORW-1609).
 
 ## 8. Implementer-ready (Definition of Ready) — when scheduled
 
@@ -153,12 +153,12 @@ The optional roundtable sub-scope touches the finale calibration (juryReach), he
   roster; hand off to 0037 at the finale.
 - FE: a jury-house social surface (reuse the live social-approach UI, scoped to jurors) + the Q&A path through
   the existing agent-tool social seam; the `_auto_record_scene` belt covers model under-call.
-- **Optional (deferred, flagged):** `ORWELL_JURY_ROUNDTABLE` — jury-house deliberation nudges NPC jurors' (ORW-618)
-  finale votes; default-off, `juryReach`/finale re-check; byte-identical off.
+- **Built (slice 6, ORW-1609):** `ORWELL_JURY_ROUNDTABLE` — jury-house deliberation nudges NPC jurors' (ORW-618)
+  finale votes; shipped ON, measured by the `juryReach`/finale re-check; byte-identical with `=0`.
 - **Tests:** `tests/unit/juryHouse.test.ts` (roster, per-juror shareable-knowledge bounding, the Vault canary,
   contradiction-between-jurors, restart-resume) + `docs/features/0129-*.feature` → `cucumber.cjs`.
 
-**Open decision (deferred to build time):** whether to ship the optional NPC-juror-vote roundtable effect at (ORW-825)
+**Decided (coordinator ruling 2026-12-13, ORW-1609): the roundtable ships, ON (§9 slice 6).** The original open decision was whether to ship the optional NPC-juror-vote roundtable effect at (ORW-825)
 all, or keep 0129 purely the player's *experience* (perspectives + Q&A + informed own-vote). Spec ships the
 experience as the core; the vote-nudging is flagged and optional.
 
