@@ -4515,8 +4515,8 @@ def _resolve_belt_endpoint(owner, fallback_url, fallback_model, fallback_headers
     try:
         # ORW-1073: the update health-check turn is a synthetic user with no endpoints and a stub model; it never fires a belt, so its
         # "unresolved" was a false RED once per restart on dev (prod showed 0 only because it checks nothing there).
-        from src.health_turn import HEALTH_USER
-        if owner == HEALTH_USER:
+        from src.health_turn import is_synthetic_owner  # ORW-1593: every synthetic owner, not only the health turn's
+        if is_synthetic_owner(owner):
             return fallback_url, fallback_model, fallback_headers
     except Exception:  # failsoft-ok: the guard only silences a synthetic turn; a real owner falls through to the resolver
         pass

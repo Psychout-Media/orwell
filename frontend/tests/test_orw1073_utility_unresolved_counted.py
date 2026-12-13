@@ -47,3 +47,29 @@ def test_the_update_health_check_turn_is_not_a_soft_failure(monkeypatch):
     assert seen == []
     al._resolve_belt_endpoint("player-1", "u", "m", {})
     assert seen == [("belts:utility-unresolved", "player-1")]
+
+
+def test_every_synthetic_owner_is_exempt_but_a_real_owner_still_counts(monkeypatch):
+    """ORW-1593: not only the health turn; each internal/system owner skips the soft failure. None (auth off, the real player) and a named player still count."""
+    from src.health_turn import SYNTHETIC_OWNERS
+    seen = _soft(monkeypatch)
+    monkeypatch.setattr(resolver, "resolve_endpoint", lambda tier, owner=None: ("", "", {}))
+    for owner in sorted(SYNTHETIC_OWNERS):
+        assert al._resolve_belt_endpoint(owner, "u", "m", {})[1] == "m"
+    assert seen == []
+    al._resolve_belt_endpoint(None, "u", "m", {})
+    al._resolve_belt_endpoint("player-1", "u", "m", {})
+    assert seen == [("belts:utility-unresolved", None), ("belts:utility-unresolved", "player-1")]
+
+
+def test_a_synthetic_owner_with_no_game_is_not_a_move_soft_failure(monkeypatch):
+    import asyncio
+    from src import orwell_player_move as pm
+    seen = _soft(monkeypatch)
+
+    class NoGame:
+        async def resolve_player_move(self, *a, **k):
+            raise RuntimeError("no active game for this user")
+    for owner in ("internal-tool", "player-1"):
+        asyncio.run(pm.resolve_player_move_before_narrator("I go to the kitchen", owner, engine=NoGame()))
+    assert seen == [("player-move:resolve-failed", "player-1")]

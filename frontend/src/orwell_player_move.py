@@ -62,6 +62,9 @@ async def resolve_player_move_before_narrator(text: Any, user: Optional[str], cl
         return move
     except Exception as exc:
         try:
+            from src.health_turn import is_synthetic_owner
+            if is_synthetic_owner(user):  # ORW-1593: a synthetic owner has no game; that is not a failure to count
+                return None
             from src import log_rings
             log_rings.record_soft_failure("player-move:resolve-failed", exc,
                                           corrected="the post-reply move belt stays the fallback", user=user)
@@ -363,6 +366,9 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         return res
     except Exception as exc:
         try:
+            from src.health_turn import is_synthetic_owner
+            if is_synthetic_owner(user):  # ORW-1593: a synthetic owner has no game; that is not a failure to count
+                return None
             from src import log_rings
             log_rings.record_soft_failure("zone-join:failed", exc, corrected="the zone stays where it was; the prompt states it as it is", user=user)
         except Exception:  # failsoft-ok: the recorder itself is down
