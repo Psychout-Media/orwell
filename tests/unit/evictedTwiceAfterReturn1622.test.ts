@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { firstSeedWhereSync } from "../support/firstSeedWhere";
-import { playToSecondEviction } from "./evictedTwicePlay";
+import { playToSecondEviction, watchEvictions } from "./evictedTwicePlay";
 
 /**
  * ORW-1622: a houseguest evicted twice in one season. Found in the ORW-1621 measurement (an active player, seed 24): one houseguest left in week 6 and again in week 10.
@@ -30,4 +30,20 @@ describe("a houseguest is evicted a second time only after a battle-back returne
     expect(back[0]!.event, "the re-entry is a public event naming the returnee in its witness set").toBe(true);
     expect(at.returns.every((r) => r.twist && r.inHouse), "every return in the season came from a battle-back").toBe(true);
   }, 180_000);
+});
+
+describe("the evicted-twice watcher reads every eviction, not only voted ones (review of #4340)", () => {
+  it("a second eviction with no vote record (the Final HOH's choice at the Final 3) is seen: unexplained without a return, explained after one", () => {
+    const a = "npc:1";
+    const lone = new Map<string, number[]>(), bad: string[] = [];
+    watchEvictions(lone, [], [a], [], bad, 1);
+    watchEvictions(lone, [a], [], [], bad, 2); // pulled out of the order
+    expect(watchEvictions(lone, [], [a], [], bad, 3)).toBeUndefined();
+    expect(bad.length, "no return in between: flagged").toBe(1);
+    const ok = new Map<string, number[]>(), none: string[] = [];
+    watchEvictions(ok, [], [a], [], none, 1);
+    const returns = [{ id: a, step: 2, twist: true, event: true, inHouse: true }];
+    expect(watchEvictions(ok, [], [a], returns, none, 3)?.reEvicted).toBe(a);
+    expect(none).toEqual([]);
+  });
 });
