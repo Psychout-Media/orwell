@@ -86,7 +86,7 @@ describe("ORW-1167 case A: 'go somewhere alone' (no one named) takes the player 
 describe("ORW-1167 case B: a held one-to-one gets no third person in the brief", () => {
   it("the private-talk brief keeps the narrator from writing anyone in: only who the engine lists is there (ORW-1523: the room is not locked)", () => {
     const { s, with: [val] } = inCompany(1);
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     expect(s.whereabouts()!.privateTalk?.with.id).toBe(val);
     const brief = renderGameContext(s.getGameState() as never);
     expect(brief).not.toMatch(/interruption the story shows/);

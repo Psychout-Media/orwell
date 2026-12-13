@@ -1187,6 +1187,9 @@ function napSpanWords(hours: number): string {
 /** ORW-1076: how warm the HOH's own read of the player (trust and affinity, averaged) must be to open the door to an uninvited knock. An ordinary stranger-neutral read clears it; a soured one does not. */
 const HOH_DOOR_WELCOME = 0.4;
 
+/** ORW-1604: the recorded scenes that are private by what they are (a deal or alliance pitch, a plan, a secret); any other recorded one-to-one is a normal talk. */
+const PRIVATE_SCENE_KINDS: ReadonlySet<string> = new Set(["alliance", "strategy", "gossip"]);
+
 export class GameSessionAdapter implements GameSession {
   private house: GameHouse | null = null;
   /**
@@ -9367,18 +9370,18 @@ export class GameSessionAdapter implements GameSession {
   setCalmPresenceEnabled(on: boolean): void { this.calmPresenceEnabled = on; }
   private convoPartners: { ids: EntityId[]; tick: number; pinned?: true } | null = null;
   /** A recorded player scene's NPC partners: the houseguests the player is talking to (memory-only). */
-  noteConversationPartners(ids: readonly EntityId[]): void {
+  noteConversationPartners(ids: readonly EntityId[], kind?: string): void {
     this.convoPartners = { ids: ids.filter((i) => i !== PLAYER), tick: this.presenceTickCount };
     { const pe = this.live?.premiereEntrance; if (pe && pe.stage !== "done") { const seen = pe.spokeWithPlayer ?? (pe.spokeWithPlayer = []); for (const i of this.convoPartners.ids) if (!seen.includes(i)) seen.push(i); } } // ORW-1130: the circle does not introduce this houseguest to the player a second time
     this.tetherMark(ids); // ORW-1159: the same people are tethered to the room, bounded (a one-to-one talk is also the ORW-1169 hold, below)
-    this.holdPrivateTalk(this.convoPartners.ids);
+    this.holdPrivateTalk(this.convoPartners.ids, kind !== undefined && PRIVATE_SCENE_KINDS.has(kind)); // ORW-1604: private only when someone made it so
   }
   /**
    * ORW-1169: a talk the player has with exactly ONE houseguest who is alone with them in the room is a private talk: the partner stays for it (the same hold askToTalkAlone writes, so the belt, the schedule wants, the off-screen
    * plans, a C3 plan move and a narrated move leave the partner be). It is NOT locked (ORW-1523): others may walk in. It lapses after TALK_ALONE.sceneHours without a new recorded scene, or when the player leaves the room.
    * Played games only; reads the clock and the floor, draws no rng. An existing hold on someone else is left alone.
    */
-  private holdPrivateTalk(ids: readonly EntityId[]): void {
+  private holdPrivateTalk(ids: readonly EntityId[], madePrivate = false): void {
     const live = this.live;
     if (!live || live.playedGame !== true || !this.presence || ids.length !== 1) return;
     const npc = ids[0]!;
@@ -9386,6 +9389,12 @@ export class GameSessionAdapter implements GameSession {
     if (here === undefined || this.presence.get(npc) !== here || here === "diary-room" || this.houseEventInSession()) return;
     const cur = this.talkHoldNow();
     if (cur && cur.npc !== npc) return;
+    // ORW-1604 (Ryne, live play: a casual first chat on premiere night became "private", so the next arrival was told to give them a minute): being alone in a room is not wanting privacy. A recorded scene makes
+    // a talk private only when someone made it so: a talk already private (the player asked for a word, or a houseguest's own ask was accepted) stays private, or the scene itself is a deal, an alliance pitch, a plan or a
+    // secret (`madePrivate`). A casual chat is a normal talk (the tether still keeps the partner), and an arrival is greeted. During the premiere entrances no private talk BEGINS from a scene at all.
+    const pe = live.premiereEntrance;
+    const premiere = !!pe && pe.stage !== "done";
+    if (!cur?.private && (!madePrivate || premiere)) return;
     // a private talk BEGINS only with the two of them (a "come here" hold too); one already going on is renewed whoever has since walked in
     if (!cur?.private && [...this.presence].some(([id, where]) => id !== PLAYER && id !== npc && where === here && this.presenceActive().includes(id))) return;
     const until = Math.max(cur?.until ?? 0, this.absHour() + TALK_ALONE.sceneHours);
@@ -10471,11 +10480,13 @@ export class GameSessionAdapter implements GameSession {
     const theirRoom = this.presence.get(npc)!;
     this.notePairDeparture(priv ? [here, theirRoom] : [theirRoom], npc, dest);
     // ORW-836: the hold is written BEFORE the walk. The walk persists (the commit funnel runs the movement tick), and a hold written after it meant the tick seated others into the room the two were walking into.
-    live.talkHold = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv, since: now };
+    const askedHold = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv, since: now };
+    live.talkHold = askedHold;
     if (priv && dest !== here) this.movePlayer(dest); // the player walks there too (one move, witnessed along the way like any other)
     if (theirRoom !== dest) { this.presence.set(npc, dest); this.presenceBase?.set(npc, dest); this.presenceTenure?.set(npc, 0); this.presenceZone?.delete(npc); }
     this.sendOccupancy = null; this.sendAwake = null; this.sendTalking = null; // they are here now: the scene that follows is theirs, not the roster the player spoke to
     if (live.talkAsk?.npc === npc) delete live.talkAsk;
+    live.talkHold = askedHold; // ORW-1604: the player's walk can lapse the hold for an instant (the partner is not there yet); the ask itself made this talk private, so it is set again once both are in the room
     this.noteConversationPartners([npc]);
     this.persist();
     return finish({ outcome: "accepted", room: dest, roomName: this.roomName(dest) });
