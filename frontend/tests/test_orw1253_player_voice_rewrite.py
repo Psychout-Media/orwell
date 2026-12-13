@@ -347,6 +347,7 @@ _CAST = ["Kai Brooks", "Lena Brooks", "Will Hart", "Jo Ann Reyes"]
     ("I vote out Brooks.", "You vote out Kai Brooks.", True),                 # a shared surname alone does not say which
     ("I vote out Brooks.", "You vote out Brooks.", False),                    # the narrator repeats the one name the player typed
     ("I vote out Hart.", "You vote out Hart.", False),
+    ("I will vote out the nominee.", "You vote out Will Hart.", True),          # the modal "will" is not the houseguest Will
 ])
 def test_the_cast_list_decides_who_a_name_is(typed, reply, flagged):
     """The one check hands the snapshot's cast to the detector: a name in the reply is resolved to a member, and it is the player's when they gave the full name or typed the first name as a name."""

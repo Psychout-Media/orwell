@@ -330,6 +330,12 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
     # the player's own words with a possessive taken off ("Kai's deal" -> "Kai"), so it matches the narrator's "Kai's" stripped the same way
     nm_words = _norm_words(re.sub(r"['\u2019]s\b", "", str(player_msg))) if str(player_msg or "").strip() else pm_words
     pm_set = set(nm_words)
+    # "will" after a subject ("I will vote out the nominee") is the modal, not the houseguest called Will: with no capitals typed, case cannot say otherwise, so the word is not the player's name
+    # unless it also stands somewhere a name does ("vote out will").
+    _subj = {"i", "we", "you", "they", "he", "she", "it", "who", "that"}
+    _is_modal = [i > 0 and nm_words[i - 1] in _subj for i, w in enumerate(nm_words) if w == "will"]
+    if _is_modal and all(_is_modal):
+        pm_set.discard("will")
     pm_caps = _player_caps(player_msg)   # None when the player typed no capitals: then case says nothing
     pm_norm = " " + " ".join(nm_words) + " "
     runs: List[List[str]] = []
