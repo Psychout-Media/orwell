@@ -18,6 +18,20 @@ import urllib.error
 import urllib.request
 
 
+def refuse_plain_http_login(base: str) -> None:
+    """The admin password is a reusable human credential and the session cookie that follows is a bearer token: never send them over plain
+    http to another machine. http is fine to a loopback address (a tunnel or a local box); anything else needs https, or the operator's
+    explicit ORWELL_OPS_ALLOW_PLAIN_HTTP=1 for a network they trust."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(base)
+    if parts.scheme == "https" or os.environ.get("ORWELL_OPS_ALLOW_PLAIN_HTTP") == "1":
+        return
+    if parts.scheme == "http" and (parts.hostname or "") in ("127.0.0.1", "localhost", "::1"):
+        return
+    raise RuntimeError("refusing to send the admin password over plain http to " + (parts.hostname or "that address")
+                       + " (use an https base URL, or set ORWELL_OPS_ALLOW_PLAIN_HTTP=1 on a network you trust)")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--user", required=True)
@@ -33,6 +47,11 @@ def main(argv=None) -> int:
         print("--day must be 1 or more", file=sys.stderr)
         return 2
     base = args.base_url.rstrip("/")
+    try:
+        refuse_plain_http_login(base)
+    except RuntimeError as e:
+        print(str(e), file=sys.stderr)
+        return 2
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     login = urllib.request.Request(base + "/api/auth/login", method="POST", headers={"Content-Type": "application/json"},
                                    data=json.dumps({"username": ops_user, "password": ops_pw, "remember": False}).encode())

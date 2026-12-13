@@ -204,8 +204,9 @@ the page and never prints the file's contents. If the file also names a `server`
 
 One runtime flag ON then OFF, on a dev box that stands still, on a fresh account that is playable at once, with the `turnDrivers` numbers reported per arm.
 
-    ORWELL_OPS_ADMIN_USER=<an admin account on the dev box> ORWELL_OPS_ADMIN_PASSWORD=<its password> \
-      python3 scripts/live-run/live_check.py --base-url http://<dev host>:<port> --flag act_first_enabled --turns 6 [--seed N] [--max-spend 1.0] [--out DIR] [--keep-account]
+    read -rs -p "ops admin password: " ORWELL_OPS_ADMIN_PASSWORD; export ORWELL_OPS_ADMIN_PASSWORD   # a silent prompt: nothing lands in shell history
+    ORWELL_OPS_ADMIN_USER=<an admin account on the dev box> \
+      python3 scripts/live-run/live_check.py --base-url https://<dev host>:<port> --flag act_first_enabled --turns 6 [--seed N] [--max-spend 1.0] [--out DIR] [--keep-account]
     python3 scripts/live-run/live_check.py --dry-run        # offline self-test: a stub server, no network, no spend
 
 1. **Hold.** `POST /api/admin/ops/deploy-hold` writes `data/.deploy-hold` (`until=<epoch>`). `deploy/orwell-update.sh` honours it (the check is `update_deploy_hold_active` in `deploy/orwell-deploy-hold.sh`): a held run prints "deploy HELD until ...", changes nothing and exits 0
@@ -229,4 +230,4 @@ The three routes (`deploy-hold`, `prepare-test-account`, `delete-test-account`) 
   `ORWELL_IMAGE_COST_ESTIMATE_USD` (default 0.05) prices an image when the provider returned no cost. The admin health page row "Image spend today" shows the count and spend.
 - `ORWELL_OPS_ADMIN_USER` / `ORWELL_OPS_ADMIN_PASSWORD` (the operator's shell, never data/.env): an admin account without 2FA that the ops scripts log in as. ORW-179 retired the
   old `ORWELL_INTERNAL_TOKEN` header: nothing mints or honours it, and a box's leftover line in data/.env is inert. Never printed.
-  The ops scripts need an `https://` base URL, or a box without `SECURE_COOKIES=true`: a Secure session cookie is not sent back over plain http, so the admin login would not stick.
+  The ops scripts need an `https://` base URL, or a box without `SECURE_COOKIES=true`: a Secure session cookie is not sent back over plain http, so the admin login would not stick. The scripts also refuse to send the admin password over plain http to another machine (loopback is fine); `ORWELL_OPS_ALLOW_PLAIN_HTTP=1` overrides that on a network you trust.

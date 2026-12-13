@@ -45,6 +45,20 @@ DEFAULT_FLAG = "act_first_enabled"
 DEFAULT_HOLD_MINUTES = 120
 
 
+def refuse_plain_http_login(base: str) -> None:
+    """The admin password is a reusable human credential and the session cookie that follows is a bearer token: never send them over plain
+    http to another machine. http is fine to a loopback address (a tunnel or a local box); anything else needs https, or the operator's
+    explicit ORWELL_OPS_ALLOW_PLAIN_HTTP=1 for a network they trust."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(base)
+    if parts.scheme == "https" or os.environ.get("ORWELL_OPS_ALLOW_PLAIN_HTTP") == "1":
+        return
+    if parts.scheme == "http" and (parts.hostname or "") in ("127.0.0.1", "localhost", "::1"):
+        return
+    raise RuntimeError("refusing to send the admin password over plain http to " + (parts.hostname or "that address")
+                       + " (use an https base URL, or set ORWELL_OPS_ALLOW_PLAIN_HTTP=1 on a network you trust)")
+
+
 class Ops:
     """The admin doors (hold, account), reached with a real admin session (ORW-179). The password is used for the one login call and then dropped; the
     session cookie lives only in this object's cookie jar."""
@@ -55,6 +69,7 @@ class Ops:
         self._logged_in = False
 
     def _login(self):
+        refuse_plain_http_login(self.base)
         r = urllib.request.Request(self.base + "/api/auth/login", method="POST", headers={"content-type": "application/json"},
                                    data=json.dumps({"username": self._user, "password": self._pw, "remember": False}).encode())
         self._pw = None

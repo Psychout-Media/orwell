@@ -2495,11 +2495,11 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
 
 # ── Cookbook tools ──
 
-# In-process loopback base for agent tools that call Orwell's own API
-# (cookbook state, model serve, gallery, email, calendar). We ride the
-# per-process internal token so require_admin lets us through. See
-# core/middleware.py. Resolution (override / APP_PORT / 7000) lives in
-# core.constants.internal_api_base().
+# Base URL the agent tools address Orwell's own API by. ORW-179: the calls go IN PROCESS through core.internal_call
+# (an ASGI transport; no network hop, no token, no owner header). core.internal_call marks the request scope, and
+# core.middleware.is_internal_tool_request decides what the mark is worth (admin-equivalent only for no account or an
+# admin account; never in the game build). Do not reintroduce a token or an identity header. The base URL still
+# resolves (override / APP_PORT / 7000) through core.constants.internal_api_base().
 _INTERNAL_BASE = internal_api_base()
 
 

@@ -70,14 +70,24 @@ def in_process_caller(request) -> Optional[InProcessCaller]:
 
 
 class _TimedASGITransport(httpx.ASGITransport):
-    """httpx.ASGITransport does not apply the client timeout; this one bounds the whole call."""
+    """httpx.ASGITransport does not apply the client timeout; this one bounds the CALLER's wait for the whole call.
+
+    The route itself is shielded: over HTTP the server kept running a request after the client gave up, so a route that writes state or
+    launches a process must not be cancelled half-done just because the tool stopped waiting. A route that fails after the caller gave up
+    is read here so it never logs "Task exception was never retrieved"."""
 
     def __init__(self, *, timeout: float, **kw):
         super().__init__(**kw)
         self._timeout = timeout
 
     async def handle_async_request(self, request):
-        return await asyncio.wait_for(super().handle_async_request(request), self._timeout)
+        task = asyncio.ensure_future(super().handle_async_request(request))
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), self._timeout)
+        except BaseException:
+            if not task.done():
+                task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            raise
 
 
 def in_process_client(owner: Optional[str] = None, timeout: float = 30.0) -> httpx.AsyncClient:
@@ -98,5 +108,5 @@ def in_process_client(owner: Optional[str] = None, timeout: float = 30.0) -> htt
         await app(scope, receive, send)
 
     from core.constants import internal_api_base
-    return httpx.AsyncClient(transport=_TimedASGITransport(app=_marked, timeout=timeout),
+    return httpx.AsyncClient(transport=_TimedASGITransport(app=_marked, timeout=timeout, raise_app_exceptions=False),
                              base_url=internal_api_base(), timeout=timeout)
