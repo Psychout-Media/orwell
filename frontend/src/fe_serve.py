@@ -18,6 +18,7 @@ import logging
 import os
 import socket
 import sys
+import time
 from typing import List, Optional
 
 logger = logging.getLogger("orwell.serve")
@@ -53,10 +54,11 @@ async def add_listener(server, sock: socket.socket):
 class Handover:
     """The live side: gives the public listener away and retires on request."""
 
-    def __init__(self, server, public: socket.socket, path: str, *, retire_grace_s: float = 1.0) -> None:
-        self.server, self.public, self.path, self.retire_grace_s = server, public, path, retire_grace_s
+    def __init__(self, server, public: socket.socket, path: str, *, retire_grace_s: float = 1.0, settle_max_s: float = 5.0) -> None:
+        self.server, self.public, self.path, self.retire_grace_s, self.settle_max_s = server, public, path, retire_grace_s, settle_max_s
         self._unix: Optional[asyncio.AbstractServer] = None
         self.retired = False
+        self._exit_task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
         try:
@@ -103,7 +105,19 @@ class Handover:
         for s in list(self.server.servers):
             s.close()          # stops THIS process accepting; the shared listen queue is untouched
         logger.info("[serve] retired: no longer accepting; exiting after %.1fs", self.retire_grace_s)
-        asyncio.get_running_loop().call_later(self.retire_grace_s, lambda: setattr(self.server, "should_exit", True))
+        self._exit_task = asyncio.get_running_loop().create_task(self._exit_when_settled())
+
+    def _unanswered(self) -> int:
+        """HTTP connections this process accepted but has not yet read a request line from (uvicorn leaves `cycle` None until then). Closing one while its request sits unread in the socket buffer resets it."""
+        return sum(1 for c in list(self.server.server_state.connections) if getattr(c, "cycle", 1) is None)
+
+    async def _exit_when_settled(self) -> None:
+        """Exit after the grace moment, but not while a connection accepted just before we stopped accepting still waits to be read: uvicorn's shutdown closes such a connection at once, and the client sees a reset (the ORW-1595 flake on a loaded box)."""
+        await asyncio.sleep(self.retire_grace_s)
+        deadline = time.monotonic() + self.settle_max_s
+        while self._unanswered() and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        self.server.should_exit = True
 
 
 async def take_public_socket(handover_path: str, timeout_s: float = 10.0):
