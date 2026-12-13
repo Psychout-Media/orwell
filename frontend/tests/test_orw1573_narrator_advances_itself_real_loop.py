@@ -52,9 +52,11 @@ def test_a_narrator_that_runs_ahead_then_advances_itself_does_not_make_anyone_to
     monkeypatch.setattr(STUB, "toast_reader", _reader)
     sid, released = _to_the_circle(_stack, "o1573n")
     everyone = _entrance(_stack)["arrivedNames"]
-    STUB.script.append({"deltas": [f'@[{name}] - "{_line(name)}."\n\n' for name in everyone], "delay": 0,
-                        "tool_calls": [{"name": "advanceGame", "args": {}}]})
+    entry = {"deltas": [f'@[{name}] - "{_line(name)}."\n\n' for name in everyone], "delay": 0,
+             "tool_calls": [{"name": "advanceGame", "args": {}}]}
+    STUB.script.append(entry)
     body = _send(_stack, sid, "Here we go?", "o1573n-overrun")
+    assert not any(e is entry for e in STUB.script), "the scripted reply with the narrator's own advanceGame was consumed by the turn"
     ent = _entrance(_stack)
     ahead = [name for name in everyone if _line(name) in body and name not in released]
     assert len(ahead) >= 8, f"the overrunning reply must have been shown: {len(ahead)} ahead of release in {body[:200]!r}"
@@ -69,9 +71,11 @@ def test_a_narrator_that_runs_ahead_then_advances_itself_does_not_make_anyone_to
 def test_a_narrator_that_advances_without_running_ahead_costs_no_houseguest_their_toast(_stack, monkeypatch):  # noqa: F811
     monkeypatch.setattr(STUB, "toast_reader", _reader)
     sid, released = _to_the_circle(_stack, "o1573g")
-    STUB.script.append({"deltas": ["The glasses go round and the circle waits for the next toast.\n\n"], "delay": 0,
-                        "tool_calls": [{"name": "advanceGame", "args": {}}]})
+    entry = {"deltas": ["The glasses go round and the circle waits for the next toast.\n\n"], "delay": 0,
+             "tool_calls": [{"name": "advanceGame", "args": {}}]}
+    STUB.script.append(entry)
     _send(_stack, sid, "Here we go?", "o1573g-advance")
+    assert not any(e is entry for e in STUB.script), "the scripted reply with the narrator's own advanceGame was consumed by the turn"
     ent = _entrance(_stack)
     released.update(_released(ent))
     everyone = set(ent["arrivedNames"])
