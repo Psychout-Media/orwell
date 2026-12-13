@@ -235,4 +235,21 @@ describe("ORW-1573: a toast shown ahead of its release is never released again",
     expect(await server.callTool("recordToastsShown", { names })).toEqual({ recorded: 0 });
     await expect(server.callTool("recordToastsShown", { names: "everyone" })).rejects.toThrow();
   });
+
+  it("ORW-1616: the circle does not close while a held-back houseguest is all that remains behind an absent one", () => {
+    const { sb } = circle(41);
+    const s = sb.session as unknown as { advanceGame(): { event?: { detail?: unknown } | null }; recordToastsShown(r: { names: string[]; phase?: string }): { recorded: number }; premiereIntros(): { entrance?: { arrivedNames?: string[] } } | null; snapshot(): { live?: { premiereEntrance?: { stage: string; order: string[]; toastShown?: string[]; spoke: string[]; toastDraft?: string[] } } } };
+    const pe = () => s.snapshot().live!.premiereEntrance!;
+    let guard = 0;
+    while (pe().stage === "toast" && (pe().toastShown?.length ?? 0) + pe().spoke.length < 2 && guard++ < 10) s.advanceGame();
+    const ahead = (s.premiereIntros()?.entrance?.arrivedNames ?? []).filter((_n, i) => i >= 0).slice(-2);
+    expect(ahead.length).toBeGreaterThan(0);
+    s.recordToastsShown({ names: ahead, phase: "draft" });
+    expect(pe().toastDraft?.length ?? 0, "something is held").toBeGreaterThan(0);
+    for (let i = 0; i < 40 && pe().stage === "toast"; i++) s.advanceGame();
+    expect(pe().stage, "held houseguests keep the circle open").toBe("toast");
+    s.recordToastsShown({ names: [] }); // the shown reply holds none of them: they are let go
+    for (let i = 0; i < 80 && pe().stage === "toast"; i++) s.advanceGame();
+    expect(pe().stage).toBe("done");
+  });
 });
