@@ -79,9 +79,9 @@ describe("ORW-1594 engine call timing", () => {
       expect(a.status).toBe(200);
       expect(b.status).toBe(200);
     });
-    expect(lines).toContain("[orwell] SLOW step=tool.call tool=pipelineCast ms=5000 bodyMs=0 queueMs=0 dispatchMs=5000");
+    expect(lines).toContain("[orwell] SLOW step=tool.call tool=pipelineCast ms=5000 bodyMs=0 queueMs=0 prepMs=0 dispatchMs=5000");
     // The head-of-line block, as the engine sees it: the read itself is instant, its time is the wait.
-    expect(lines).toContain("[orwell] SLOW step=tool.call tool=getGameState ms=4000 bodyMs=0 queueMs=4000 dispatchMs=0");
+    expect(lines).toContain("[orwell] SLOW step=tool.call tool=getGameState ms=4000 bodyMs=0 queueMs=4000 prepMs=0 dispatchMs=0");
     const health = stallTimer.snapshot();
     expect(health["tool.call"]).toMatchObject({ count: 2, slow: 2 });
     expect(health["tool.call.queue"]).toMatchObject({ count: 2, slow: 1, maxMs: 4000, totalMs: 4000 });
@@ -103,22 +103,40 @@ describe("ORW-1594 engine call timing", () => {
     expect(stallTimer.snapshot()["tool.call"]).toMatchObject({ count: 2, slow: 0 });
   });
 
-  it("a call refused while still queued is logged with its tool name", async () => {
+  it("a call refused while still queued is logged when the budget fires, with its tool name, and only once", async () => {
     const lines: string[] = [];
     const clock = manualTimer(lines);
     setStallTimerForTests(clock.timer);
     const held = heldEngine();
+    const refusedLine = "[orwell] SLOW step=tool.call tool=getGameState ms=2000 bodyMs=0 queueMs=2000 prepMs=0 dispatchMs=0 refused=1";
     await withServer(() => held.engine, async (base, server) => {
       const slow = call(base, "player-a", "pipelineCast");
       await held.started;
-      const read = await call(base, "player-a", "getGameState");
-      expect(read.status).toBe(503); // the response budget answered it while it waited
+      const pending = call(base, "player-a", "getGameState");
+      await untilJobs(server, 2); // queued behind the held call
       clock.set(2000);
+      expect((await pending).status).toBe(503); // the response budget answered it while it waited
+      // The call ahead is still held (the queue never drained), yet the refused call already has its line.
+      expect(lines).toContain(refusedLine);
+      clock.set(9000);
       held.release();
       await slow;
       await untilJobs(server, 0); // the refused job has reached the head and been skipped
     }, { responseBudgetMs: 50 });
-    expect(lines).toContain("[orwell] SLOW step=tool.call tool=getGameState ms=2000 bodyMs=0 queueMs=2000 dispatchMs=0 refused=1");
+    expect(lines.filter((l) => l.includes("tool=getGameState"))).toEqual([refusedLine]);
+  });
+
+  it("time spent in the checks before the tool runs (the known-user save lookup) is its own phase", async () => {
+    const lines: string[] = [];
+    const clock = manualTimer(lines);
+    setStallTimerForTests(clock.timer);
+    // A known-user check that takes 3 s on the engine's clock, as a save lookup on a stalled disk would.
+    const knownUser = (): boolean => { clock.set(3000); return true; };
+    await withServer(() => heldEngine().engine, async (base) => {
+      expect((await call(base, "player-a", "gameStatus")).status).toBe(200);
+    }, { knownUser });
+    expect(lines).toEqual(["[orwell] SLOW step=tool.call tool=gameStatus ms=3000 bodyMs=0 queueMs=0 prepMs=3000 dispatchMs=0"]);
+    expect(stallTimer.snapshot()["tool.call.prep"]).toMatchObject({ count: 1, slow: 1, maxMs: 3000 });
   });
 
   it("a fast call is counted but writes no line", async () => {
