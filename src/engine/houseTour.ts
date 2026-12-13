@@ -6,7 +6,7 @@
  * (season seed, houseguest, step), so it is reproducible, never touches the season rng, and never moves the calibration base. Ids only, Vault-free.
  */
 import type { Room } from "../domain/house";
-import { HOUSE_ROOMS, WALKABLE_ROOMS } from "../domain/house";
+import { HOUSE_ROOMS, WALKABLE_ROOMS, roomsBetween } from "../domain/house";
 import { SeededRandom } from "../adapters/random/SeededRandom";
 import { hashSeed } from "./characterFactory";
 
@@ -46,6 +46,18 @@ const unit = (key: string): number => new SeededRandom(hashSeed(key)).next();
 export function arrivalSpotFor(seed: number | string, id: string, index: number): Room {
   const open = Math.min(POCKET_ROOMS.length, 1 + Math.floor(Math.max(0, index) / POCKET_SIZE));
   return POCKET_ROOMS[Math.floor(unit(`${seed}:tour:pocket:${id}`) * open)]!;
+}
+
+/** ORW-1568 (0206 left for later, Ryne 2026-12-08): where a houseguest walks in from - the front door opens into the living room. */
+export const TOUR_ENTRY_ROOM: Room = "living-room";
+
+/**
+ * ORW-1568: the rooms a houseguest walking from `from` toward `to` enters in `steps` steps, in order, along the floor plan's shortest way (the destination last, when it is reached). One step is one room
+ * (ORW-1280: `WALK_MINUTES_PER_ROOM` game minutes each). Empty when they are there already or have no step to take. Pure, no rng.
+ */
+export function tourWalkLegs(from: Room, to: Room, steps: number): Room[] {
+  if (from === to || steps <= 0) return [];
+  return [...roomsBetween(from, to), to].slice(0, Math.floor(steps));
 }
 
 /** The room one arrived houseguest stands in at this step of the tour. */

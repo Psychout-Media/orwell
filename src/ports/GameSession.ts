@@ -2474,7 +2474,7 @@ export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabout
  * ORW-654 / 0206: the one-time card for a room the player has stepped into for the first time. The season's own name and look for it (the house theme), who is in it and what opens onto it (names only: third person, no number, nothing hidden).
  * The narrator authors the arrival moment live from these; the card is handed over once per room per game and only for the player.
  */
-export interface RoomCardView { room: string; name: string; look?: string; here: string[]; opensOnto: string[] }
+export interface RoomCardView { room: string; name: string; look?: string; /** ORW-1568: the room's own written card (the season's authored house); absent ⇒ the look stands. */ card?: string; here: string[]; opensOnto: string[] }
 
 /** ORW-1357: the answer to `joinConversation`. */
 export interface JoinAnswer { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; who?: string; refused?: "asleep" }
