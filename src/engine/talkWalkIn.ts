@@ -72,3 +72,23 @@ export function partnerAsksForPrivacy(partner: { candor: number; affinityToWalkI
   const wish = 0.6 * (1 - clamp01(partner.candor)) + 0.8 * (0.5 - clamp01(partner.affinityToWalkIn)) + 0.3 * (clamp01(partner.affinityToPlayer) - 0.5) + jitter;
   return wish > TALK_WALK_IN.partnerAsksAt;
 }
+
+
+/**
+ * ORW-1535: an urgent want breaking into a private word (the one gap the walk-in left: a nosy houseguest could drift in, but nobody with business that could not wait). Rare by construction:
+ * only a want with a deadline inside `withinHours` counts, only a bold houseguest does it (boldness squared, so the shy almost never), and only once per talk. Pure: the caller supplies the keyed jitter.
+ */
+export const BREAK_IN = { withinHours: 1.5, base: 0.5 } as const;
+const BOLD_BY_ARCHETYPE: Readonly<Record<string, number>> = {
+  hothead: 0.9, villain: 0.8, wildcard: 0.7, "social-butterfly": 0.65, mastermind: 0.6, "comp-beast": 0.55, flirt: 0.5, analyst: 0.4, underdog: 0.35, loyalist: 0.35, floater: 0.3, peacemaker: 0.2,
+};
+const BOLD_BY_STYLE: Readonly<Record<string, number>> = { aggressive: 0.15, social: 0.05, strategic: 0, "under-the-radar": -0.15, emotional: 0.05, loyal: -0.05 };
+export function boldnessOf(archetype: string | undefined, strategyStyle: string | undefined): number {
+  return clamp01((BOLD_BY_ARCHETYPE[archetype ?? ""] ?? 0.4) + (BOLD_BY_STYLE[strategyStyle ?? ""] ?? 0));
+}
+/** Does this houseguest break in on the private word? `hoursUntil` is the time to the thing they need the player for (null = no deadline: never); `roll` is a keyed draw in [0,1). */
+export function breakInWill(boldness: number, hoursUntil: number | null, roll: number): boolean {
+  if (hoursUntil === null || hoursUntil > BREAK_IN.withinHours) return false;
+  const b = clamp01(boldness);
+  return roll < BREAK_IN.base * b * b;
+}

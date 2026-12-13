@@ -10537,6 +10537,9 @@ def _interruption_steer(game_state) -> str:
         return ""
     why = _DESIRE_LINES.get(str(i.get("desire") or ""), _DESIRE_LINES["check-in"])
     tells = str(i.get("tells") or "").strip()
+    if i.get("breaksIn") is True:  # ORW-1535: an urgent want broke into a PRIVATE word: never silent, the player must see the room being broken into
+        return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the private word the player is having - they {why}, and it could not wait. Show it plainly on the page: "
+                "the door or the doorway, the talk cut short, who is looking at whom. The player or their partner may ask for a minute; let that be theirs to say. Invent no outcome, vote or secret.")
     if tells:  # ORW-261: the houseguest chose, unprompted, to tell the player something private; the engine authored and recorded the sentence - the narrator only voices it
         return (f"AN INTERRUPTION (engine-decided): {i['npc']} steps into the player's conversation - they {why}, and in the moment they choose to confide something of their own. "
                 f"Voice the entrance and let them say it in their own words, gently and in character: {tells} Add no outcome, vote or other secret beyond that.")

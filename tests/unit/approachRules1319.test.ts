@@ -42,12 +42,15 @@ describe("never two approaches in a row without a player message (TC-6.2)", () =
   });
 });
 
-describe("nobody steps in on a private talk (TC-6.2)", () => {
-  it("the engine's approach picker returns nothing while a private talk is held, before it ranks anyone", () => {
+describe("nobody steps in on a private talk, except the one narrow break-in (TC-6.2, amended by ORW-1535)", () => {
+  it("while a private talk is held the picker lets through only the plain desire pick, past a bold-and-deadline gate, once per talk: every other reason to come waits", () => {
     const i = SRC.indexOf("private desireApproach(");
-    const head = SRC.slice(i, i + 6000);
-    const gate = head.indexOf("this.talkHoldNow()?.private) return null");
-    expect(gate).toBeGreaterThan(0);
-    expect(gate, "the gate comes before any ranking").toBeLessThan(head.indexOf("rankApproaches"));
+    const head = SRC.slice(i, i + 12000);
+    expect(head, "a talk already broken into admits nobody, before any ranking").toContain("if (privHold && live.talkHold?.brokeIn === true) return null;");
+    expect(head.indexOf("if (privHold && live.talkHold?.brokeIn === true) return null;"), "that gate comes before any ranking").toBeLessThan(head.indexOf("rankApproaches"));
+    const gate = head.indexOf("const picked = privHold ?");
+    expect(gate, "the private-talk gate exists").toBeGreaterThan(0);
+    const body = head.slice(gate, gate + 900);
+    for (const waits of ["missed", "brings", "byGoal && asking === byGoal", "picked0.npc !== best.npc", "breakInWill("]) expect(body, `the gate refuses ${waits}`).toContain(waits);
   });
 });
