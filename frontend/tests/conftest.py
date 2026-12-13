@@ -278,6 +278,10 @@ def _reset_portrait_billing_breaker() -> None:
         orwell_provider_credit.reset()
         from src import orwell_provider_balance
         orwell_provider_balance.reset()
+        from src import orwell_provider_breaker  # ORW-1601: the authoring provider breaker and its parked houseguests
+        orwell_provider_breaker.reset()
+        from src import orwell_cast_authoring as _ca1601
+        _ca1601._PROVIDER_PARKED.clear()
     except Exception:  # failsoft-ok: test-hygiene
         pass
     yield
