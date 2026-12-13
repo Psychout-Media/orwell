@@ -1733,7 +1733,7 @@ def _turn_scene_already_recorded(tool_events, belt_recorded: bool = False) -> bo
     try:
         if belt_recorded:
             return True
-        return any(isinstance(ev, dict) and ev.get("tool") in _RECORD_TOOLS and not ev.get("error") and ev.get("exit_code") in (0, None)
+        return any(isinstance(ev, dict) and ev.get("tool") in ("recordInteraction", "makeDeal") and not ev.get("error") and _faith_event_applied(ev)  # a scene write that landed: not a knowledge-only call, not a refused or held one
                    for ev in (tool_events or []))
     except Exception:  # failsoft-ok: unknown reads as not recorded (the correction then stands as before)
         return False
@@ -14923,6 +14923,7 @@ async def _stream_agent_loop_impl(
                                             return _ok
 
                                         async def _ov_do_propose_record() -> bool:
+                                            nonlocal _turn_belt_recorded
                                             if _turn_scene_already_recorded(tool_events, _turn_belt_recorded):  # ORW-1295: one scene record per message; a skipped lever is not an applied one
                                                 return False
                                             # propose-record ⇒ the existing 0055 record-backfill
@@ -14934,6 +14935,7 @@ async def _stream_agent_loop_impl(
                                                 _house, _belt_endpoint, _belt_model, _belt_headers, owner,
                                                 session_id=session_id)
                                             if _ok:
+                                                _turn_belt_recorded = True  # ORW-1295: the post-turn judge must see this message's record
                                                 _ov_flow["act"] = "break"
                                             return bool(_ok)
 

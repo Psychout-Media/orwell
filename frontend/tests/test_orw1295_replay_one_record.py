@@ -80,6 +80,7 @@ class Replay:
         self.msg = None
         self.rounds: list = []
         self.verdict = None
+        self.extract_first: list = []  # replies for the first scene extractions (an empty one makes that belt record nothing)
         monkeypatch.setattr(ti, "get_tool_index", lambda: None)
         monkeypatch.setattr(erc, "peek", lambda name, u, max_age_s=30.0, fields=None: {k: v for k, v in STATE.items() if fields is None or k in fields})
         monkeypatch.setattr(oe, "_RETRY_ATTEMPTS", 0)
@@ -120,7 +121,7 @@ class Replay:
         async def llm(*a, **k):  # the scene extraction, and the judge when it is asked
             if "faithful" in json.dumps(k.get("messages") or []).lower() and self.verdict:
                 return self.verdict
-            return EXTRACT
+            return self.extract_first.pop(0) if self.extract_first else EXTRACT
         monkeypatch.setattr(lc, "llm_call_async", llm)
 
         async def exec_block(block, **kw):
@@ -230,15 +231,19 @@ def _overseer_on(monkeypatch):
     """An advance-phase board with a social scene on it, the overseer active: its rule table proposes a record when nothing recorded. Returns the proposals it dispatched."""
     monkeypatch.setitem(STATE, "phase", "nominations")
     monkeypatch.setenv("ORWELL_OVERSEER_MODE", "active")
-    from src import log_rings
-    seen: list = []
-    real = log_rings.record_overseer
+    from src import overseer, agent_loop as al
+    from routes import chat_helpers as ch
+    monkeypatch.setitem(ch._LAST_MILESTONE_DUE, al._belt_key(OWNER), True)  # a milestone is due and the narrator did not advance: the stall junction where the overseer acts
+    monkeypatch.setattr(al, "_schedule_owns_advance", lambda: False)  # the stall ladder (and the overseer in it) runs only when the schedule does not own the advance
+    seen: list = []   # (lever, applied) for each lever the overseer itself dispatched (the belt's own gap-repair log line is not the overseer)
+    real = overseer.dispatch_lever
 
-    def spy(level, kind, msg, *a, **k):
-        if k.get("lever") == "propose-record":
-            seen.append((kind, k.get("ok")))
-        return real(level, kind, msg, *a, **k)
-    monkeypatch.setattr(log_rings, "record_overseer", spy)
+    def spy(verdict, actions):
+        out = real(verdict, actions)
+        if verdict.lever == "propose-record":
+            seen.append(("propose-record", bool(out and out.get("applied"))))
+        return out
+    monkeypatch.setattr(overseer, "dispatch_lever", spy)
     return seen
 
 
@@ -250,11 +255,37 @@ def test_the_overseer_proposing_a_record_on_a_message_nothing_recorded_is_the_on
     assert len(r.per_message().get("m1", [])) == 1, (r.writes, seen)
 
 
-def test_the_overseer_proposing_a_record_adds_no_second_record_after_the_narrator_recorded(monkeypatch):
+def test_the_overseer_proposes_no_record_for_a_message_the_narrator_recorded(monkeypatch):
     seen = _overseer_on(monkeypatch)
     r = Replay(monkeypatch)
     r.send("m1", "I sit with Ana and we talk", [{"deltas": [SCENE], "calls": RI_CALL}, {"deltas": ["They laugh."]}])
+    assert not seen, "the rule table stands down on a recorded scene (its own signal), so there is no proposal to skip"
     assert r.per_message() == {"m1": ["engine"]}, (r.writes, seen)
+
+
+def test_the_judge_adopting_a_slip_adds_no_second_record_after_the_overseer_recorded(monkeypatch):
+    seen = _overseer_on(monkeypatch)
+    asked = _judge_on(monkeypatch)
+    r = Replay(monkeypatch)
+    r.extract_first = ["", "", ""]  # the extractions of the three belts before the scene belt come back empty, so the overseer's proposal is the one that records
+    r.send("m1", "I sit with Ana and we talk", [{"deltas": [SCENE]}])
+    assert seen and asked, "the overseer proposed a record and the judge ran"
+    assert len(r.per_message().get("m1", [])) == 1, (r.writes, seen)
+
+
+def _ev(tool, output="", exit_code=0):
+    return {"round": 1, "tool": tool, "command": "{}", "output": output, "exit_code": exit_code}
+
+
+def test_only_a_scene_write_that_landed_counts_as_the_messages_record():
+    from src import agent_loop as al
+    f = al._turn_scene_already_recorded
+    assert f([_ev("recordInteraction")]) and f([_ev("makeDeal")])
+    assert not f([_ev("surfaceInformationTo")]), "a knowledge-only call writes no scene"
+    assert not f([_ev("makeDeal", output='{"held": true}')]), "a refused deal wrote no scene"
+    assert not f([_ev("recordInteraction", output='{"error": "x"}')])
+    assert not f([_ev("recordInteraction", exit_code=1)])
+    assert f([], belt_recorded=True) and not f([])
 
 
 def test_the_judge_adopting_a_slip_adds_no_second_record_after_the_reading_recorded(monkeypatch):
