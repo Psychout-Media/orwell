@@ -141,12 +141,22 @@ def test_orw1613_edit_image_action_must_be_a_known_action(monkeypatch):
     sent = []
 
     class _Client(_RecordingClient):
-        async def post(self, url, **kw):
-            sent.append(url)
+        # Record every way an outbound request can leave the client.
+        async def request(self, method, url, **kw):
+            sent.append((method, url))
             return _FakeResponse()
+
+        async def get(self, url, **kw):
+            return await self.request("GET", url, **kw)
+
+        async def post(self, url, **kw):
+            return await self.request("POST", url, **kw)
 
     monkeypatch.setattr(httpx, "AsyncClient", _Client)
     monkeypatch.setattr(ti, "in_process_client", _Client, raising=False)
     result = asyncio.run(ti.do_edit_image(json.dumps({"image_id": "img-1", "action": "../admin/users"})))
     assert result.get("exit_code") == 1, result
     assert sent == []
+    # Control: a known action does reach the recorder, so the empty log above means nothing was sent.
+    asyncio.run(ti.do_edit_image(json.dumps({"image_id": "img-1", "action": "upscale"})))
+    assert [m for m, _ in sent] == ["POST"]
