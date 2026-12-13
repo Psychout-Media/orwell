@@ -30,6 +30,7 @@ function inCompany(company: number): { s: GameSessionAdapter; here: Room; with: 
     for (let i = 0; i < 60 && s.whereabouts()?.houseEvent; i++) step(s);
     const w = s.whereabouts();
     if (!w || w.houseEvent || (w.present?.length ?? 0) < company) continue;
+    { const pe = (s as unknown as { live: { premiereEntrance?: { stage: string } } }).live.premiereEntrance; if (pe) pe.stage = "done"; } // ORW-1604: no private talk begins during the entrances, so this staging ends them // ORW-1604: no private talk begins during the entrances
     const here = w.room as Room;
     if (isPrivateRoom(here)) continue;
     const occ = s.occupancy()! as unknown as Map<string, Room>;
