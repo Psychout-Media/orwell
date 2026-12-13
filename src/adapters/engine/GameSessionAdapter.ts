@@ -161,7 +161,7 @@ import { validateTraits, validateCulture, validateReflection } from "../../engin
 import { jurorArchetypeFor, finalHohChoice, estimateJuryShare, type FinalHohOption } from "../../engine/juryMinds";
 import type { Agenda, Goal, AgendaCharacter, AgendaView, AgendaBoard, AgendaTrigger } from "../../engine/agenda";
 import { seedAgenda, recheckAgenda, mullAgenda, tieAvoids, agendaRoll } from "../../engine/agenda";
-import { CHORE_FEUD, feudPicks, routineWords, subjectFromWords } from "../../engine/choreFeud"; // ORW-48
+import { CHORE_FEUD, feudPicks, feudStep, feudBoilsOver, routineWords, subjectFromWords, takesSide } from "../../engine/choreFeud"; // ORW-48
 import { AUDIENCE, crowdFor, emptyStanding, evictionKey, fanThreatFor, favoriteOf, foldMoment, tasteOf, type CrowdReaction } from "../../engine/audience";
 import type { EditMoment, EditMomentKind } from "../../engine/editWorthiness";
 import { questionLive, questionAnswered } from "../../engine/voteQuestions";
@@ -19740,6 +19740,7 @@ export class GameSessionAdapter implements GameSession {
         let over = "";
         let boil = false;
         let feud: "recur" | undefined;
+        let sharper = true;
         if (p.kind === "chore-fight" && s.playedGame === true) {
           const key = [p.actor, partner].sort().join("|");
           const rec = ((s.choreFeuds ??= {})[key] ??= { n: 0, seen: 0 });
@@ -19750,13 +19751,17 @@ export class GameSessionAdapter implements GameSession {
             rec.n++;
             if (roomPlans.has(p)) rec.seen++;
             quarrelled.add(key);
-            if (rec.n >= CHORE_FEUD.blowUpAt && !rec.blown) { rec.blown = true; boil = true; }
+            // ORW-1611 slice 2: the step is read from the clashes and the pair's reads of each other; it boils over at the top, and "sharper" is said only of a step that rose
+            const step = this.feudStepOf(p.actor, partner, rec.n);
+            sharper = rec.step === undefined || step > rec.step;
+            rec.step = Math.round(step * 100) / 100;
+            if (feudBoilsOver(rec.n, step) && !rec.blown) { rec.blown = true; boil = true; }
           }
           if (rec.n >= 2) feud = "recur"; // ORW-1611: the pair is back on its sore point (what-fired counts it)
         }
         if (boil) this.feudSparks.push(p.actor, partner); // ORW-1611: the boiling-over is a full spark for the 0091 trigger check this tick
         if (boil) this.recordChoreBlowUp(events, p.actor, partner, this.choreFeudSubject([p.actor, partner].sort().join("|"), p.place, tod, seed), stretchIndex, `${seed}:chore-blowup:${day}:${hour}`, knowledge);
-        if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge, again, over, feud); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
+        if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge, again, over, feud, sharper); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
         else {
         const content = actionLine(p) + over;
         const event: GameEvent = {
@@ -19824,11 +19829,11 @@ export class GameSessionAdapter implements GameSession {
    * (`roomActLine`), never the goal. It carries no `houseLife` record, so the bond record reads the actor and the first partner as the principals and the player (and anyone else there) as watchers (ORW-609).
    * It folds here through the scene's own interaction type on its own keyed stream (the orchestrator's fold uses the shared one), and the player holds it as something they witnessed.
    */
-  private recordRoomAct(events: EventStore, p: PlannedAction, type: InteractionType, people: readonly EntityId[], k: { day: number; hour: number; stretchIndex: number }, seed: number, knowledge?: KnowledgeService, dodge?: DodgeFact, again = false, over = "", feud?: "recur"): void {
+  private recordRoomAct(events: EventStore, p: PlannedAction, type: InteractionType, people: readonly EntityId[], k: { day: number; hour: number; stretchIndex: number }, seed: number, knowledge?: KnowledgeService, dodge?: DodgeFact, again = false, over = "", feud?: "recur", sharper = true): void {
     const me = this.house!.player.id;
     const partner = p.with[0]!;
     // ORW-1078: what the player sees when the one pressed does not answer: that they turn it aside (and hand it back), never why; the narrator words how
-    const content = roomActLine(p, (id) => this.nameOf(id)) + over + (again ? " again, sharper than last time" : "") + (dodge ? `; ${this.nameOf(partner)} turns the question aside${dodge.pushesBack ? " and hands it back" : ""}` : "");
+    const content = roomActLine(p, (id) => this.nameOf(id)) + over + (again ? (sharper ? " again, sharper than last time" : " again") : "") + (dodge ? `; ${this.nameOf(partner)} turns the question aside${dodge.pushesBack ? " and hands it back" : ""}` : "");
     const id = `roomlife:${this.roomLifeHourKey(k)}|${p.actor}|${events.count()}`;
     events.record({
       id,
@@ -19848,10 +19853,6 @@ export class GameSessionAdapter implements GameSession {
    * run without reaching the trigger check (seen in played seasons), and the boiling-over must still count. Bounded: each pair boils over once a season.
    */
   private feudSparks: EntityId[] = [];
-  /**
-   * ORW-1611: a houseguest's own routine records for a feud's subject: the season's kept routines when composed, else what `routinesOf` would compose (the model's written routines and
-   * the authored habits, else the engine floor from the character), read without storing anything. Engine-only.
-   */
   /**
    * ORW-1611 review: what a pair's quarrel is about, as the player hears it now. Fixed at the pair's first clash (each side's routine, kept by key, and the room); a side's authored
    * words are used only once the player knows that routine (`knowsRoutine` on the player's own sightings, the 3-day rule), since they can carry backstory. Before then, and in the
@@ -19877,6 +19878,27 @@ export class GameSessionAdapter implements GameSession {
     }
     return subjectFromWords(parts, rec.place);
   }
+  /** ORW-1611 slice 2: a feud's step now (`n` clashes on its subject plus the heat of the two's reads of each other). Engine-only; never projected. */
+  private feudStepOf(a: EntityId, b: EntityId, n: number): number {
+    return feudStep(n, [this.rel.edge(a, b), this.rel.edge(b, a)]);
+  }
+  /**
+   * ORW-1611 slice 2 (ORW-48): the player, in their own words, pitched one of a feuding pair about the other (a recorded scene's `aboutEdges`, model-proposed, engine-weighed).
+   * Calming or stoking moves the holder's read of the other through the third-party fold already; here, a player who TAKES THE HOLDER'S SIDE in front of the other one is seen doing it,
+   * so the other one's read of the player cools by a bounded share of a conflict (its own keyed stream). Only a running feud between the two, only when the other one witnessed it; no number reaches anyone.
+   */
+  notePlayerFeudPitch(holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[]): void {
+    const s = this.live, me = this.house?.player.id;
+    if (!s || !me || s.playedGame !== true || holder === about) return;
+    const key = [holder, about].sort().join("|");
+    if (!s.choreFeuds?.[key] || !takesSide(direction) || !witnesses.includes(about) || !witnesses.includes(holder)) return;
+    const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:feud-side:${key}:${holder}:${this.inGameAbsHour() ?? s.dayNumber ?? s.week}`));
+    this.rel.applyImpactDirected(about, me, scaleImpact(natureFoldImpact("conflict"), CHORE_FEUD.sideShare), rng);
+  }
+  /**
+   * ORW-1611: a houseguest's own routine records for a feud's subject: the season's kept routines when composed, else what `routinesOf` would compose (the model's written routines and
+   * the authored habits, else the engine floor from the character), read without storing anything. Engine-only.
+   */
   private feudSheetOf(id: EntityId, seed: number): readonly Routine[] {
     const kept = this.live?.routines?.[id];
     if (kept?.length) return kept;

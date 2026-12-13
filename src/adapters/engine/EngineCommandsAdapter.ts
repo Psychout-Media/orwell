@@ -268,6 +268,9 @@ export class EngineCommandsAdapter implements EngineCommands {
    * the campaign layer's own flag (see `GameSessionAdapter.foldPlayerCampaignMove`). Unwired ⇒ no-op
    * (byte-identical to before this phase).
    */
+  /** ORW-1611 slice 2: the player pitched one houseguest about another in a recorded scene (holder, about, direction, the scene's witnesses); the session decides whether it was a side taken in a feud. */
+  private playerFeudPitch?: (holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[]) => void;
+  setPlayerFeudPitch(fn: (holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[]) => void): void { this.playerFeudPitch = fn; }
   setPlayerCampaignFold(fn: (target: EntityId, holder: EntityId) => void): void {
     this.playerCampaignFold = fn;
   }
@@ -581,6 +584,8 @@ export class EngineCommandsAdapter implements EngineCommands {
           if (e.direction === "more-threatened" && moved.has(e.holder)) this.playerCampaignFold(e.about, e.holder);
         }
       }
+      // ORW-1611 slice 2: a side taken in a feud is seen by the other one, landed or not (the session gates it to a running feud the other one witnessed).
+      if (this.playerFeudPitch && req.initiator === PLAYER) for (const e of aboutEdges) this.playerFeudPitch(e.holder, e.about, e.direction, witnessSet);
     }
     // ORW-988: after the overhears above, so a houseguest who caught a fragment is counted as one. A staged fold (`foldOnto`) reads the recorded scene's own parties. Player acts only; the Diary Room never comes here.
     if (this.playerSceneSink && req.initiator === PLAYER) {

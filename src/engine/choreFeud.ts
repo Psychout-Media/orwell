@@ -1,4 +1,6 @@
 import { cleanRoutineWords, type Routine } from "./routines";
+import { RELATIONSHIP_CONSTANTS, type EdgeSignals } from "./relationshipConstants";
+import { HOUSE_LIFE } from "./houseLifeConstants";
 
 /** ORW-48: what a pair's chore quarrel is about, and when it boils over. Pure data and keyed picks: no rng stream, no I/O, no Vault. */
 export const CHORE_FEUD = {
@@ -8,7 +10,41 @@ export const CHORE_FEUD = {
   hearerShare: 0.25,
   /** ORW-1611: the spark a pair's boiling-over hands the 0091 trigger check, for each of the two (a betrayal scene is 1, a conflict scene 0.8). */
   blowUpSpark: 1,
+  /**
+   * ORW-1611 slice 2: the feud's step is read, not stored: the clashes on the subject plus the pair's own reads of each other. A read is sore below the house-life friction line
+   * (`HOUSE_LIFE.frictionAffinity`) and threatened above the threat a houseguest starts with; `readWeight` is how many clashes a full point of that is worth; the heat is held between
+   * `heatFloor` and `heatCeiling`. The blow-up still never comes before the third clash (`feudBoilsOver`); a pair whose reads recovered can stay under it for good.
+   */
+  readWeight: 4,
+  heatFloor: -2,
+  heatCeiling: 6,
+  /** ORW-1611 slice 2: the player seen taking one side of a feud: the other one's read of the player takes this share of a conflict. */
+  sideShare: 0.5,
 } as const;
+
+/** The reads that make a feud's heat: each of the pair's read of the other. */
+export type FeudRead = Pick<EdgeSignals, "affinity" | "threat">;
+
+/**
+ * ORW-1611 slice 2: a feud's step: the clashes on its subject (`n`) plus the heat of the pair's reads of each other (soreness below the friction line and threat above the calm start,
+ * averaged over both directions). A pair that warms (the player calming it, or the house) has a lower step; one that sours, a higher one. Pure; never shown to anyone.
+ */
+export function feudStep(n: number, reads: readonly FeudRead[]): number {
+  if (!reads.length) return n;
+  const c = CHORE_FEUD;
+  const sore = reads.reduce((acc, r) => acc + (HOUSE_LIFE.frictionAffinity - r.affinity) + (r.threat - RELATIONSHIP_CONSTANTS.baseline.threat), 0) / reads.length;
+  return n + Math.max(c.heatFloor, Math.min(c.heatCeiling, c.readWeight * sore));
+}
+
+/** ORW-1611 slice 2: the feud boils over at this clash: the third or later on its subject, and its step at the top (a pair whose reads recovered holds off). */
+export function feudBoilsOver(n: number, step: number): boolean {
+  return n >= CHORE_FEUD.blowUpAt && step >= CHORE_FEUD.blowUpAt;
+}
+
+/** ORW-1611 slice 2: the directions that take the holder's side against the other of the pair (stoking it); the rest calm it or leave it. */
+export function takesSide(direction: string): boolean {
+  return direction === "cooler" || direction === "less-trust" || direction === "more-threatened" || direction === "less-aligned";
+}
 
 /** Where and when the clash happened (the first clash's own facts). */
 export interface ChoreClash {
