@@ -4,7 +4,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { buildEngineCore } from "../../src/composition/engineRoot";
 import { VisibleStateService } from "../../src/services/VisibleStateService";
 import { PLAYER } from "../../src/domain/ids";
-import { choreSubject, routineWords } from "../../src/engine/choreFeud";
+import { choreSubject, routineWords, subjectFromWords } from "../../src/engine/choreFeud";
 import { cleanRoutineWords, validRoutine, type Routine } from "../../src/engine/routines";
 
 /**
@@ -81,9 +81,17 @@ describe("the feud subject comes from the pair's own routines (ORW-1611)", () =>
       });
       const events = sess.record.events() as Any[];
       for (const [key, r] of Object.entries((sess.live.choreFeuds ?? {}) as Record<string, { n: number; subject?: string; blown?: true }>)) {
+        if ((r as { fromHistory?: true }).fromHistory) continue; // 12-14 ruling: a pair with an earlier clash on record quarrels about that (feudSubjectFromHistory1611.test.ts)
         const words = key.split("|").flatMap((id) => (sess.live.routines?.[id] ?? []).map(ownWords));
         expect(words.length, `seed ${seed}: the pair's routines are on record`).toBeGreaterThan(0);
         expect(words.some((w) => r.subject!.includes(w)), `seed ${seed}: the subject is written from the pair's own routines`).toBe(true);
+        // review of #4334: from the routine picked at the clash for each of the two (kept by key), not just any routine of theirs
+        const rr = r as { picks?: string[]; place?: string; subject?: string };
+        expect(rr.picks, `seed ${seed}: the picks are kept`).toBeDefined();
+        const ids = key.split("|");
+        const picked = rr.picks!.flatMap((k, i) => (k ? [(sess.live.routines?.[ids[i]!] ?? []).find((x: Routine) => `${x.slot}:${x.place}:${x.action}` === k) as Routine] : []));
+        expect(picked.every(Boolean), `seed ${seed}: each pick is one of that houseguest's routines`).toBe(true);
+        expect(r.subject, `seed ${seed}: the subject is exactly the picked routines' words`).toBe(subjectFromWords(picked.map((x) => routineWords(x)), rr.place!));
         traced++;
         subjects.add(r.subject!);
         const loud = events.filter((e) => e.id === `chore-blowup:${key}`);
@@ -170,9 +178,24 @@ describe("the routine's authored words are the player's only once they know the 
     const first = sess.choreFeudSubject(key, "kitchen", "morning", 41) as string;
     expect(first, "day 1: the player has never seen the routine").not.toContain("private promise");
     expect(sess.live.choreFeuds[key].subject, "the kept subject never carries authored words").not.toContain("private promise");
+    const keptBefore = sess.live.choreFeuds[key].subject as string;
     sess.live.routineSightings = { [a!]: { "morning:kitchen:cook": [1, 2, 3] } };
     expect(sess.choreFeudSubject(key, "kitchen", "morning", 41), "the player knows the routine now").toContain(GIST);
-    expect(sess.live.choreFeuds[key].subject, "the kept subject is unchanged").toBe(sess.live.choreFeuds[key].subject);
+    expect(sess.live.choreFeuds[key].subject, "the kept subject is unchanged").toBe(keptBefore);
+  });
+
+  it("played seam: the words the player learns are the cleaned ones", () => {
+    const sb = new GameSessionRegistry().sandboxFor("feud-gist-cleaned");
+    sb.session.createCharacter({ playerName: "The Player", archetype: "floater", seed: 43 });
+    const sess = sb.session as Any;
+    const [a, b] = sess.house.npcs.map((n: Any) => n.id) as string[];
+    const authored = validRoutine({ slot: "morning", place: "kitchen", action: "cook", gist: "waters\u202e the\u200b plants" }, new Set(["kitchen"]), new Set(["morning"]), new Set(["cook"]));
+    expect(authored?.gist, "cleaned when validated").toBe("waters the plants");
+    sess.live.routines = { ...(sess.live.routines ?? {}), [a!]: [routine({ gist: authored!.gist, source: "authored" })], [b!]: [routine({ slot: "night", action: "tell-stories", place: "living-room" })] };
+    sess.live.routineSightings = { [a!]: { "morning:kitchen:cook": [1, 2, 3] } };
+    const line = sess.choreFeudSubject([a, b].sort().join("|"), "kitchen", "morning", 43) as string;
+    expect(line).toContain("waters the plants");
+    expect(line).not.toMatch(/[\u200b-\u200d\u202a-\u202e]/);
   });
 });
 
@@ -184,6 +207,10 @@ describe("authored routine words are cleaned once, when the routine is validated
     const got = clean("makes\u0085coffee \u009b31mat\u202e dawn\u2066 and\u200b sings\u2060 \u001b[1;31mloudly [31m then\u0007 naps\u007f")!;
     expect(got).toBe("makes coffee at dawn and sings loudly then naps");
     expect(got).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200b-\u200d\u2060\u202a-\u202e\u2066-\u2069]/);
+  });
+
+  it("every Unicode format control goes, left-to-right and right-to-left marks and the Arabic letter mark included", () => {
+    expect(clean("hums\u200e the\u200f tune\u061c softly\ufeff")).toBe("hums the tune softly");
   });
 
   it("ordinary brackets survive", () => {

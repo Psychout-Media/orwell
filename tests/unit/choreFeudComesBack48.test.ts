@@ -23,17 +23,24 @@ describe("a chore quarrel comes back (ORW-48)", () => {
     let blown = 0, repeated = 0;
     for (let seed = 1; seed <= 14 && !(blown && repeated); seed++) {
       let sess: Any;
-      await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 8, onStep: (s) => { sess = s; } });
+      // what the player knew of each pair's routines at the step the blow-up was first seen (not the final knowledge)
+      const knownAtBlowup: Record<string, string[]> = {};
+      const knownNow = (s: Any, key: string): string[] => key.split("|").flatMap((id) => (s.live.routines?.[id] ?? []).filter((x: Any) => x.gist && (s.live.routineSightings?.[id]?.[`${x.slot}:${x.place}:${x.action}`]?.length ?? 0) >= 3).map((x: Any) => x.gist as string));
+      await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 8, onStep: (s: Any) => {
+        sess = s;
+        for (const [key, r] of Object.entries((s.live.choreFeuds ?? {}) as Record<string, { blown?: true }>)) if (r.blown && !knownAtBlowup[key]) knownAtBlowup[key] = knownNow(s, key);
+      } });
       const events = sess.record.events() as Any[];
       for (const [key, r] of Object.entries((sess.live.choreFeuds ?? {}) as Record<string, { n: number; subject?: string; blown?: true }>)) {
         expect(r.subject, `seed ${seed}: every quarrel has a subject`).toBeTruthy();
         const loud = events.filter((e) => e.id === `chore-blowup:${key}`);
-        expect(loud.length, `seed ${seed}: heard once, only from the third`).toBe(r.n >= 3 ? 1 : 0);
+        expect(loud.length, `seed ${seed}: heard once, at most, and never before the third (ORW-1611 slice 2: a pair whose reads recovered may not boil over)`).toBe(r.blown ? 1 : 0);
+        if (r.blown) expect(r.n).toBeGreaterThanOrEqual(3);
         if (r.n >= 2) repeated++;
         if (loud.length) {
           blown++;
           // ORW-1611 review: the line is the kept subject, or (once the player knows a side's routine) that routine's authored words in its place
-          const known = key.split("|").flatMap((id) => (sess.live.routines?.[id] ?? []).filter((x: Any) => x.gist && (sess.live.routineSightings?.[id]?.[`${x.slot}:${x.place}:${x.action}`]?.length ?? 0) >= 3).map((x: Any) => x.gist as string));
+          const known = knownAtBlowup[key] ?? [];
           expect(loud[0].content.includes(r.subject!) || known.some((g) => loud[0].content.includes(g)), "the blow-up is over the pair's sore point").toBe(true);
           expect(loud[0].witnessSet.length, "far more than the two of them").toBeGreaterThan(3);
           expect(loud[0].hidden).toBe(!loud[0].witnessSet.includes("player"));
