@@ -305,10 +305,12 @@ _PERFECT_RE = re.compile(r"\byou(?:['\u2019]ve|\s+have)\s+(?:(?:already|just|fin
 # the grammar of a recap, read ONLY in the decision's own object (the words after the verb up to the clause's end): a counted, every-quantified or empty object right after "to"
 # ("agreed to two deals", "to every deal", "to nothing"), a frequency or span adverbial ("so far", "since", "twice", "again", "three times"), or a closing "before" / "yet" / "ever" /
 # "once" ("agreed to it before"). A word elsewhere in the sentence ("..., and nobody knows yet"), a time point ("before the ceremony", "this week") or a number in the act ("2-1") is not.
-_RECAP_OBJ_RE = re.compile(r"^\s+to\s+(?:\d+|every|each|nothing|no\s+one|nobody|none|two|three|four|five|six|several|many|a\s+few|few)\b", re.IGNORECASE)
+_RECAP_OBJ_RE = re.compile(r"^\s+to\s+(?:\d+\b(?!%)|every|each|nothing|no\s+one|nobody|none|two|three|four|five|six|several|many|a\s+few|few)\b", re.IGNORECASE)
 # "since" is a span only with a time anchor ("since then", "since week one", "since the premiere", "ever since"); "since he lied" is "because"
 _RECAP_ADV_RE = re.compile(r"\b(?:so\s+far|ever\s+since|since\s+(?:then|yesterday|last\s+\w+|(?:week|day|night)\s+\w+|the\s+(?:start|beginning|premiere|first\s+\w+))|twice|thrice|again|\w+\s+times)\b|"
                            r"\b(?:before|yet|ever|once)\s*$", re.IGNORECASE)
+# a frequency adverbial set off by commas right after the verb ("you've volunteered, twice now, to be a pawn") is a recap too
+_RECAP_COMMA_RE = re.compile(r"^\s*,\s*(?:ever\s+since|so\s+far|again|twice|thrice|\w+\s+times)(?:\s+now)?\s*,", re.IGNORECASE)
 _RECAP_TAIL_RE = re.compile(r"^[,;:\u2014]\s*(?:ever\s+since|since\s+then|so\s+far|before|again|twice|\w+\s+times)\s*[.!]?\s*$", re.IGNORECASE)   # "..., ever since."
 
 
@@ -318,7 +320,7 @@ def _perfect_to_simple(outside: str) -> str:
     def fold(m: "re.Match[str]") -> str:
         rest = outside[m.end():]
         obj = re.split(r"[,;:.!?\u2014]", rest, maxsplit=1)[0]
-        if _RECAP_OBJ_RE.match(obj) or _RECAP_ADV_RE.search(obj) or _RECAP_TAIL_RE.match(rest[len(obj):]):
+        if _RECAP_OBJ_RE.match(obj) or _RECAP_ADV_RE.search(obj) or _RECAP_TAIL_RE.match(rest[len(obj):]) or _RECAP_COMMA_RE.match(rest):
             return m.group(0)
         return "you " + _PAST_OF[m.group(1).lower()]
     return _PERFECT_RE.sub(fold, outside)
