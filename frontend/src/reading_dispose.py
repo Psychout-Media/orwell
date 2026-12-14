@@ -720,7 +720,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         pitch2 = pitch_from(res.get("proposals") or [], roster=roster) if ans2 is None else None  # ORW-1629: "I head to the kitchen. Deal: ..." is a walk AND a new pitch: the pitch is put to the engine too, not swallowed by the move
         if pitch2 is not None and not (isinstance(pend, dict) and (pend.get("kind") or "").strip()):
             props = [x for x in (res.get("proposals") or []) if isinstance(x, dict)]
-            i_move = next((i for i, x in enumerate(props) if x.get("kind") == "move"), -1)
+            i_move = next((i for i, x in enumerate(props) if x.get("kind") in ("move", "search", "follow", "call-over")), len(props))  # any act that changes where the player is
             i_pitch = next((i for i, x in enumerate(props) if x.get("kind") == "pitch"), -1)
             said_before = i_pitch < i_move  # said before the walk: heard by who was there; said after it: by who is there now (the engine's own whereabouts)
             who = [pitch2["id"]] if pitch2.get("id") else list(pitch2.get("ids") or [])
