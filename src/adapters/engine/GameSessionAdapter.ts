@@ -4452,9 +4452,9 @@ export class GameSessionAdapter implements GameSession {
   private gameSeed: number | null = null;
   /** ORW-1624: the random per-game salt of the opaque outward event ids (saved in the snapshot, never projected). */
   private eventSalt: string | null = null;
-  /** ORW-1624: random bytes. TEST seam only: `ORWELL_TEST_EVENT_SALT` (set by tests/support/deterministicEventSalt.ts) fixes it so snapshots compared across runs stay comparable; a deployment never sets it. */
-  private static saltEnvWarned = false;
   private static saltFixedWarned = false;
+  private static saltEnvWarned = false;
+  /** ORW-1624: random bytes. TEST seam only: `ORWELL_TEST_EVENT_SALT` (set by tests/support/deterministicEventSalt.ts) fixes it so snapshots compared across runs stay comparable; a deployment never sets it. */
   private static mintEventSalt(): string {
     const fixed = process.env["ORWELL_TEST_EVENT_SALT"];
     if (fixed && (process.env["VITEST"] || process.env["ORWELL_BDD_RUNNER"] === "1")) { // the vitest and the BDD runners only

@@ -66,12 +66,15 @@ export class VisibleStateService {
     this.idSalt = fn;
   }
 
+  /** ORW-1629: opaque-looking ids a rebuilt projection did not hold: asked again, they answer at once instead of projecting the player's whole knowledge on every request. Cleared when a new digest is minted. */
+  private readonly unknownIds = new Set<string>();
+
   /** The opaque outward form of an engine id (cached). */
   private opaque(id: string): string {
     const salt = this.idSalt();
     if (salt !== this.digestSalt) { this.digests.clear(); this.raws.clear(); this.digestSalt = salt; }
     let d = this.digests.get(id);
-    if (d === undefined) { d = digestId(id, salt); this.digests.set(id, d); this.raws.set(d, id); }
+    if (d === undefined) { d = digestId(id, salt); this.digests.set(id, d); this.raws.set(d, id); this.unknownIds.clear(); }
     return d;
   }
 
@@ -81,8 +84,11 @@ export class VisibleStateService {
    */
   resolveOpaqueId(id: string, entity: EntityId): string {
     if (!id.startsWith("ev:")) return id;
+    if (this.unknownIds.has(id) && this.digestSalt === this.idSalt()) return id;
     if (!this.raws.has(id) || this.digestSalt !== this.idSalt()) this.getVisibleStateFor(entity);
-    return this.raws.get(id) ?? id;
+    const raw = this.raws.get(id);
+    if (raw === undefined) { if (this.unknownIds.size >= 256) this.unknownIds.clear(); this.unknownIds.add(id); }
+    return raw ?? id;
   }
 
   /**
@@ -123,6 +129,16 @@ export class VisibleStateService {
   }
 
   /**
+   * ORW-1624: the pathway as the player may hold it. An overheard fact's pathway carries the hidden scene's own id (`overheard:offscreen:<type>:<event count>:...`), which names the scene's kind
+   * and counts the events: only the kind crosses ("overheard"). Who told them ("told-by:<houseguest>") is a person the player met, so it stays; "witnessed", "diary-room" and the like are kinds already.
+   */
+  private outwardPathway(pathway: string): string {
+    if (pathway.startsWith("told-by:")) return pathway;
+    const colon = pathway.indexOf(":");
+    return colon < 0 ? pathway : pathway.slice(0, colon);
+  }
+
+  /**
    * Project one knowledge fact into its OUTWARD-safe shape (#1239 — the Memory Wall projection audit):
    *   - STRIP `originalContent` — the undistorted TRUTH behind a distorted belief. The player does not
    *     hold that; carrying it outward leaks truth through the distortion model (0002/0094 dramatic
@@ -136,16 +152,6 @@ export class VisibleStateService {
    * `content` is already scrubbed by the caller. Byte-identical for a plain witnessed fact (no belief
    * metadata ⇒ no numbers to strip; `confidenceBand`="clearly" from the default certainty, `distorted`=false).
    */
-  /**
-   * ORW-1624: the pathway as the player may hold it. An overheard fact's pathway carries the hidden scene's own id (`overheard:offscreen:<type>:<event count>:...`), which names the scene's kind
-   * and counts the events: only the kind crosses ("overheard"). Who told them ("told-by:<houseguest>") is a person the player met, so it stays; "witnessed", "diary-room" and the like are kinds already.
-   */
-  private outwardPathway(pathway: string): string {
-    if (pathway.startsWith("told-by:")) return pathway;
-    const colon = pathway.indexOf(":");
-    return colon < 0 ? pathway : pathway.slice(0, colon);
-  }
-
   private toPlayerKnowledge(fact: KnowledgeFact, rank: number): KnowledgeFact {
     // Omit the truth-leak + raw-number fields; keep everything else (id, content, pathway, subject, …).
     const { originalContent, confidence, distortion, hops, ...safe } = fact;

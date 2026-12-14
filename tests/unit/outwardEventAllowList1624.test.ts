@@ -80,6 +80,23 @@ describe("the outward event is an allow-list (ORW-1624)", () => {
     expect(fresh.resolveOpaqueId("roomlife:raw|npc:1|3", PLAYER), "an engine id passes through").toBe("roomlife:raw|npc:1|3");
   });
 
+  it("ORW-1629: a sourceEventId crosses opaque and resolves back, and an unknown opaque id does not re-project the knowledge on every call", () => {
+    const c = buildEngineCore();
+    c.knowledge.seedBelief(PLAYER, { content: "a thing", factId: "roomlife:slot|npc:3|57", sourceEventId: "roomlife:slot|npc:3|58" } as never, "witnessed");
+    const v = new VisibleStateService(c.events, c.knowledge);
+    v.setIdSalt(() => "s");
+    const [k] = v.getVisibleStateFor(PLAYER).knowledge;
+    expect(k!.sourceEventId).toMatch(/^ev:[0-9a-f]{16}$/);
+    expect(JSON.stringify(k)).not.toContain("58");
+    expect(v.resolveOpaqueId(k!.sourceEventId!, PLAYER)).toBe("roomlife:slot|npc:3|58");
+    let projections = 0;
+    const real = v.getVisibleStateFor.bind(v);
+    v.getVisibleStateFor = ((e: never) => { projections++; return real(e); }) as typeof v.getVisibleStateFor;
+    const bogus = "ev:0000000000000000";
+    for (let i = 0; i < 5; i++) expect(v.resolveOpaqueId(bogus, PLAYER)).toBe(bogus);
+    expect(projections, "one rebuild for the first miss, then the miss is remembered").toBe(1);
+  });
+
   it("the salt is random per game, saved in the snapshot and restored; it is not derived from the seed a player can choose", () => {
     const fixed = process.env["ORWELL_TEST_EVENT_SALT"]; delete process.env["ORWELL_TEST_EVENT_SALT"]; // the real source: random bytes (the suite fixes one)
     try {
