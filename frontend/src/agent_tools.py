@@ -185,7 +185,8 @@ NARRATOR_STATE_CHANGING_TOOLS = frozenset({
 NARRATOR_READING_OWNED_TOOLS = frozenset({
     "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy", "makeDeal", "callInFavor",
     "runCompetition", "submitDecision", "recordInteraction",  # ORW-1248 (slice 6: recordInteraction; the reading and the scene belt record the player's scenes) (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
-    "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",  # ORW-1541. exposeSecret and tradeSecret stay: the reading never proposes a bluff
+    "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",  # ORW-1541
+    "exposeSecret", "tradeSecret",  # ORW-1248 (step 3, slice 7): the reading puts them to the game, a bluff included
 })
 
 GAME_TOOL_OPTIONAL = frozenset({
