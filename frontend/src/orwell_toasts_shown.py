@@ -88,10 +88,15 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None) -> int:
         if call is None:
             from src.llm_core import llm_tool_call_async as call
         _LAST[key] = text  # marked before the call: a reading that times out is not paid for twice in one turn
-        shown = await _read(text, names, ep, call)
+        try:
+            shown = await _read(text, names, ep, call)
+            res = await asyncio.wait_for(orwell_engine.record_toasts_shown(shown, user=owner), TIMEOUT_S) if shown else None  # bounded like the reading: a Stop must not wait out the engine client's own 30 s
+        except asyncio.CancelledError:  # a Stop mid-reading or mid-write: whether the write reached the engine is unknown, so the stop path reads this same reply again (the engine's own done-check makes a repeat safe)
+            if _LAST.get(key) == text:
+                _LAST.pop(key, None)
+            raise
         if not shown:
             return 0
-        res = await orwell_engine.record_toasts_shown(shown, user=owner)
         n = int((res or {}).get("recorded") or 0)
         if n:
             logger.info("[orwell] champagne circle: %d toast(s) shown ahead of their release recorded for user=%s", n, owner)
