@@ -25,10 +25,11 @@ sys.path.insert(0, str(ROOT / "scripts" / "live-run"))
 sys.path.insert(0, str(ROOT / "scripts" / "rehearsal-kit"))
 lcheck = importlib.import_module("live_check")
 routes = importlib.import_module("routes.admin_live_check_routes")
-middleware = importlib.import_module("core.middleware")
 from core.auth import AuthManager
 
-HDR = {middleware.INTERNAL_TOOL_HEADER: middleware.INTERNAL_TOOL_TOKEN}
+from _admin_session import SESSION_COOKIE, install_session_auth
+
+HDR: dict = {}   # ORW-179: the fixture's REAL admin session cookie (the retired internal token is gone); set by the app fixture
 
 
 # -- (1) the hold, in real bash ---------------------------------------------------------------------------------------
@@ -91,6 +92,9 @@ def app(tmp_path, monkeypatch):
     a.state.auth_manager = AuthManager(auth_path=str(tmp_path / "auth.json"))
     a.state.auth_manager.create_user("opsadmin", "a-long-enough-admin-password", is_admin=True)
     a.include_router(routes.setup_admin_live_check_routes())
+    admin, _player = install_session_auth(a, tmp_path, mgr=a.state.auth_manager)
+    HDR.clear()
+    HDR["Cookie"] = f"{SESSION_COOKIE}={admin[SESSION_COOKIE]}"
     return a
 
 

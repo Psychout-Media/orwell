@@ -1203,6 +1203,16 @@ revert_failed_update() {
   return 3
 }
 
+# ORW-1475: the first real turn on the new build failed within the watch window after the switch. The rollback pair was recorded at the commit point, so the previous
+# build comes back through the same hand-over in reverse: this run lets go of the update lock and becomes `--rollback` (which switches back without a watch of its own).
+watch_failed_roll_back() {
+  echo "==> the new build's first real turn failed within ${ORWELL_UPDATE_WATCH_SECONDS:-60}s of the switch: putting the previous build back (orwell-update.sh --rollback)"
+  ! declare -F ops_progress_fail >/dev/null || ops_progress_fail "the new build's first real turn failed after the switch: rolling back to the previous build"
+  [[ -z "${ORWELL_UPDATE_LOCK_FD:-}" ]] || flock -u "$ORWELL_UPDATE_LOCK_FD" 2>/dev/null || true
+  export ORWELL_UPDATE_WATCH_SECONDS=0
+  exec bash "${BASH_SOURCE[0]}" --rollback
+}
+
 on_update_exit() {
   local rc=$? rrc=0
   trap - EXIT
@@ -1257,6 +1267,7 @@ if [[ "$ROLLBACK" -eq 1 ]]; then
     play_follow_rollback || true
     # ORW-1475: a rollback is the same hand-over in reverse. A commit from before in-place updates has no slot program, so the drop-ins come out first.
     RB_SWITCHED=0
+    export ORWELL_UPDATE_WATCH_SECONDS=0   # a rollback is not watched: there is nothing older to go back to
     if type orwell_inplace_reconcile >/dev/null 2>&1 && [[ "$FRONTEND_SVC" == orwell-frontend ]]; then
       orwell_inplace_reconcile "$APP_DIR" "$ENV_FILE" keep
       systemctl daemon-reload
@@ -1569,8 +1580,7 @@ if [[ -f "$ENV_FILE" && -r "$ENV_DEFAULTS_LIB" ]]; then
   fi
 fi
 
-# ORW-1173: ORWELL_INTERNAL_TOKEN minted once when absent (never overwritten, never printed): see deploy/ensure-internal-token.sh.
-[[ -f "$ENV_FILE" && -r "${APP_DIR}/deploy/ensure-internal-token.sh" ]] && { bash "${APP_DIR}/deploy/ensure-internal-token.sh" "$ENV_FILE" || echo "==> warning: could not ensure ORWELL_INTERNAL_TOKEN"; }
+# ORW-179: no front-end internal token is minted any more (the ops scripts log in as an admin); a box's old ORWELL_INTERNAL_TOKEN line is inert.
 
 # Resolve the embedding-model cache dir the ENGINE will actually read, so the prefetch below warms the
 # SAME dir. A box installed with a custom DATA_DIR pins ORWELL_EMBED_CACHE off it — hardcoding
@@ -2091,7 +2101,12 @@ else
   if [[ $RESTART_ONLY -eq 0 && $FORCE_NOW -eq 0 ]] && type orwell_inplace_ready >/dev/null 2>&1; then
     if orwell_inplace_ready "$APP_DIR"; then
       ops_progress_step 4 "switching to the new build (the game stays up)"
-      ! orwell_inplace_switch "$APP_DIR" "$ENV_FILE" "$RESTART_SCOPE" "$(! declare -F update_restarted_sha_read >/dev/null || update_restarted_sha_read)" || __SWITCHED=1
+      __sw_rc=0
+      orwell_inplace_switch "$APP_DIR" "$ENV_FILE" "$RESTART_SCOPE" "$(! declare -F update_restarted_sha_read >/dev/null || update_restarted_sha_read)" || __sw_rc=$?
+      case "$__sw_rc" in
+        0) __SWITCHED=1 ;;
+        4) __SWITCHED=1; __WATCH_FAILED=1 ;;   # ORW-1475: switched, then the new build's first real turn failed: put the previous build back below
+      esac
     elif orwell_inplace_installed; then
       RESTART_SCOPE=both   # the drop-ins are new (or a unit is not under them yet): both units restart onto them
     fi
@@ -2173,6 +2188,7 @@ else
   ops_run_record 0   # ORW-1048: see the --no-restart branch
   trap - EXIT
   ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485
+  [[ "${__WATCH_FAILED:-0}" -ne 1 ]] || watch_failed_roll_back   # ORW-1475: does not return
   if [[ $__SWITCHED -eq 1 ]]; then ops_progress_done "updated — switched with the game up"; else ops_progress_done "updated — services restarting"; fi
 fi
 echo "==> update complete ($(git -C "$APP_DIR" rev-parse --short HEAD)); previous build kept for --rollback."

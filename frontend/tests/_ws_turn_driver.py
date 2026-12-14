@@ -85,13 +85,14 @@ def _scoped_id(client_msg_id: str) -> str:
 
 
 def ws_turn(fbase: str, session_id: str, text: str, *, mode: str = "agent", timeout: float = 180.0,
-            headers: Optional[dict] = None, client_msg_id: Optional[str] = None, collect: bool = True) -> dict:
+            headers: Optional[dict] = None, client_msg_id: Optional[str] = None, collect: bool = True, live: Optional[dict] = None) -> dict:
     """Drive ONE turn over the socket. Returns {"canonical", "events", "text", "saved", "done", "body", "reconnects"}; raises WsTurnError on a typed refusal or a timeout.
-    `collect=False` returns as soon as the turn is accepted (the run is kicked; the caller does not read the stream)."""
+    `collect=False` returns as soon as the turn is accepted (the run is kicked; the caller does not read the stream). `live`: a dict the driver fills as it reads (its "text" grows with each public delta), so a caller on another thread can wait on what the client has actually received."""
     from websockets.sync.client import connect
     deadline = time.time() + timeout
     cmid = _scoped_id(client_msg_id) if client_msg_id else f"drv_{int(time.time() * 1000)}"
-    out: dict = {"canonical": session_id, "events": [], "text": "", "saved": [], "done": False, "body": "", "reconnects": 0}
+    out: dict = live if live is not None else {}
+    out.update({"canonical": session_id, "events": [], "text": "", "saved": [], "done": False, "body": "", "reconnects": 0})
     accepted = False  # the server acked the turn: a later drop only re-subscribes, it never resends
     while True:
         try:
