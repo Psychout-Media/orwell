@@ -5441,7 +5441,7 @@ def _name_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bo
 _ENTRANCE_BARE = r"enter|enters|entered|entering|arrive|arrives|arrived|arriving|appear|appears|appeared|joins|joined|rejoins|rejoined"
 _ENTRANCE_DIR = (r"walk|walks|walked|come|comes|came|coming|step|steps|stepped|stroll|strolls|strolled|wander|wanders|wandered|slip|slips|slipped|stride|strides|strode|saunter|saunters|"
                  r"sauntered|drift|drifts|drifted|burst|bursts|barge|barges|barged|pad|pads|padded|stomp|stomps|stomped|breeze|breezes|breezed|pop|pops|popped|show|shows|showed")
-_ENTRANCE_PARTICLE = r"(?:in|into|inside|over|up|through|toward|towards|across|along|around|out\s+of|down|downstairs|upstairs|from)\b"
+_ENTRANCE_PARTICLE = r"(?:in|into|inside|over|up|through|toward|towards|across|along|around|out\s+of|down\s+(?:the|to|into)|downstairs|upstairs|from)\b"
 
 
 def _arrival_staged(sentence: str, name: str) -> bool:
