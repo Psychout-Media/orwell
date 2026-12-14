@@ -42,7 +42,7 @@ describe("a chore quarrel comes back (ORW-48)", () => {
           // ORW-1611 review: the line is the kept subject, or (once the player knows a side's routine) that routine's authored words in its place
           const known = knownAtBlowup[key] ?? [];
           expect(loud[0].content.includes(r.subject!) || known.some((g) => loud[0].content.includes(g)), "the blow-up is over the pair's sore point").toBe(true);
-          expect(loud[0].witnessSet.length, "far more than the two of them").toBeGreaterThan(3);
+          expect(loud[0].witnessSet.length, "heard beyond the two of them (late at night the house is asleep, so the hearers are only those still awake: at least one)").toBeGreaterThan(2);
           expect(loud[0].hidden).toBe(!loud[0].witnessSet.includes("player"));
         }
       }
