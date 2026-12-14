@@ -371,7 +371,39 @@ export class Orchestrator {
    *  nothing to add is a clean no-op, not a `no-daily-event` fault (the daily-event invariant is
    *  the live loop's own beats, not this supplementary tick). Non-degradation and the Vault Wall are
    *  still enforced. A direct off-screen tick (no flag) keeps the daily-event check. */
+  /**
+   * ORW-1628: a tick never re-enters itself. The house-life tick persists mid-tick (`campaignTick` -> `formNpcAlliances` -> `persist` -> the registry commit -> `maybeTurnDrivenTick`), which used to start a
+   * NESTED tick (its own house-life stretch and 0091 check) before the outer tick reached its check (ORW-1614). A tick requested while one runs for the same user is queued and runs right after the outer
+   * tick finishes, inside the same `advance` call: deferred, never dropped. It takes a fresh baseline (the one it was asked with is mid-tick) and keeps its own rng.
+   */
+  private readonly ticking = new Set<string>();
+  private readonly deferredTicks = new Map<string, Array<{ trigger: Trigger; opts: { supplementary?: boolean; rng?: SeededRandom; settleOnly?: boolean } }>>();
   advance(user: string, trigger: Trigger, opts: { baseline?: SessionSnapshot; supplementary?: boolean; rng?: SeededRandom; settleOnly?: boolean } = {}): AdvanceResult {
+    if (trigger === "offscreen-tick" && this.ticking.has(user)) {
+      const { baseline: _mid, ...rest } = opts; // eslint-disable-line @typescript-eslint/no-unused-vars
+      const q = this.deferredTicks.get(user) ?? [];
+      q.push({ trigger, opts: rest });
+      this.deferredTicks.set(user, q);
+      return { events: 0, integrity: "ok", faults: [] };
+    }
+    if (trigger !== "offscreen-tick") return this.advanceOnce(user, trigger, opts);
+    this.ticking.add(user);
+    let result: AdvanceResult;
+    try {
+      result = this.advanceOnce(user, trigger, opts);
+      for (let q = this.deferredTicks.get(user); q && q.length > 0; q = this.deferredTicks.get(user)) {
+        const next = q.shift()!;
+        const r = this.advanceOnce(user, next.trigger, next.opts); // may queue more; the loop drains them
+        if (r.integrity === "fault") result = r;
+      }
+    } finally {
+      this.ticking.delete(user);
+      this.deferredTicks.delete(user);
+    }
+    return result;
+  }
+
+  private advanceOnce(user: string, trigger: Trigger, opts: { baseline?: SessionSnapshot; supplementary?: boolean; rng?: SeededRandom; settleOnly?: boolean } = {}): AdvanceResult {
     // The circuit breaker (B58/E6): after repeated identical faults, off-screen ticks SKIP this
     // sandbox instead of blindly retrying — the flag shows in health; a good player turn resets it.
     if (trigger === "offscreen-tick" && this.circuitOpen(user)) {
@@ -1204,10 +1236,8 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // is untouched. When on, the fire check runs on a DEDICATED rng INSIDE the session (never this shared
   // stream above) — the load-bearing calibration-neutrality guarantee. The precipitant is THIS tick's fresh
   // sparks: a conflict/betrayal scene anchors the eruption to a live moment (the no-cold-open guarantee).
-  // ORW-1614 (traced on played seed 11): this check is always reached by the tick that ran house life, but not always FIRST. `campaignTick` (above) can persist (`formNpcAlliances` -> `persist` ->
-  // the registry commit -> `commitPlayerTurn` -> `maybeTurnDrivenTick`), and when the in-game hour allows it that starts a NESTED tick (its own house-life stretch and its own check) before this
-  // outer tick gets here. So the outer stretch's check runs after the nested tick's, in the same outer `advance`. Nothing is skipped or thrown; anything held for "the next check" (the ORW-1611
-  // boiling-over spark) is spent by whichever check runs next. tests/unit/triggerCheckReachedSameTick1614.test.ts pins that every outer tick that ran house life also ran the check.
+  // ORW-1614/ORW-1628: this check is reached by the same tick that ran house life, before any other tick starts: a tick requested while this one runs (`campaignTick` persists mid-tick) is queued by
+  // `Orchestrator.advance` and runs after this tick ends, never nested inside it. tests/unit/triggerCheckReachedSameTick1614.test.ts pins it.
   if (sandbox.session.triggersEnabledNow()) {
     const precipitants = new Map<EntityId, number>();
     for (const s of scenes) {
