@@ -37,8 +37,12 @@ def test_no_module_calls_a_narration_driven_npc_move_path():
 
 def test_the_pins_still_match_the_shapes_they_name():
     """A rename must not turn the pin above into a silent pass: each pattern matches its own old shape."""
-    for _what, pat in PATHS:
-        assert re.search(pat, "x = await _auto_move_npc(a)\nwant_npc_move(\nawait _sr.reconcile(u)\n_note_belt(o, \"companion-reseat\")\n")
+    shapes = ["x = await _auto_move_npc(a)", "y = _move_npc_extract(a)", 'z = "auto-move-npc"', "if want_npc_move(a):", 'k = "belt-want-npc-move"', "await _sr.reconcile(u)", "def reconcile(u):",
+              "if should_reconcile(u):", '_note_belt(o, "companion-reseat")']
+    for _what, pat in PATHS:   # every alternative of every pattern is matched by its own shape
+        assert sum(bool(re.search(pat, sh)) for sh in shapes) >= 1, pat
+    for sh in shapes:
+        assert any(re.search(pat, sh) for _w, pat in PATHS), sh
 
 
 def test_the_removed_callables_are_not_defined_anywhere():
@@ -66,3 +70,8 @@ def test_an_arrival_names_the_subject_not_a_mention_of_them():
 def test_a_nearby_houseguest_walking_into_the_players_room_is_caught_though_the_sentence_names_where_they_came_from():
     from routes.chat_helpers import _arrival_staged_unique as a
     assert a("Bo Lane walks in from the kitchen.", "Bo Lane", {"bo": 1})
+
+
+def test_an_outward_phrase_is_not_an_arrival():
+    from routes.chat_helpers import _arrival_staged as a
+    assert not a("Bo Lane walks out of the kitchen.", "Bo Lane") and not a("Bo Lane walks from the kitchen.", "Bo Lane")
