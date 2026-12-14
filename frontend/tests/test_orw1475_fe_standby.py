@@ -76,13 +76,7 @@ def test_each_front_end_writes_its_own_inflight_file_and_the_reader_sums_them(tm
     assert ti.current_total() == 0
 
 
-def _free_port():
-    import socket
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
+from _ports import free_port as _free_port  # ORW-1606: a held port, not a probe that is closed before the child binds
 
 
 def _get(url):
