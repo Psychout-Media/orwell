@@ -319,3 +319,19 @@ def test_the_delivered_reply_counter_reads_the_same_cast_as_the_rule(monkeypatch
     assert notes == [], "the player's own target, named by its unique surname, was counted"
     agent_loop._count_spoken_for("You vote out Will Foxtrot.", "u", "I will vote out the nominee.")
     assert notes == [("player-spoken-for", 1)]
+
+
+def test_a_long_run_of_one_feeling_verb_is_read_in_linear_time():
+    """ORW-1618 follow-up: "I don't trust trust trust ..." re-read the whole tail for every use of the verb (6 s at 96k characters)."""
+    import time
+    from src.player_voice_guard import _player_said_negative_feeling
+    typed = "I " + "don't trust " * 4000   # every use carries its own negative, so every use reads its target
+    t0 = time.perf_counter()
+    _player_said_negative_feeling("trust", ["Houseguest", "A"], typed)
+    assert time.perf_counter() - t0 < 3
+
+
+def test_the_negative_feeling_still_covers_its_own_target():
+    from src.player_voice_guard import _player_said_negative_feeling
+    assert _player_said_negative_feeling("trust", ["Alpha"], "I don't trust Alpha.")
+    assert not _player_said_negative_feeling("trust", ["Bravo"], "I don't trust Alpha.")

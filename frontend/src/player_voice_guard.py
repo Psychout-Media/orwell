@@ -604,6 +604,9 @@ def _player_forms(pm_words: List[str]) -> set:
 _PM_NEG_RE = re.compile(r"\b(?:not|never|cannot|can'?t|don'?t|doesn'?t|couldn'?t|won'?t|no\s+longer)\b", re.IGNORECASE)
 
 
+_NEG_PIECE_MAX = 300   # characters of a feeling's target read after the verb: a name typed further away than this is not its target
+
+
 def _player_said_negative_feeling(verb: str, after: List[str], player_msg: Any) -> bool:
     """True when the player's own message holds the same feeling in the negative about the same target ("I can't trust A" covers "You can't trust A", never "You can't trust B"): the
     narrator's object (`after`, the words past the feeling verb) names nobody the player's clause does not."""
@@ -615,7 +618,8 @@ def _player_said_negative_feeling(verb: str, after: List[str], player_msg: Any) 
             # holds no negative feeling about A); its target is what follows it up to the next comma ("I don't trust A, but I trust B" is negative about A only)
             head = re.split(r",", clause[prev:m.start()])[-1]
             prev = m.end()
-            piece = re.split(r",", clause[m.start():])[0]
+            end = clause.find(",", m.start())
+            piece = clause[m.start():(m.start() + _NEG_PIECE_MAX if end < 0 else min(end, m.start() + _NEG_PIECE_MAX))]   # bounded: a long run of the verb with no comma re-read the whole tail for every use (quadratic)
             if _PM_NEG_RE.search(head) and not _names_new_target(after, _norm_words(piece), piece):
                 return True
     return False
