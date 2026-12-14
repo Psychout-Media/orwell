@@ -15573,6 +15573,8 @@ async def _stream_agent_loop_impl(
             from src.one_check_rules import overclaim as _oc_belt
             if _oc_on and all(_oc_defers(r) for r in _oc_belt.BELT_RULES):  # ORW-1249 S9: every family the belt covers is judged by the check before display
                 raise _OcBeltDeferred()
+            if _no_stitch_now():  # ORW-1306: a held reply is judged whole (no excision), so its saved text must not be excised either: shown and saved stay the same text
+                raise _OcBeltDeferred()
             _s2a = await _enforce_grounded(owner, _turn_narration_full, _desync_tool_names)
             if _s2a.action == "replaced" and _s2a.text and _s2a.text.strip():
                 logger.warning("[orwell] S2a REALIGNED an ungrounded closed-set draft in-turn "

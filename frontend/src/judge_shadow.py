@@ -35,7 +35,7 @@ def note_slip(owner, dimension: str) -> None:
         register_all()
         d = str(dimension)[:16]
         led.note_counter(owner, "judge-slip:" + d)
-        if not caught_by_one_check(d, led.peek_counters(owner)):
+        if not caught_by_one_check(d, led.this_turn_counters(owner)):
             led.note_counter(owner, "judge-uncaught:" + d)
     except Exception:  # failsoft-ok: accounting only
         pass
