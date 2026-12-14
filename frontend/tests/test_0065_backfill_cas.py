@@ -103,26 +103,6 @@ def test_make_deal_backfill_attaches_token_and_refreshes(monkeypatch):
     assert chat_helpers.last_beat_seq("owner") == 21
 
 
-def test_move_to_backfill_attaches_token_and_refreshes(monkeypatch):
-    """`_auto_move_player` passes the current last-seen beatSeq and refreshes from the response."""
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 30
-    captured = {}
-
-    async def fake_llm(*a, **k):
-        return '{"room":"kitchen"}'
-
-    async def fake_move_to(room, expected_beat_seq=None, user=None):
-        captured["expected_beat_seq"] = expected_beat_seq
-        return {"whereabouts": {"room": room}, "beatSeq": 31}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "move_to", fake_move_to)
-
-    out = _run(al._auto_move_player("You drift into the kitchen.", "I head to the kitchen", "url", "m", {}, "owner"))
-    assert out is True
-    assert captured["expected_beat_seq"] == 30
-    assert chat_helpers.last_beat_seq("owner") == 31
-
 
 def test_e22_fallback_record_attaches_token_and_refreshes(monkeypatch):
     """The E22 `ensure_turn_recorded` fallback (an FE-issued recordInteraction in chat_helpers) also
@@ -260,33 +240,6 @@ def test_normal_turn_make_deal_never_self_409s(monkeypatch):
     assert chat_helpers.stale_beat_rejections() == 0
 
 
-def test_normal_turn_move_never_self_409s(monkeypatch):
-    seq = {"v": 70}
-
-    async def fake_llm(*a, **k):
-        return '{"room":"backyard"}'
-
-    async def fake_status(user=None):
-        return {"phase": "social", "pending": None, "veto": {}, "beatSeq": seq["v"]}
-
-    async def fake_state(user=None, **kw):
-        return {"phase": "social", "week": 1, "finished": False, "house": [], "beatSeq": seq["v"]}
-
-    async def fake_move_to(room, expected_beat_seq=None, user=None):
-        if expected_beat_seq is not None and expected_beat_seq != seq["v"]:
-            raise _stale_409(seq["v"])
-        seq["v"] += 1
-        return {"whereabouts": {"room": room}, "beatSeq": seq["v"]}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-    monkeypatch.setattr(orwell_engine, "move_to", fake_move_to)
-
-    _run(chat_helpers._capture_beat_signature("owner"))
-    assert _run(al._auto_move_player("You step out back.", "let's go out back", "url", "m", {}, "owner")) is True
-    assert chat_helpers.stale_beat_rejections() == 0
-
 
 # ── 3. a stale 409 on a back-fill is reconciled-and-RE-ATTEMPTED against the fresh beatSeq (#591) ── #
 #
@@ -370,36 +323,6 @@ def test_record_backfill_stale_twice_defers_instead_of_dropping(monkeypatch):
     # CON-11: the fold is DEFERRED, not dropped — it must land on a later opportunity, never evaporate.
     assert chat_helpers.deferred_fold_count("owner") == 1
 
-
-def test_move_backfill_stale_twice_still_drops_no_defer(monkeypatch):
-    """A moveTo back-fill (no `defer_fold=True` — a positional belt, not a consequence fold) keeps the
-    PRE-CON-11 reconcile-and-skip behavior on a double stale-409: nothing is queued, since re-applying a
-    much-later stale location would be actively wrong, not merely late."""
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 4
-    calls = {"n": 0}
-
-    async def fake_llm(*a, **k):
-        return '{"room":"kitchen"}'
-
-    async def fake_move_to(room, expected_beat_seq=None, user=None):
-        calls["n"] += 1
-        raise _stale_409(9 + calls["n"])
-
-    async def fake_status(user=None):
-        return {"week": 3, "phase": "veto", "pending": None, "veto": {}, "beatSeq": 99}
-
-    async def fake_state(user=None, **kw):
-        return {"week": 3, "phase": "veto", "finished": False, "house": [], "beatSeq": 99}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "move_to", fake_move_to)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-
-    out = _run(al._auto_move_player("You drift into the kitchen.", "I head to the kitchen", "url", "m", {}, "owner"))
-    assert out is False
-    assert calls["n"] == 2
-    assert chat_helpers.deferred_fold_count("owner") == 0, "moveTo is never deferred, only re-derived"
 
 
 # ── 3b. CON-11 — a deferred fold LANDS on the next back-fill opportunity, never lost, never doubled ── #
@@ -509,36 +432,6 @@ def test_make_deal_backfill_stale_409_is_reattempted(monkeypatch):
     assert chat_helpers.last_beat_seq("owner") == 16        # off the successful retry's response
 
 
-def test_move_backfill_stale_409_is_reattempted(monkeypatch):
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 4
-    calls = {"n": 0}
-
-    async def fake_llm(*a, **k):
-        return '{"room":"kitchen"}'
-
-    async def fake_move_to(room, expected_beat_seq=None, user=None):
-        calls["n"] += 1
-        if expected_beat_seq != 22:
-            raise _stale_409(22)
-        return {"whereabouts": {"room": room}, "beatSeq": 23}
-
-    async def fake_status(user=None):
-        return {"week": 5, "phase": "hoh-competition", "pending": None, "veto": {}, "beatSeq": 22}
-
-    async def fake_state(user=None, **kw):
-        return {"week": 5, "phase": "hoh-competition", "finished": False, "house": [], "beatSeq": 22}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "move_to", fake_move_to)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-
-    out = _run(al._auto_move_player("You head to the kitchen.", "I head to the kitchen", "url", "m", {}, "owner"))
-    assert out is True                                      # re-attempted against the fresh seq (#591)
-    assert calls["n"] == 2
-    assert chat_helpers.stale_beat_rejections() == 1
-    assert chat_helpers.last_beat_seq("owner") == 23
-
 
 def test_e22_fallback_stale_409_is_retried_then_deferred_never_dropped(monkeypatch):
     """#1537 / audit A-S3: the E22 floor digest is FREQUENTLY the scene's SOLE consequence fold, so a
@@ -603,7 +496,6 @@ def test_backfills_are_wired_through_the_cas_helper():
     assert "async def _backfill_with_cas" in src
     assert "_backfill_with_cas(owner, _oe.record_interaction" in src
     assert "_backfill_with_cas(owner, _oe.make_deal" in src
-    assert "_backfill_with_cas(owner, _oe.move_to" in src
     # the helper attaches the token, refreshes from the response, and skips a stale 409
     assert "expected_beat_seq=_ch.last_beat_seq(owner)" in src
     assert "_ch._refresh_beat_seq(owner" in src

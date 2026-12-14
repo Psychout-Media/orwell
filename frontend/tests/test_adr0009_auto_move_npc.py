@@ -186,7 +186,7 @@ def test_auto_move_npc_is_wired_into_the_finishing_block():
     assert "(not npc_moved)" in _gates and "turn_npc_move_nudges < max_npc_move_nudges" in _gates
     assert "_MOVE_SIGNAL_RE.search(_turn_narration_visible)" in js
     # the fetch-guard includes the NPC-move belt, and the call site fires inside it — VISIBLE narration
-    assert "_want_move or _want_npc_move" in js
+    assert "_want_npc_move" in js
     assert "await _auto_move_npc(_turn_narration_visible, _last_user_for_move" in js
     # model-driven moveHouseguest always wins (_npc_moved short-circuits _want_npc_move)
 
