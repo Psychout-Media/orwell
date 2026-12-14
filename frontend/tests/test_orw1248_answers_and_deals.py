@@ -32,7 +32,7 @@ class OfferEng(Eng):
     async def get_game_state(self, user=None, **k):
         st = await super().get_game_state(user=user)
         if self.offer:
-            st["openDealOffer"] = {"from": {"id": "hg1", "name": "Alpha Stone"}, "terms": "a safety deal"}
+            st["openDealOffer"] = {"from": {"id": "hg1", "name": "the HOH"}, "terms": "a safety deal"}
         return st
 
     async def submit_decision(self, decision, user=None, **k):

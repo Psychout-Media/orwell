@@ -87,7 +87,9 @@ def _reading_kinds(owner) -> Optional[set]:
         from src import reading_turn as _rt
         if not _rt.turn_was_read(owner):
             return None
-        res = _rt.take(owner) or {}
+        res = _rt.take(owner)
+        if not isinstance(res, dict):  # a reading that was evicted or cleared is no reading: not an empty one that would count every commit as missed
+            return None
         kinds = {str(p.get("kind")) for p in res.get("proposals") or [] if isinstance(p, dict)}
         for p in res.get("proposals") or []:  # ORW-1299: a private talk is a move or call-over with `private`, and an alliance is a pitch of that social kind: distinct from plain talk and plain pitch
             if isinstance(p, dict):

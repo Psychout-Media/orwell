@@ -85,7 +85,7 @@ def test_the_removed_extractors_are_measured_by_one_read_only_question():
     async def call(**kw):
         calls.append(kw)
         return '{"commits":[{"kind":"move","who":null},{"kind":"promise","who":"npc:2"},{"kind":"offer-answer","who":"npc:2"},{"kind":"nonsense","who":null}]}'
-    out = asyncio.run(sx.read_turn(U, "I go to the kitchen and say yes", "They walk.", [{"id": "npc:2", "name": "Ana"}], call))
+    out = asyncio.run(sx.read_turn(U, "I go to the kitchen and say yes", "They walk.", [{"id": "npc:2", "name": "A houseguest"}], call))
     assert sorted(out) == ["move", "offer-answer"] and len(calls) == 1  # the promise was proposed by the reading too
     assert _counters() == {"shadow-covered:auto-record-promise": 1, "shadow-would:auto-move-player": 1, "shadow-would:auto-answer-deal-offer": 1}
 
@@ -94,7 +94,7 @@ def test_an_offer_answer_the_reading_carried_is_covered():
     _read(answer=True)
     async def call(**kw):
         return '{"commits":[{"kind":"offer-answer","who":"npc:2"}]}'
-    assert asyncio.run(sx.read_turn(U, "yes", "x", [{"id": "npc:2", "name": "Ana"}], call)) == []
+    assert asyncio.run(sx.read_turn(U, "yes", "x", [{"id": "npc:2", "name": "A houseguest"}], call)) == []
 
 
 def test_the_season_report_gives_the_rate_per_extractor():
@@ -115,3 +115,22 @@ def test_the_season_report_gives_the_rate_per_extractor():
 def test_a_report_with_no_shadowed_turns_says_nothing_about_it():
     ledger.record_turn(U, session="s1")
     assert "shadow extractors" not in report.format_line(U, "s1", ledger.accuracy_report(U))
+
+
+def test_an_explicit_setting_wins_over_the_deployment(monkeypatch):
+    """ORW-1629: `game_shadow_extractors` true or false decides, whatever the deployment says (the env flag unset)."""
+    from src import settings as st
+    monkeypatch.delenv("ORWELL_SHADOW_EXTRACTORS", raising=False)
+    real = st.get_setting
+    for deployment, value in (("prod", True), ("dev", False)):
+        monkeypatch.setenv("ORWELL_DEPLOYMENT", deployment)
+        monkeypatch.setattr(st, "get_setting", lambda k, d=None, v=value: v if k == "game_shadow_extractors" else real(k, d))
+        assert sx.enabled() is value
+
+
+def test_a_reading_that_is_gone_is_no_reading_not_an_empty_one(monkeypatch):
+    import src.reading_turn as rt
+    monkeypatch.setattr(rt, "turn_was_read", lambda o: True)
+    monkeypatch.setattr(rt, "take", lambda o: None)
+    assert sx._reading_kinds("u-gone") is None
+    assert sx.note("u-gone", "auto-confide", "confide") is False  # counted as unread, never as a miss
