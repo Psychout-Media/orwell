@@ -5046,7 +5046,8 @@ async def _provider_recovery_loop() -> None:
             ent = _PROVIDER_PARKED.get(k)
             if not ent:
                 continue
-            busy = set(_AUTHORING_INFLIGHT.get(k, {}))
+            _now = time.time()  # a claim past the TTL is stale (a run that never released it): it does not hold the id, the same rule `_claim_authoring` applies
+            busy = {i for i, t in _AUTHORING_INFLIGHT.get(k, {}).items() if _now - t <= _AUTHORING_CLAIM_TTL_S}
             ids = sorted(i for i in ent["ids"] if i not in busy)
             if not ids:  # every parked id is still held by the run that parked it: look again shortly
                 await PB.sleep(_PROVIDER_RECOVERY_BUSY_WAIT_S)
