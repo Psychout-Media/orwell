@@ -15,6 +15,7 @@ import type { SessionSnapshot } from "../../src/engine/sessionSnapshot";
 import type { LiveSeasonState } from "../../src/engine/liveSeason";
 import type { EdgeRecord } from "../../src/domain/saveState";
 import { PLAYER, npc } from "../../src/domain/ids";
+import { surfaceOverheard } from "../../src/engine/presence";
 import type { EntityId } from "../../src/domain/ids";
 
 /**
@@ -137,29 +138,37 @@ describe("0099 — the real off-screen tick's SHARED draw stream + relationship 
   });
 });
 
-describe("0099 — the WHOLE seeded pipeline is byte-identical (SHA256) OFF vs ON before any secret exists", () => {
-  /** The whole-pipeline proof (the jury-house `shaWholeSnapshot` analog): drive the REAL orchestrator
-   *  off-screen tick over a fresh game. The off-screen society mints only subject-LESS gossip/overhear
-   *  beliefs, so the barter self-gates to a STRUCTURAL no-op (no draw, no counter advance) ⇒ the entire
-   *  seeded pipeline — every shared draw, every recorded event, the whole snapshot — is byte-identical to
-   *  the flag-OFF run. This is exactly the property the heavy `juryReach` gate rests on (the calibration
-   *  harness never sets the flag). */
-  function shaWholeSnapshot(seed: number, enable: boolean): string {
+describe("0099 / ORW-756 — the barter keys on an overheard fragment's subject (the whole pipeline is no longer subject-less)", () => {
+  /** ORW-756: the off-screen society's overhears now carry an engine-side subject (the scene's speaker), so the barter has something to key on. Before, it saw only subject-LESS gossip/overhear beliefs and
+   *  self-gated to a structural no-op; the calibration neutrality that mattered (the shared draw stream and the relationship state) is still proved by the test above: the barter never touches the shared rng. */
+  function overheardSubjects(seed: number): Array<{ holder: EntityId; subject: EntityId | undefined }> {
     const reg = new GameSessionRegistry();
     const orch = new Orchestrator(reg, { now: () => seed }, { seed });
-    const user = "barter-whole"; // OFF/ON share the SAME user name in fresh registries — only the flag differs
+    const user = "barter-whole";
     const sb = reg.sandboxFor(user);
     sb.session.createCharacter({ playerName: "The Player", seed });
-    sb.session.setSecretBarterEnabled(enable);
+    sb.session.setSecretBarterEnabled(true);
     for (let t = 0; t < 30; t++) orch.advance(user, "offscreen-tick");
-    return createHash("sha256").update(JSON.stringify(sb.session.snapshot())).digest("hex");
+    const out: Array<{ holder: EntityId; subject: EntityId | undefined }> = [];
+    for (const n of ALL_NPCS) for (const f of sb.engine.knowledge.knownTo(n)) if (f.pathway.startsWith("overheard:")) out.push({ holder: n, subject: f.subject });
+    return out;
   }
 
-  it("enabling the barter does not perturb the seeded pipeline until a subject-bearing secret exists", () => {
-    for (const seed of [1, 7, 42]) {
-      const off = shaWholeSnapshot(seed, false);
-      const on = shaWholeSnapshot(seed, true);
-      expect(on, `seed ${seed}: the barter self-gates to a no-op ⇒ byte-identical pipeline`).toBe(off);
-    }
+  it("a played off-screen society's overheard fragments carry a houseguest subject, engine-side", () => {
+    let seen = 0;
+    for (const seed of [1, 7, 42]) for (const f of overheardSubjects(seed)) { seen++; expect(f.subject, `seed ${seed}: an overheard fragment names the scene's speaker`).toMatch(/^npc:/); }
+    expect(seen, "the off-screen society produces overhears (non-vacuous)").toBeGreaterThan(0);
+  });
+
+  it("the barter engages on an overheard subject: a houseguest who overheard something about X can trade it", () => {
+    const { sb } = barterGame("overheard-barter", 11);
+    // the giver holds the secret as an OVERHEARD fragment (subject engine-side) rather than a seeded origin belief
+    const k = sb.engine.knowledge;
+    sb.engine.events.record({ id: "ev-ovh", ts: 1, type: "scheme", initiator: SUBJECT, witnessSet: [SUBJECT, npc(4)], hidden: true, content: "a real secret about the subject that was hushed" } as never);
+    surfaceOverheard(GIVER, { eventId: "ev-ovh", content: "a real secret about the subject that was hushed", subject: SUBJECT, knowledge: k });
+    sb.session.setSecretBarterEnabled(true);
+    const heardBy = (who: EntityId): boolean => k.knownTo(who).some((f) => f.pathway.startsWith("told-by:") && f.subject === SUBJECT && f.content.includes("a real secret about the subject"));
+    for (let t = 0; t < 60; t++) sb.session.secretBarterTick(sb.engine.events, k);
+    expect(heardBy(WANTER), "the wanter came to hold what the giver overheard").toBe(true);
   });
 });
