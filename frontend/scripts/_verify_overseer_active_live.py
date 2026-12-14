@@ -312,6 +312,7 @@ def main() -> int:
             "utility_model": UTILITY, "utility_endpoint_id": ep["id"],
             # 0080: force the reasoning tier to be the PRIMARY actor (settings wins over the env).
             "overseer_mode": "active",
+            "game_shadow_extractors": True,  # ORW-1299: the harness measures the extractors in shadow
         })
         tmp = sfile + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
