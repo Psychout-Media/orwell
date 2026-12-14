@@ -13682,9 +13682,9 @@ async def _stream_agent_loop_impl(
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
-                        if _sx_on:
+                        if _sx_on and _turn_narration_visible:  # ORW-1629: a reply the guards emptied was never shown: nothing to measure (and never the raw rounds)
                             _sx.note_turn(owner)
-                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration_visible or _turn_narration, _house,  # ORW-1629: what the player was shown, not the reasoning or the cut sentences
+                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration_visible, _house,  # ORW-1629: what the player was shown, not the reasoning or the cut sentences
                                                 lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
                                                                        call_class="utility-extraction", user=_meter_user(owner), **kw))
                         # 0075: the player pressed an ally to open up but the model never called confide, so
