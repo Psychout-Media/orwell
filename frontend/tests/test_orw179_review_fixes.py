@@ -134,7 +134,7 @@ def test_a_route_that_crashes_comes_back_as_a_500_not_an_exception(monkeypatch):
     monkeypatch.setattr(internal_call, "_app", app)
 
     async def go():
-        async with internal_call.in_process_client(timeout=5) as c:
+        async with internal_call.in_process_client(system=True, timeout=5) as c:
             return (await c.get("/boom")).status_code
     assert asyncio.run(go()) == 500
 
@@ -154,7 +154,7 @@ def test_a_state_changing_call_that_the_caller_stops_waiting_for_still_finishes(
     monkeypatch.setattr(internal_call, "_app", app)
 
     async def go():
-        async with internal_call.in_process_client(timeout=0.1) as c:
+        async with internal_call.in_process_client(system=True, timeout=0.1) as c:
             with pytest.raises(Exception):
                 await c.post("/slow")
         await asyncio.sleep(0.8)   # the caller is gone; the route keeps running
@@ -179,7 +179,7 @@ def test_a_state_changing_call_is_cancelled_after_the_grace_if_it_never_ends(mon
     monkeypatch.setattr(internal_call, "_app", app)
 
     async def go():
-        async with internal_call.in_process_client(timeout=0.1) as c:
+        async with internal_call.in_process_client(system=True, timeout=0.1) as c:
             with pytest.raises(Exception):
                 await c.post("/forever")
         await asyncio.sleep(0.8)
@@ -210,7 +210,7 @@ def test_a_streaming_get_is_cancelled_when_its_caller_times_out(monkeypatch):
     monkeypatch.setattr(internal_call, "_app", app)
 
     async def go():
-        async with internal_call.in_process_client(timeout=0.2) as c:
+        async with internal_call.in_process_client(system=True, timeout=0.2) as c:
             with pytest.raises(Exception):
                 await c.get("/events")
         await asyncio.sleep(0.5)

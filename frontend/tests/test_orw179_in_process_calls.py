@@ -158,7 +158,7 @@ async def go():
         out["unauth"] = (await c.get("/api/model-endpoints")).status_code
         out["retired"] = (await c.get("/api/model-endpoints", headers={"X-Orwell-Internal-Token": "anything", "X-Orwell-Owner": "probe-admin"})).status_code
     try:
-        async with internal_call.in_process_client(timeout=30) as c:
+        async with internal_call.in_process_client(system=True, timeout=30) as c:
             out["in_process"] = (await c.get("/api/model-endpoints")).status_code
     except internal_call.InProcessRefused:
         out["in_process"] = "refused"
@@ -198,7 +198,7 @@ app_mod.auth_manager = mgr          # the AuthMiddleware's own module-level mana
 out = {}
 async def go():
     for label, owner in (("none", None), ("admin", "probe-admin"), ("player", "probe-player")):
-        async with internal_call.in_process_client(owner=owner, timeout=30) as c:
+        async with internal_call.in_process_client(owner=owner, system=owner is None, timeout=30) as c:
             out[label] = {
                 "require_admin": (await c.get("/api/model-endpoints")).status_code,
                 "shell": (await c.post("/api/shell/exec", json={"command": "true"})).status_code,
