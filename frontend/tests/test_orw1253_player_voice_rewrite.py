@@ -422,3 +422,38 @@ def test_importing_unrelated_settings_keeps_the_marker_so_a_saved_rollback_stand
         assert saved.get("game_one_check_golive") is True, "the marker was kept"
     finally:
         st._invalidate_caches()
+
+
+def test_a_failed_settings_import_leaves_the_loaded_settings_as_they_were(tmp_path, monkeypatch):
+    """ORW-1618 follow-up: the import edited the loader's cached dict in place, so a save that failed (or another reader in the next 2 s) saw the half-applied backup. Driven through the real route."""
+    import json as _json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import routes.backup_routes as br
+    from src import settings as st
+
+    class _Nothing:
+        def load_all(self):
+            return []
+
+        def get_all(self):
+            return {}
+
+        def save(self, *_a, **_k):
+            pass
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    path = tmp_path / "settings.json"
+    path.write_text(_json.dumps({"default_model": "before", "game_one_check_golive": True}))
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    st._invalidate_caches()
+
+    def _boom(_s):
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(br, "save_settings", _boom)
+    app = FastAPI()
+    app.include_router(br.setup_backup_routes(_Nothing(), _Nothing(), _Nothing()))
+    try:
+        TestClient(app, raise_server_exceptions=False).post("/api/import", json={"settings": {"default_model": "from-backup"}})
+        assert st.load_settings().get("default_model") == "before"
+    finally:
+        st._invalidate_caches()
