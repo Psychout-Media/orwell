@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ORW-1145 - the DEV LIVE CHECK: one flag ON then OFF on a box that stands still, on a fresh pre-cast account, reporting the turnDrivers numbers.
 
-  ORWELL_INTERNAL_TOKEN=<the dev box's internal token> \\
+  ORWELL_OPS_ADMIN_USER=<an admin account on the dev box> ORWELL_OPS_ADMIN_PASSWORD=<its password> \\
     python3 scripts/live-run/live_check.py --base-url http://<dev host>:<port> --flag act_first_enabled --turns 6 [--seed N] [--out DIR] [--max-spend 1.0]
 
 What it does, in order (dev only: the three ops routes refuse a production deployment):
@@ -13,7 +13,8 @@ What it does, in order (dev only: the three ops routes refuse a production deplo
   4. REPORT  GET /api/admin/health as the test account; prints the turnDrivers counters for each arm (the DELTA over that arm) and writes report.json and report.md.
   5. CLEAR   always, even after a failure: clears the hold, restores the flag, deletes the account (unless --keep-account).
 
-Secrets: the internal token is read from ORWELL_INTERNAL_TOKEN (never from an argument), the account password is generated in memory and handed to the login call; neither is
+Secrets: the ops admin's name and password are read from ORWELL_OPS_ADMIN_USER / ORWELL_OPS_ADMIN_PASSWORD (never from an argument) and only handed to the login call (ORW-179:
+the old internal-token header is gone; the ops routes take a real admin session). The test account's password is generated in memory and handed to the login call. None is
 printed, logged or written. The report holds numbers only: no player or houseguest text.
 Exit: 0 done, 2 could not run, 4 spend cap reached. Offline self-test (no network, no spend): python3 scripts/live-run/live_check.py --dry-run
 """
@@ -26,6 +27,7 @@ import os
 import secrets
 import sys
 import time
+import http.cookiejar
 import urllib.error
 import urllib.request
 
@@ -37,24 +39,58 @@ import live_compare as lc  # noqa: E402
 import live_full as lf  # noqa: E402
 import live_truth as lt  # noqa: E402
 
-TOKEN_HEADER = "X-Orwell-Internal-Token"
 DRIVER_KEYS = ("turns", "narratorToolTurns", "beltDrivenTurns", "narratorOnly", "beltOnly", "both", "none", "planOnly", "planCommitTurns",
                "actFirstTurns", "engineFlowTurns", "unledgeredTurns", "errorTurns")
 DEFAULT_FLAG = "act_first_enabled"
 DEFAULT_HOLD_MINUTES = 120
 
 
-class Ops:
-    """The token-authenticated admin doors (hold, account). The token never leaves this object."""
+def refuse_plain_http_login(base: str) -> None:
+    """The admin password is a reusable human credential and the session cookie that follows is a bearer token: never send them over plain
+    http to another machine. http is fine to a loopback address (a tunnel or a local box); anything else needs https, or the operator's
+    explicit ORWELL_OPS_ALLOW_PLAIN_HTTP=1 for a network they trust."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(base)
+    if parts.scheme == "https" or os.environ.get("ORWELL_OPS_ALLOW_PLAIN_HTTP") == "1":
+        return
+    if parts.scheme == "http" and (parts.hostname or "") in ("127.0.0.1", "localhost", "::1"):
+        return
+    raise RuntimeError("refusing to send the admin password over plain http to " + (parts.hostname or "that address")
+                       + " (use an https base URL, or set ORWELL_OPS_ALLOW_PLAIN_HTTP=1 on a network you trust)")
 
-    def __init__(self, base, token, timeout=1800):
-        self.base, self._token, self.timeout = base.rstrip("/"), token, timeout
+
+class Ops:
+    """The admin doors (hold, account), reached with a real admin session (ORW-179). The password is used for the one login call and then dropped; the
+    session cookie lives only in this object's cookie jar."""
+
+    def __init__(self, base, user, password, timeout=1800):
+        self.base, self._user, self._pw, self.timeout = base.rstrip("/"), user, password, timeout
+        self._op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self._logged_in = False
+
+    def _login(self):
+        refuse_plain_http_login(self.base)
+        r = urllib.request.Request(self.base + "/api/auth/login", method="POST", headers={"content-type": "application/json"},
+                                   data=json.dumps({"username": self._user, "password": self._pw, "remember": False}).encode())
+        self._pw = None
+        try:
+            with self._op.open(r, timeout=60) as resp:
+                got = json.load(resp)
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"ops admin login -> HTTP {e.code}") from None
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"ops admin login -> {type(e.reason).__name__}") from None
+        if not (isinstance(got, dict) and got.get("ok")):
+            raise RuntimeError("ops admin login refused" + (" (the account has 2FA on; use one without it)" if isinstance(got, dict) and got.get("requires_totp") else ""))
+        self._logged_in = True
 
     def post(self, path, body):
+        if not self._logged_in:
+            self._login()
         r = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST",
-                                   headers={"content-type": "application/json", TOKEN_HEADER: self._token})
+                                   headers={"content-type": "application/json"})
         try:
-            with urllib.request.urlopen(r, timeout=self.timeout) as resp:
+            with self._op.open(r, timeout=self.timeout) as resp:
                 return json.load(resp)
         except urllib.error.HTTPError as e:
             try:
@@ -307,11 +343,11 @@ def main(argv=None):
     out = a.out or os.path.join(os.getcwd(), "live-check-" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
     if a.dry_run:
         return dry_run(a, out)
-    token = os.environ.get("ORWELL_INTERNAL_TOKEN", "")
-    if not a.base_url or not token:
-        print("LIVE-CHECK COULD-NOT-RUN: --base-url and ORWELL_INTERNAL_TOKEN are required")
+    ops_user, ops_pw = os.environ.get("ORWELL_OPS_ADMIN_USER", ""), os.environ.get("ORWELL_OPS_ADMIN_PASSWORD", "")
+    if not a.base_url or not ops_user or not ops_pw:
+        print("LIVE-CHECK COULD-NOT-RUN: --base-url, ORWELL_OPS_ADMIN_USER and ORWELL_OPS_ADMIN_PASSWORD are required")
         return 2
-    ops = Ops(a.base_url, token)
+    ops = Ops(a.base_url, ops_user, ops_pw)
     code, report = run_check(ops, lambda u, p: Player(a.base_url, u, p), a, out, log=lambda *x: print("[live-check]", *x, flush=True))
     word = {0: "DONE", 2: "COULD-NOT-RUN", 4: "CAPPED"}[code]
     print(f"LIVE-CHECK {word} {out}/report.json" + (f" ({report['meta'].get('error')})" if report["meta"].get("error") else ""))

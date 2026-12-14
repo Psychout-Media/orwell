@@ -260,6 +260,9 @@ MAX_BUMPS_PER_DISPATCH = 2
 #: tool in the same window record, under the key `<tool>@beats`, so every reset / restore of `_WINDOW_DISPATCHED` carries them. When a tool
 #: has such a total, `classify_gap` compares exact counts for it; with none (an older engine) it falls back to MAX_BUMPS_PER_DISPATCH.
 _BEATS_KEY = "@beats"
+#: ORW-1608: a KEYED call whose reply carried no `beatsCommitted` is a repeat the engine answered from its cache (a reconnect resend). Its first reply may never have reached this FE, so how many beats
+#: the call committed is unknown: the tool is marked `<tool>@replay` in the same window record, and `classify_gap` lifts the per-call cap for it (a reported count, when one arrived, still wins).
+_REPLAY_KEY = "@replay"
 _OUTSIDE_A_TOOL_CALL = "outside-a-tool-call"  # the engine's cause label for a commit made with no tool call running
 _MAX_GAP_BUMPS = 16
 
@@ -610,10 +613,20 @@ def _note_window_dispatch(user_key: str, name: str) -> None:
             bucket[nm[0]] = bucket.get(nm[0], 0) + 1
 
 
-def _note_window_beats(user_key: str, name: str, result: Any) -> None:
-    """ORW-1017: add the beats the engine says this call committed to the window record (a number only; absent or invalid = not reported)."""
+def _note_window_beats(user_key: str, name: str, result: Any, keyed: bool = False) -> None:
+    """ORW-1017: add the beats the engine says this call committed to the window record (a number only; absent or invalid = not reported).
+    ORW-1608: a keyed call with no count is marked a replay (see `_REPLAY_KEY`)."""
     n = result.get("beatsCommitted") if isinstance(result, dict) else None
     nm = _clean_names([name])
+    if nm and keyed and isinstance(result, dict) and (isinstance(n, bool) or not isinstance(n, int) or n <= 0):
+        if result.get("applied") is False or result.get("error") or str(result.get("outcome") or "") in ("nobody", "refused", "declined", "noop"):
+            return   # a fresh call that changed nothing (nobody to ask, a refusal) is a no-op, not a repeat answered from the cache
+        with _LOCK:
+            bucket = _WINDOW_DISPATCHED.setdefault(user_key, {})
+            key = nm[0] + _REPLAY_KEY
+            if key in bucket or len(bucket) < 2 * _MAX_NAMES:
+                bucket[key] = bucket.get(key, 0) + 1
+        return
     if not nm or isinstance(n, bool) or not isinstance(n, int) or n <= 0:
         return
     with _LOCK:
@@ -623,7 +636,7 @@ def _note_window_beats(user_key: str, name: str, result: Any) -> None:
             bucket[key] = bucket.get(key, 0) + n
 
 
-def note_engine_write(user: str | None, name: str, result: Any = None) -> None:
+def note_engine_write(user: str | None, name: str, result: Any = None, keyed: bool = False) -> None:
     """ORW-435 - called from the ONE engine dispatch seam after a non-read engine call LANDED. Counts it as an FE-owned beatSeq
     write unless it is known not to bump (NON_BUMPING_WRITES), the engine reported it a no-op/refusal, or it ran inside a
     ledgered turn. Vault-free: only the tool NAME is looked at. Never raises."""
@@ -634,7 +647,7 @@ def note_engine_write(user: str | None, name: str, result: Any = None) -> None:
                 return
         _note_unclassified(str(name))
         _note_window_dispatch(k, str(name))
-        _note_window_beats(k, str(name), result)
+        _note_window_beats(k, str(name), result, keyed)
         if _wrote(str(name), result):
             note_fe_write(user)
     except Exception:  # pragma: no cover - defence in depth
@@ -1145,7 +1158,8 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
     dispatched = info.get("dispatched") if isinstance(info.get("dispatched"), dict) else {}
     # ORW-1017: per tool, how many beats the engine said its calls committed (absent = not reported: the per-call cap applies).
     reported = {t[:-len(_BEATS_KEY)]: _clean_int(v) for t, v in dispatched.items() if str(t).endswith(_BEATS_KEY)}
-    dispatched = {t: v for t, v in dispatched.items() if not str(t).endswith(_BEATS_KEY)}
+    replayed = {t[:-len(_REPLAY_KEY)] for t in dispatched if str(t).endswith(_REPLAY_KEY)}  # ORW-1608: keyed repeats that came back with no count
+    dispatched = {t: v for t, v in dispatched.items() if not str(t).endswith(_BEATS_KEY) and not str(t).endswith(_REPLAY_KEY)}
     complete = beat_log.get("truncated") is False and len(bumps) == before - since
     # The rule (deliberately conservative). Every tool T in the gap must be (a) NOT one the ledger already counts, (b) dispatched by
     # this FE in the window at least once, (c) within MAX_BUMPS_PER_DISPATCH bumps per dispatch. Bumps of counted tools are only
@@ -1165,6 +1179,8 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
             if t in reported:
                 if n > reported[t] or calls <= 0:
                     problems.append(f"{t} x{n}, the engine reported {reported[t]} committed by this FE's {calls} call(s) in the window")
+            elif t in replayed and calls > 0 and n <= _MAX_GAP_BUMPS:
+                pass  # ORW-1608: a keyed repeat answered from the engine's cache; the first reply (and its count) never reached this FE
             elif n > calls * MAX_BUMPS_PER_DISPATCH:
                 problems.append(f"{t} x{n}, this FE called it {calls} time(s) in the window (more than {MAX_BUMPS_PER_DISPATCH} per call)")
         elif t == _OUTSIDE_A_TOOL_CALL or calls <= 0:
@@ -1174,6 +1190,8 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
                 problems.append(f"{t} x{n}, the engine reported {reported[t]} committed by this FE's {calls} call(s) in the window")
             else:
                 explained += n
+        elif t in replayed and n <= _MAX_GAP_BUMPS:
+            explained += n  # ORW-1608: as above
         elif n > calls * MAX_BUMPS_PER_DISPATCH:
             problems.append(f"{t} x{n} from {calls} call(s) (more than {MAX_BUMPS_PER_DISPATCH} per call)")
         else:
@@ -1186,6 +1204,8 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
     extra_cap = _clean_int(info.get("counted_writes")) * (MAX_BUMPS_PER_DISPATCH - 1)
     if counted_in_gap and all(t in reported for t in counted_in_gap):
         extra_cap = max(0, sum(reported[t] for t in counted_in_gap) - _clean_int(info.get("counted_writes")))
+    elif counted_in_gap and all(t in reported or t in replayed for t in counted_in_gap):
+        extra_cap = _MAX_GAP_BUMPS  # ORW-1608: a counted tool's keyed repeat carried no count: how many beats it committed is unknown, so the reported cap cannot apply
     if same_call_extra > extra_cap or (same_call_extra and _clean_int(info.get("counted")) + same_call_extra > before - since):
         problems.append(f"counted tool(s) bumped {counted_bumps}, the ledger counted {_clean_int(info.get('counted_writes'))}")
     else:
