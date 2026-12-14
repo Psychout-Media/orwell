@@ -33,6 +33,11 @@ def _to_the_circle(stack, tag):
     return sid, released
 
 
+def _engine_moved(ent, before):
+    """The circle moved on: a new release (a different latest speaker set) or the stage left the toasts."""
+    return _released(ent) != before or ent.get("stage") != "toast"
+
+
 def _play_out(stack, sid, tag, released, ahead, ent):
     n, again = 0, set()
     player_slot = ent.get("playerToast") in ("now", "done")
@@ -55,9 +60,11 @@ def test_a_narrator_that_runs_ahead_then_advances_itself_does_not_make_anyone_to
     entry = {"deltas": [f'@[{name}] - "{_line(name)}."\n\n' for name in everyone], "delay": 0,
              "tool_calls": [{"name": "advanceGame", "args": {}}]}
     STUB.script.append(entry)
+    before = _released(_entrance(_stack))
     body = _send(_stack, sid, "Here we go?", "o1573n-overrun")
     assert not any(e is entry for e in STUB.script), "the scripted reply with the narrator's own advanceGame was consumed by the turn"
     ent = _entrance(_stack)
+    assert _engine_moved(ent, before), f"the narrator's advanceGame took effect in the engine right after the turn (not only consumed from the script): {before} -> {_released(ent)} {ent.get('stage')}"
     ahead = [name for name in everyone if _line(name) in body and name not in released]
     assert len(ahead) >= 8, f"the overrunning reply must have been shown: {len(ahead)} ahead of release in {body[:200]!r}"
     again = {x for x in _released(ent) if x in ahead}  # the narrator's own advance, in the same turn
@@ -74,9 +81,11 @@ def test_a_narrator_that_advances_without_running_ahead_costs_no_houseguest_thei
     entry = {"deltas": ["The glasses go round and the circle waits for the next toast.\n\n"], "delay": 0,
              "tool_calls": [{"name": "advanceGame", "args": {}}]}
     STUB.script.append(entry)
+    before = _released(_entrance(_stack))
     _send(_stack, sid, "Here we go?", "o1573g-advance")
     assert not any(e is entry for e in STUB.script), "the scripted reply with the narrator's own advanceGame was consumed by the turn"
     ent = _entrance(_stack)
+    assert _engine_moved(ent, before), f"the narrator's advanceGame took effect in the engine right after the turn (not only consumed from the script): {before} -> {_released(ent)} {ent.get('stage')}"
     released.update(_released(ent))
     everyone = set(ent["arrivedNames"])
     _again, ent, player_slot = _play_out(_stack, sid, "o1573g", released, set(), ent)
