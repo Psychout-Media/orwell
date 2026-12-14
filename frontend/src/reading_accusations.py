@@ -17,7 +17,7 @@ from src import reading_secrets
 
 logger = logging.getLogger("orwell.reading_accusations")
 
-KINDS = ("confront", "accuse-tie", "leave") + reading_secrets.KINDS
+KINDS = ("confront", "accuse-tie", "leave", "ask-juror") + reading_secrets.KINDS
 TOOL_NAME = "pickLearnedFact"
 MAX_FACTS = 30
 TIMEOUT_S = 6.0
@@ -150,6 +150,25 @@ async def _pick(text: str, words: str, name: str, facts: list, doing: str, *, ca
     return await pick_fact(text, words, name, facts, call=call, fence=_EXTRACTION_UNTRUSTED_FENCE, doing=doing, **kw)
 
 
+async def _juror(ids: list, *, engine: Any, user: Optional[str], roster: dict, idem: Optional[str]) -> Optional[tuple]:
+    """ORW-1248: the player in the jury house asks ONE juror what they know. The engine's `askJuror` alone decides whether they tell and what; None when nobody (or several) is named or the engine had no answer."""
+    if len(ids) != 1:
+        return None
+    jid = ids[0]
+    res = await engine.ask_juror(jid, idempotency_key=idem, user=user)
+    if not isinstance(res, dict) or res.get("error") or not isinstance(res.get("told"), bool) and not res.get("refused"):
+        return None
+    name = roster[jid]
+    head = f"The player asked {name}, in the jury house, what they know. The game has answered. "
+    if res.get("refused"):
+        note = head + f"The jurors are done talking for the day: say so plainly in the scene ({str(res.get('reason') or '').strip()[:200]}), and do not ask again until the next day."
+    elif res["told"]:
+        note = head + f"{name} tells the player this: \"{str(res.get('content') or '').strip()[:600]}\" Voice it in {name}'s own manner, exactly that and nothing more."
+    else:
+        note = head + f"{name} does NOT tell this time. Play a closed face or a deflection in their own manner; invent no answer and give no reason."
+    return "askJuror", {"jurorId": jid}, note, res, [("askJuror", [jid])]
+
+
 async def _leave(*, engine: Any, user: Optional[str]) -> Optional[tuple]:
     """ORW-1248: a clear out-of-character wish to leave raises the confirmation card and changes nothing. The house never hears it; only the player's own confirm on the card binds it."""
     res = await engine.request_self_eviction(user=user)
@@ -203,7 +222,9 @@ async def dispose(items: list, *, user: Optional[str], text: str, roster: dict, 
             async def pick(facts: list, doing: str, words: str = str(p.get("words") or ""), named: str = named) -> Optional[str]:
                 return await _pick(text, words, named, facts, doing, call=call, sess=sess, user=user)
 
-            if p["kind"] == "leave":
+            if p["kind"] == "ask-juror":
+                got = await _juror(ids, engine=engine, user=user, roster=roster, idem=(f"ask-juror:{client_msg_id}:{i}" if client_msg_id else None))
+            elif p["kind"] == "leave":
                 got = await _leave(engine=engine, user=user)
             elif p["kind"] in reading_secrets.KINDS:
                 got = await reading_secrets.act(p, ids, here=here, engine=engine, user=user, roster=roster, pick=pick,

@@ -18,7 +18,7 @@ from typing import Any, Optional
 logger = logging.getLogger("orwell.reading_dispose")
 
 #: Kinds that carry no engine act: talk, ask, pitch, promise... never block ownership of a message that also holds a plain act, never commit anything here.
-_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "leave", "ask-privacy", "listen-in", "interrupt", "advance", "other"})
+_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "leave", "ask-juror", "ask-privacy", "listen-in", "interrupt", "advance", "other"})
 
 
 #: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,

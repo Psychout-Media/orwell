@@ -2366,6 +2366,7 @@ function withoutConfrontMisfire(base: string): string {
 export const READING_OWNED_LEVERS = [
   "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
   "runCompetition", "submitDecision", // ORW-1248 (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
+  "askJuror", // ORW-1248 (step 3, slice 9): the reading puts the player's question to a juror to the game; the answer arrives as a note
   "requestSelfEviction", // ORW-1248 (step 3, slice 8): the reading raises the confirmation card on a clear out-of-character wish to leave; the answer arrives as a note
   "exposeSecret", "tradeSecret", // ORW-1248 (step 3, slice 7): the reading puts an outing or a trade (a bluff when it flags one and nothing learned fits) to the game; the answer arrives as a note
   "recordInteraction", // ORW-1248 (step 3, slice 6): the reading records the player's words with who was there, and the after-reply scene belt covers the rest
@@ -2374,6 +2375,9 @@ export const READING_OWNED_LEVERS = [
 
 /** Each passage that tells the narrator to call one of those levers, and what stands in its place. A passage that no longer matches fails the ORW-1328 test. */
 const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/When the player asks a juror what they know, call askJuror — the GAME decides whether they tell and what; when `told` is false they DO NOT tell — play a closed face or a deflection and invent no answer\./, "When the player asks a juror what they know, the GAME decides whether they tell and what, and hands you the answer as a note; when it says they do NOT tell, play a closed face or a deflection and invent no answer."],
+  [/When askJuror returns `refused`, say its `reason` plainly and in the scene/, "When the note says the jurors are done for the day, say so plainly and in the scene"],
+  [/when the player answers, call askJuror with \S+ for what they share\./, "when the player answers, the game hands you what they share as a note."],
   [/Ending the season is the player's own act:/, "A self-eviction is raised by the game on the player's card. Never treat their line as the confirmation — only the player's own explicit confirmation binds it. Ending the season is the player's own act:"],
   [/until you have CALLED for\nit and received it: runCompetition[\s\S]*?to resolve\nthe beat\./, "until the game has handed it to you."],
   [/  · runCompetition only PREVIEWS the winner — it locks NOTHING in\.[\s\S]*?and it may well be someone else\./, [
@@ -2760,7 +2764,7 @@ export function buildSystemPrompt(
   if (levers?.proseToolless === true) base = withoutReadingOwnedLevers(base); // ORW-1328: its block covers advanceGame, so the appended override is not needed
   else if (levers?.worldFirst === true) base = withoutAdvanceLever(base);
   const gate = uncommittedCeremonyGate(moment, view);
-  return [
+  const assembled = [
     base,
     moment === "premiere" && view.premiere && premiereEntranceOf(view.premiere)
       ? premiereEntrancesFragment()
@@ -2780,6 +2784,8 @@ export function buildSystemPrompt(
     // a live-turn happening, not a resume recap, so it must ride the ordinary per-turn prompt too.
     ...(surfacedFacts ? [surfacedFacts] : []),
   ].join("\n\n");
+  // ORW-1248: the moment fragment and the per-turn facts also told the narrator to call a lever the reading now owns
+  return levers?.proseToolless === true ? READING_OWNED_PASSAGES.reduce((t, [re, instead]) => t.replace(re, () => instead), assembled) : assembled;
 }
 
 const MEETING_CLAIM: Readonly<Record<string, (c: { subject: string; object?: string }, caller: string) => string>> = {
