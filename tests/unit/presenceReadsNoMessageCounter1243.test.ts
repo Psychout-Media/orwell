@@ -14,7 +14,7 @@ describe("ORW-1243: the presence and tour paths read no message counter", () => 
   });
   it("the tour placement in the session has none", () => {
     const src = read("src/adapters/engine/GameSessionAdapter.ts");
-    const i = src.indexOf("private applyTourPlacement(): void {");
+    const i = src.indexOf("private applyTourPlacement(");
     expect(i).toBeGreaterThan(0);
     const body = src.slice(i, src.indexOf("\n  }\n", i));
     expect(body).not.toMatch(COUNTER);
