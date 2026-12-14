@@ -836,3 +836,14 @@ def _orw1574_own_premiere_record(tmp_path_factory, monkeypatch):
     if ch is not None:
         ch._PREMIERE_RESTORED.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _orw1627_forget_the_app_account_binding():
+    """ORW-1627: importing `app` binds its own account manager into `src.auth_helpers` for the whole process. A later test that builds its own manager on a temp path (the singleton tests, the
+    tool-security tests) must not be silently fed the app's store, so every test starts and ends with nothing bound."""
+    from src import auth_helpers
+    auth_helpers._LIVE_AUTH_MANAGER = None
+    yield
+    auth_helpers._LIVE_AUTH_MANAGER = None
+    auth_helpers._SHARED_AUTH_MANAGER = None
