@@ -338,6 +338,28 @@ _GENERIC_CAPS = {"house", "houseguest", "houseguests", "nominee", "nominees", "j
 _OBJ_MODIFIER = {"before", "after", "during", "until", "for", "at", "in", "on", "with", "by", "from", "without", "this", "tonight", "today"}
 
 
+_PHRASE_DETERMINERS = {"the", "a", "an", "my", "your", "his", "her", "their", "our", "this", "that", "next", "last", "whole", "entire", "same", "every", "each", "one", "two", "three", "few", "rest"}
+
+
+def _modifier_phrase_closes(rest: List[str], j: int) -> bool:
+    """True when the modifier at `rest[j]` ("before", "for", "tonight" ...) heads a noun phrase of determiners plus ONE head noun (optionally "of" and a second such phrase) that ends the
+    words or runs into an "and"; False when another word follows the head noun, a verb of a new clause."""
+    p = j + 1
+    if rest[j].lower() in ("tonight", "today"):
+        return p == len(rest) or rest[p].lower() == "and"
+    for _ in range(2):
+        while p < len(rest) and rest[p].lower() in _PHRASE_DETERMINERS:
+            p += 1
+        if p >= len(rest):
+            return False   # a modifier with no noun
+        p += 1   # the head noun
+        if p < len(rest) and rest[p].lower() == "of":
+            p += 1
+            continue
+        break
+    return p == len(rest) or rest[p].lower() == "and"
+
+
 def _joined_targets(rest: List[str]) -> int:
     """After an "and": the length of a chain of capitalised runs joined by "and" that ENDS the clause or is followed by a modifier of the object (more targets: "out A and B",
     "out A and B before the ceremony"); 0 when the same chain is followed by another word, the subject of a new clause ("and A and B nod")."""
@@ -348,8 +370,12 @@ def _joined_targets(rest: List[str]) -> int:
             j += 1
         if j == k:
             return 0
-        if j == len(rest) or rest[j].lower() in _OBJ_MODIFIER:
+        if j == len(rest):
             return j
+        if rest[j].lower() in _OBJ_MODIFIER:
+            # ORW-1618 follow-up: the modifier is a short noun phrase that ENDS the object or runs into another "and" ("A and B before the ceremony"); a word after the phrase's
+            # head noun is a verb that opens a new clause ("and Max in the kitchen cheers": Max is that clause's subject, not a second target)
+            return j if _modifier_phrase_closes(rest, j) else 0
         if rest[j].lower() != "and":
             return 0
         k = j + 1

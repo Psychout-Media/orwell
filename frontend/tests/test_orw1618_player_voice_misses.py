@@ -49,7 +49,20 @@ _WRONGLY_FLAGGED = [  # (player typed, narrator wrote, cast): the player's own a
     ("I vote out Echo.", "You vote out Charlie Echo.", _CAST),
     ("I agree to the deal.", f"You agree to the deal and {_A} and {_B} nod.", None),      # 7. "and A and B nod" opens another clause; they are not targets
     ("I agree to the deal.", "You agree to the deal and Alpha and Charlie nod.", _CAST),
+    ("I agree to the deal.", "You agree to the deal and Alpha in the kitchen cheers.", _CAST),   # follow-up: a name plus a place phrase and then a verb is a new clause's subject
+    ("I agree to the deal.", f"You agree to the deal and {_A} and {_B} in the kitchen cheer.", None),
 ]
+
+
+_STILL_COUNTED_WITH_MODIFIER = [  # (player typed, narrator wrote, cast): a modifier that closes the object keeps the chain of targets (the control for the follow-up above)
+    ("I agree to the deal.", "You agree to the deal and Alpha and Charlie before the ceremony.", _CAST),
+    ("I agree to the deal.", "You vote out Alpha and Charlie for the whole week.", _CAST),
+]
+
+
+@pytest.mark.parametrize("typed,reply,cast", _STILL_COUNTED_WITH_MODIFIER)
+def test_a_modifier_that_ends_the_object_keeps_its_targets(typed, reply, cast):
+    assert _found(reply, typed, cast), f"not counted: {reply!r} after {typed!r}"
 
 
 @pytest.mark.parametrize("typed,reply,cast", _WRONGLY_FLAGGED)
