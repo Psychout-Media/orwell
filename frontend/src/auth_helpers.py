@@ -39,10 +39,23 @@ def shared_auth_manager(request: Optional[Request] = None) -> Any:
         mgr = getattr(state, "auth_manager", None)
         if mgr is not None:
             return mgr
+    if _LIVE_AUTH_MANAGER is not None:  # ORW-1627: the app's own manager, never a second copy that can go stale
+        return _LIVE_AUTH_MANAGER
     if _SHARED_AUTH_MANAGER is None:
         from core.auth import AuthManager
         _SHARED_AUTH_MANAGER = AuthManager()
     return _SHARED_AUTH_MANAGER
+
+
+_LIVE_AUTH_MANAGER = None
+
+
+def bind_live_auth_manager(mgr) -> None:
+    """ORW-1627: app.py hands over the app's own account manager (the one `app.state.auth_manager` holds, kept current by every account change). A request-free caller then
+    reads the same account store as the app, never a separate copy built once and never reloaded: on a first-run box that copy kept saying "no accounts" after the first
+    admin was created, which let every non-admin use the god-mode tools until a restart."""
+    global _LIVE_AUTH_MANAGER
+    _LIVE_AUTH_MANAGER = mgr
 
 
 def get_current_user(request: Request) -> Optional[str]:

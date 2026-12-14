@@ -187,6 +187,8 @@ from routes.auth_routes import setup_auth_routes, SESSION_COOKIE
 
 auth_manager = AuthManager()
 app.state.auth_manager = auth_manager
+from src.auth_helpers import bind_live_auth_manager as _bind_live_auth_manager
+_bind_live_auth_manager(auth_manager)  # ORW-1627: request-free callers read this one, never a second copy
 AUTH_ENABLED = os.getenv("AUTH_ENABLED", "true").lower() != "false"
 LOCALHOST_BYPASS = os.getenv("LOCALHOST_BYPASS", "false").lower() == "true"
 if LOCALHOST_BYPASS:
