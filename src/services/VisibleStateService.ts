@@ -68,6 +68,7 @@ export class VisibleStateService {
 
   /** ORW-1629: opaque-looking ids a rebuilt projection did not hold: asked again, they answer at once instead of projecting the player's whole knowledge on every request. Cleared when a new digest is minted. */
   private readonly unknownIds = new Set<string>();
+  private lastRebuildMs = 0;
 
   /** The opaque outward form of an engine id (cached). */
   private opaque(id: string): string {
@@ -85,7 +86,9 @@ export class VisibleStateService {
   resolveOpaqueId(id: string, entity: EntityId): string {
     if (!id.startsWith("ev:")) return id;
     if (this.unknownIds.has(id) && this.digestSalt === this.idSalt()) return id;
-    if (!this.raws.has(id) || this.digestSalt !== this.idSalt()) this.getVisibleStateFor(entity);
+    const now = Date.now();
+    const salted = this.digestSalt !== this.idSalt();
+    if (salted || (!this.raws.has(id) && now - this.lastRebuildMs >= 1000)) { this.lastRebuildMs = now; this.getVisibleStateFor(entity); } // at most one rebuild a second, however many different ids ask: a stream of made-up ids cannot force a scan each
     const raw = this.raws.get(id);
     if (raw === undefined) { if (this.unknownIds.size >= 256) this.unknownIds.clear(); this.unknownIds.add(id); }
     return raw ?? id;

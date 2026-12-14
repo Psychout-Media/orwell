@@ -94,7 +94,8 @@ describe("the outward event is an allow-list (ORW-1624)", () => {
     v.getVisibleStateFor = ((e: never) => { projections++; return real(e); }) as typeof v.getVisibleStateFor;
     const bogus = "ev:0000000000000000";
     for (let i = 0; i < 5; i++) expect(v.resolveOpaqueId(bogus, PLAYER)).toBe(bogus);
-    expect(projections, "one rebuild for the first miss, then the miss is remembered").toBe(1);
+    for (let i = 0; i < 20; i++) expect(v.resolveOpaqueId(`ev:${String(i).padStart(16, "1")}`, PLAYER)).toBe(`ev:${String(i).padStart(16, "1")}`); // twenty DIFFERENT made-up ids
+    expect(projections, "one rebuild for the first miss; neither a repeated nor a different bad id scans again within the second").toBe(1);
   });
 
   it("the salt is random per game, saved in the snapshot and restored; it is not derived from the seed a player can choose", () => {
