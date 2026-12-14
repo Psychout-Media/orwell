@@ -26867,7 +26867,12 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1285 (world first S7, TC-2.8): the world block is built first, from the frozen snapshot; when it goes out, the rest of the prompt points at it instead of listing who is here (one list, no two can disagree).
     const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView2) : undefined;
     const narrView: GameStateView = worldBlock ? { ...narrView2, worldBlockOn: true } : narrView2;
-    const moment = req.moment ?? view.moment;
+    // ORW-854: the "diary-room" moment (the producer speaks only from the public record and declines in character) was never
+    // selected: the moment follows the phase, so a player sitting in the Diary Room got the house moment and its board, and the
+    // model recited them in a flat system voice. While the PLAYER is in the Diary Room on an ordinary stretch of the day (the house
+    // moment, no single-lever beat waiting), the narration takes the Diary Room moment. A caller that names a different moment keeps it.
+    const asked = req.moment ?? view.moment;
+    const moment = asked === view.moment && this.playerInDiaryRoomLull(view) ? "diary-room" : asked;
     // #1735 (A4) — the terminal HARD-CONSTRAINTS block, a SEPARATE field from `systemPrompt` so the
     // caller (the front-end) can append it as the LAST message before generation instead of folding it
     // into the leading system-prompt stack (the measured "lost in the middle" region). Absent when
@@ -27064,6 +27069,12 @@ export class GameSessionAdapter implements GameSession {
       this.producerCache = mergeProducer(producerForSeed(this.producerSeed), this.producerProfile);
     }
     return this.producerCache;
+  }
+
+  /** ORW-854: the player is in the Diary Room during the ordinary day (the house moment, no ceremony or comp lever waiting). Reads presence only. */
+  private playerInDiaryRoomLull(view: GameStateView): boolean {
+    if (!view.started || !this.house || this.presence?.get(this.house.player.id) !== "diary-room") return false;
+    return (view.moment === "social" || view.moment === "default") && !view.requiredLever;
   }
 
   /**
