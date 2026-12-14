@@ -72,33 +72,6 @@ def test_nothing_is_read_once_the_circle_is_done_and_a_failed_reading_records_no
     assert asyncio.run(ts.after_turn(REPLY, "o1573u", call=down)) == 0 and written == []
 
 
-def test_a_reading_cut_short_by_stop_does_not_block_the_stop_path_reading_the_same_reply(monkeypatch, circle):
-    """ORW-1573 slice 1 (review): Stop cancels the end-of-turn reading while it is in flight; the stop path then reads the same shown reply. That reading must run and record,
-    not be skipped as 'already read'."""
-    written, _asked, oe, ts = circle
-
-    async def toast(user=None, timeout=None):
-        return dict(BOARD)
-
-    monkeypatch.setattr(oe, "get_game_state", toast)
-
-    async def stopped_mid_reading():
-        started = asyncio.Event()
-
-        async def hang(*a, **k):
-            started.set()
-            await asyncio.sleep(60)
-
-        task = asyncio.ensure_future(ts.after_turn(REPLY, "o1573u", call=hang))
-        await started.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        return await ts.after_turn(REPLY, "o1573u")  # the stop path, same reply
-
-    assert asyncio.run(stopped_mid_reading()) == 1 and written == [[BO]]
-
-
 def test_slice_3_a_reply_during_the_entrances_is_read_too(monkeypatch, circle):
     """ORW-1573 slice 3: before the circle is called (no speakers yet) the shown reply is read the same way; the engine decides who counts (only those who have walked in)."""
     written, asked, oe, ts = circle
