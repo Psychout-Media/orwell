@@ -83,7 +83,7 @@ async def act(proposal: dict, ids: list, *, here: set, engine: Any, user: Option
         facts = dict(ra.candidates(await engine.get_visible_state(user=user), npc, roster[npc]))
         fid = await pick(list(facts.items()), "telling the room, to turn people on them")
         if fid is None:
-            if proposal.get("bluff") is not True:
+            if proposal.get("bluff") is not True or facts:  # ORW-1629: a bluff only when the player has NO learned fact it could be; an ambiguous or failed pick is not "nothing fits"
                 return None
             res = await engine.expose_secret(bluff=True, subject=npc, user=user, idempotency_key=idem)
             note = _expose_note(roster[npc], "something they have been hiding", res) if isinstance(res, dict) and not res.get("error") else None
@@ -98,7 +98,7 @@ async def act(proposal: dict, ids: list, *, here: set, engine: Any, user: Option
     learned = _learned_about(await engine.get_visible_state(user=user), subjects, npc, roster)
     fid = await pick([(f, c) for f, (c, _s) in learned.items()], "offering it to a houseguest for something in return")
     if fid is None:
-        if proposal.get("bluff") is not True or about not in roster or about == npc:
+        if proposal.get("bluff") is not True or learned or about not in roster or about == npc:  # ORW-1629: same: only with no learned fact to pick from
             return None
         res = await engine.trade_secret(npc, bluff=True, subject=about, user=user, idempotency_key=idem)
         note = _trade_note(roster[npc], "something about " + roster[about], res) if isinstance(res, dict) and not res.get("error") else None

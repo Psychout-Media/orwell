@@ -38,6 +38,7 @@ def drive(monkeypatch, *, belt, model_calls, extraction, silent=(), spent=(), ca
     import src.llm_core as lc
 
     monkeypatch.setenv("ORWELL_GAME_BUILD", "1")
+    monkeypatch.setenv("ORWELL_SHADOW_EXTRACTORS", "0")  # ORW-1629: these tests drive the REAL belts; a shadow left on by the environment or a neighbouring test would count their writes instead of sending them
     monkeypatch.setattr(al, "get_setting", lambda key, default=None: default)
     monkeypatch.setattr(ti, "get_tool_index", lambda: None)
     monkeypatch.setattr(al, "_loop_break_streak_update", lambda *a, **k: False)
@@ -122,7 +123,7 @@ def drive(monkeypatch, *, belt, model_calls, extraction, silent=(), spent=(), ca
     async def _no(*a, **k):
         return False
 
-    for n in ("_auto_record_scene", "_auto_alliance", "_auto_promise", "_auto_move_npc"
+    for n in ("_auto_record_scene", "_auto_alliance", "_auto_promise"
               ) + tuple(n for n in ("_auto_confide", "_auto_expose_secret", "_auto_trade_secret") if n != {"confide": "_auto_confide", "expose": "_auto_expose_secret", "trade": "_auto_trade_secret"}[belt]):
         monkeypatch.setattr(al, n, _no)
     belts = []

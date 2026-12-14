@@ -808,6 +808,15 @@ def player_voice_count_only(monkeypatch):
 
 
 @pytest.fixture
+def presence_wall_count_only(monkeypatch):
+    """ORW-1288: the presence wall is a live rule of the one check by default (an absent houseguest put in the room, or a narrated entrance nobody called for, is written again). A test of the streaming
+    screen's own behaviour (the rule in count mode, the screen acting) starts from count mode, as before."""
+    from src import one_check
+    real = one_check.go_live_rules
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: tuple(r for r in real() if r != "presence-wall"))
+
+
+@pytest.fixture
 def knowledge_rules_count_only(monkeypatch):
     """ORW-1304: the knowledge wall, the invented-confession rule and the tell rule are live by default (a leak is rewritten). A test that models count mode against a promoted rule
     starts from count mode, as before; its own `_promote()` (the rule table) still promotes."""
@@ -837,6 +846,22 @@ def _orw1574_own_premiere_record(tmp_path_factory, monkeypatch):
     if ch is not None:
         ch._PREMIERE_RESTORED.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_reading_turn_state():
+    """ORW-1629: the reading's per-user state ("this turn's message was really read", the stashed result) is process-global and keyed by owner, and most tests use the same owner. A
+    test that drove the reading left that owner marked as read; the next test in the SAME xdist worker then ran its prose request without the reading's tools (ORW-1553/1298), and a
+    belt test saw its model's tool call dropped as a 'prose call'. It failed only on the workers that happened to run the two in that order. Cleared before and after every test."""
+    def _clear() -> None:
+        mod = sys.modules.get("src.reading_turn")
+        if mod is not None:
+            with contextlib.suppress(Exception):
+                mod.clear()
+                mod._FELL_BACK_THIS_TURN.clear()
+    _clear()
+    yield
+    _clear()
 
 
 @pytest.fixture(autouse=True)

@@ -85,7 +85,7 @@ def test_the_removed_extractors_are_measured_by_one_read_only_question():
     async def call(**kw):
         calls.append(kw)
         return '{"commits":[{"kind":"move","who":null},{"kind":"promise","who":"npc:2"},{"kind":"offer-answer","who":"npc:2"},{"kind":"nonsense","who":null}]}'
-    out = asyncio.run(sx.read_turn(U, "I go to the kitchen and say yes", "They walk.", [{"id": "npc:2", "name": "Ana"}], call))
+    out = asyncio.run(sx.read_turn(U, "I go to the kitchen and say yes", "They walk.", [{"id": "npc:2", "name": "A houseguest"}], call))
     assert sorted(out) == ["move", "offer-answer"] and len(calls) == 1  # the promise was proposed by the reading too
     assert _counters() == {"shadow-covered:auto-record-promise": 1, "shadow-would:auto-move-player": 1, "shadow-would:auto-answer-deal-offer": 1}
 
@@ -94,7 +94,7 @@ def test_an_offer_answer_the_reading_carried_is_covered():
     _read(answer=True)
     async def call(**kw):
         return '{"commits":[{"kind":"offer-answer","who":"npc:2"}]}'
-    assert asyncio.run(sx.read_turn(U, "yes", "x", [{"id": "npc:2", "name": "Ana"}], call)) == []
+    assert asyncio.run(sx.read_turn(U, "yes", "x", [{"id": "npc:2", "name": "A houseguest"}], call)) == []
 
 
 def test_the_season_report_gives_the_rate_per_extractor():
@@ -115,3 +115,66 @@ def test_the_season_report_gives_the_rate_per_extractor():
 def test_a_report_with_no_shadowed_turns_says_nothing_about_it():
     ledger.record_turn(U, session="s1")
     assert "shadow extractors" not in report.format_line(U, "s1", ledger.accuracy_report(U))
+
+
+def test_an_explicit_setting_wins_over_the_deployment(monkeypatch):
+    """ORW-1629: `game_shadow_extractors` true or false decides, whatever the deployment says (the env flag unset)."""
+    from src import settings as st
+    monkeypatch.delenv("ORWELL_SHADOW_EXTRACTORS", raising=False)
+    real = st.get_setting
+    for deployment, value in (("prod", True), ("dev", False)):
+        monkeypatch.setenv("ORWELL_DEPLOYMENT", deployment)
+        monkeypatch.setattr(st, "get_setting", lambda k, d=None, v=value: v if k == "game_shadow_extractors" else real(k, d))
+        assert sx.enabled() is value
+
+
+def test_a_reading_that_is_gone_is_no_reading_not_an_empty_one(monkeypatch):
+    import src.reading_turn as rt
+    monkeypatch.setattr(rt, "turn_was_read", lambda o: True)
+    monkeypatch.setattr(rt, "take", lambda o: None)
+    assert sx._reading_kinds("u-gone") is None
+    assert sx.note("u-gone", "auto-confide", "confide") is False  # counted as unread, never as a miss
+
+
+def test_a_shadowed_alliance_is_one_counted_attempt_not_three(monkeypatch):
+    """ORW-1629: the intercepted write answers `shadow`, which the belt's fallbacks (inviter, form) used to read as a decline, so one alliance counted up to three times."""
+    from src import agent_loop as al
+    import src.reading_turn as rt
+    from src import orwell_sync_ledger as led
+
+    async def state(user=None, timeout=None):
+        return {"alliancePitches": [{"id": "p1", "name": "The Group", "members": [{"name": "A"}]}]}
+
+    async def llm(**k):
+        return '{"join":"p1","invited_by":"npc:1","form":{"name":"G","members":["npc:1","npc:2"]}}'
+
+    monkeypatch.setattr(oe, "get_game_state", state)
+    monkeypatch.setattr(al, "_belt_llm", llm)
+    monkeypatch.setattr(al, "_reading_decided", lambda *a, **k: False)
+    monkeypatch.setattr(rt, "turn_was_read", lambda o: True)
+    monkeypatch.setattr(rt, "take", lambda o: {"proposals": [{"kind": "talk"}]})
+    led._PENDING_COUNTERS.pop(led._key("u-ally"), None)
+    house = [{"id": "npc:1", "name": "A"}, {"id": "npc:2", "name": "B"}]
+    with sx.scope(True):
+        asyncio.run(al._auto_alliance("They agree to be an alliance.", "I'm in, an alliance of us", house, "u", "m", {}, "u-ally"))
+    assert led.peek_counters("u-ally").get("shadow-would:auto-alliance") == 1
+
+def test_alliance_and_claim_commit_are_reported_but_not_gated():
+    from src import orwell_accuracy_report as rep
+    r = {"shadowMiss": {"auto-alliance": {"turns": 5, "rate": 0.5}, "claim-commit:confide": {"turns": 4, "rate": 0.4}, "auto-confide": {"turns": 2, "rate": 0.2}}}
+    lines = rep.missed_targets(r)
+    text = " ".join(lines)
+    assert "auto-confide" in text and "auto-alliance" not in text and "claim-commit" not in text
+
+
+def test_a_reply_without_a_commits_list_is_a_failed_read(monkeypatch):
+    import src.reading_turn as rt
+    from src import orwell_sync_ledger as led
+    monkeypatch.setattr(rt, "turn_was_read", lambda o: True)
+    monkeypatch.setattr(rt, "take", lambda o: {"proposals": []})
+
+    async def call(**k):
+        return "{}"
+    led._PENDING_COUNTERS.pop(led._key("u-empty"), None)
+    assert asyncio.run(sx.read_turn("u-empty", "yes", "x", [{"id": "npc:2", "name": "A houseguest"}], call)) == []
+    assert led.peek_counters("u-empty").get("shadow-read-failed") == 1
