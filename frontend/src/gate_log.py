@@ -26,7 +26,7 @@ GATES = (
     "move-veto",  # act_first.room_vetoed: a precision veto on a move
     "bed-veto",  # act_first.bed_vetoed
     "step-veto",  # act_first.step_vetoed
-    "belt-want-record", "belt-want-npc-move", "belt-want-advance", "belt-want-promise", "belt-want-approach",  # agent_gates.want_*: the fold / record / move belts
+    "belt-want-record", "belt-want-npc-move", "belt-want-advance", "belt-want-approach",  # agent_gates.want_*: the fold / record / move belts
 )
 _LOCK = threading.Lock()
 _COUNTS: "dict[str, dict[str, int]]" = {g: {"fired": 0, "skipped": 0} for g in GATES}

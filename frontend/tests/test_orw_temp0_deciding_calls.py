@@ -60,7 +60,6 @@ EP = ("http://x", "m", {})
 CASES = {
     "_move_npc_extract": lambda: al._move_npc_extract(NARR, USER, HOUSE, *EP, "u"),
     "_auto_record_scene": lambda: al._auto_record_scene(NARR, USER, HOUSE, *EP, "u"),
-    "_auto_record_promise": lambda: al._auto_record_promise(USER, HOUSE, *EP, "u"),
     "_auto_record_casting": lambda: al._auto_record_casting(USER, NARR, *EP, "u"),
     "_auto_record_deal": lambda: al._auto_record_deal(NARR, USER, HOUSE, *EP, "u"),
     "_auto_answer_deal_offer": lambda: al._auto_answer_deal_offer(USER, NARR, "u", *EP),
