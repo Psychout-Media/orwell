@@ -348,11 +348,20 @@ def _shadow_line(r: dict) -> str:
     return ", shadow extractors over %d read turns: %s" % (n, "; ".join(parts) if parts else "no misses")
 
 
+def _stitch_gate_line(r: dict) -> str:
+    """ORW-1306 (TC-4.7): the two figures of the stitch-removal gate in one place: sentences deleted from a shown reply (TC-0.12, target 0) and replies written twice (TC-0.16, target under 5%)."""
+    rr = r.get("redoRate")
+    cut, ok_cut = r.get("sentencesCut", 0), r.get("sentencesCut", 0) == 0
+    ok_redo = isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr < REDO_MAX_RATE
+    return ", stitch gate (ORW-1306): sentences cut %d (target 0), replies written twice %s (target under %d%%): %s" % (
+        cut, _pct(rr), round(REDO_MAX_RATE * 100), "MET" if ok_cut and ok_redo else "NOT MET")
+
+
 def format_line(user: str, season: str, r: dict) -> str:
     """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
     whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
-    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r)
+    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r)
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:
