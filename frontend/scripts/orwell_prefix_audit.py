@@ -229,6 +229,24 @@ def _site_day_condense() -> list:
     return [dc._day_messages(3, "Player: hi\nNarration: " + "words " * 400, 120), dc._day_messages(4, "Player: hey\nNarration: " + "other " * 600, 150)]
 
 
+def _site_extractions() -> list:
+    """The after-reply scene-record extraction (`_auto_record_scene`), the one extractor that is still a live model call (ORW-1288 removed the houseguest-move ones)."""
+    from src import agent_loop as al
+    houses = [[{"id": "npc:1", "name": "Alex Quill"}, {"id": "npc:2", "name": "Bram Torrey"}]] * 2
+    inputs = [("I walk to the kitchen", "She follows you into the kitchen and starts the kettle."),
+              ("Let's go outside", "Bram leads you out to the yard and shuts the door.")]
+    import src.llm_core as lc
+    real = lc.llm_call_async
+    cap: list = []
+    lc.llm_call_async = _capture_llm_call_async(cap)
+    try:
+        for (lu, nar), house in zip(inputs, houses):
+            _run(al._auto_record_scene(nar, lu, house, DEEPSEEK_URL, "deepseek-v4-flash", {}, None))
+    finally:
+        lc.llm_call_async = real
+    return [("scene-record", [c for c in cap if c])]
+
+
 def _site_simple() -> list:
     """(name, [messages call 1, messages call 2]) for the sites whose message builders are plain functions."""
     out = []
@@ -268,7 +286,7 @@ def _site_simple() -> list:
 def audit_sites() -> list:
     rows = []
     try:
-        pairs = _site_simple()  # ORW-1288: the houseguest-move extraction is gone
+        pairs = _site_simple() + _site_extractions()
     except Exception as e:
         return [{"site": "all", "note": f"not measurable: {type(e).__name__}: {e}"}]
     for name, calls in pairs:
