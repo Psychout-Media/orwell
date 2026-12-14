@@ -1,7 +1,7 @@
 """ORW-509 - the writer authors the season's HOUSE at season setup (no menu).
 
 One bounded call, run beside cast genesis (the same setup moment, the same model resolution), authors a house for THIS season: a name, a pitch and a name plus a
-look for each of the 14 rooms, from the season's own facts (the seeded brief) and three random anchor words. No theme list and no example house is in the prompt.
+look and a written card (ORW-1568) for each of the 14 rooms, from the season's own facts (the seeded brief) and three random anchor words. No theme list and no example house is in the prompt.
 The engine reads the draft with ``acceptHouseThemeDraft`` (shape, length, unique, fresh against the library and the last seasons); a refusal returns the
 rule counts, the writer gets ONE retry with them, and after that the plain room labels stand (never a blocked season). Fail-soft: no model, no usable output, or a
 refusal leaves the engine floor untouched. Roles and places only: no houseguest name is handed in.
@@ -51,10 +51,11 @@ def build_messages(brief: Optional[dict], seed, rejected: Optional[dict] = None)
         facts = f"This season's casting direction: {brief.get('demographicSkew', '')}; {brief.get('regionalFlavor', '')}.\n"
     system = (
         "You are the production designer of a reality-TV house. Invent THIS season's house: a short NAME, a one-sentence PITCH, and for EACH of the 14 rooms a NAME (3-48 "
-        "characters) and a LOOK (one line of physical detail: materials, colours, objects; no people, no events). The three bedrooms are related but distinct "
+        "characters), a LOOK (one line of physical detail: materials, colours, objects; no people, no events) and a CARD (the room's own written card, 60-600 characters, "
+        "two to four sentences: what it is like to step into this room for the first time, its feel, light, sound and what catches the eye; no people, no events, no digits). The three bedrooms are related but distinct "
         "(bedroom-a sleeps six, bedroom-b and bedroom-c five). Every room name must be different and must SAY what the room is: it is the room's own plain word (kitchen, living room, dining room, bedroom, bathroom, lounge, hallway, backyard, and the HOH room, landing, storage room and Diary Room as they are) with at most ONE lowercase themed word in front of it, or just the plain word. A name is refused when the theme stands in for the room (a themed word with no plain word), or when more than one word comes before the plain word; the one themed word is a lowercase common word from the season's theme, never a title, a place or a person's name. The theme lives in the LOOK, not in the name. Invent from the season facts and "
         "the anchor words; do not reach for a stock theme. Output ONLY a JSON object: "
-        '{"name":"..","pitch":"..","rooms":{"kitchen":{"name":"..","look":".."}, ...}} with exactly these room keys: ' + ", ".join(ROOM_IDS) + "."
+        '{"name":"..","pitch":"..","rooms":{"kitchen":{"name":"..","look":"..","card":".."}, ...}} with exactly these room keys: ' + ", ".join(ROOM_IDS) + "."
     )
     user = (
         facts

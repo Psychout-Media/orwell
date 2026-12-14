@@ -12,7 +12,7 @@ Feature: The self-guided tour at move-in
     Then tour: production's minute calls the circle and the player is in the living room
 
   Scenario: The houseguests gather in the common area with a few wandering
-    Given tour: several played premieres with everyone inside
+    Given tour: several played premieres with everyone inside a few game minutes
     Then tour: most houseguests stand in the common area and only a bounded few are elsewhere
 
   Scenario: The room card fires once per room
@@ -22,6 +22,11 @@ Feature: The self-guided tour at move-in
   Scenario: Beds wait for the circle and the premiere still beds everyone once
     Given tour: a played premiere run through the tour and the bed rush
     Then tour: no bed is claimed on the tour and sixteen distinct beds end owned
+
+  Scenario: The houseguests walk room by room and never jump (ORW-1568)
+    Given tour: a played premiere run on the game clock until the circle is called
+    Then tour: every houseguest move on the tour is one room along the floor plan, at most one room per walking step of game time
+    And tour: a houseguest who walks in stands in the living room first
 
   Scenario: Switched off, the premiere is held as before
     Given tour: a played premiere with the tour off

@@ -351,11 +351,11 @@ import { TRIGGER, type EruptionKind } from "../../engine/triggerConstants";
 import { SeededRandom } from "../random/SeededRandom";
 import { VOTE_TALK, decideVoteTalk, keepCredit, voteTalkCunning } from "../../engine/voteTalk";
 import { bedTable, freeInRoomWords, claimBed, freeBeds, sleepRoomOf, roomOfBed, roommatesIn, bedPartner, bedOfSpot, isDoubleSpot, pickSpot, type BedId, type BedsState } from "../../engine/beds";
-import { roomLabel, roomRef, roomLook, roomNamesFor, themedRoomAliases, drawHouseTheme, registerHouseTheme, acceptHouseThemeDraft, houseTheme as houseThemeById } from "../../engine/roomLabels";
+import { roomLabel, roomRef, roomLook, roomCardText, roomNamesFor, themedRoomAliases, drawHouseTheme, registerHouseTheme, acceptHouseThemeDraft, houseTheme as houseThemeById } from "../../engine/roomLabels";
 /** ORW-466: how many of a player's recent seasons' house themes the next draw avoids (a quarter of the library). */
 const MAX_PRIOR_HOUSE_THEMES = 6;
 import { BED_RUSH, arrivalTick, claimKeepsFloor, type BedRushState } from "../../engine/bedRush";
-import { tourFree, tourRoomFor, everyoneIn, arrivalSpotFor, isCommonArea, isSleepingRoom } from "../../engine/houseTour";
+import { tourFree, tourRoomFor, everyoneIn, arrivalSpotFor, isCommonArea, isSleepingRoom, tourWalkLegs, TOUR_ENTRY_ROOM } from "../../engine/houseTour";
 import { BED_MOVES, BED_RULES, applyMove, bedmateShare, bedroomNames, decideSwap, freeBedIn, otherHalf, parsePlayerBedIntent, pickBedFor, planGoalMove, planGoalSwap, tradeBeds, spotScore, swapBeds, type BedGoals, type BedReader } from "../../engine/bedClaims";
 import { BEDROOM_LAYOUT, spotsIn } from "../../engine/data/bedrooms";
 import { recohereCastingTypes } from "../../domain/castingTypes";
@@ -1451,6 +1451,7 @@ export class GameSessionAdapter implements GameSession {
     const id = String(req.messageId);
     if (this.seenMessageIds.includes(id)) return { accepted: false, beatSeq: this.beatSeq };
     this.seenMessageIds.push(id);
+    this.messagesNoted++; // ORW-1568: the tour's walking time with no clock running
     if (this.convoPartners?.pinned) { delete this.convoPartners.pinned; this.convoPartners.tick = this.presenceTickCount; } // the pin on a bare-next newcomer ends with the player's next message; the ordinary hold takes over
     if (this.seenMessageIds.length > 256) this.seenMessageIds.shift();
     this.worldFirstTurn = req.worldFirst === true ? id : null; // S0: the marker; S1: `engineMoveNpc` and `settleWorld` read it
@@ -1789,6 +1790,7 @@ export class GameSessionAdapter implements GameSession {
       if (d.cause.source === "bedtime" && awake?.has(d.id)) { drop(d, "up-again"); continue; }
       if (d.cause.source !== "approach" && (tethered.has(d.id) || (hold && hold.npc === d.id))) { drop(d, "held-in-talk"); continue; } // an approach's own question ties the asker to the talk: that tie is the move's, not a reason to hold it back
       if (this.roomKeptFrom(d.id, to)) { drop(d, "private-talk-room"); continue; }
+      if (d.cause.source === "tour" && hold?.private && to === hold.room) { drop(d, "private-talk-room"); continue; } // ORW-1568: a walk's waiting step (one room of a longer way) never lands in a room the two went into alone since it was queued
       if (d.cause.source !== "summon" && this.presence.get(d.id) !== d.from) { drop(d, "moved-since"); continue; } // S9: a summons goes from wherever they are now
       if (this.presence.get(d.id) === to) { drop(d, "already-there"); continue; }
       if (this.minuteMapOn() && this.holdsForRoomRate(d.id, to, d.cause)) { // S4: the room has had its two in ten messages; an approach is held too (its question and interruption already withdrawn), any move stays held for the next settle
@@ -9418,7 +9420,13 @@ export class GameSessionAdapter implements GameSession {
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
     const cur = this.talkHoldNow();
-    if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
+    if (cur?.private && cur.npc === npc) {
+      // a fold queued from an EARLIER talk with the same partner must not land on this one: when the scene's own record says it was shown elsewhere or long ago, it is not this talk's
+      const old = this.live.scenesShown?.find((x) => x.eventId === eventId);
+      if (old && (this.presence.get(PLAYER) !== old.room || this.absHour() - old.hour > TALK_ALONE.sceneHours)) return;
+      this.holdPrivateTalk(partners, { topic: kind, about });
+      return;
+    }
     if (!aloneAtScene) return; // someone else heard it: it was never the two alone
     const shown = this.live.scenesShown?.find((x) => x.eventId === eventId);
     if (!shown || !shown.partners.includes(npc)) return;
@@ -10054,11 +10062,13 @@ export class GameSessionAdapter implements GameSession {
     const cur = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1] : undefined;
     if (!c || c.room !== room || c.msg !== cur) return {};
     const look = roomLook(room, this.live?.houseTheme);
+    const card = roomCardText(room, this.live?.houseTheme); // ORW-1568: the room's own written card, when the season's house was written with one
     return {
       roomCard: {
         room,
         name: this.roomName(room),
         ...(look ? { look } : {}),
+        ...(card ? { card } : {}),
         here: present.map((p) => p.name),
         opensOnto: (HOUSE_SIGHTLINE.get(room) ?? []).map((r) => this.roomName(r)),
       },
@@ -10066,7 +10076,7 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /** While the tour is open, the houseguests who are inside stand where the tour puts them (a keyed side stream; the calibration base is never touched). Idempotent for one step. */
-  private applyTourPlacement(): void {
+  private applyTourPlacement(justIn?: EntityId, playerWalksIn = false): void {
     const s = this.live;
     if (!this.houseTourEnabled || !tourFree(s) || s!.playedGame !== true || !this.presence || !this.house) return;
     const away = this.notYetArrived();
@@ -10075,6 +10085,8 @@ export class GameSessionAdapter implements GameSession {
     const spread = everyoneIn(s);
     const hold = this.talkHoldNow(); // ORW-1194: a talk in progress is respected by the tour (the partner stays); others may be placed beside it (ORW-1523), except where the player went off alone
     const tethered = this.tetheredIds(); // ORW-1228
+    // ORW-1568: the step budget of this pass; at the player's own walk-in those already inside got to their spots before the player could see them, so they stand there at once
+    const steps = playerWalksIn ? (this.tourWalkSteps(), Infinity) : this.tourWalkSteps();
     for (const n of this.house.npcs) {
       if (this.seatOf(n.id) !== "active" || away?.has(n.id)) continue;
       if (tethered.has(n.id) && this.presence.get(n.id) === this.presence.get(this.house.player.id)) continue; // ORW-1228: a houseguest the story walked into the player's room and who is in the talk stays; the tour never re-places them
@@ -10084,8 +10096,30 @@ export class GameSessionAdapter implements GameSession {
       if (spread) { const away = tourRoomFor(this.gameSeed ?? 0, n.id, step); if (!isCommonArea(away)) room = away; }
       if (hold && this.roomKeptFrom(n.id, room)) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : (hold.room === "living-room" ? "kitchen" : "living-room");
       if (this.presence.get(n.id) === room) { if (this.frozen !== null) this.supersedeQueued(n.id, "tour"); continue; }
-      this.engineMoveNpc(n.id, room, { category: "show-pacing", source: "tour" });
+      // ORW-1568: they WALK there, room by room along the floor plan (one room per `WALK_MINUTES_PER_ROOM` of game time, ORW-1280), so the house sees them pass through; never one jump
+      // A room on the way that is kept closed (the player went off alone into it, ORW-1167 / ORW-1523) is never walked through: the walker waits before it (`show-pacing` skips that check, so it is made here)
+      for (const leg of tourWalkLegs(this.presence.get(n.id) as Room, room, n.id === justIn ? 0 : hold?.private && this.presence.get(n.id) === hold.room ? Infinity : steps)) if ((hold && (this.roomKeptFrom(n.id, leg) || (hold.private && leg === hold.room))) || !this.engineMoveNpc(n.id, leg, { category: "show-pacing", source: "tour" })) break;
     }
+  }
+
+  /** ORW-1568: the player messages noted since this session loaded (memory only, never capped): the walking time when no game clock runs. */
+  private messagesNoted = 0;
+  /** ORW-1568: the game minute the tour's walking is accounted up to (memory only: after a restart the walkers wait one step before they move on). */
+  private tourWalkMinute: number | null = null;
+  /** ORW-1568: how many rooms each walking houseguest may step this pass: the game minutes since the last pass over `WALK_MINUTES_PER_ROOM` (with no clock running, `MINUTES_PER_MESSAGE` per player message). Idempotent at one minute. */
+  private tourWalkSteps(): number {
+    const h = this.inGameAbsHour();
+    const now = h !== undefined ? Math.round(h * 60) : this.messagesNoted * MINUTES_PER_MESSAGE; // a monotonic count: `seenMessageIds` is capped at 256
+    if (this.tourWalkMinute === null || now < this.tourWalkMinute) { this.tourWalkMinute = now; return 0; }
+    const steps = Math.floor((now - this.tourWalkMinute) / WALK_MINUTES_PER_ROOM);
+    this.tourWalkMinute += steps * WALK_MINUTES_PER_ROOM;
+    return steps;
+  }
+
+  /** ORW-1568: a houseguest walks in through the front door: they stand in the living room first and walk on to their spot from the next step (a production beat, applied at once). */
+  private tourArrive(id: EntityId): void {
+    if (!this.houseTourEnabled || !this.live?.houseTour || this.live.playedGame !== true || !this.presence || id === this.house?.player.id) return;
+    if (this.presence.get(id) !== TOUR_ENTRY_ROOM) this.engineMoveNpc(id, TOUR_ENTRY_ROOM, { category: "show-pacing", source: "tour-arrival" }, { atOnce: true });
   }
 
   /**
@@ -13345,7 +13379,8 @@ export class GameSessionAdapter implements GameSession {
     const r = this.recordArrival(pe.arrived);
     pe.arrived += 1;
     // ORW-1134: no bed is claimed on walking in (ORW-466 slice 2 did): the first claim is the bed rush, after the circle closes
-    this.applyTourPlacement(); // ORW-654 / 0206: the new arrival (and everyone inside) takes their place on the tour
+    this.tourArrive(r.id); // ORW-1568: in through the front door first
+    this.applyTourPlacement(r.id, r.playerEntrance); // ORW-654 / 0206: the new arrival (and everyone inside) takes their place on the tour
     if (r.playerEntrance) this.noteRoomEntry("living-room"); // ORW-654 / 0206: the player walks in through the common area - their first card
     // ORW-654 / 0206: on the tour the house stays open after the last arrival; ORW-1524: on production timing the circle is its own later release either way
     if (pe.arrived >= pe.order.length && !s.houseTour && !this.productionPaced()) {
@@ -13864,6 +13899,7 @@ export class GameSessionAdapter implements GameSession {
     // first-class for tests and replays. An adopted warm reuses its already-minted seed.
     const seed = adopt ? adopt.seed : (effReq.seed ?? entropySeed());
     this.gameSeed = seed; // B60/E12: every per-moment rng below keys off the GAME's seed
+    this.seasonSeedSink?.(seed); // ORW-853: the player-action stream is keyed on the season too
     this.eventSalt = null; // ORW-1624: a new game gets a new salt
     this.worldAvoid = effReq.avoidWorld ?? worldCarried ?? {};
     // The producer persona (producer-persona feature): keep the producer the player has been interviewing
@@ -14303,6 +14339,7 @@ export class GameSessionAdapter implements GameSession {
     const seed = req.seed ?? entropySeed();
     this.priorNames = new Map(); // ORW-463: a (re-)warmed cast is a new cast: names the last one carried must not rewrite its prose
     this.gameSeed = seed;
+    this.seasonSeedSink?.(seed); // ORW-853: the player-action stream is keyed on the season too
     if (this.producerSeed === null) this.producerSeed = seed; // keep the casting producer stable pre-game
     const portraitStyleAnchor = STYLE_ANCHOR_VARIANTS[
       new SeededRandom(hashSeed(`${seed}:portrait-style`)).int(STYLE_ANCHOR_VARIANTS.length)
@@ -16841,6 +16878,9 @@ export class GameSessionAdapter implements GameSession {
    *  social graph). Only invoked when the deal-depth layer is on (the ledger gates `reputation` on it), so
    *  an unwired / flag-off game is byte-identical. */
   setDealReputationSink(fn: (honorer: EntityId, other: EntityId) => void): void { this.dealReputationSink = fn; }
+  /** ORW-853: told the season's seed the moment it is fixed (the cast warm or `createCharacter`), so the composition root can key the player-action stream on it. */
+  private seasonSeedSink?: (seed: number) => void;
+  setSeasonSeedSink(fn: (seed: number) => void): void { this.seasonSeedSink = fn; }
   /** 0121 R1 — wire the Vault-free reliability-reputation READER (the registry owns the KnowledgeService):
    *  which honorers a holder credits as "keeps their word" (the diffusing `reliable:<honorer>` belief). Read
    *  by the NPC deal-willingness lean in `mintNpcDeal`. Off unless the deal-depth layer is on ⇒ byte-identical. */
