@@ -53,7 +53,7 @@ async def _maybe_cascade_calendar_event(task) -> None:
 
     async def _try_delete(uid: str) -> bool:
         try:
-            async with in_process_client(owner=owner, timeout=10) as client:
+            async with in_process_client(owner=owner, timeout=10, system=not owner) as client:
                 r = await client.delete(
                     f"{internal_api_base()}/api/calendar/events/{uid}",
                 )
@@ -77,7 +77,7 @@ async def _maybe_cascade_calendar_event(task) -> None:
     if not task.name:
         return
     try:
-        async with in_process_client(owner=owner, timeout=10) as client:
+        async with in_process_client(owner=owner, timeout=10, system=not owner) as client:
             # Find the Cookbook calendar.
             cal_r = await client.get(f"{internal_api_base()}/api/calendar/calendars")
             if cal_r.status_code >= 400:

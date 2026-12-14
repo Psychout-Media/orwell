@@ -65,3 +65,9 @@ def test_codex_routes_ssh_lines_all_go_through_the_check():
     src = (pathlib.Path(__file__).resolve().parents[1] / "routes" / "codex_routes.py").read_text()
     assert src.count("ssh_host_arg(host)") == 3
     assert "ssh {port_flag}{host}" not in src and "ssh {shlex.quote(host)}" not in src
+
+
+def test_a_host_alias_with_an_underscore_is_accepted():
+    from src.ssh_host import is_valid_ssh_host
+    assert is_valid_ssh_host("user@gpu_box") and is_valid_ssh_host("gpu_box")
+    assert not is_valid_ssh_host("-oProxyCommand=x") and not is_valid_ssh_host("a b")
