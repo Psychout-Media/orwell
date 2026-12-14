@@ -19,8 +19,7 @@ import pytest
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _free_port():
-    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
+from _ports import free_port as _free_port  # ORW-1606: a held port, not a probe that is closed before the child binds
 
 
 def _boot(env, port):
