@@ -474,7 +474,7 @@
    "path": "frontend/src/agent_loop.py",
    "kind": "example",
    "name": "text",
-   "max": 20,
+   "max": 19,
    "owner": "ORW-510",
    "reason": "live narrator / moment prompt text"
   },
@@ -491,7 +491,7 @@
    "path": "frontend/src/agent_loop.py",
    "kind": "menu",
    "name": "text",
-   "max": 30,
+   "max": 29,
    "owner": "ORW-510",
    "reason": "live narrator / moment prompt text"
   },

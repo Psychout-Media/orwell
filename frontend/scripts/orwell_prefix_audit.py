@@ -229,31 +229,6 @@ def _site_day_condense() -> list:
     return [dc._day_messages(3, "Player: hi\nNarration: " + "words " * 400, 120), dc._day_messages(4, "Player: hey\nNarration: " + "other " * 600, 150)]
 
 
-def _site_extractions() -> list:
-    from src import agent_loop as al
-    out: list = []
-    houses = [[{"id": "npc:1", "name": "Alex Quill"}, {"id": "npc:2", "name": "Bram Torrey"}]] * 2
-    inputs = [("I walk to the kitchen", "She follows you into the kitchen and starts the kettle."),
-              ("Let's go outside", "Bram leads you out to the yard and shuts the door.")]
-    import src.llm_core as lc
-    real = lc.llm_call_async
-    cap: list = []
-    lc.llm_call_async = _capture_llm_call_async(cap)
-    try:
-        for name, fn_name in (("npc-move", "_move_npc_extract"),):
-            cap.clear()
-            for (lu, nar), house in zip(inputs, houses):
-                fn = getattr(al, fn_name)
-                if fn_name == "_move_player_extract":
-                    _run(fn(nar, lu, DEEPSEEK_URL, "deepseek-v4-flash", {}, None))
-                else:
-                    _run(fn(nar, lu, house, DEEPSEEK_URL, "deepseek-v4-flash", {}, None))
-            out.append((name, [c for c in cap if c]))
-    finally:
-        lc.llm_call_async = real
-    return out
-
-
 def _site_simple() -> list:
     """(name, [messages call 1, messages call 2]) for the sites whose message builders are plain functions."""
     out = []
@@ -293,7 +268,7 @@ def _site_simple() -> list:
 def audit_sites() -> list:
     rows = []
     try:
-        pairs = _site_simple() + _site_extractions()
+        pairs = _site_simple()  # ORW-1288: the houseguest-move extraction is gone
     except Exception as e:
         return [{"site": "all", "note": f"not measurable: {type(e).__name__}: {e}"}]
     for name, calls in pairs:

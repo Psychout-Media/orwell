@@ -306,6 +306,8 @@ def missed_targets(r: dict) -> list[str]:
     if isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr >= REDO_MAX_RATE:
         out.append("replies written twice: %s of turns (target under %d%%)" % (_pct(rr), round(REDO_MAX_RATE * 100)))
     for name, v in sorted((r.get("shadowMiss") or {}).items()):  # ORW-1299: an extractor the reading left a miss rate of 1% or more is not yet safe to remove
+        if name == "auto-alliance" or name.startswith("claim-commit:"):
+            continue  # reported in the line, not gated: the reading has no comparable kind for them (see the design note)
         if isinstance(v.get("rate"), float) and v["rate"] >= SHADOW_MAX_RATE:
             out.append("shadow extractor %s missed by the reading on %s of read turns (target under %d%%)" % (name, _pct(v["rate"]), round(SHADOW_MAX_RATE * 100)))
     for lever, n in sorted((r.get("overseerWouldPull") or {}).items()):  # ORW-1310: the removal gate reads zero
