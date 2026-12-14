@@ -240,9 +240,17 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
         log = f"/tmp/m03-engine-{port}.log"
         return subprocess.Popen(["node", dist], cwd=REPO, env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT), log
 
+    def _close_stub():
+        try:
+            stub.shutdown()
+            stub.server_close()
+        except Exception:
+            pass
+
     try:
         engine, ebase = boot_server(_spawn_engine, ready_path="/player/tools", budget_s=60)
     except RuntimeError as exc:
+        _close_stub()
         raise AssertionError(f"engine never came up: {exc}")
     fe_env = dict(
         os.environ,
@@ -264,6 +272,11 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
         fe, fbase = boot_server(_spawn_fe, ready_path="/openapi.json", budget_s=120)
     except RuntimeError as exc:
         engine.terminate()
+        try:
+            engine.wait(timeout=10)
+        except Exception:
+            engine.kill()
+        _close_stub()
         raise AssertionError(f"front-end never came up: {exc}")
     fe_log = fe_logs[-1]
     try:

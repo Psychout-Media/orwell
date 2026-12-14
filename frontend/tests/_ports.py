@@ -10,6 +10,7 @@ returns the same port twice in one process.
 """
 from __future__ import annotations
 
+import os
 import socket
 import threading
 
@@ -56,6 +57,33 @@ def lost_the_port_race(log_path: str) -> bool:
     return any(marker in text for marker in _PORT_RACE)
 
 
+def _child_listens(pid: int, port: int):
+    """True when process `pid` holds a listening socket on `port`, False when it does not, None when that cannot be read here (no /proc): the caller then trusts the readiness answer."""
+    try:
+        inodes = set()
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                link = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if link.startswith("socket:["):
+                inodes.add(link[8:-1])
+        want = f"{port:04X}"
+        for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                with open(table, "r") as fh:
+                    rows = fh.read().splitlines()[1:]
+            except OSError:
+                continue
+            for row in rows:
+                cols = row.split()
+                if len(cols) > 9 and cols[3] == "0A" and cols[1].rsplit(":", 1)[-1] == want and cols[9] in inodes:
+                    return True
+        return False
+    except OSError:
+        return None
+
+
 def boot_server(spawn, *, ready_path: str = "/openapi.json", budget_s: float = 60.0, attempts: int = 4, host: str = "127.0.0.1"):
     """`spawn(port) -> (process, log_path)`. Returns `(process, base_url)` once the server answers `ready_path`; raises RuntimeError when it never does."""
     import time
@@ -72,6 +100,9 @@ def boot_server(spawn, *, ready_path: str = "/openapi.json", budget_s: float = 6
                 break
             try:
                 urllib.request.urlopen(base + ready_path, timeout=2)
+                if _child_listens(proc.pid, port) is False:
+                    time.sleep(0.2)   # something ELSE answered on this port: keep waiting for the child to bind or exit (then the race retry takes over)
+                    continue
                 return proc, base
             except Exception:
                 time.sleep(0.2)
