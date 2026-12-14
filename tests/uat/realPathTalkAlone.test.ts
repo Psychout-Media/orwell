@@ -236,7 +236,7 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
 /**
  * ORW-1523: asking whoever walked in for some privacy. One played season: the player gets a private word, keeps talking (a recorded scene and noteMessage), and when a houseguest
  * walks in asks them for privacy; then walks out and goes on to the next free moment, until the game has given both answers. Whether anyone walks in, and what they answer, is the engine's.
- * Walk-ins are not common, so the two answers may come from different seasons (seed 5, the hint, gave both in about 16 s on the runner).
+ * Walk-ins are not common, so the two answers may come from different seasons (seed 5, the old hint, gave both in about 16 s on the runner; seed 11 since ORW-853).
  */
 type Ask = { walker: string; partner: string; r: AskForPrivacyResult; stillThere: boolean; told: Array<{ content: string; witnesses: string[] }>; heardNext: string[] };
 type Seen = { honoured?: Ask; refused?: Ask };
@@ -271,7 +271,7 @@ async function privacySeason(seed: number, seen: Seen): Promise<Required<Seen>> 
 }
 let privacyOnce: Promise<Required<Seen>> | undefined;
 const seen: Seen = {};
-const privacy = (): Promise<Required<Seen>> => (privacyOnce ??= firstSeedWhere((seed) => privacySeason(seed, seen), { ...wfScan([5, 6, 2], "walk-ins on a private word asked for privacy, one who leaves and one who stays"), wide: { maxSeasons: 12, budgetMs: 900_000, reason: "ORW-1523: a walk-in during a private word is uncommon in play" } }).then((f) => f.at));
+const privacy = (): Promise<Required<Seen>> => (privacyOnce ??= firstSeedWhere((seed) => privacySeason(seed, seen), { ...wfScan([11, 1, 2] /* ORW-853: was [5, 6, 2]; the season-keyed player-action stream re-rolls the scene folds that decide who walks in on a private word. The answers add up across seasons, and 11, 1, 2 now give both */, "walk-ins on a private word asked for privacy, one who leaves and one who stays"), wide: { maxSeasons: 12, budgetMs: 900_000, reason: "ORW-1523: a walk-in during a private word is uncommon in play" } }).then((f) => f.at));
 
 describe("ORW-1523: asking a walk-in for privacy, in a played season", () => {
   const checkAnswer = (a: Ask, left: boolean) => {
