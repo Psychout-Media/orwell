@@ -738,18 +738,12 @@ export class McpServer {
       if (out) throw new EngineRefusal(`${name}: ${out.message}`);
     }
     requireShape(name, args); // E31: deliberate 400s with field names, never a 500 from a blind cast
-    if (this.channel === "player" && this.deps.resolveFactId) {
-      const resolve = this.deps.resolveFactId;
-      const ids: Record<string, unknown> = { ...args };
-      if (typeof ids["factId"] === "string") ids["factId"] = resolve(ids["factId"]);
-      // a deal's secret rides in a nested object (`leverage`, `tradedSecret`): the same opaque ids, the same way back (ORW-1624)
-      for (const k of ["leverage", "tradedSecret"]) {
-        const o = ids[k];
-        if (o !== null && typeof o === "object" && !Array.isArray(o) && typeof (o as Record<string, unknown>)["factId"] === "string") {
-          ids[k] = { ...(o as Record<string, unknown>), factId: resolve((o as Record<string, unknown>)["factId"] as string) };
-        }
+    if (this.channel === "player" && typeof args["factId"] === "string" && this.deps.resolveFactId) args = { ...args, factId: this.deps.resolveFactId(args["factId"] as string) }; // ORW-1624: the player holds opaque fact ids
+    if (this.channel === "player" && name === "makeDeal" && this.deps.resolveFactId) { // ORW-1624: the deal's own secrets carry the fact id one level down (`leverage`, `tradedSecret`)
+      for (const key of ["leverage", "tradedSecret"] as const) {
+        const o = args[key];
+        if (o && typeof o === "object" && typeof (o as Record<string, unknown>)["factId"] === "string") args = { ...args, [key]: { ...(o as Record<string, unknown>), factId: this.deps.resolveFactId((o as Record<string, unknown>)["factId"] as string) } };
       }
-      args = ids; // ORW-1624: the player holds opaque fact ids
     }
     switch (name) {
       case "createCharacter":
