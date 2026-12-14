@@ -4636,7 +4636,6 @@ def _parse_merged_reply(raw: str) -> dict:
     return out
 
 
-_DIARY_NAMED_RE = re.compile(r"\b(?:diary|booth|confessional|on\s+the\s+record|dr)\b", re.IGNORECASE)
 
 
 
