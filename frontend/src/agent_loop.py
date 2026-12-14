@@ -11343,6 +11343,7 @@ async def _stream_agent_loop_impl(
         _scrub_active = _is_live_game
     _turn_advance_nudges = 0
     _guardrail_reprompts = 0  # ORW-1433: soft re-prompts actually sent this turn (success-gated: a skipped nudge is not counted)
+    _scene_belt_repaired = False   # ORW-1310: the after-reply scene extractor recorded this turn's scene (so a 'propose-record' verdict was already handled)
     _turn_record_nudges = 0
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
     # post-loop overseer/faithfulness hooks then died on UnboundLocalError (live E-1 soft-fails `overseer:hook-error` / `faith:gate-error`) — skipping both gates that turn.
@@ -13636,7 +13637,7 @@ async def _stream_agent_loop_impl(
                         caps; telemetry is success-gated. Strictly one after another: each belt's engine write
                         carries the beat counter the previous one left, and a later belt reads what an earlier
                         one banked."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _scene_belt_repaired
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         nonlocal _want_confide, _want_expose, _want_trade
                         _touched = _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])
@@ -13683,7 +13684,7 @@ async def _stream_agent_loop_impl(
 
                     async def _bank_belt_chain_ordered(_touched, _touched_deal) -> None:
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _scene_belt_repaired
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
@@ -13779,6 +13780,7 @@ async def _stream_agent_loop_impl(
                                 # counts (a withIds:[] extraction / failed call is a no-op)
                                 _note_belt(owner, "auto-record-scene")
                                 _note_counter(owner, "scene-record:recorded")
+                                _scene_belt_repaired = True
 
                     async def _bank_scene_consequences() -> None:
                         """Everything recorded after a narrated turn: the two side records (room canon, open ledger) and the
@@ -15904,6 +15906,14 @@ async def _stream_agent_loop_impl(
                     # ORW-1238: the rule table decides; the model only explains (default off).
                     _ov_verdict = await decide_verdict(_ov_sig, _ov_llm)
                     if _ov_verdict is not None:
+                        try:  # ORW-1310: in shadow the lever it WOULD pull is counted (never pulled); the season report reads the count as levers the turn itself did not handle
+                            from src.overseer import overseer_mode as _ov_m2
+                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold" and not (_ov_verdict.lever == "propose-record" and _scene_belt_repaired):
+                                from src import orwell_sync_ledger as _ov_led
+                                _ov_led.note_counter(owner, "overseer-would:" + str(_ov_verdict.lever))
+                                _ov_led.note_counter(owner, "overseer-would")
+                        except Exception as _fs_exc:
+                            _failsoft_note("agent_loop:_stream_agent_loop_impl:ov-shadow", _fs_exc)
                         from src import log_rings as _lr
                         _lr.record_overseer(
                             _ov_verdict.level, _ov_verdict.kind, _ov_verdict.diagnosis,
