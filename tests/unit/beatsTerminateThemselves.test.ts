@@ -257,7 +257,7 @@ describe("T0-2 — the chained auto-advance still floats the 0123 NPC deal offer
     const r2 = session.advanceGame();
     if (r2.pending) resolveLegally(session, r2.pending);
     expect(session.gameStatus().beatSeq).toBeGreaterThan(caught!.beatSeq);
-  });
+  }, 120_000); // ORW-1104's bounded scan plays whole seasons seed by seed until one floats an offer (~25 s here; on a loaded runner it passed the 30 s default twice, with the same code that passes elsewhere). The scan is the proof, so it is given the time it honestly needs rather than cut.
 });
 
 describe("T0-2 — a failed persist rolls back BOTH the pending's resolution and its auto-advance", () => {
