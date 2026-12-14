@@ -473,9 +473,11 @@ def _names_new_target(after: List[str], pm_words: List[str], player_msg: Any = "
     pm_set = set(nm_words)
     # "will" after a subject ("I will vote out the nominee") is the modal, not the houseguest called Will: with no capitals typed, case cannot say otherwise, so the word is not the player's name
     # unless it also stands somewhere a name does ("vote out will").
-    _subj = {"i", "we", "you", "they", "he", "she", "it", "who", "that"}
-    _is_modal = [i > 0 and nm_words[i - 1] in _subj for i, w in enumerate(nm_words) if w == "will"]
-    if _is_modal and all(_is_modal):
+    # Read on the raw text, so punctuation and case count: "I vote for you, Will." has a comma between "you" and Will (a name said to someone), where "you will" has none (the modal).
+    _raw = str(player_msg or "")
+    _wills = len(re.findall(r"\bwill\b", _raw, re.I))
+    _modals = len(re.findall(r"\b(?:i|we|you|they|he|she|it|who|that)[ \t]+will\b", _raw, re.I))
+    if _wills and _modals >= _wills:
         pm_set.discard("will")
     pm_caps = _player_caps(player_msg)   # None when the player typed no capitals: then case says nothing
     pm_norm = " " + " ".join(nm_words) + " "

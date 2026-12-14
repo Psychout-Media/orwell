@@ -422,3 +422,10 @@ def test_importing_unrelated_settings_keeps_the_marker_so_a_saved_rollback_stand
         assert saved.get("game_one_check_golive") is True, "the marker was kept"
     finally:
         st._invalidate_caches()
+
+
+def test_a_will_after_a_comma_is_a_name_not_the_modal():
+    from src.player_voice_guard import _names_new_target
+    cast = ["Will Hart", "Kai Ode"]
+    # the player typed "you, Will": the reply's "You vote for Will" names no one new
+    assert _names_new_target(["Will"], ["i", "vote", "for", "you", "will"], "I vote for you, Will.", cast) is False
