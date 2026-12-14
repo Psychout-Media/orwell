@@ -248,3 +248,61 @@ _CAST5 = _CAST + ["India Grant", "Will Hotel"]
 ])
 def test_a_lone_surname_after_the_rebase(typed, reply, flagged):
     assert bool(_found(reply, typed, _CAST5)) is flagged, (typed, reply)
+
+# ── review round 3 (carried to #4339): "since" meaning "because", "one" / "both", and a closing "ever since" ──
+
+@pytest.mark.parametrize("reply", [
+    f"You've decided to vote out {_A} since he lied.",
+    f"You've agreed to one more deal with {_A}.",
+    f"You've agreed to both of {_A}'s terms.",
+])
+def test_round_three_decisions_count(reply):
+    assert _found(reply, "I'm not sure yet."), f"not counted: {reply!r}"
+
+
+@pytest.mark.parametrize("reply", [
+    "You've agreed to it, ever since.",
+    "You've agreed to it ever since.",
+    "You've stuck to the plan since then, and you've agreed to it since day one.",
+])
+def test_round_three_recaps_do_not_count(reply):
+    assert _found(reply, "I wait.") == [], f"counted: {reply!r}"
+
+
+# ── review of #4339: each row was a wrong answer on d46de2131 ──
+
+@pytest.mark.parametrize("typed,reply,cast", [
+    ("i will vote out will", "You vote out Will.", _CAST),                    # the target "will" is typed, even with "will" also the helper
+    ("I vote out Echo.", "You vote out Charlie Echo.", _CAST),
+])
+def test_review_4339_players_own_target_is_not_counted(typed, reply, cast):
+    assert _found(reply, typed, cast) == [], f"counted: {reply!r} after {typed!r}"
+
+
+@pytest.mark.parametrize("typed,reply", [
+    ("I don't trust Alpha, but I trust Bravo.", "You can't trust Bravo."),     # the negative was about Alpha, not Bravo
+    ("I trust Bravo but I don't trust Alpha.", "You can't trust Bravo."),
+])
+def test_review_4339_a_feeling_reversed_counts(typed, reply):
+    assert _found(reply, typed), f"not counted: {reply!r} after {typed!r}"
+
+
+@pytest.mark.parametrize("reply", [
+    f"You've promised to protect {_A} since yesterday.",
+    f"You've promised to protect {_A} since last week.",
+])
+def test_review_4339_since_a_time_is_a_recap(reply):
+    assert _found(reply, "I wait.") == [], f"counted: {reply!r}"
+
+
+def test_the_delivered_reply_counter_reads_the_same_cast_as_the_rule(monkeypatch):
+    """The counter peeks the cached game state for the house list, so it judges a name the way the promoted rule does."""
+    from src import agent_loop, engine_read_cache
+    state = {"started": True, "house": [{"name": n, "status": "active"} for n in _CAST]}
+    monkeypatch.setattr(engine_read_cache, "peek", lambda name, owner, *a, **k: {f: state[f] for f in (k.get("fields") or state) if f in state})
+    notes = []
+    monkeypatch.setattr(agent_loop, "_note_belt", lambda owner, belt, n=1: notes.append((belt, n)))
+    agent_loop._count_spoken_for("You vote out Charlie Echo.", "u", "I vote out Echo.")
+    assert notes == [], "the player's own target, named by its unique surname, was counted"
+    agent_loop._count_spoken_for("You vote out Will Foxtrot.", "u", "I will vote out the nominee.")
+    assert notes == [("player-spoken-for", 1)]
