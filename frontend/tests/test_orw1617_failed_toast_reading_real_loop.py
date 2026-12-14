@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from test_a40_due_ceremony_real_loop import _fresh
-from test_m0_3_midgen_join import STUB, _stack  # noqa: F401  (the shared real-stack fixture)
+from test_m0_3_midgen_join import STUB, _fresh_stub_script, _stack  # noqa: F401  (the shared real-stack fixtures: the stack, and the empty scripted queues each test starts with)
 from test_orw1573_overrunning_narrator_real_loop import _entrance, _line, _reader, _released
 from test_p0h_day1_clock_e2e import _engine, _send, _session
 
