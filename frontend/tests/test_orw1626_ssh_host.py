@@ -51,3 +51,18 @@ def test_the_endpoint_fallback_is_an_exact_host_and_port():
     host, port = "h", 80
     pat = lambda url: re.match(r"^[a-z]+://" + re.escape(f"{host}:{port}") + r"(?:[/?#]|$)", url)
     assert pat("http://h:80/v1") and not pat("http://h:8080/v1")
+
+
+def test_cookbook_helper_ssh_lines_refuse_an_option_host_and_guard_a_good_one():
+    from routes.cookbook_helpers import _ssh, _ssh_ps
+    for fn in (lambda h: _ssh(h, "ls"), lambda h: _ssh_ps(h, "x.ps1")):
+        with pytest.raises(ValueError):
+            fn("-oProxyCommand=x")
+        assert " -- gpu-box " in fn("gpu-box")
+
+
+def test_codex_routes_ssh_lines_all_go_through_the_check():
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "routes" / "codex_routes.py").read_text()
+    assert src.count("ssh_host_arg(host)") == 3
+    assert "ssh {port_flag}{host}" not in src and "ssh {shlex.quote(host)}" not in src
