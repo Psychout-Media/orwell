@@ -142,7 +142,7 @@ def test_live_verdicts_intervened_vs_model_called():
     # Model under-called recordInteraction (not in model_tools) but the FE back-filled it.
     gv = al._overseer_debug_live_verdicts(
         model_tools=set(), advance_nudges=0, record_nudges=1, deal_nudges=0,
-        move_nudges=0, npc_move_nudges=0, premiere_marks=0)
+        npc_move_nudges=0, premiere_marks=0)
     rec = [g for g in gv if g.name == "_auto_record_scene"][0]
     assert rec.verdict == ovd.V_INTERVENED
     assert rec.injected_tool == "recordInteraction"
@@ -151,7 +151,7 @@ def test_live_verdicts_intervened_vs_model_called():
     # in model_tools, so the verdict is model-called-it, NOT a phantom intervention).
     gv2 = al._overseer_debug_live_verdicts(
         model_tools={"recordInteraction"}, advance_nudges=0, record_nudges=1, deal_nudges=0,
-        move_nudges=0, npc_move_nudges=0, premiere_marks=0)
+        npc_move_nudges=0, premiere_marks=0)
     rec2 = [g for g in gv2 if g.name == "_auto_record_scene"][0]
     assert rec2.verdict == ovd.V_MODEL
 
@@ -161,7 +161,7 @@ def test_live_verdicts_forced_advance_and_premiere():
     ovd = importlib.import_module("src.orwell_overseer_debug")
     gv = al._overseer_debug_live_verdicts(
         model_tools=set(), advance_nudges=3, record_nudges=0, deal_nudges=0,
-        move_nudges=0, npc_move_nudges=0, premiere_marks=2)
+        npc_move_nudges=0, premiere_marks=2)
     stall = [g for g in gv if g.name == "progression-stall-nudge"][0]
     assert stall.verdict == ovd.V_INTERVENED
     assert stall.injected_tool == "advanceGame"
