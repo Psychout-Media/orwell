@@ -933,6 +933,13 @@ export interface LiveSeasonState {
   juryFromEvent?: number;
   /** ORW-745: the juror-player's jury-house pacing record. Absent until first used, so a save without it is byte-identical. `seen` is append-only (juror id -> the beat that first showed their arrival). */
   juryPacing?: { talkDay?: number; talksUsed?: number; seen?: Record<string, number>; digest?: { from: number; to: number; seq: number; day: number }; /** ORW-1390: the day's juror who came over, and the beat that showed it. */ approach?: { day: number; seq: number; who: EntityId } };
+  /**
+   * ORW-1609 (0129 jury gossip): `seatedAt` = each NPC juror's event-record length when they took their seat (stamped once; dropped if they return to the house), `told` = the newcomers who have
+   * already brought their news to the jury house (or have none to bring: the first juror, who had nobody to tell), `baseline` = the jurors already seated when a save from before jury
+   * gossip was loaded (they never tell and are not caught up: their true seat is unknown). Played games with `ORWELL_JURY_HOUSE` on only (from the first commit of the game); absent
+   * otherwise, so a headless state is byte-identical.
+   */
+  juryGossip?: { seatedAt: Record<EntityId, number>; told: EntityId[]; baseline?: EntityId[]; /** ORW-1609 review: how many facts each seated juror held before any juror could tell them anything (their own house reads are the first `heldAt` of their knowledge, which only grows) */ heldAt?: Record<EntityId, number> };
   weekDigests?: WeekDigest[];
   finaleInterview?: { stance: ExitStance; message?: string };
   /**
