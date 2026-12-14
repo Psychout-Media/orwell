@@ -228,11 +228,11 @@ def test_orw1617_a_retry_that_outlasts_its_cap_is_cut_off_and_counts_as_a_failed
     monkeypatch.setattr(oe, "get_game_state", board)
     ts._RETRY.clear()
     key = __import__("routes.chat_helpers", fromlist=["x"])._runway_key("o1573u")
-    ts._RETRY[key] = {"text": REPLY, "phase": "final", "tries": 1}
+    ts._RETRY[key] = [{"text": REPLY, "phase": "final", "tries": 1}]
     t0 = _t.monotonic()
     asyncio.run(ts.retry_pending("o1573u"))
     assert _t.monotonic() - t0 < 2, "the retry did not wait out the hung model"
-    assert ts._RETRY[key]["tries"] == 2
+    assert ts._RETRY[key][0]["tries"] == 2
 
 
 def test_a_draft_that_cannot_be_read_does_not_spend_the_final_readings_retries(monkeypatch, circle):
@@ -283,7 +283,7 @@ def test_another_replys_success_does_not_clear_an_owed_reading(monkeypatch, circ
     _spy(monkeypatch, oe)
     from routes import chat_helpers as ch
     key = ch._runway_key("o1573u")
-    ts._RETRY[key] = {"text": "an earlier reply", "phase": "final", "tries": 1}
+    ts._RETRY[key] = [{"text": "an earlier reply", "phase": "final", "tries": 1}]
     asyncio.run(ts.after_turn(REPLY, "o1573u"))  # a different reply reads fine
     assert key in ts._RETRY, "the earlier reply is still owed its reading"
 
@@ -302,7 +302,7 @@ def test_the_same_reply_failing_in_both_end_of_turn_hooks_owes_one_reading_and_s
     asyncio.run(ts.after_turn(REPLY, "o1573u"))
     asyncio.run(ts.after_turn(REPLY, "o1573u"))  # the second end-of-turn hook reads the same reply
     assert len(calls) == 2, "both end-of-turn hooks attempted the read"
-    (owed,) = ts._RETRY.values()
+    ((owed,),) = ts._RETRY.values()
     assert owed["tries"] == 1
 
 
@@ -332,9 +332,10 @@ def test_a_different_reply_failing_starts_its_own_count_of_tries(monkeypatch, ci
     _written, _asked, oe, ts = circle
     from routes import chat_helpers as ch
     key = ch._runway_key("o1573u")
-    ts._RETRY[key] = {"text": "an earlier reply", "phase": "final", "tries": 2}
+    ts._RETRY[key] = [{"text": "an earlier reply", "phase": "final", "tries": 2}]
     asyncio.run(ts._defer(key, "o1573u", REPLY, "final", "no model"))
-    assert ts._RETRY[key]["text"] == REPLY and ts._RETRY[key]["tries"] == 1
+    by_text = {e["text"]: e["tries"] for e in ts._RETRY[key]}
+    assert by_text == {"an earlier reply": 2, REPLY: 1}, "the new reply has its own count, and the earlier reply is still owed its reading (it is not discarded)"
 
 
 def test_a_season_reset_clears_the_pending_toast_marks_of_that_owner_only(circle):
@@ -343,7 +344,7 @@ def test_a_season_reset_clears_the_pending_toast_marks_of_that_owner_only(circle
     from routes import chat_helpers as ch
     mine, other = ch._runway_key("o1573u"), ch._runway_key("o1573other")
     for key in (mine, other):
-        ts._LAST[key] = "a reply"; ts._DRAFT[key] = {"text": "a draft"}; ts._RETRY[key] = {"text": "a reply", "phase": "final", "tries": 1}
+        ts._LAST[key] = "a reply"; ts._DRAFT[key] = {"text": "a draft"}; ts._RETRY[key] = [{"text": "a reply", "phase": "final", "tries": 1}]
     for fn in list(oe._SEASON_RESET_LISTENERS):
         fn("o1573u")
     assert mine not in ts._LAST and mine not in ts._DRAFT and mine not in ts._RETRY
