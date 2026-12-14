@@ -4190,7 +4190,9 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
     from routes import chat_helpers as _ch
     # Opportunistically flush any earlier fold this owner deferred after a double stale-409 (CON-11) —
     # bounded, best-effort; a failure here never blocks the NEW call below.
-    await _ch._drain_deferred_folds(owner)
+    from src import shadow_extract as _sx_drain
+    with _sx_drain.scope(False):   # ORW-1299: an earlier turn's queued write is owed for real, even while this turn's extractors run in shadow
+        await _ch._drain_deferred_folds(owner)
     try:
         result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
     except Exception as _e:
@@ -10918,13 +10920,13 @@ async def _stream_agent_loop_impl(
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
     # post-loop overseer/faithfulness hooks then died on UnboundLocalError (live E-1 soft-fails `overseer:hook-error` / `faith:gate-error`) — skipping both gates that turn.
     _want_record = False
+    _scene_belt_repaired = False   # ORW-1310: the after-reply scene extractor recorded this turn's scene (so a 'propose-record' verdict was already handled)
     # ORW-10 (live replay 6): these two are assigned only inside the conditional finishing block, but the post-loop overseer/faithfulness hooks read them on EVERY turn - a turn that ended on an ask_user question
     # skipped the block and the hook died on UnboundLocalError (soft-fail overseer:hook-error). Defined here so every path has a value.
     _is_lull = False
     _progressed = False
     _phase = None
     _recorder_box: dict = {}  # ORW-1317: this turn's one recorder call (orwell_texture.OneCall) and the reply text its scene section was asked about
-    _merged_scene: dict = {}  # ORW-294: the merged extraction's scene section handed to the later scene-record belt
     _turn_confide_nudges = 0  # 0075 confide belt: at most one auto-confide per finishing turn
     _turn_expose_nudges = 0  # 0093 expose belt: at most one auto-exposeSecret per finishing turn
     _turn_trade_nudges = 0  # 0099 trade belt: at most one auto-tradeSecret per finishing turn
@@ -13179,7 +13181,7 @@ async def _stream_agent_loop_impl(
                         caps; telemetry is success-gated. Strictly one after another: each belt's engine write
                         carries the beat counter the previous one left, and a later belt reads what an earlier
                         one banked."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _scene_belt_repaired
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         nonlocal _want_confide, _want_expose, _want_trade
                         _touched = _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])
@@ -13211,7 +13213,7 @@ async def _stream_agent_loop_impl(
                                 _pf_jobs.append((_auto_alliance, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"applied_out": [], "refused": set(_turn_alliance_refused)}))
                             if (_want_record and _touched and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
-                                    and _merged_scene.get("narration") != cleaned_round and _recorder_box.get("scene") != cleaned_round):
+                                    and _recorder_box.get("scene") != cleaned_round):
                                 _pf_jobs.append((_auto_record_scene, (cleaned_round, _pf_user, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"session_id": session_id, "raw": None}))
                             _pf_jobs = [j for j in _pf_jobs if j[0] in _BELT_PREFETCHABLE]
@@ -13226,12 +13228,11 @@ async def _stream_agent_loop_impl(
 
                     async def _bank_belt_chain_ordered(_touched, _touched_deal) -> None:
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _scene_belt_repaired
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
                         if _sx_on:
-                            _sx.note_turn(owner)
                             await _sx.read_turn(owner, _last_user_for_confide, _turn_narration, _house,
                                                 lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
                                                                        call_class="utility-extraction", user=_meter_user(owner), **kw))
@@ -13307,10 +13308,7 @@ async def _stream_agent_loop_impl(
                                 and not _progress_only_board_advanced(
                                     owner, _extract_last_user_message(messages), _ledger_beat_seq_before)):
                             _turn_record_nudges += 1  # once per turn
-                            _scene_raw = None  # ORW-294: the merged call's scene section, only for the very narration it read
-                            if _merged_scene.get("narration") == cleaned_round:
-                                _scene_raw = _merged_scene.get("raw")
-                            _merged_scene.clear()
+                            _scene_raw = None  # a section the recorder asked for (below); otherwise the belt asks its own question
                             if _scene_raw is None and _recorder_box.get("scene") == cleaned_round:  # ORW-1317: the recorder asked it; a missing or unreadable section leaves None and the belt asks itself
                                 _raw_all = await _recorder_box["call"].reply()
                                 if _last_json_object_with_key(_raw_all or "", "withIds") is not None:
@@ -13322,6 +13320,7 @@ async def _stream_agent_loop_impl(
                                 # counts (a withIds:[] extraction / failed call is a no-op)
                                 _note_belt(owner, "auto-record-scene")
                                 _note_counter(owner, "scene-record:recorded")
+                                _scene_belt_repaired = True
 
                     async def _bank_scene_consequences() -> None:
                         """Everything recorded after a narrated turn: the two side records (room canon, open ledger) and the
@@ -13344,7 +13343,7 @@ async def _stream_agent_loop_impl(
                                 _fixed: dict = {}
                                 _roster = "\n".join(f'{h.get("id")} = {h.get("name")}' for h in _house if h.get("id") and h.get("name"))
                                 _last = _extract_last_user_message(messages)
-                                if (_want_record and _roster and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN and _merged_scene.get("narration") != cleaned_round
+                                if (_want_record and _roster and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
                                         and not (_is_ooc_aside_text(cleaned_round) or _is_nondiegetic_scene_text(cleaned_round) or _is_nondiegetic_scene_text(_last))
                                         and _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])):
                                     _fixed["scene"] = _scene_extract_messages(cleaned_round, _last, _roster)
@@ -15437,7 +15436,7 @@ async def _stream_agent_loop_impl(
                     if _ov_verdict is not None:
                         try:  # ORW-1310: in shadow the lever it WOULD pull is counted (never pulled); the season report reads the count as levers the turn itself did not handle
                             from src.overseer import overseer_mode as _ov_m2
-                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold":
+                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold" and not (_ov_verdict.lever == "propose-record" and _scene_belt_repaired):
                                 from src import orwell_sync_ledger as _ov_led
                                 _ov_led.note_counter(owner, "overseer-would:" + str(_ov_verdict.lever))
                                 _ov_led.note_counter(owner, "overseer-would")

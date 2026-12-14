@@ -71,4 +71,4 @@ def test_a_rewrite_that_still_stages_the_absent_houseguest_becomes_the_plain_lin
     _judge(monkeypatch)
     _rw(monkeypatch, FIXED + " " + _PHANTOM.strip())
     shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, WRONG, TAIL]}], owner="golive-rewrite-wall")
-    assert "never gone" not in shown and shown.strip()
+    assert "never gone" not in shown and "here with you right now" in shown
