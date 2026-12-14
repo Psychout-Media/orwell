@@ -438,10 +438,13 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
     const here = partners.filter((p) => pool.includes(p));
     if (here.length < ACTIONS[k].partners.min) return undefined;
     let n = Math.max(ACTIONS[k].partners.min, 1) || 0;
-    if (v.groupTalks && ACTIONS[k].partners.max > 1 && here.length > n && (variant * 13.7) % 1 < GROUP_TALK.rate) {
-      n = Math.min(ACTIONS[k].partners.max, here.length, ((variant * 29.3) % 1 < GROUP_TALK.thirdRate ? 3 : 2));
+    let withs = here.slice(0, n);
+    // A group is houseguests only: a step with the player among its partners is an approach aimed at the player (recorded, answerable), never a hidden group scene, and a player in the second place would be both.
+    if (v.groupTalks && ACTIONS[k].partners.max > 1 && here.length > n && here[0] !== PLAYER && (variant * 13.7) % 1 < GROUP_TALK.rate) {
+      const size = Math.min(ACTIONS[k].partners.max, ((variant * 29.3) % 1 < GROUP_TALK.thirdRate ? 3 : 2));
+      withs = [here[0]!, ...here.slice(1).filter((x) => x !== PLAYER)].slice(0, size);
     }
-    return { kind: k, with: here.slice(0, n), goalId: goal.id, goalKind: goal.kind, ...(about ? { about } : {}) };
+    return { kind: k, with: withs, goalId: goal.id, goalKind: goal.kind, ...(about ? { about } : {}) };
   };
   // ORW-590: the people worth working on for this goal: swing voters first (by how undecided and how credulous they are, whether the planter can reach them), the bond only a small tiebreak.
   // No swing read supplied, or nobody on the fence: the old best-friend-first order.
