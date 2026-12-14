@@ -9410,7 +9410,13 @@ export class GameSessionAdapter implements GameSession {
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
     const cur = this.talkHoldNow();
-    if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
+    if (cur?.private && cur.npc === npc) {
+      // a fold queued from an EARLIER talk with the same partner must not land on this one: when the scene's own record says it was shown elsewhere or long ago, it is not this talk's
+      const old = this.live.scenesShown?.find((x) => x.eventId === eventId);
+      if (old && (this.presence.get(PLAYER) !== old.room || this.absHour() - old.hour > TALK_ALONE.sceneHours)) return;
+      this.holdPrivateTalk(partners, { topic: kind, about });
+      return;
+    }
     if (!aloneAtScene) return; // someone else heard it: it was never the two alone
     const shown = this.live.scenesShown?.find((x) => x.eventId === eventId);
     if (!shown || !shown.partners.includes(npc)) return;

@@ -98,6 +98,16 @@ describe("a casual one-to-one is not a private talk (ORW-1604)", () => {
     expect(sess.live.talkHold).toMatchObject({ npc: first, private: true, topic: "strategy" });
     expect(sess.live.talkHold.about).toContain(target);
   });
+  it("a fold queued from an earlier scene, shown in another room, does not give a later private talk its subject", async () => {
+    const { sess, mcp, first, npcs } = await setup(14, "orw1604-fold-earlier-talk", false);
+    const target = npcs.find((id: string) => id !== first)!;
+    const earlier = await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word" }) as { eventId: string };
+    for (const id of [PLAYER, first]) { sess.presence.set(id, "kitchen"); sess.presenceBase?.set(id, "kitchen"); } // the pair move on and start another, private talk
+    sess.talkAloneConsent = () => true;
+    expect(sess.askToTalkAlone({ npcId: first, private: true })?.outcome).toBe("accepted");
+    await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word", kind: "strategy", foldOnto: earlier.eventId, promise: { what: "keep it between us", subject: target } });
+    expect(sess.live.talkHold?.about ?? []).not.toContain(target);
+  });
   it("a strategy fold that lands after the talk has ended starts no private talk: the two now in a group elsewhere, or the scene long past", async () => {
     { // the player and the partner meet again later in a group in another room
       const { sess, mcp, first, next } = await setup(12, "orw1604-fold-late-group", false);
