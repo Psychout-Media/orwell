@@ -93,8 +93,10 @@ def _stopped_overrun(stack, sid, tag, released):
     return shown, [name for name in everyone if _line(name) in shown and name not in released]
 
 
-def _play_out(stack, sid, tag, released, ahead):
+def _play_out(stack, sid, tag, released, ahead, counts=None):
+    """Play the circle out. `counts` (optional) is a Counter of how many times each houseguest is released from here on: a release is counted once, when the engine's latest release CHANGES to name them."""
     n, again, ent = 0, set(), _entrance(stack)
+    last = _released(ent)
     player_slot = ent.get("playerToast") in ("now", "done")
     for _ in range(80):
         if ent.get("stage") != "toast":
@@ -103,6 +105,10 @@ def _play_out(stack, sid, tag, released, ahead):
         _send(stack, sid, "Next.", f"{tag}-after-{n}")
         ent = _entrance(stack)
         again.update(x for x in _released(ent) if x in ahead)
+        now = _released(ent)
+        if counts is not None and now != last:
+            counts.update(now)
+        last = now
         released.update(_released(ent))
         player_slot = player_slot or ent.get("playerToast") in ("now", "done")
     return again, ent, player_slot
@@ -141,6 +147,11 @@ def test_a_stopped_reply_the_player_never_saw_costs_no_houseguest_their_toast(_s
     shown, _ahead = _stopped_overrun(_stack, sid, "o1573h", released)
     assert "Cheers from" not in shown, f"a held reply that was stopped is never shown: {shown[:200]!r}"
     everyone = set(_entrance(_stack)["arrivedNames"])
-    _again, ent, player_slot = _play_out(_stack, sid, "o1573h", released, set())
+    before = set(released)  # released before the stopped reply: each of them already toasted once
+    from collections import Counter
+    counts: Counter = Counter()
+    _again, ent, player_slot = _play_out(_stack, sid, "o1573h", released, set(), counts)
     assert ent.get("stage") == "done" and player_slot, f"the circle closes and the player keeps their slot: {ent.get('stage')} {player_slot}"
     assert everyone <= released, f"every houseguest is released for their own toast (none skipped by a reply nobody saw): missing {sorted(everyone - released)}"
+    assert all(counts[name] == 1 for name in everyone - before), f"each houseguest the stopped reply did not show is released exactly once: {dict(counts)}"
+    assert not any(counts[name] for name in before), f"nobody released before the stopped reply is released again: {dict(counts)}"

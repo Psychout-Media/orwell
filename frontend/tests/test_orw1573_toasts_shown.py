@@ -139,6 +139,23 @@ def test_a_draft_reading_holds_back_and_the_shown_reply_that_lacks_the_toast_let
     assert ts._DRAFT == {}, "the local hold is cleared with it"
 
 
+def test_a_draft_hold_is_settled_by_the_shown_reply_even_after_the_circle_has_moved_on(monkeypatch, circle):
+    """ORW-1625: the draft held Bo back; by the time the shown reply is read the circle is over (the engine moved on). The hold is still settled: the engine is told to let him go (the
+    final reading with no one in it) and the local hold is cleared, never left standing."""
+    _written, _asked, oe, ts = circle
+    sent = _spy(monkeypatch, oe)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u", phase="draft")) == 1
+
+    async def moved_on(user=None, timeout=None):
+        return dict(BOARD, premiere={"entrance": {"stage": "done", "index": 16, "total": 16, "arrivedNames": [ANA, BO, CY], "speakers": []}})
+
+    monkeypatch.setattr(oe, "get_game_state", moved_on)
+    cut = "Ana Reed raises her glass. \"To good locks.\" Cy Moss clinks her glass against his and laughs."
+    asyncio.run(ts.after_turn(cut, "o1573u"))
+    assert sent == [("draft", [BO]), ("final", [])], sent
+    assert ts._DRAFT == {}, "the local hold is cleared once the circle has moved on"
+
+
 def test_a_draft_reading_is_confirmed_by_a_shown_reply_that_keeps_the_toast(monkeypatch, circle):
     _written, _asked, oe, ts = circle
     sent = _spy(monkeypatch, oe)
