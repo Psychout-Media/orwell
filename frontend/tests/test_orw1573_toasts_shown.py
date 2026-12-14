@@ -402,3 +402,32 @@ def test_both_end_of_turn_toast_hooks_read_one_shown_text():
     assert al._toasts_shown_text(True, ["the checked reply"], "an older draft") == al._oc_narration(["the checked reply"])
     src = inspect.getsource(al)
     assert src.count("_toasts_shown_text(_oc_on and _oc_done, round_texts, full_response)") == 2, "both hooks use the one source"
+
+
+def test_a_stop_while_the_engine_write_waits_lets_the_stop_path_read_the_same_reply(monkeypatch, circle):
+    """ORW-1573 slice 1 (review of #4329): Stop can land after the reading finished but while the write to the engine has not gone out; nothing was recorded, so the reply must not stay marked as read."""
+    written, _asked, oe, ts = circle
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD)
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    real_record = oe.record_toasts_shown
+
+    async def stopped_mid_write():
+        started = asyncio.Event()
+
+        async def hang(*a, **k):
+            started.set()
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(oe, "record_toasts_shown", hang)
+        task = asyncio.ensure_future(ts.after_turn(REPLY, "o1573u"))
+        await started.wait()  # the reading is done and the write is waiting to go out
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        monkeypatch.setattr(oe, "record_toasts_shown", real_record)
+        return await ts.after_turn(REPLY, "o1573u")  # the stop path, same reply
+
+    assert asyncio.run(stopped_mid_write()) == 1 and written == [[BO]]
