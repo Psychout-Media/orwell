@@ -67,3 +67,36 @@ def test_a_stopped_turn_leaves_no_mark_either():
 
     asyncio.run(run())
     assert rt.turn_was_read("owner-y") is False
+
+
+def test_a_late_end_of_turn_one_does_not_clear_turn_twos_mark():
+    """Turn 1 starts; turn 2 (a send during the stream, a mid-generation join) starts and is read; turn 1's finally then runs: turn 2's mark stands, so its prose still goes without tools."""
+    t1 = rt.start_turn("owner-z")
+    t2 = rt.start_turn("owner-z")
+    assert t2 != t1
+    rt._mark("owner-z", {"outcome": "read"})
+    rt.end_turn("owner-z", t1)            # turn 1's stale finally
+    assert rt.turn_was_read("owner-z") is True
+    rt.end_turn("owner-z", t2)            # turn 2's own end clears it
+    assert rt.turn_was_read("owner-z") is False
+
+
+def test_the_stream_guard_ends_only_its_own_turn():
+    import asyncio
+    from src import orwell_stream_failure as sf
+
+    async def run():
+        rt.start_turn("owner-w")
+        g = sf.guard_stream(lambda: _two_chunks("owner-w"), session="s", user="owner-w", live_game=True)
+        await g.__anext__()               # turn 1's stream is running ...
+        rt.start_turn("owner-w")          # ... turn 2 opens and is read ...
+        rt._mark("owner-w", {"outcome": "read"})
+        async for _ in g:                 # ... then turn 1's stream ends
+            pass
+
+    async def _two_chunks(owner):
+        yield "data: a\n\n"
+        yield "data: [DONE]\n\n"
+
+    asyncio.run(run())
+    assert rt.turn_was_read("owner-w") is True

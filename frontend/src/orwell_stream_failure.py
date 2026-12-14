@@ -73,6 +73,11 @@ async def guard_stream(stream_factory, *, session: Any, user: Any, live_game: bo
     ``event: error`` (neutral text, `retry: true`) plus ``[DONE]`` on the wire, instead of the body dropping. A body that ends with no ``[DONE]`` reads in the browser as a network drop and
     triggers its auto-recovery; ending cleanly removes that trigger at the source. A client disconnect (cancel / generator exit) is re-raised untouched: the detached run lives on."""
     saw_done = False
+    try:
+        from src.reading_turn import current_token as _current_token
+        _turn_token = _current_token(user)  # ORW-1629: which turn this stream is; its end clears only that turn's mark
+    except Exception:  # failsoft-ok: no token means the end clears nothing a newer turn could own
+        _turn_token = -1
     rows_before = None
     try:
         from src import orwell_sync_ledger as _led
@@ -96,7 +101,7 @@ async def guard_stream(stream_factory, *, session: Any, user: Any, live_game: bo
     finally:
         try:  # ORW-1629: the turn is over on EVERY exit (done, error, Stop, disconnect): its "the reading read this message" mark must not stand for a loop that runs before the next player turn
             from src.reading_turn import end_turn as _end_turn
-            _end_turn(user)
+            _end_turn(user, _turn_token)
         except Exception:  # failsoft-ok: the next player turn clears it at its own start
             pass
         if on_finish is not None:
