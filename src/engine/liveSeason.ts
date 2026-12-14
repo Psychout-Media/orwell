@@ -1090,7 +1090,7 @@ export interface LiveSeasonState {
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-48: chore quarrels by pair (sorted ids joined with "|"): how many, and how many of them the player saw. Engine-only; a played game only. */
-  choreFeuds?: Record<string, { n: number; seen: number; /** what it is about, kept so a repeat is the same sore point */ subject?: string; /** the one that was heard through the house has happened */ blown?: true }>;
+  choreFeuds?: Record<string, { n: number; seen: number; /** what it is about, kept so a repeat is the same sore point */ subject?: string; /** ORW-1611 review: each side's routine behind it (its key; "" for none) and the first clash's room, so the line can use a side's authored words once the player knows that routine (`subject` never carries them) */ picks?: string[]; place?: string; /** the one that was heard through the house has happened */ blown?: true }>;
   /** ORW-47: waking hours each houseguest with a stake in the player has gone without seeing them (`at` = the last hour counted). Engine-only; a played game only. */
   scarce?: { at: number; hours: Record<string, number>; /** the last in-game day somebody said it out loud */ toldDay?: number };
   /** ORW-821: how heavy today has been for each houseguest (0..1); gone at the wake. Engine-only; a played game only. */
