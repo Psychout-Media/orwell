@@ -4801,8 +4801,8 @@ _SCENE_EXTRACT_INSTRUCTIONS = (
     "threat/an ally/lying to them' — never for the player's own standing (use `edges` for "
     "that). ORW-1611: the same holds when two houseguests keep quarreling and the player, speaking to "
     "one of them, talks them down from it with the other (holder is the one spoken to, about is the "
-    "other, direction warmer, more-trust, less-threatened or more-aligned) or eggs them on or takes their side in it (direction cooler, "
-    "less-trust, more-threatened or less-aligned); read it from the player's own words, and leave it out when the player only listened. Propose only direction and relative emphasis — NEVER any number or magnitude "
+    "other, direction warmer or less-threatened) or eggs them on or takes their side in it (direction cooler or more-threatened: the feud reads only warmth and threat, so "
+    "these four are the ones that count here); read it from the player's own words, and leave it out when the player only listened. Propose only direction and relative emphasis — NEVER any number or magnitude "
     "(the engine decides how far, and whether it lands at all). If no houseguest was "
     'genuinely engaged (a solo/internal beat), reply {"withIds":[]}. ORW-1167 - `withIds` holds only the houseguests the player actually spoke with or acted toward in the exchange; never a houseguest the narration puts at a distance, out of earshot or doing something else nearby, and never every name in the room. #1729 — if THE '
     "PLAYER'S MOVE reads as private out-of-character reflection/venting about the scene "
