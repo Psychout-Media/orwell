@@ -22,7 +22,7 @@ logger = logging.getLogger("orwell.reading_call")
 NATURE_WORDS = tuple(sorted({"bonding", "betrayal", "conflict", "strategy", "alliance", "gossip", "showmance"}))  # ORW-1295 (TC-3.7): the ENGINE's own interaction natures; the reading only names one, the engine sizes the fold
 DEAL_KINDS = ("safety", "vote", "final-two", "target-other")  # ORW-1291: the closed deal kinds a pitch may name; anything else is left out and the old paths own the pitch
 SOCIAL_KINDS = ("join-alliance", "favour", "form-alliance")  # ORW-1292 / ORW-1541: the closed social acts the engine disposes besides deals (a vote ask is a pitch with dealKind vote)
-KINDS = ("move", "talk", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "ask", "search", "call-over", "ask-privacy", "listen-in", "interrupt", "bed", "advance", "other")
+KINDS = ("move", "talk", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "leave", "ask", "search", "call-over", "ask-privacy", "listen-in", "interrupt", "bed", "advance", "other")
 #: ORW-1294: the closed set of what a player can promise (the engine's own list, `promiseTerms.ts`); the engine re-checks every one.
 PROMISE_WHATS = ("no-nominate", "no-evict-vote", "evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info")
 KEEP_QUIET = "keep-quiet"  # ORW-1300: offered so a reassurance is never forced into a promise type; read as confide
@@ -35,7 +35,7 @@ WAIT_ENDS = ("length", "clock", "part-of-day", "event", "open", "not-waiting")
 #: ORW-1293: what a question can be about when the engine must decide the answer (the engine's own list).
 ASK_TOPICS = ("whereabouts", "secret", "vote", "feeling", "said")
 #: kinds the engine acts on: an unsure one is read as talk instead (abstain rather than act on a guess)
-GAME_CHANGING = frozenset({"move", "search", "call-over", "ask-privacy", "bed", "advance", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade"})
+GAME_CHANGING = frozenset({"move", "search", "call-over", "ask-privacy", "bed", "advance", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "leave"})
 TOOL_NAME = "readPlayerMessage"
 #: What the call is forced to: the one tool, by name (never "required" - that would let the model pick another tool).
 TOOL_CHOICE = {"type": "function", "function": {"name": TOOL_NAME}}
@@ -133,6 +133,7 @@ _SYSTEM = (
     "confide: the player draws ONE houseguest out to open up about THEMSELVES (what is really going on with them, what is weighing on them, what they are holding back), however it is put: a question, an invitation, or a reassurance that they are safe to talk, which is then part of it (assuring them that what they say goes no further is that reassurance, not a promise act). A question about votes, plans or ANOTHER houseguest is ask, and the player telling something of their own is talk. targets.ids is the one drawn out. "
     "expose: the player tells the house or a group something one houseguest has been hiding or doing, so that others turn on them. Put to that houseguest's own face as a challenge it is confront; passed quietly to one person for nothing it is talk. Saying they are about to tell the group is already this. targets.ids is the one it is about, never the listeners. "
     "trade: the player offers ONE houseguest something they know about SOMEONE ELSE in return for something (a favour, information, a vote, a throw). News passed on for nothing is talk; an offer of help or loyalty with no information in it is pitch. Naming the exchange is already the offer, before any of the information is told. targets.ids is the one offered to; secretAbout is whom it is about. "
+    "leave: the player says outside the story, as themselves, that they want to quit, walk out or leave the game for good. Said in a character's voice about a room, going to bed or stepping outside for a moment it is none of these (that is move or bed); a complaint (\"ugh, I want to leave\") with no clear wish to go is talk. targets.ids is empty. "
     "ask-privacy: the player asks a houseguest who is with them (often one who walked in) to give them some privacy, to leave them to their talk, to come back in a while, or says they will find that one later. Turning away or putting off, for now, someone who wants the player's time is this, with no word of privacy needed, and still this when put as a question or a favour. targets.ids are the ones asked to go, never the one the player wants to stay with. Talking ABOUT privacy, or asking someone for a private word, is not this. "
     "listen-in: only secretly listening in on others' private talk (hearing someone's turn in front of everyone is advance, not listen-in). interrupt: cutting into others' talk. "
     "A wait after speech, or staying where they are, is not an act that changes the game: the speech kind stands, and the wait goes in the wait field of that proposal, never in a proposal of its own after speech. "
