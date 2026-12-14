@@ -15906,6 +15906,14 @@ async def _stream_agent_loop_impl(
                     # ORW-1238: the rule table decides; the model only explains (default off).
                     _ov_verdict = await decide_verdict(_ov_sig, _ov_llm)
                     if _ov_verdict is not None:
+                        try:  # ORW-1310: in shadow the lever it WOULD pull is counted (never pulled); the season report reads the count as levers the turn itself did not handle
+                            from src.overseer import overseer_mode as _ov_m2
+                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold":
+                                from src import orwell_sync_ledger as _ov_led
+                                _ov_led.note_counter(owner, "overseer-would:" + str(_ov_verdict.lever))
+                                _ov_led.note_counter(owner, "overseer-would")
+                        except Exception as _fs_exc:
+                            _failsoft_note("agent_loop:_stream_agent_loop_impl:ov-shadow", _fs_exc)
                         from src import log_rings as _lr
                         _lr.record_overseer(
                             _ov_verdict.level, _ov_verdict.kind, _ov_verdict.diagnosis,
