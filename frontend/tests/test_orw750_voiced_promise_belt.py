@@ -83,7 +83,7 @@ def _drive(monkeypatch, *, scene=SCENE, extraction=EXTRACT, engine_accepts=True,
         return False
 
     for n in ("_auto_record_scene", "_auto_record_deal", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret",
-              "_auto_move_npc", "_auto_answer_deal_offer", "_auto_alliance"):
+              "_auto_answer_deal_offer", "_auto_alliance"):
         monkeypatch.setattr(al, n, _no)
     belts = []
     monkeypatch.setattr(al, "_note_belt", lambda owner, name, *a, **k: belts.append(name))

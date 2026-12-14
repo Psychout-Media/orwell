@@ -1794,7 +1794,7 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, e
     plan, and a person is in exactly ONE place at a time.
 
     It DELIBERATELY permits narrated movement — people may wander between rooms during the scene and the
-    engine records it (ADR 0009 D2, the `_auto_move_npc`/`moveHouseguest` path) — so the house stays
+    engine records it (ADR 0009 D2, the NPC-move belt (removed, ORW-1288)/`moveHouseguest` path) — so the house stays
     dynamic; only the IMPOSSIBLE is forbidden. The residual impossible claim that still slips through is
     caught pre-emission (D3 Part B). Returns None when there is no usable whereabouts (pre-game / the
     player is out of the house), leaving the turn framed exactly as before."""
@@ -2621,7 +2621,7 @@ def _desync_key(user):
 # AFTER the moment prompt was built — so the board "rearranges" right as the player finishes reading a
 # scene that was grounded in the PRE-tick occupancy (the D-series root cause #4). The freeze pins the
 # gadget to the snapshot the CURRENT turn's prose was grounded in (captured at framing), then re-applies
-# the narrated moves the FE ITSELF issued this turn (the D2 `_auto_move_npc` belt) so D2's visibility is
+# the narrated moves the FE ITSELF issued this turn (the D2 NPC-move belt (removed, ORW-1288) belt) so D2's visibility is
 # preserved — while the off-screen reshuffle the FE never issued is held back until the NEXT turn (when
 # the next prose narrates the new arrangement). The same one snapshot now drives the prose grounding and
 # the gadget.
@@ -5773,18 +5773,6 @@ async def record_post_turn_presence_check(user, narration: str) -> None:
             from src import scene_reconcile as _sr
             _tok = before if isinstance(before, dict) else _dkey
             _sr.note_contradiction(_dkey, _tok, facts["room"], staged)
-            if _sr.should_reconcile(_dkey):
-                _res = await _sr.reconcile(user, facts["room"], staged, state, orwell_engine, npc_rooms=facts.get("npc_rooms"), room_names=facts.get("room_names"),
-                                           here_names=sorted(facts.get("room_present") or ()))
-                if _res["directive"]:
-                    _sr.mark_handled(_dkey, _res["mode"])
-                    if _res.get("last") is not None:
-                        _refresh_beat_seq(user, _res["last"])
-                    _reground_remove(_dkey, directive)
-                    _reground_enqueue(_dkey, _res["directive"])
-                    _note_belt(user, "scene-reconcile-" + _res["mode"], len(_res["moved"]) or len(_res["refused"]))
-                    logger.warning("[orwell] scene reconcile for user=%s: %s (moved=%d refused=%d)", user, _res["mode"], len(_res["moved"]), len(_res["refused"]))
-                    directive = None
             if directive and not _sr.reground_allowed(_dkey):
                 directive = None  # ORW-1148: the same fact is never re-grounded twice in a row
         else:
@@ -9831,7 +9819,7 @@ async def screen_streamed_headcount(user, sentence: str) -> bool:
 #
 # The location counterpart of the closed-set guard above. The PO's overriding constraint (2026-06-21)
 # is NO visible historic conflict between the prose and the board. A legal narrated MOVE is hard-folded
-# into the board (the D2 `_auto_move_npc`/`moveHouseguest` path), so it is never a conflict. The
+# into the board (the D2 NPC-move belt (removed, ORW-1288)/`moveHouseguest` path), so it is never a conflict. The
 # residual IMPOSSIBLE claim is "a houseguest who has LEFT the house (evicted, or now on the jury) is
 # back in a room" — that can never be folded into a legal state, so it must be caught BEFORE the player
 # sees it (never a later-turn correction, which would leave the conflict visible in the transcript).

@@ -54,20 +54,21 @@ def test_with_no_utility_model_the_reply_is_shown_as_written(monkeypatch):
     assert shown.strip() == (CLEAN_A + TAIL).strip() and calls == []
 
 
-def test_the_presence_wall_still_acts_while_its_rule_only_counts(monkeypatch, caplog):
+def test_the_presence_wall_is_a_live_rule_so_the_check_writes_a_phantom_reply_again(monkeypatch, caplog):
+    """ORW-1288: the presence wall is on the go-live list; the check, not the streaming screen, handles an absent houseguest put in the room."""
     import logging
     caplog.set_level(logging.INFO)
     sent = _judge(monkeypatch)
-    calls = _rw(monkeypatch, "never used")
-    shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="golive-wall", redo=_REDO)
-    assert sent and not any("never gone" in s or "kettle clicks off" in s for s in sent), "the judge reads the redo, never the discarded draft"
-    assert shown.strip() == _REDO and calls == [], "the streaming redo handled it, as before the check went live"
+    calls = _rw(monkeypatch, _REDO)
+    shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="golive-wall", redo="never used")
+    assert shown.strip() == _REDO and len(calls) == 1, "one rewrite of the whole reply"
+    assert sent and "never gone" not in sent[-1] and "tops up the kettle" in sent[-1], "the last read the judge made is the rewrite, not the discarded draft"
     line = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[one-check] findings")]
-    assert len(line) == 1 and "result=pass" in line[0]
+    assert len(line) == 1 and "result=rewritten" in line[0] and "presence-wall" in line[0]
 
 
-def test_the_checks_own_rewrite_still_passes_through_the_presence_wall(monkeypatch):
+def test_a_rewrite_that_still_stages_the_absent_houseguest_becomes_the_plain_line(monkeypatch):
     _judge(monkeypatch)
     _rw(monkeypatch, FIXED + " " + _PHANTOM.strip())
     shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, WRONG, TAIL]}], owner="golive-rewrite-wall")
-    assert "never gone" not in shown and FIXED in shown
+    assert "never gone" not in shown and shown.strip()

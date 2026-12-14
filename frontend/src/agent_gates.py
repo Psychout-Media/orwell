@@ -37,13 +37,6 @@ def want_promise_backfill(*, recorded: bool, model_carried_promise: bool, turn_p
     return bool(recorded and (not model_carried_promise) and turn_promise_nudges < max_promise_nudges and player_message_commits())
 
 
-@gate_log.logged("belt-want-npc-move", msg_index=-1)
-def want_npc_move(*, npc_moved: bool, turn_npc_move_nudges: int, max_npc_move_nudges: int, signal_in_narration: bool) -> bool:
-    return ((not npc_moved)
-            and turn_npc_move_nudges < max_npc_move_nudges
-            and bool(signal_in_narration))
-
-
 def want_approach(*, is_lull: bool, progressed: bool, stale: bool, emitted_visible: bool, turn_approach_nudges: int, max_approach_nudges: int) -> bool:
     return (is_lull and (not progressed) and (not stale)
             and (not emitted_visible)

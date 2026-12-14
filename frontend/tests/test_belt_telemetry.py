@@ -389,7 +389,6 @@ def test_every_agent_loop_belt_notes_its_fire_as_a_real_call():
         '"auto-trade-secret"',
         '"auto-alliance"',
         '"auto-promise"',                 # ORW-750 (2): a voiced promise the model never recorded
-        '"auto-move-npc"',
         '"premiere-meet-belt"',
         '"casting-record-belt"',
         '"casting-nudge"',
@@ -417,7 +416,6 @@ def test_success_gated_belts_fire_only_after_the_helper_applied():
     helper call (cap behavior preserved)."""
     src = _src("src/agent_loop.py")
     for helper, token in (
-        ("_auto_move_npc", '"auto-move-npc"'),
         ("_auto_record_deal", '"auto-record-deal"'),
         ("_auto_record_deal", '"auto-record-deal-renewal"'),   # ORW-987: gated on the same helper's applied renewals
         ("_auto_answer_deal_offer", '"auto-answer-deal-offer"'),
