@@ -37,6 +37,7 @@ class OfferEng(Eng):
 
     async def submit_decision(self, decision, user=None, **k):
         self.calls.append(("submit", decision.get("kind"), decision.get("vote")))
+        self.offer = False  # answered: the engine closes it
         return self.answer
 
     async def record_interaction(self, content, with_ids=None, initiator="player", user=None, **k):
@@ -107,3 +108,28 @@ def test_the_after_reply_deal_executors_are_gone():
     assert not hasattr(al, "_auto_record_deal") and not hasattr(al, "_auto_answer_deal_offer")
     src = inspect.getsource(al)
     assert '"auto-record-deal"' not in src and '"auto-answer-deal-offer"' not in src and "_want_offer_answer" not in src
+
+
+class CardEng(OfferEng):
+    """A card decision (a nomination, say) owns the turn."""
+
+    async def game_status(self, user=None):
+        return {"pending": {"kind": "nominations"}, "timeOfDay": "afternoon", "started": True}
+
+
+def test_a_failed_reading_leaves_the_offer_open_and_the_next_read_resolves_it():
+    eng = OfferEng({"accepted": True})
+    assert go(read(yes("accept"), outcome="failed"), eng) is False  # the reading did not run: nothing is submitted, nothing is recorded
+    assert eng.offer is True and not any(c[0] in ("submit", "record") for c in eng.calls), "the standing offer neither resolved nor expired: it is stalled, not lost"
+    assert go(read(yes("accept")), eng) is True  # the next turn the reading does run
+    assert ("submit", "deal-offer", "accept") in eng.calls and eng.offer is False
+
+
+def test_a_card_decision_owning_the_turn_leaves_the_offer_open_and_the_next_read_resolves_it():
+    eng = CardEng({"accepted": True})
+    go(read(yes("accept")), eng)
+    assert eng.offer is True and not any(c[0] in ("submit", "record", "makeDeal") for c in eng.calls), "the card owns the turn: the offer is stalled, not resolved and not recorded as a scene"
+    eng2 = OfferEng({"accepted": True})  # the card is done: the same player's next read answers it
+    eng2.offer = eng.offer
+    assert go(read(yes("accept")), eng2) is True
+    assert ("submit", "deal-offer", "accept") in eng2.calls and eng2.offer is False
