@@ -452,3 +452,61 @@ def test_more_bumps_than_the_engine_reported_for_a_call_stays_red(_led, monkeypa
 def test_a_reported_count_of_an_uncounted_tool_explains_more_than_two_bumps(_led):
     info = {"since": 10, "before": 13, "dispatched": {"recordRoomCanon": 1, "recordRoomCanon@beats": 3}, "counted": 0, "counted_writes": 0}
     assert ledger.classify_gap(info, _bumps("recordRoomCanon", "recordRoomCanon", "recordRoomCanon", start=11))["kind"] == "counting-miss"
+
+
+# ---- ORW-1608: a keyed repeat answered from the engine's cache carries no count; a lost first reply must not read as "unexplained" ----
+
+def _dispatch_keyed(*names):
+    async def go():
+        for n in names:
+            await oe._call(n, {"idempotencyKey": f"k-{n}"}, user="player")
+    asyncio.run(go())
+
+
+def test_a_lost_first_reply_that_committed_three_beats_is_not_unexplained_when_only_the_keyed_repeat_arrives(_led, monkeypatch):
+    # the first reply (three beats committed) never reached this FE; the keyed resend came back from the engine's cache with no count
+    _engine_reporting(monkeypatch, _bumps("moveHouseguest", "moveHouseguest", "moveHouseguest", "noteMessage"), {"noteMessage": 1})
+    _dispatch_keyed("moveHouseguest")
+    _dispatch("noteMessage")
+    expl, _ = _finish_turn(before=14, last_after=10)
+    assert expl["kind"] != "unexplained", expl
+    assert _reds() == []
+
+
+def test_two_arriving_replies_still_count_once(_led, monkeypatch):
+    # both replies arrived: the first carried the count (three), the repeat none. The reported three is the allowance, the repeat adds nothing: a fourth bump stays red
+    async def transport(name, args=None, user=None, timeout=None, **_kw):
+        if name == "beatLog":
+            return _bumps("moveHouseguest", "moveHouseguest", "moveHouseguest", "moveHouseguest", "noteMessage")
+        if name == "moveHouseguest":
+            return {"ok": True, **({"beatsCommitted": 3} if not getattr(transport, "seen", False) else {})}
+        return {"ok": True, "beatsCommitted": 1}
+
+    monkeypatch.setattr(oe, "_call_inner", transport)
+
+    async def go():
+        await oe._call("moveHouseguest", {"idempotencyKey": "k"}, user="player")
+        transport.seen = True
+        await oe._call("moveHouseguest", {"idempotencyKey": "k"}, user="player")
+        await oe._call("noteMessage", {}, user="player")
+    asyncio.run(go())
+    expl, _ = _finish_turn(before=15, last_after=10)
+    assert expl["kind"] == "unexplained", expl
+    assert len(_reds()) == 1
+
+
+def test_a_keyed_repeat_does_not_explain_a_bump_by_a_tool_this_fe_never_dispatched(_led, monkeypatch):
+    _engine_reporting(monkeypatch, _bumps("moveHouseguest", "moveHouseguest", "moveHouseguest", "advanceGame", "noteMessage"), {"noteMessage": 1})
+    _dispatch_keyed("moveHouseguest")
+    _dispatch("noteMessage")
+    expl, _ = _finish_turn(before=15, last_after=10)
+    assert expl["kind"] == "unexplained", expl
+    assert len(_reds()) == 1
+
+
+def test_an_unkeyed_call_with_no_count_keeps_the_per_call_cap(_led, monkeypatch):
+    # a call that carries no key and no count is an older engine, not a replay: the cap of two per call still reads red
+    _engine_reporting(monkeypatch, _bumps("moveHouseguest", "moveHouseguest", "moveHouseguest", "noteMessage"), {"noteMessage": 1})
+    _dispatch("moveHouseguest", "noteMessage")
+    expl, _ = _finish_turn(before=14, last_after=10)
+    assert expl["kind"] == "unexplained"
