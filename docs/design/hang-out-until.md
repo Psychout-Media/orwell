@@ -14,4 +14,4 @@ PO ask (Ryne, 2026-11-04): the player can tell the narrator "hang out here and s
 
 **Pace (ORW-889):** no fixed length, about 30 game minutes on average. In an open hang-out the awake company's temperament and likeness to the player stretch or cut each beat (`hangOutPace`, no rng draw); a stated wait keeps its own length. The `HANGOUT_*_P` chances were left alone: they end about 5% of calls.
 
-**Known gaps (follow-ups):** NPC "interruption mid-conversation" (B's clock work) is a separate seam (ORW-1535).
+**Interruptions mid-conversation (built; the former known gap):** NPC interruption mid-conversation is built: the desire-clock interruption (A8), walk-ins on a private talk (ORW-1523), and (ORW-1535 slice 1) one urgent, bold want breaking into a private word, at most once per talk and shown by the narrator. And (ORW-1603, slice 2) a houseguest bonded to the talk partner who reads the player as a danger to that bond may ask to take the partner away, once per talk and shown; the partner decides from their own reads of the two (the player may object, through askForPrivacy), and a refusal is noted in the asker's hidden read.
