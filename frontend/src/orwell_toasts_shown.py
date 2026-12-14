@@ -76,7 +76,7 @@ class _CouldNotRead(Exception):
 async def _settle(owner, shown: list, key) -> int:
     """The FINAL reading (the reply the player was actually shown): tell the engine who is in it. A houseguest the engine held back from a draft and the shown reply does not hold is let go again."""
     from src import orwell_engine
-    res = await orwell_engine.record_toasts_shown(shown, user=owner, phase="final")
+    res = await asyncio.wait_for(orwell_engine.record_toasts_shown(shown, user=owner, phase="final"), TIMEOUT_S)  # bounded like the reading: a Stop must not wait out the engine client's own 30 s
     _DRAFT.pop(key, None)
     n = int((res or {}).get("recorded") or 0)
     gone = int((res or {}).get("retracted") or 0)
@@ -196,7 +196,11 @@ async def _read_and_record(ch, key, text: str, owner, *, call, endpoint, phase: 
         if not shown:
             return 0
         try:
-            res = await orwell_engine.record_toasts_shown(shown, user=owner, phase="draft")
+            res = await asyncio.wait_for(orwell_engine.record_toasts_shown(shown, user=owner, phase="draft"), TIMEOUT_S)  # bounded like the reading: a Stop must not wait out the engine client's own 30 s
+        except asyncio.CancelledError:  # a Stop mid-write: whether the write reached the engine is unknown, so the stop path reads this same reply again (the engine's own done-check makes a repeat safe)
+            if _LAST.get(key) == mark:
+                _LAST.pop(key, None)
+            raise
         except Exception as e:  # failsoft-ok: a draft that could not be written holds nobody; the final reading of the same reply follows
             _LAST.pop(key, None)
             logger.info("[orwell] champagne circle: a draft toast could not be written to the engine (%s) for user=%s", type(e).__name__, owner)
@@ -210,6 +214,10 @@ async def _read_and_record(ch, key, text: str, owner, *, call, endpoint, phase: 
         return 0
     try:
         return await _settle(owner, shown, key)
+    except asyncio.CancelledError:  # a Stop mid-write: whether the write reached the engine is unknown, so the stop path reads this same reply again (the engine's own done-check makes a repeat safe)
+        if _LAST.get(key) == mark:
+            _LAST.pop(key, None)
+        raise
     except Exception as e:  # failsoft-ok: the engine write failed after a good reading: the shown text is kept and read again at the next message
         _LAST.pop(key, None)
         raise _CouldNotRead(type(e).__name__) from e

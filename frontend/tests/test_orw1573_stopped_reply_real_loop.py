@@ -56,7 +56,7 @@ def _to_the_circle(stack, tag):
     return sid
 
 
-def _stopped_overrun(stack, sid, tag, released):
+def _stopped_overrun(stack, sid, tag, released, held=False):
     """One turn whose reply voices the whole circle, stopped by the player while the reply is still open. Returns (what the turn streamed to the player, the names voiced ahead)."""
     everyone = _entrance(stack)["arrivedNames"]
     gate = threading.Event()
@@ -66,7 +66,7 @@ def _stopped_overrun(stack, sid, tag, released):
 
     def run():
         try:
-            out.update(ws_turn(stack["fe"], sid, "Here we go?", timeout=120, client_msg_id=f"{tag}-stop"))
+            ws_turn(stack["fe"], sid, "Here we go?", timeout=120, client_msg_id=f"{tag}-stop", live=out)
         except Exception as e:  # the assertion below names it
             out["error"] = f"{type(e).__name__}: {e}"
     t = threading.Thread(target=run, daemon=True)
@@ -75,7 +75,13 @@ def _stopped_overrun(stack, sid, tag, released):
     while time.time() < deadline and any(e is entry for e in STUB.script):  # the narrator has the turn (its deltas are written before the gate)
         time.sleep(0.1)
     assert not any(e is entry for e in STUB.script), "the overrunning turn never reached the narrator"
-    time.sleep(1.5)  # the streamed deltas reach the run
+    if held:
+        time.sleep(1.5)  # held: nothing reaches the client to wait on; the deltas are written before the gate, so this lets the narrator's side finish
+    else:
+        last = _line(everyone[-1])
+        while time.time() < deadline and last not in (out.get("text") or ""):  # the client has received the streamed deltas (not a fixed wait)
+            time.sleep(0.1)
+        assert last in (out.get("text") or ""), "the streamed deltas never reached the client"
     canon = _canon(stack)
     stopped = False
     while time.time() < deadline and not stopped:
@@ -136,7 +142,7 @@ def test_a_stopped_reply_the_player_never_saw_costs_no_houseguest_their_toast(_s
     _set_hold(_stack, True)
     sid = _to_the_circle(_stack, "o1573h")
     released = _first_release(_stack, sid, "o1573h")
-    shown, _ahead = _stopped_overrun(_stack, sid, "o1573h", released)
+    shown, _ahead = _stopped_overrun(_stack, sid, "o1573h", released, held=True)
     assert "Cheers from" not in shown, f"a held reply that was stopped is never shown: {shown[:200]!r}"
     everyone = set(_entrance(_stack)["arrivedNames"])
     _again, ent, player_slot = _play_out(_stack, sid, "o1573h", released, set())
