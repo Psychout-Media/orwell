@@ -591,7 +591,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         state = await engine.get_game_state(user=user)
         if not isinstance(state, dict) or state.get("started") is False:
             return False
-        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
+        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") in ("active", "jury")}  # ORW-1248: a juror is named too (askJuror asks one); the engine decides what any act toward them can do
         wa = await engine.whereabouts(user=user)
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
         from src import orwell_player_move as pm
