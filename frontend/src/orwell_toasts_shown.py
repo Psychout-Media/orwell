@@ -70,7 +70,7 @@ MAX_RETRIES = 2  # a final reading that fails is retried at the next end-of-turn
 async def _settle(owner, shown: list, key) -> int:
     """The FINAL reading (the reply the player was actually shown): tell the engine who is in it. A houseguest the engine held back from a draft and the shown reply does not hold is let go again."""
     from src import orwell_engine
-    res = await orwell_engine.record_toasts_shown(shown, user=owner, phase="final")
+    res = await asyncio.wait_for(orwell_engine.record_toasts_shown(shown, user=owner, phase="final"), TIMEOUT_S)  # bounded like the reading: a Stop must not wait out the engine client's own 30 s
     _DRAFT.pop(key, None)
     n = int((res or {}).get("recorded") or 0)
     gone = int((res or {}).get("retracted") or 0)
@@ -125,18 +125,23 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: 
             if phase == "final" and held is not None:
                 return _keep_for_retry(held, key, owner, type(e).__name__)
             raise
-        if phase == "draft":
-            if not shown:
+        try:
+            if phase == "draft":
+                if not shown:
+                    return 0
+                res = await asyncio.wait_for(orwell_engine.record_toasts_shown(shown, user=owner, phase="draft"), TIMEOUT_S)  # bounded like the reading: a Stop must not wait out the engine client's own 30 s
+                n = int((res or {}).get("recorded") or 0)
+                if n:
+                    _DRAFT[key] = {"text": text, "tries": 0}
+                    logger.info("[orwell] champagne circle: %d toast(s) in a draft reply held back from their release for user=%s", n, owner)
+                return n
+            if not shown and held is None:
                 return 0
-            res = await orwell_engine.record_toasts_shown(shown, user=owner, phase="draft")
-            n = int((res or {}).get("recorded") or 0)
-            if n:
-                _DRAFT[key] = {"text": text, "tries": 0}
-                logger.info("[orwell] champagne circle: %d toast(s) in a draft reply held back from their release for user=%s", n, owner)
-            return n
-        if not shown and held is None:
-            return 0
-        return await _settle(owner, shown, key)
+            return await _settle(owner, shown, key)
+        except asyncio.CancelledError:  # a Stop mid-write: whether the write reached the engine is unknown, so the stop path reads this same reply again (the engine's own done-check makes a repeat safe)
+            if _LAST.get(key) == mark:
+                _LAST.pop(key, None)
+            raise
     except Exception as e:  # failsoft-ok: recorded below; the circle runs as before
         try:
             from src import log_rings
