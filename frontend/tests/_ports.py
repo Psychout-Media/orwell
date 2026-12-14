@@ -27,3 +27,46 @@ def free_port(host: str = "127.0.0.1") -> int:
                 _handed_out.add(port)
                 return port
     raise RuntimeError("could not find an unused local port")
+
+
+# ORW-1606: a child process cannot inherit a socket we bound, so `free_port()` (bind, read, close) leaves a small window in which another process on the
+# runner can take the port before the child binds it (Errno 98). A subprocess server therefore boots through `boot_server`: it takes a fresh port per attempt and,
+# when the child exits at once with an address-in-use error, tries again on another port. Any other early exit (a real startup failure) is reported at once.
+_PORT_RACE = ("address already in use", "errno 98", "eaddrinuse")
+
+
+def lost_the_port_race(log_path: str) -> bool:
+    try:
+        with open(log_path, "r", errors="replace") as fh:
+            text = fh.read().lower()
+    except OSError:
+        return False
+    return any(marker in text for marker in _PORT_RACE)
+
+
+def boot_server(spawn, *, ready_path: str = "/openapi.json", budget_s: float = 60.0, attempts: int = 4, host: str = "127.0.0.1"):
+    """`spawn(port) -> (process, log_path)`. Returns `(process, base_url)` once the server answers `ready_path`; raises RuntimeError when it never does."""
+    import time
+    import urllib.request
+
+    last = ""
+    for _ in range(attempts):
+        port = free_port(host)
+        proc, log_path = spawn(port)
+        base = f"http://{host}:{port}"
+        deadline = time.monotonic() + budget_s
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                urllib.request.urlopen(base + ready_path, timeout=2)
+                return proc, base
+            except Exception:
+                time.sleep(0.2)
+        else:
+            proc.terminate()
+            raise RuntimeError(f"the server never became ready on {base}; see {log_path}")
+        last = log_path
+        if not lost_the_port_race(log_path):
+            raise RuntimeError(f"the server exited early; see {log_path}")
+    raise RuntimeError(f"the server lost the port race {attempts} times; see {last}")

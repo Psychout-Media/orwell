@@ -50,7 +50,7 @@ SLOW_TEXT = "".join(SLOW_DELTAS).strip()
 SLOW_DELAY_S = 0.25  # 80 × 0.25s ≈ 20s of live streaming — a wide mid-gen window
 
 
-from _ports import free_port as _free_port  # ORW-414: one shared free-port helper
+from _ports import boot_server, free_port as _free_port  # ORW-414: one shared free-port helper
 
 
 # ── the scripted OpenAI-compatible stub ────────────────────────────────────────────────
@@ -230,18 +230,20 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
     # state forced the browser tests to run one at a time).
     fe_data = tempfile.mkdtemp(prefix="orwell-m03-data-")
 
-    stub_port = _free_port()
-    stub = ThreadingHTTPServer(("127.0.0.1", stub_port), _StubHandler)
+    stub = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)  # ORW-1606: bind port 0 and read the real port back (no probe window)
+    stub_port = stub.server_address[1]
     threading.Thread(target=stub.serve_forever, daemon=True).start()
 
-    engine_port = _free_port()
-    engine_env = dict(os.environ, ORWELL_DATA_DIR=engine_data_dir or tempfile.mkdtemp(prefix="orwell-m03-engine-"),
-                      ORWELL_ENGINE_PORT=str(engine_port),
-                      **(engine_env_extra or {}))
-    engine = subprocess.Popen(["node", dist], cwd=REPO, env=engine_env,
-                              stdout=open(f"/tmp/m03-engine-{engine_port}.log", "w"), stderr=subprocess.STDOUT)
-    ebase = f"http://127.0.0.1:{engine_port}"
-    fe_port = _free_port()
+    # ORW-1606: each server takes its port per start attempt and is started again on a lost port race (see `_ports.boot_server`).
+    def _spawn_engine(port):
+        env = dict(os.environ, ORWELL_DATA_DIR=engine_data_dir or tempfile.mkdtemp(prefix="orwell-m03-engine-"), ORWELL_ENGINE_PORT=str(port), **(engine_env_extra or {}))
+        log = f"/tmp/m03-engine-{port}.log"
+        return subprocess.Popen(["node", dist], cwd=REPO, env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT), log
+
+    try:
+        engine, ebase = boot_server(_spawn_engine, ready_path="/player/tools", budget_s=60)
+    except RuntimeError as exc:
+        raise AssertionError(f"engine never came up: {exc}")
     fe_env = dict(
         os.environ,
         ORWELL_GAME_BUILD="1", AUTH_ENABLED=("true" if auth_user else "false"), LOCALHOST_BYPASS=("false" if auth_user else "true"),
@@ -250,15 +252,21 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
         DATABASE_URL="sqlite:///" + os.path.join(tempfile.mkdtemp(prefix="orwell-m03-fe-"), "app.db"),
         ORWELL_DATA_DIR_FE=fe_data,
     )
-    fe_log = f"/tmp/m03-fe-{fe_port}.log"
-    fe = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app",
-                           "--host", "127.0.0.1", "--port", str(fe_port)],
-                          cwd=FRONTEND, env=fe_env,
-                          stdout=open(fe_log, "w"), stderr=subprocess.STDOUT)
-    fbase = f"http://127.0.0.1:{fe_port}"
+    fe_logs = []
+
+    def _spawn_fe(port):
+        log = f"/tmp/m03-fe-{port}.log"
+        fe_logs.append(log)
+        return subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+                                cwd=FRONTEND, env=fe_env, stdout=open(log, "w"), stderr=subprocess.STDOUT), log
+
     try:
-        _wait_http(ebase + "/player/tools", engine, "engine", 60)
-        _wait_http(fbase + "/openapi.json", fe, "front-end", 120)
+        fe, fbase = boot_server(_spawn_fe, ready_path="/openapi.json", budget_s=120)
+    except RuntimeError as exc:
+        engine.terminate()
+        raise AssertionError(f"front-end never came up: {exc}")
+    fe_log = fe_logs[-1]
+    try:
         auth = {}
         if auth_user:
             _post_json(fbase, "/api/auth/setup", {"username": auth_user, "password": "orw1144-pass-word"})
