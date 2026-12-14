@@ -34,7 +34,8 @@ describe("a chore quarrel comes back (ORW-48)", () => {
       for (const [key, r] of Object.entries((sess.live.choreFeuds ?? {}) as Record<string, { n: number; subject?: string; blown?: true }>)) {
         expect(r.subject, `seed ${seed}: every quarrel has a subject`).toBeTruthy();
         const loud = events.filter((e) => e.id === `chore-blowup:${key}`);
-        expect(loud.length, `seed ${seed}: heard once, only from the third`).toBe(r.n >= 3 ? 1 : 0);
+        expect(loud.length, `seed ${seed}: heard once, at most, and never before the third (ORW-1611 slice 2: a pair whose reads recovered may not boil over)`).toBe(r.blown ? 1 : 0);
+        if (r.blown) expect(r.n).toBeGreaterThanOrEqual(3);
         if (r.n >= 2) repeated++;
         if (loud.length) {
           blown++;
