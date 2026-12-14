@@ -4190,7 +4190,9 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
     from routes import chat_helpers as _ch
     # Opportunistically flush any earlier fold this owner deferred after a double stale-409 (CON-11) —
     # bounded, best-effort; a failure here never blocks the NEW call below.
-    await _ch._drain_deferred_folds(owner)
+    from src import shadow_extract as _sx_drain
+    with _sx_drain.scope(False):  # ORW-1299: a fold queued on an earlier turn is a real write: it is retried for real even while this turn's extractors are shadowed
+        await _ch._drain_deferred_folds(owner)
     try:
         result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
     except Exception as _e:
