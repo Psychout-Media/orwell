@@ -170,9 +170,24 @@ describe("the routine's authored words are the player's only once they know the 
     const first = sess.choreFeudSubject(key, "kitchen", "morning", 41) as string;
     expect(first, "day 1: the player has never seen the routine").not.toContain("private promise");
     expect(sess.live.choreFeuds[key].subject, "the kept subject never carries authored words").not.toContain("private promise");
+    const keptBefore = sess.live.choreFeuds[key].subject as string;
     sess.live.routineSightings = { [a!]: { "morning:kitchen:cook": [1, 2, 3] } };
     expect(sess.choreFeudSubject(key, "kitchen", "morning", 41), "the player knows the routine now").toContain(GIST);
-    expect(sess.live.choreFeuds[key].subject, "the kept subject is unchanged").toBe(sess.live.choreFeuds[key].subject);
+    expect(sess.live.choreFeuds[key].subject, "the kept subject is unchanged").toBe(keptBefore);
+  });
+
+  it("played seam: the words the player learns are the cleaned ones", () => {
+    const sb = new GameSessionRegistry().sandboxFor("feud-gist-cleaned");
+    sb.session.createCharacter({ playerName: "The Player", archetype: "floater", seed: 43 });
+    const sess = sb.session as Any;
+    const [a, b] = sess.house.npcs.map((n: Any) => n.id) as string[];
+    const authored = validRoutine({ slot: "morning", place: "kitchen", action: "cook", gist: "waters\u202e the\u200b plants" }, new Set(["kitchen"]), new Set(["morning"]), new Set(["cook"]));
+    expect(authored?.gist, "cleaned when validated").toBe("waters the plants");
+    sess.live.routines = { ...(sess.live.routines ?? {}), [a!]: [routine({ gist: authored!.gist, source: "authored" })], [b!]: [routine({ slot: "night", action: "tell-stories", place: "living-room" })] };
+    sess.live.routineSightings = { [a!]: { "morning:kitchen:cook": [1, 2, 3] } };
+    const line = sess.choreFeudSubject([a, b].sort().join("|"), "kitchen", "morning", 43) as string;
+    expect(line).toContain("waters the plants");
+    expect(line).not.toMatch(/[\u200b-\u200d\u202a-\u202e]/);
   });
 });
 
