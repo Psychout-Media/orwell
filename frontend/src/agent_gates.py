@@ -29,13 +29,6 @@ def want_record(*, recorded: bool, is_lull: bool, lull_message_carries_talk: Cal
             and turn_record_nudges < max_record_nudges)
 
 
-@gate_log.logged("belt-want-npc-move", msg_index=-1)
-def want_npc_move(*, npc_moved: bool, turn_npc_move_nudges: int, max_npc_move_nudges: int, signal_in_narration: bool) -> bool:
-    return ((not npc_moved)
-            and turn_npc_move_nudges < max_npc_move_nudges
-            and bool(signal_in_narration))
-
-
 def want_approach(*, is_lull: bool, progressed: bool, stale: bool, emitted_visible: bool, turn_approach_nudges: int, max_approach_nudges: int) -> bool:
     return (is_lull and (not progressed) and (not stale)
             and (not emitted_visible)
