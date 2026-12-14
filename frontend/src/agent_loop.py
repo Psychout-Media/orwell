@@ -13164,7 +13164,7 @@ async def _stream_agent_loop_impl(
                             logger.debug(f"[comp-repeat] skipped: {_cr_e}")
                         try:  # ORW-1573: banked BEFORE any end-of-turn silent advance, so a toast this reply showed early is never released after it
                             from src import orwell_toasts_shown as _ts_shown
-                            await _ts_shown.after_turn(_turn_narration_visible, owner)
+                            await _ts_shown.after_turn(_turn_narration_visible, owner, phase=("draft" if (_hold_prose and not (_oc_on and _oc_done)) else "final"))  # ORW-1616: a reply the player has not been shown yet (held until checked, and the one check has not run) may still be rewritten or stopped: held, not told
                         except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
                             logger.debug(f"[toasts-shown] skipped: {_ts_e}")
                         try:
@@ -14625,7 +14625,7 @@ async def _stream_agent_loop_impl(
                     # houseguest outside the current batch (bounded by its own timeout); the end-of-turn reading still reads whatever the reply adds after the call.
                     try:
                         from src import orwell_toasts_shown as _ts_pre_adv
-                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner)
+                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner, phase=("draft" if (_hold_prose and not (_oc_on and _oc_done)) else "final"))  # ORW-1616: before the one check has run (or before a Stop) the reply is a draft: held back from the release, told only when the shown reply confirms it; once the check has run it is the shown text
                     except Exception as _ts_pa_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
                         logger.debug(f"[toasts-shown] pre-advance skipped: {_ts_pa_e}")
                 yield (
@@ -15116,7 +15116,7 @@ async def _stream_agent_loop_impl(
     if _is_live_game:
         try:  # ORW-1573: every live turn's SHOWN reply (the banking above does not run on every path; the same reply is read once)
             from src import orwell_toasts_shown as _ts_shown_end
-            await _ts_shown_end.after_turn(_visible_move_narration(full_response), owner)
+            await _ts_shown_end.after_turn((_oc_narration(round_texts) if (_oc_on and _oc_done) else _visible_move_narration(full_response)), owner)  # ORW-1616: the reply as the player was shown it (the one check's final text), so a toast the check cut is let go
         except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
             logger.debug(f"[toasts-shown] skipped: {_ts_e}")
         _turn_narration_full = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)  # ORW-1249 S3: the post-turn checks read the checked final text too
