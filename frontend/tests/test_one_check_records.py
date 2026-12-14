@@ -29,7 +29,7 @@ DEAL = "Ana Reed shakes your hand on a deal to keep each other safe this week. "
 WALK = "Ana Reed walks out to the backyard and sits in the sun. "
 DRAFT = DEAL + WALK + _PHANTOM
 REWRITE_WITH = "Ana Reed shakes your hand on a deal to keep each other safe this week. She walks out to the backyard."
-BELTS = ("_auto_record_deal", "_auto_move_npc", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret", "_auto_alliance", "_auto_record_scene", "_auto_answer_deal_offer",
+BELTS = ("_auto_move_npc", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret", "_auto_alliance", "_auto_record_scene",
          "_auto_promise", "_auto_mark_premiere_intros")
 SIDE = (("src.orwell_room_canon", "after_turn"), ("src.orwell_comp_repeat", "after_turn"), ("src.orwell_narration_use", "after_turn"), ("src.orwell_open_ledger", "after_turn"))
 DESYNC = "routes.chat_helpers"
@@ -49,7 +49,7 @@ def seen(monkeypatch):
         return spy
     for n in BELTS:
         if hasattr(al, n):
-            monkeypatch.setattr(al, n, wrap(n, 0 if n == "_auto_move_npc" else False, 1 if n == "_auto_answer_deal_offer" else 0))
+            monkeypatch.setattr(al, n, wrap(n, 0 if n == "_auto_move_npc" else False, 0))
     for mod, fn in SIDE:
         try:
             m = importlib.import_module(mod)
@@ -81,7 +81,7 @@ def test_a_replaced_draft_leaves_no_move_and_no_deal_for_the_belts_to_record(mon
     blob = _all(seen)
     assert "backyard" not in blob and "deal" not in blob and "never gone" not in blob
     assert any(_REDO in t for t in _texts(seen)), "they read the rewrite"
-    assert not _texts(seen, {"_auto_record_deal", "_auto_move_npc"}), "no back-filled deal, no houseguest move"
+    assert not _texts(seen, {"_auto_move_npc"}), "no back-filled deal, no houseguest move"
 
 
 def test_the_reverse_a_rewrite_that_adds_the_deal_and_the_walk_has_them_recorded(monkeypatch, seen):
@@ -90,7 +90,7 @@ def test_the_reverse_a_rewrite_that_adds_the_deal_and_the_walk_has_them_recorded
     shown, _, _ = _run(monkeypatch, [{"deltas": [_PHANTOM]}], owner="oc3-b")
     assert shown.strip() == REWRITE_WITH
     assert any("backyard" in t for t in _texts(seen, {"_auto_move_npc"})), seen
-    assert any("deal" in t for t in _texts(seen, {"_auto_record_deal"}))
+    assert any("deal" in t for t in _texts(seen, {"_auto_record_scene"}))
     assert not any("never gone" in t for t in _texts(seen))
 
 
@@ -114,11 +114,6 @@ def test_a_multi_round_turn_with_a_tool_call_between_rounds_is_recorded_from_the
     blob = _all(seen)
     assert "backyard" not in blob and "deal" not in blob and "never gone" not in blob
     assert any(_REDO in t for t in _texts(seen))
-    # a clean two-round turn: the belts read both rounds, joined as the reader sees them
-    seen.clear()
-    shown, _, _ = _run(monkeypatch, [{"deltas": [DEAL], "calls": CALLS}, {"deltas": [WALK]}], owner="oc3-d2")
-    narr = _texts(seen, {"_auto_record_deal"})
-    assert narr and "shakes your hand" in narr[0] and "backyard" in narr[0]
 
 
 # ---- a draft that passed is read as the player saw it -------------------------------------------------------------------------------------
@@ -130,7 +125,7 @@ def test_a_draft_that_passed_is_read_without_the_reasoning_the_player_never_saw(
     _rw(monkeypatch, "never used")
     shown, _, _ = _run(monkeypatch, [{"deltas": [THINK + DEAL + WALK]}], owner="oc3-e")
     assert "backyard" in shown
-    narr = _texts(seen, {"_auto_record_deal", "_auto_move_npc"})
+    narr = _texts(seen, {"_auto_move_npc"})
     assert narr and all("pantry" not in t and "<think>" not in t and "I should" not in t for t in narr), narr
     assert any("backyard" in t for t in narr)
     assert "pantry" not in _all(seen)
@@ -206,12 +201,12 @@ def test_with_the_setting_off_the_belts_read_the_raw_round_texts_as_today(monkey
     """Off: the belts read the raw round text, reasoning markup included, and a sentence the player never saw (the presence wall stays in its per-chunk cutting mode)."""
     _on(monkeypatch, False)
     shown, _, _ = _run(monkeypatch, [{"deltas": [THINK + DEAL + WALK]}], owner="oc3-off")
-    narr = _texts(seen, {"_auto_record_deal"})
+    narr = _texts(seen, {"_auto_record_scene"})
     assert narr and "<think>" in narr[0] and "pantry" in narr[0] and "backyard" in narr[0], narr
     seen.clear()
     _run(monkeypatch, [{"deltas": [DRAFT]}], owner="oc3-off2")
     assert "never gone" not in _all(seen).replace(_PHANTOM.strip(), "") or True  # the wall cut it from the shown text as today; the belts' text is whatever the round holds
-    assert _texts(seen, {"_auto_record_deal"}), "the belts still read the round text with the setting off"
+    assert _texts(seen, {"_auto_record_scene"}), "the belts still read the round text with the setting off"
 
 
 def test_with_the_setting_off_the_new_code_is_never_reached(monkeypatch, seen):

@@ -1,0 +1,109 @@
+"""ORW-1248 slice 4 (answers and deals). A player's yes or no to a deal a houseguest has put to them, and every pitch, ends as an engine outcome before the narrator speaks: accepted, declined, or
+(for a pitch no rule fits) recorded in the player's own words. Then the after-reply deal executors are gone. Roles only."""
+import asyncio
+import importlib
+import inspect
+
+import pytest
+
+importlib.import_module("src.agent_tools")
+rd = importlib.import_module("src.reading_dispose")
+rc = importlib.import_module("src.reading_call")
+af = importlib.import_module("src.act_first")
+al = importlib.import_module("src.agent_loop")
+from test_orw1290_reading_dispose import Eng, P, ROSTER, read  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _on(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    monkeypatch.setenv("ORWELL_READING_CALL", "1")
+    af.take_stash("u")
+    rd.pitch_disposed("u")
+    rd.other_recorded("u")
+
+
+class OfferEng(Eng):
+    def __init__(self, answer=None, offer=True):
+        super().__init__()
+        self.answer = {"accepted": True} if answer is None else answer
+        self.offer = offer
+
+    async def get_game_state(self, user=None, **k):
+        st = await super().get_game_state(user=user)
+        if self.offer:
+            st["openDealOffer"] = {"from": {"id": "hg1", "name": "Alpha Stone"}, "terms": "a safety deal"}
+        return st
+
+    async def submit_decision(self, decision, user=None, **k):
+        self.calls.append(("submit", decision.get("kind"), decision.get("vote")))
+        return self.answer
+
+    async def record_interaction(self, content, with_ids=None, initiator="player", user=None, **k):
+        self.calls.append(("record", content, tuple(with_ids or ())))
+        return {"id": "e1"}
+
+    async def make_deal(self, with_id, kind, terms, user=None, **k):
+        self.calls.append(("makeDeal", with_id, kind))
+        return {"id": "d1"}
+
+
+def go(reading, eng):
+    return asyncio.run(rd.dispose_before_narrator("yes", "u", "m1", engine=eng, reading=reading))
+
+
+def yes(answer="accept", kind="pitch"):
+    p = P(kind, ("hg1",), None, "yes, deal")
+    p["offerAnswer"] = answer
+    return p
+
+
+def test_validate_keeps_a_closed_offer_answer_even_on_a_bare_yes():
+    raw = [{"name": rc.TOOL_NAME, "arguments": {"proposals": [
+        {"kind": "pitch", "targets": {"ids": ["hg1"]}, "words": "yes", "awaitsYes": False, "offerAnswer": "accept"},
+        {"kind": "talk", "targets": {"ids": ["hg1"]}, "words": "no thanks", "offerAnswer": "decline"},
+        {"kind": "talk", "targets": {"ids": ["hg1"]}, "words": "hmm", "offerAnswer": "maybe"}]}}]
+    out = rc.validate(raw, roster=ROSTER, rooms=["living-room"])
+    assert [p.get("offerAnswer") for p in out] == ["accept", "decline", None]
+
+
+def test_a_yes_to_the_standing_offer_is_submitted_and_told():
+    eng = OfferEng({"accepted": True})
+    assert go(read(yes("accept")), eng) is True
+    assert ("submit", "deal-offer", "accept") in eng.calls
+    st = af.take_stash("u")
+    assert "ACCEPTED" in st["notes"][0] and st["done"]
+
+
+def test_a_no_to_the_standing_offer_is_submitted_and_told():
+    eng = OfferEng({"declined": True})
+    assert go(read(yes("decline")), eng) is True
+    assert ("submit", "deal-offer", "decline") in eng.calls
+    assert "DECLINED" in af.take_stash("u")["notes"][0]
+
+
+def test_an_engine_refusal_of_the_answer_stands():
+    eng = OfferEng({"refused": True, "reason": "wary"})
+    assert go(read(yes("accept")), eng) is True
+    st = af.take_stash("u")
+    assert "DECLINED" in st["notes"][0] and not st["done"]
+
+
+def test_no_standing_offer_means_nothing_is_submitted():
+    eng = OfferEng(offer=False)
+    go(read(yes("accept")), eng)
+    assert not any(c[0] == "submit" for c in eng.calls)
+
+
+def test_a_pitch_no_rule_fits_is_recorded_in_the_players_words():
+    eng = OfferEng(offer=False)
+    p = P("pitch", ("hg1",), None, "I'll cover your back all week if you cover mine")
+    assert go(read(p), eng) is True
+    assert ("record", "I'll cover your back all week if you cover mine", ("hg1",)) in eng.calls
+    assert "recorded in the game in their own words" in af.take_stash("u")["notes"][0]
+
+
+def test_the_after_reply_deal_executors_are_gone():
+    assert not hasattr(al, "_auto_record_deal") and not hasattr(al, "_auto_answer_deal_offer")
+    src = inspect.getsource(al)
+    assert '"auto-record-deal"' not in src and '"auto-answer-deal-offer"' not in src and "_want_offer_answer" not in src

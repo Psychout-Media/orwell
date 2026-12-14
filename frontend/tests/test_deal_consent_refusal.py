@@ -74,18 +74,6 @@ def _belt(monkeypatch, reply):
     return calls
 
 
-def test_the_belt_does_not_record_a_refused_deal_and_does_not_retry(monkeypatch):
-    calls = _belt(monkeypatch, REFUSAL)
-    out = _run(al._auto_record_deal("I shake Cynthia's hand on a no-nominate pact.", "deal with Cynthia", HOUSE, "url", "m", {}, "owner"))
-    assert out is False, "a refusal is NOT a recorded deal"
-    assert [c[0] for c in calls].count("makeDeal") == 1, "the belt asked once and did not retry"
-
-
-def test_the_belt_still_records_an_accepted_deal(monkeypatch):
-    calls = _belt(monkeypatch, DEAL)
-    out = _run(al._auto_record_deal("I shake Cynthia's hand on a no-nominate pact.", "deal with Cynthia", HOUSE, "url", "m", {}, "owner"))
-    assert out is True
-    assert [c[0] for c in calls].count("makeDeal") == 1
 
 
 def test_orw481_a_counteroffer_reaches_the_narrator():

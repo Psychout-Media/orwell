@@ -73,29 +73,3 @@ def test_a_player_promise_about_the_player_and_a_subject_that_is_the_promiser_ar
 
 
 
-def test_a_deal_with_no_spoken_terms_is_refused_not_given_an_invented_clause(monkeypatch):
-    import src.orwell_engine as oe
-    import src.llm_core as lc
-    made = []
-
-    async def fake_llm(*a, **k):
-        return '{"deals":[{"withId":"npc:1","kind":"final-two","terms":""}]}'
-
-    async def fake_make(*a, **k):
-        made.append(a)
-        return {"id": "deal:1"}
-
-    async def fake_guard(*a, **k):
-        return None, None
-
-    import src.tool_implementations as ti
-    monkeypatch.setattr(lc, "llm_call_async", fake_llm)
-    monkeypatch.setattr(oe, "make_deal", fake_make)
-    monkeypatch.setattr(ti, "guard_make_deal", fake_guard)
-    monkeypatch.setattr(al, "_belt_llm", fake_llm)
-    monkeypatch.setattr(al, "_backfill_with_cas", lambda owner, fn, *a, **k: fn(*a, **k))
-    al._VALIDATOR_DROPS.clear()
-    house = [{"id": "npc:1", "name": "Contestant Alpha"}]
-    ok = asyncio.new_event_loop().run_until_complete(al._auto_record_deal("They shake on it.", "deal", house, "u", "m", {}, "u"))
-    assert ok is False and made == []
-    assert al._VALIDATOR_DROPS.get("deal:no-terms") == 1
