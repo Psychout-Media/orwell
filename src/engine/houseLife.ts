@@ -232,6 +232,8 @@ export function routinesFromHabits(habits: readonly Habit[], owner: EntityId, se
 
 /** Everything the holder can see this hour, from their own view. */
 export interface HourView {
+  /** ORW-1637: a goal's strategic step may be a small GROUP talk (the action's own `partners.max`), at the `GROUP_TALK` rate. Absent = a pair always, byte-identical. */
+  groupTalks?: boolean;
   /** ORW-821: how heavy today was for them (0..1), set only at night and only for someone with nothing urgent left to fight for. */
   spent?: number;
   owner: EntityId;
@@ -417,6 +419,10 @@ export function planStepNow(step: PlanStep, goal: Goal, v: HourView): (Omit<Plan
   return { kind: step.kind, with: [...step.with], goalId: goal.id, goalKind: goal.kind, ...(step.about ? { about: step.about } : {}) };
 }
 
+/** ORW-1637: the planner named at most `partners.min` partners (one) for every goal step, so the `partners.max` the action table already carries (a recruit, a plant, a frame, a count of votes, a split of roles) was never used and no
+ *  strategic talk of three or more ever formed in play. With `groupTalks` on, a step whose action allows more than one partner takes a second (rarely a third) when the keyed draw is under `rate`. */
+export const GROUP_TALK = { rate: 0.3, thirdRate: 0.3 } as const;
+
 /** The next step for one goal: an action, with whom, about whom. Returns undefined when nothing useful can be done this hour. */
 export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedAction, "actor" | "manner" | "truthful" | "place"> & { place?: Room } | undefined {
   // A season-long aim is lived in many small ways, not one repeated move: `variant` (a 0..1 roll) picks among its fitting actions.
@@ -430,7 +436,12 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
   // ORW-572 (Fable T1-3, Ryne: "sleep means no scheming"): a step only ever names a partner who is in the hour view (awake and reachable); a named HOH or target who is asleep or away is dropped, and a step that then lacks its partner is not taken.
   const pick = (k: ActionKind, partners: EntityId[], about?: EntityId) => {
     const here = partners.filter((p) => pool.includes(p));
-    return here.length >= ACTIONS[k].partners.min ? { kind: k, with: here.slice(0, Math.max(ACTIONS[k].partners.min, 1) || 0), goalId: goal.id, goalKind: goal.kind, ...(about ? { about } : {}) } : undefined;
+    if (here.length < ACTIONS[k].partners.min) return undefined;
+    let n = Math.max(ACTIONS[k].partners.min, 1) || 0;
+    if (v.groupTalks && ACTIONS[k].partners.max > 1 && here.length > n && (variant * 13.7) % 1 < GROUP_TALK.rate) {
+      n = Math.min(ACTIONS[k].partners.max, here.length, ((variant * 29.3) % 1 < GROUP_TALK.thirdRate ? 3 : 2));
+    }
+    return { kind: k, with: here.slice(0, n), goalId: goal.id, goalKind: goal.kind, ...(about ? { about } : {}) };
   };
   // ORW-590: the people worth working on for this goal: swing voters first (by how undecided and how credulous they are, whether the planter can reach them), the bond only a small tiebreak.
   // No swing read supplied, or nobody on the fence: the old best-friend-first order.
