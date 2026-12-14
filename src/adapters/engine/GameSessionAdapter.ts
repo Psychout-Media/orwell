@@ -25636,9 +25636,11 @@ export class GameSessionAdapter implements GameSession {
       // An offer whose party has left (or a finished season) can no longer bind anyone (Greptile #1911).
       if (this.dealOfferPartyGone(o.from) || s.finished) {
         this.persist();
-        return this.advanceView(null);
+        return accept ? { ...this.advanceView(null), offerMade: false } as AdvanceView : this.advanceView(null); // ORW-1248: an accept that bound nobody says so
       }
+      let blocked = false;
       if (accept && slot === "deal" && this.offeredDealBlocked(o.kind, o.from, PLAYER, o.replacesDealId)) {
+        blocked = true;
         // ORW-727: the term is no longer keepable (the board moved under the offer) or the pair already holds this very deal: nothing is made, and a deal being replaced stands.
       } else if (accept) {
         const evId = this.onPlayerEvent?.(
@@ -25670,7 +25672,7 @@ export class GameSessionAdapter implements GameSession {
         if (called && called.state === "owed" && this.favorsOn()) this.refuseFavor(called, o.from, PLAYER);
       }
       this.persist();
-      return this.advanceView(null);
+      return accept && blocked ? { ...this.advanceView(null), offerMade: false } as AdvanceView : this.advanceView(null);
     });
   }
 
