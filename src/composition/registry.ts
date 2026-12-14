@@ -88,6 +88,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // content also interpolates raw ids + pathway slugs — wire the live public roster so the narrator
   // receives names ("Ada and Bo are getting close"), never `npc:8 and npc:14 are … · more or less#7`.
   outward.visible.setRoster(() => session.publicRoster());
+  outward.visible.setIdSalt(() => session.eventIdSalt()); // ORW-1624: outward event ids are opaque digests
   // Validated references (B39): a recorded interaction may only name LIVING houseguests — the session
   // knows who's still in the house (player + non-evicted NPCs).
   commands.setLivingProvider(() => session.livingIds());
@@ -486,7 +487,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
     });
     return id;
   });
-  const deps = { player: outward.player, admin: outward.admin, summary: outward.summary, commands, session, beatSeqNow: (): number => session.beatSeqNow() };
+  const deps = { player: outward.player, admin: outward.admin, summary: outward.summary, commands, session, beatSeqNow: (): number => session.beatSeqNow(), resolveFactId: (id: string): string => outward.visible.resolveOpaqueId(id, PLAYER) };
   // B58/audit E5: the admin's inspectable state mirrors the LIVE session's public facts (week,
   // phase, roles-only roster) — refreshed on every persisted mutation, never a never-updated stub.
   const syncAdmin = (): void => {
