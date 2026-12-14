@@ -5,8 +5,8 @@ stray local server on the same port made them flaky. Every test stack (front end
 from `free_port()` and passes it down (`--port`, `ORWELL_ENGINE_PORT`, a `base_url`). `test_orw414_no_fixed_browser_ports.py` fails on a new
 hard-coded listen port in a browser test.
 
-`free_port()` binds 127.0.0.1:0, reads the port, closes. The bind-close-reuse window is tiny and the kernel hands out a different ephemeral
-port on each call, and this module also never returns the same port twice in one process.
+`free_port()` binds 127.0.0.1:0 and reads the port; it KEEPS the probe socket (ORW-1606) so no other process can take the port before the child binds it. This module also never
+returns the same port twice in one process.
 """
 from __future__ import annotations
 
@@ -17,15 +17,27 @@ _lock = threading.Lock()
 _handed_out: set[int] = set()
 
 
+_holders: dict[int, socket.socket] = {}
+
+
 def free_port(host: str = "127.0.0.1") -> int:
+    """A port nobody else holds, kept HELD by this process (ORW-1606).
+
+    The probe socket stays open, bound with SO_REUSEADDR and never listening. A server that sets SO_REUSEADDR (uvicorn/asyncio, Node/libuv, the stdlib http servers all do) can still bind
+    the port, but no other process on the runner can take it in the window between asking for the port and the child binding it, and the kernel's ephemeral client ports skip a bound
+    port. The holder lives for the life of the test process.
+    """
     for _ in range(50):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind((host, 0))
-            port = s.getsockname()[1]
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind((host, 0))
+        port = probe.getsockname()[1]
         with _lock:
             if port not in _handed_out:
                 _handed_out.add(port)
+                _holders[port] = probe
                 return port
+        probe.close()
     raise RuntimeError("could not find an unused local port")
 
 
