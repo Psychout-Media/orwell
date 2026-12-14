@@ -2512,7 +2512,7 @@ export class GameSessionAdapter implements GameSession {
     const byFact = new Map<string, { subject: EntityId; held: Array<{ holder: EntityId; content: string; confidence?: number }> }>();
     for (const h of npcs) {
       for (const k of knowledge.knownTo(h)) {
-        const subject = k.subject;
+        const subject = k.subject ?? k.heardAbout; // ORW-756: a muffled overheard fragment is a hunch: the secret-break pass alone reads who it was about
         const factId = k.factId ?? k.id;
         if (subject === undefined || subject === h || !livingSet.has(subject) || done.has(factId) || factId.startsWith("canary:") || this.secretUsedAs[factId] === "exposed") continue;
         const row = byFact.get(factId) ?? { subject, held: [] };
