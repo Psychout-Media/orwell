@@ -73,6 +73,60 @@ export function partnerAsksForPrivacy(partner: { candor: number; affinityToWalkI
   return wish > TALK_WALK_IN.partnerAsksAt;
 }
 
+
+/**
+ * ORW-1535: an urgent want breaking into a private word (the one gap the walk-in left: a nosy houseguest could drift in, but nobody with business that could not wait). Rare by construction:
+ * only a want with a deadline inside `withinHours` counts, only a bold houseguest does it (boldness squared, so the shy almost never), and only once per talk. Pure: the caller supplies the keyed jitter.
+ */
+export const BREAK_IN = { withinHours: 1.5, base: 0.5 } as const;
+const BOLD_BY_ARCHETYPE: Readonly<Record<string, number>> = {
+  hothead: 0.9, villain: 0.8, wildcard: 0.7, "social-butterfly": 0.65, mastermind: 0.6, "comp-beast": 0.55, flirt: 0.5, analyst: 0.4, underdog: 0.35, loyalist: 0.35, floater: 0.3, peacemaker: 0.2,
+};
+const BOLD_BY_STYLE: Readonly<Record<string, number>> = { aggressive: 0.15, social: 0.05, strategic: 0, "under-the-radar": -0.15, emotional: 0.05, loyal: -0.05 };
+export function boldnessOf(archetype: string | undefined, strategyStyle: string | undefined): number {
+  return clamp01((BOLD_BY_ARCHETYPE[archetype ?? ""] ?? 0.4) + (BOLD_BY_STYLE[strategyStyle ?? ""] ?? 0));
+}
+/** Does this houseguest break in on the private word? `hoursUntil` is the time to the thing they need the player for (null = no deadline: never); `roll` is a keyed draw in [0,1). */
+export function breakInWill(boldness: number, hoursUntil: number | null, roll: number): boolean {
+  if (hoursUntil === null || hoursUntil > BREAK_IN.withinHours) return false;
+  const b = clamp01(boldness);
+  return roll < BREAK_IN.base * b * b;
+}
+
+/**
+ * ORW-1603 (ORW-1535 slice 2): a houseguest pulls the player's talk partner away ("can I borrow her a minute?"). The puller has a bond with the partner (an alliance or an open deal between them, or a strong liking)
+ * and reads the talk as a threat to it (they find the player a threat, or do not trust them). Rare by the same means as a break-in: once per talk (the same `talkHold.brokeIn`), only the bold (boldness squared), one
+ * keyed chance per quarter hour of game time. Pure: the caller supplies the reads and the keyed roll. Nothing here is shown to the player; the narrator is told only who asked whom, and later who went.
+ */
+export const PULL_AWAY = {
+  /** The liking for the partner that counts as a bond on its own (an alliance or an open deal counts whatever the liking). */
+  bondAffinity: 0.7,
+  /** How much the puller must read the player as a danger to the bond (the larger of their threat read of the player and their distrust of the player). */
+  worryAt: 0.55,
+  /** The chance per quarter hour for the boldest houseguest who meets both; boldness squared scales it. */
+  base: 0.2,
+  /** What the player's objection, in their own words, adds to the partner's wish to stay (on the deal-consent willingness scale). */
+  objection: 0.25,
+  /** The puller's read of a partner who refused to come: trust and liking drop (a hidden fold, no number crosses). */
+  refusedTrust: 0.06,
+  refusedAffinity: 0.04,
+} as const;
+
+/** Does this houseguest come to take the partner away? `bonded`: allied with the partner, or liking them at `bondAffinity` or more. `worry`: their worry about the player, 0..1. `roll`: a keyed draw in [0,1). */
+export function pullAwayWill(p: { bonded: boolean; worry: number; boldness: number }, roll: number): boolean {
+  if (!p.bonded || clamp01(p.worry) < PULL_AWAY.worryAt) return false;
+  const b = clamp01(p.boldness);
+  return roll < PULL_AWAY.base * b * b;
+}
+
+/**
+ * Does the partner go with the puller? From the partner's own reads of the two (the deal-consent willingness ORW-727b's private word uses, toward each of them): they go only when they lean to the puller more than
+ * to the player, and the player's objection counts for the player. A tie stays. No jitter: a partner who leans to the player always stays.
+ */
+export function partnerGoesWith(p: { towardPlayer: number; towardPuller: number; objected: boolean }): boolean {
+  return p.towardPuller > p.towardPlayer + (p.objected ? PULL_AWAY.objection : 0);
+}
+
 /**
  * ORW-1604 (Ryne, live play: in a mundane talk a walk-in simply joins; in a private strategy, deal or secret talk an ally can be drawn in, while a rival, an outsider or the one the talk is about gets "give us a minute").
  * What the houseguest in a private talk does when someone walks in, read from what the engine already holds: who is allied with whom, how the partner feels about them, whom the talk is about, and what the talk is.
