@@ -123,7 +123,7 @@ def drive(monkeypatch, *, belt, model_calls, extraction, silent=(), spent=(), ca
     async def _no(*a, **k):
         return False
 
-    for n in ("_auto_record_scene", "_auto_alliance", "_auto_promise", "_auto_move_npc"
+    for n in ("_auto_record_scene", "_auto_alliance", "_auto_promise"
               ) + tuple(n for n in ("_auto_confide", "_auto_expose_secret", "_auto_trade_secret") if n != {"confide": "_auto_confide", "expose": "_auto_expose_secret", "trade": "_auto_trade_secret"}[belt]):
         monkeypatch.setattr(al, n, _no)
     belts = []

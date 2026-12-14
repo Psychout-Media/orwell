@@ -516,7 +516,8 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             "agent_max_rounds": (1, 200),
             "agent_max_tool_calls": (0, 1000),  # 0 = unlimited
         }
-        for key in DEFAULT_SETTINGS:
+        from src.settings import DEPLOYMENT_FOLLOWING_KEYS
+        for key in (*DEFAULT_SETTINGS, *DEPLOYMENT_FOLLOWING_KEYS):
             if key not in body:
                 continue
             val = body[key]

@@ -29,7 +29,7 @@ DEAL = "Ana Reed shakes your hand on a deal to keep each other safe this week. "
 WALK = "Ana Reed walks out to the backyard and sits in the sun. "
 DRAFT = DEAL + WALK + _PHANTOM
 REWRITE_WITH = "Ana Reed shakes your hand on a deal to keep each other safe this week. She walks out to the backyard."
-BELTS = ("_auto_move_npc", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret", "_auto_alliance", "_auto_record_scene",
+BELTS = ("_auto_confide", "_auto_expose_secret", "_auto_trade_secret", "_auto_alliance", "_auto_record_scene",
          "_auto_promise", "_auto_mark_premiere_intros")
 SIDE = (("src.orwell_room_canon", "after_turn"), ("src.orwell_comp_repeat", "after_turn"), ("src.orwell_narration_use", "after_turn"), ("src.orwell_open_ledger", "after_turn"))
 DESYNC = "routes.chat_helpers"
@@ -49,7 +49,7 @@ def seen(monkeypatch):
         return spy
     for n in BELTS:
         if hasattr(al, n):
-            monkeypatch.setattr(al, n, wrap(n, 0 if n == "_auto_move_npc" else False, 0))
+            monkeypatch.setattr(al, n, wrap(n, False, 0))
     for mod, fn in SIDE:
         try:
             m = importlib.import_module(mod)
@@ -81,15 +81,14 @@ def test_a_replaced_draft_leaves_no_move_and_no_deal_for_the_belts_to_record(mon
     blob = _all(seen)
     assert "backyard" not in blob and "deal" not in blob and "never gone" not in blob
     assert any(_REDO in t for t in _texts(seen)), "they read the rewrite"
-    assert not _texts(seen, {"_auto_move_npc"}), "no back-filled deal, no houseguest move"
+    assert not any("deal" in t for t in _texts(seen, {"_auto_record_scene"})), "no back-filled deal"
 
 
-def test_the_reverse_a_rewrite_that_adds_the_deal_and_the_walk_has_them_recorded(monkeypatch, seen):
+def test_the_reverse_a_rewrite_that_adds_the_deal_has_it_recorded(monkeypatch, seen):
     _on(monkeypatch)
     _rw(monkeypatch, REWRITE_WITH)
     shown, _, _ = _run(monkeypatch, [{"deltas": [_PHANTOM]}], owner="oc3-b")
     assert shown.strip() == REWRITE_WITH
-    assert any("backyard" in t for t in _texts(seen, {"_auto_move_npc"})), seen
     assert any("deal" in t for t in _texts(seen, {"_auto_record_scene"}))
     assert not any("never gone" in t for t in _texts(seen))
 
@@ -125,7 +124,7 @@ def test_a_draft_that_passed_is_read_without_the_reasoning_the_player_never_saw(
     _rw(monkeypatch, "never used")
     shown, _, _ = _run(monkeypatch, [{"deltas": [THINK + DEAL + WALK]}], owner="oc3-e")
     assert "backyard" in shown
-    narr = _texts(seen, {"_auto_move_npc"})
+    narr = _texts(seen, {"_auto_record_scene"})
     assert narr and all("pantry" not in t and "<think>" not in t and "I should" not in t for t in narr), narr
     assert any("backyard" in t for t in narr)
     assert "pantry" not in _all(seen)
@@ -317,9 +316,9 @@ def test_n2_the_rewrite_pass_starts_with_a_player_voice_state_the_draft_never_to
     real = al._player_voice_guard
     calls = []
 
-    async def spy(text, owner, msg, state, in_quote=False):
+    async def spy(text, owner, msg, state, in_quote=False, **kw):  # ORW-1253: oc_defer passes through
         calls.append((state, list(state.recent_words) if state is not None else None))
-        out = await real(text, owner, msg, state, in_quote)
+        out = await real(text, owner, msg, state, in_quote, **kw)
         if state is not None:
             state.recent_words.append("carried"); state.dropping_quote = True  # whatever the draft's pass leaves behind
         return out

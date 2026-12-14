@@ -375,7 +375,7 @@ async def _dispose_offer_answer(ans: dict, offer: dict, *, text: Any, user: Opti
         refused, r = True, {**r, "reason": r.get("reason") or "the deal could not be made now"}
     from src import act_first as af
     _PITCH_DISPOSED.add(user or "default")
-    note = (f"The player answered the deal {who} put to them and the game's answer is: ACCEPTED. The deal is recorded. Voice it as agreed; do not add or change terms." if accepted else
+    note = (f"The player answered the deal {who} put to them and the game took their answer: ACCEPTED. Voice the player as agreeing; do not add or change terms, and do not say the deal is on the books (the board shows whether it stands)." if accepted else
             f"The player answered the deal {who} put to them and the game's answer is: DECLINED. No deal exists"
             f"{(' (the stated reason is ' + str(r.get('reason')) + ')') if refused and r.get('reason') else ''}. Voice that, in the houseguests' own words; never have it accepted.")
     done_acts = [("submitDecision", {"kind": "deal-offer", "vote": ans["vote"]}, True)] if accepted else []
