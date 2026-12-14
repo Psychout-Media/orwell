@@ -305,10 +305,12 @@ _PERFECT_RE = re.compile(r"\byou(?:['\u2019]ve|\s+have)\s+(?:(?:already|just|fin
 # the grammar of a recap, read ONLY in the decision's own object (the words after the verb up to the clause's end): a counted, every-quantified or empty object right after "to"
 # ("agreed to two deals", "to every deal", "to nothing"), a frequency or span adverbial ("so far", "since", "twice", "again", "three times"), or a closing "before" / "yet" / "ever" /
 # "once" ("agreed to it before"). A word elsewhere in the sentence ("..., and nobody knows yet"), a time point ("before the ceremony", "this week") or a number in the act ("2-1") is not.
-_RECAP_OBJ_RE = re.compile(r"^\s+to\s+(?:\d+|every|each|nothing|no\s+one|nobody|none|two|three|four|five|six|several|many|a\s+few|few)\b", re.IGNORECASE)
+_RECAP_OBJ_RE = re.compile(r"^\s+to\s+(?:\d+\b(?!%)|every|each|nothing|no\s+one|nobody|none|two|three|four|five|six|several|many|a\s+few|few)\b", re.IGNORECASE)
 # "since" is a span only with a time anchor ("since then", "since week one", "since the premiere", "ever since"); "since he lied" is "because"
 _RECAP_ADV_RE = re.compile(r"\b(?:so\s+far|ever\s+since|since\s+(?:then|yesterday|last\s+\w+|(?:week|day|night)\s+\w+|the\s+(?:start|beginning|premiere|first\s+\w+))|twice|thrice|again|\w+\s+times)\b|"
                            r"\b(?:before|yet|ever|once)\s*$", re.IGNORECASE)
+# a frequency adverbial set off by commas right after the verb ("you've volunteered, twice now, to be a pawn") is a recap too
+_RECAP_COMMA_RE = re.compile(r"^\s*,\s*(?:ever\s+since|so\s+far|again|twice|thrice|\w+\s+times)(?:\s+now)?\s*,", re.IGNORECASE)
 _RECAP_TAIL_RE = re.compile(r"^[,;:\u2014]\s*(?:ever\s+since|since\s+then|so\s+far|before|again|twice|\w+\s+times)\s*[.!]?\s*$", re.IGNORECASE)   # "..., ever since."
 
 
@@ -318,7 +320,7 @@ def _perfect_to_simple(outside: str) -> str:
     def fold(m: "re.Match[str]") -> str:
         rest = outside[m.end():]
         obj = re.split(r"[,;:.!?\u2014]", rest, maxsplit=1)[0]
-        if _RECAP_OBJ_RE.match(obj) or _RECAP_ADV_RE.search(obj) or _RECAP_TAIL_RE.match(rest[len(obj):]):
+        if _RECAP_OBJ_RE.match(obj) or _RECAP_ADV_RE.search(obj) or _RECAP_TAIL_RE.match(rest[len(obj):]) or _RECAP_COMMA_RE.match(rest):
             return m.group(0)
         return "you " + _PAST_OF[m.group(1).lower()]
     return _PERFECT_RE.sub(fold, outside)
@@ -338,6 +340,33 @@ _GENERIC_CAPS = {"house", "houseguest", "houseguests", "nominee", "nominees", "j
 _OBJ_MODIFIER = {"before", "after", "during", "until", "for", "at", "in", "on", "with", "by", "from", "without", "this", "tonight", "today"}
 
 
+_COMPOUND_MODIFIERS = {"eviction", "veto", "nomination", "nominations", "hoh", "house", "jury", "finale", "premiere", "diary", "live", "power", "weekly", "final"}
+
+
+_PHRASE_DETERMINERS = {"the", "a", "an", "my", "your", "his", "her", "their", "our", "this", "that", "next", "last", "whole", "entire", "same", "every", "each", "one", "two", "three", "few", "rest"}
+
+
+def _modifier_phrase_closes(rest: List[str], j: int) -> bool:
+    """True when the modifier at `rest[j]` ("before", "for", "tonight" ...) heads a noun phrase of determiners plus ONE head noun (optionally "of" and a second such phrase) that ends the
+    words or runs into an "and"; False when another word follows the head noun, a verb of a new clause."""
+    p = j + 1
+    if rest[j].lower() in ("tonight", "today"):
+        return p == len(rest) or rest[p].lower() == "and"
+    for _ in range(2):
+        while p < len(rest) and rest[p].lower() in _PHRASE_DETERMINERS:
+            p += 1
+        while p < len(rest) - 1 and rest[p].lower() in _COMPOUND_MODIFIERS:
+            p += 1   # "the next eviction ceremony": the house's own words that modify the head noun
+        if p >= len(rest):
+            return False   # a modifier with no noun
+        p += 1   # the head noun
+        if p < len(rest) and rest[p].lower() == "of":
+            p += 1
+            continue
+        break
+    return p == len(rest) or rest[p].lower() == "and"
+
+
 def _joined_targets(rest: List[str]) -> int:
     """After an "and": the length of a chain of capitalised runs joined by "and" that ENDS the clause or is followed by a modifier of the object (more targets: "out A and B",
     "out A and B before the ceremony"); 0 when the same chain is followed by another word, the subject of a new clause ("and A and B nod")."""
@@ -348,8 +377,12 @@ def _joined_targets(rest: List[str]) -> int:
             j += 1
         if j == k:
             return 0
-        if j == len(rest) or rest[j].lower() in _OBJ_MODIFIER:
+        if j == len(rest):
             return j
+        if rest[j].lower() in _OBJ_MODIFIER:
+            # ORW-1618 follow-up: the modifier is a short noun phrase that ENDS the object or runs into another "and" ("A and B before the ceremony"); a word after the phrase's
+            # head noun is a verb that opens a new clause ("and Max in the kitchen cheers": Max is that clause's subject, not a second target)
+            return j if _modifier_phrase_closes(rest, j) else 0
         if rest[j].lower() != "and":
             return 0
         k = j + 1
@@ -580,18 +613,28 @@ def _player_forms(pm_words: List[str]) -> set:
 _PM_NEG_RE = re.compile(r"\b(?:not|never|cannot|can'?t|don'?t|doesn'?t|couldn'?t|won'?t|no\s+longer)\b", re.IGNORECASE)
 
 
+_NEG_PIECE_MAX = 300   # characters of a feeling's target read after the verb: a name typed further away than this is not its target
+
+
 def _player_said_negative_feeling(verb: str, after: List[str], player_msg: Any) -> bool:
     """True when the player's own message holds the same feeling in the negative about the same target ("I can't trust A" covers "You can't trust A", never "You can't trust B"): the
     narrator's object (`after`, the words past the feeling verb) names nobody the player's clause does not."""
     pm = str(player_msg or "").replace("\u2019", "'")
     for clause in re.split(r"[.!?;\n]", pm):
         prev = 0
-        for m in re.finditer(r"\b" + re.escape(verb) + r"\b", clause, re.IGNORECASE):
+        uses = list(re.finditer(r"\b" + re.escape(verb) + r"\b", clause, re.IGNORECASE))
+        for n, m in enumerate(uses):
             # ORW-1618 review rounds 3-4: each use of the feeling is read on its own. Its negative sits before it, after the previous use and in its own comma-clause ("I trust A, not B"
             # holds no negative feeling about A); its target is what follows it up to the next comma ("I don't trust A, but I trust B" is negative about A only)
             head = re.split(r",", clause[prev:m.start()])[-1]
             prev = m.end()
-            piece = re.split(r",", clause[m.start():])[0]
+            stop = m.start() + _NEG_PIECE_MAX
+            end = clause.find(",", m.start(), stop)   # the search itself is bounded: commas beyond the limit cannot affect the piece (a comma-free run was quadratic)
+            if end >= 0:
+                stop = end
+            if n + 1 < len(uses):
+                stop = min(stop, uses[n + 1].start())   # a later use of the feeling reads its own target ("I don't trust A but I trust B" is negative about A only)
+            piece = clause[m.start():stop]
             if _PM_NEG_RE.search(head) and not _names_new_target(after, _norm_words(piece), piece):
                 return True
     return False
@@ -654,6 +697,9 @@ def _same_target(a: frozenset, b: frozenset) -> bool:
     return bool(a) and bool(b) and (a <= b or b <= a)
 
 
+_TIME_TAIL = frozenset({"tonight", "today", "tomorrow", "now", "later", "soon", "then", "eventually"})
+
+
 def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
     """(act, object key) for each judged particle the player typed after their own use of `verb`: "I vote out A" and "I vote A out" -> ("evict", {A}); "with A and against B" -> both."""
     acts: List[Tuple[str, frozenset]] = []
@@ -662,6 +708,8 @@ def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
         for i, w in enumerate(words):
             if verb not in _player_forms([w.lower()]):
                 continue
+            if w.lower() == verb + "s":
+                continue   # "Bravo votes out A": the third person is someone else's act, never the player's
             prev = [x.lower().replace("'", "").replace("\u2019", "") for x in words[max(0, i - 2):i]]
             if (prev[-1:] and prev[-1] in _NEG_TOKENS) or (len(prev) == 2 and prev[1] in _NEG_HELPERS and prev[0] in _NEG_TOKENS):
                 continue   # ORW-1618: "I'm not voting with A", "I won't vote with A": a refused act is not the player's
@@ -671,7 +719,7 @@ def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
                 act = _ACT_PARTICLES.get(words[j].lower())
                 if act is None or words[j - 1].lower().replace("'", "").replace("\u2019", "") in _NEG_TOKENS:
                     continue   # "with A, not against B": a refused particle is not the player's act
-                obj = _particle_object(words[j + 1:j + 1 + _OBJ_SCAN_MAX]) or [x for x in words[i + 1:j] if x.lower() not in _ACT_PARTICLES]   # "vote A out": the object sits before the particle
+                obj = [x for x in _particle_object(words[j + 1:j + 1 + _OBJ_SCAN_MAX]) if x.lower() not in _TIME_TAIL] or [x for x in words[i + 1:j] if x.lower() not in _ACT_PARTICLES]   # "vote A out": the object sits before the particle ("vote A out tonight": a time word is not the object)
                 if obj:
                     acts.append((act, _obj_key(obj)))
     return acts
@@ -682,6 +730,21 @@ def _act_changed(verb: str, after: List[str], player_msg: Any) -> bool:
     not judged, its object is not one the player named with the other act, or the player's verb took no judged particle."""
     mine = _ACT_PARTICLES.get(after[0].lower()) if after else None
     if mine is not None:
+        # each joined target is judged on its own ("I vote with A and against B" then "You vote out A and B": B was given evict, A was not)
+        groups: List[List[str]] = [[]]
+        for w in _particle_object(after[1:]):
+            if w.lower() == "and":
+                groups.append([])
+            else:
+                groups[-1].append(w)
+        keys = [k for k in (_obj_key(g) for g in groups if g) if k]
+        if len(keys) > 1:
+            acts = _player_acts(verb, player_msg)
+            for k in keys:
+                same = {act for act, theirs in acts if _same_target(k, theirs)}
+                if same and mine not in same:
+                    return True
+            return False
         key = _obj_key(_particle_object(after[1:]))
     else:   # "You vote A out": the particle after a named object (capitalised words only, so "vote for A out of loyalty" is not an eviction)
         j = next((k for k, w in enumerate(after[:6]) if w.lower() in _ACT_PARTICLES), None)
