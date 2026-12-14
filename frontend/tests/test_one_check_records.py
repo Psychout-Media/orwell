@@ -322,9 +322,9 @@ def test_n2_the_rewrite_pass_starts_with_a_player_voice_state_the_draft_never_to
     real = al._player_voice_guard
     calls = []
 
-    async def spy(text, owner, msg, state, in_quote=False):
+    async def spy(text, owner, msg, state, in_quote=False, **kw):  # ORW-1253: oc_defer passes through
         calls.append((state, list(state.recent_words) if state is not None else None))
-        out = await real(text, owner, msg, state, in_quote)
+        out = await real(text, owner, msg, state, in_quote, **kw)
         if state is not None:
             state.recent_words.append("carried"); state.dropping_quote = True  # whatever the draft's pass leaves behind
         return out
