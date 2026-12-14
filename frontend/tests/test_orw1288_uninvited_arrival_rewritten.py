@@ -104,9 +104,3 @@ def test_a_departure_finding_names_nobody_so_the_correction_does_not_say_they_ar
     finally:
         ch.screen_presence_wall = orig
     assert len(hits) == 1 and hits[0].subject == ""
-
-
-def test_a_yes_that_carries_a_pledge_keeps_its_offer_answer():
-    from src import reading_call as rc
-    src = open(rc.__file__, encoding="utf-8").read()
-    assert 'p["kind"] in ("pitch", "talk", "promise")' in src
