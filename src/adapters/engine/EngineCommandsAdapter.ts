@@ -58,8 +58,11 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** The live occupancy ground truth (0049); when unset, scenes are placeless (standalone — prior behavior). */
   private presenceProvider?: () => Occupancy | null;
   /** ORW-212: told the NPC partners of each recorded player scene (who the player is actually talking to). */
-  private sceneSink?: (partners: EntityId[]) => void;
-  setSceneSink(fn: (partners: EntityId[]) => void): void { this.sceneSink = fn; }
+  private sceneSink?: (partners: EntityId[], kind?: string, about?: EntityId[], eventId?: string) => void;
+  setSceneSink(fn: (partners: EntityId[], kind?: string, about?: EntityId[], eventId?: string) => void): void { this.sceneSink = fn; }
+  /** ORW-1604: told the kind of a scene recorded at display once its staged fold lands on it (`foldOnto`): that is where a strategy, alliance or gossip scene's kind is first known, so where it makes the talk private. */
+  private foldedSceneSink?: (partners: EntityId[], kind: string, about: EntityId[], eventId: string, aloneAtScene: boolean) => void;
+  setFoldedSceneSink(fn: (partners: EntityId[], kind: string, about: EntityId[], eventId: string, aloneAtScene: boolean) => void): void { this.foldedSceneSink = fn; }
   /** ORW-668 (0210 C2): told that the player went to the Diary Room. Carries NOTHING from the entry (no text, no subject): the wall holds by the signature. */
   private diaryVisitSink?: () => void;
   setDiaryVisitSink(fn: () => void): void { this.diaryVisitSink = fn; }
@@ -437,10 +440,19 @@ export class EngineCommandsAdapter implements EngineCommands {
     // any phantom (different-room) witness, so a hot read can never form off a name the engine's own
     // occupancy places elsewhere. The session no-ops this outside the premiere, so it is free every other
     // turn. This is the reliable engagement signal that lets first power become reachable.
+    // ORW-1604: who the scene is about, when it names someone outside the talk (a pact's target, a statement's subject, a promise's subject, a third party a pitch is about); the session keeps it engine-only to tell
+    // who the talk must not be heard by
+    const sceneAbout = (talking: ReadonlySet<EntityId>): EntityId[] => [...new Set<EntityId>([req.pact?.target, req.statement?.about, req.statement?.object, req.statement?.tellsAbout, req.promise?.subject, ...(req.consequence?.aboutEdges ?? []).map((e) => e.about)].filter((x): x is EntityId => typeof x === "string" && x !== PLAYER && !talking.has(x) && isLiving(x)))];
     if (this.sceneSink && !foldedOnto) {
       const talking = new Set<EntityId>(namedWitnesses); talking.add(req.initiator); talking.delete(PLAYER);
       const ids = [...talking].filter(isLiving);
-      if (ids.length) this.sceneSink(ids);
+      if (ids.length) this.sceneSink(ids, req.kind, sceneAbout(talking), eventId);
+    }
+    if (this.foldedSceneSink && foldedOnto && req.kind) { // ORW-1604: the display record carried no kind, so the fold is where the talk's privacy is decided (privacy only: the display record already noted the partners)
+      const talking = new Set<EntityId>(foldedOnto.sceneParties ?? foldedOnto.witnessSet); talking.add(req.initiator); talking.delete(PLAYER);
+      const ids = [...talking].filter(isLiving);
+      // the session knows where and when that scene was shown; `aloneAtScene` is read from the stored event (it survives a restart): nobody but the two heard it
+      if (ids.length) this.foldedSceneSink(ids, req.kind, sceneAbout(talking), foldedOnto.id, foldedOnto.witnessSet.every((w) => w === PLAYER || talking.has(w)));
     }
     if (this.playerReadSink && !foldedOnto) {
       const partners = new Set<EntityId>(namedWitnesses);
