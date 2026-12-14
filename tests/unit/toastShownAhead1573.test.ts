@@ -252,4 +252,26 @@ describe("ORW-1573: a toast shown ahead of its release is never released again",
     for (let i = 0; i < 80 && pe().stage === "toast"; i++) s.advanceGame();
     expect(pe().stage).toBe("done");
   });
+
+  it("ORW-1625: with the others away, a houseguest held back by a draft reading keeps the circle open until the shown reply lets them go", () => {
+    const { sb } = circle(41);
+    const s = sb.session as unknown as { advanceGame(): unknown; recordToastsShown(r: { names: string[]; phase?: string }): { recorded: number }; premiereIntros(): { entrance?: { arrivedNames?: string[] } } | null; diaryAwayIds: () => string[]; snapshot(): { live?: { premiereEntrance?: { stage: string; order: string[]; toastShown?: string[]; spoke: string[]; toastDraft?: string[] } } } };
+    const pe = () => s.snapshot().live!.premiereEntrance!;
+    let guard = 0;
+    while (pe().stage === "toast" && (pe().toastShown?.length ?? 0) + pe().spoke.length < 2 && guard++ < 10) s.advanceGame();
+    const held = (s.premiereIntros()?.entrance?.arrivedNames ?? []).slice(-1);
+    expect(held.length, "someone is ahead to be held").toBe(1);
+    s.recordToastsShown({ names: held, phase: "draft" });
+    const heldIds = pe().toastDraft ?? [];
+    expect(heldIds.length).toBe(1);
+    const away = pe().order.filter((id) => id !== "host" && !heldIds.includes(id) && !pe().spoke.includes(id) && id !== (sb.session.snapshot() as { playerId?: string }).playerId);
+    expect(away.length, "there are others still to speak, so someone can be away").toBeGreaterThan(0);
+    s.diaryAwayIds = () => away; // the absent houseguests are passed over, never released a toast
+    for (let i = 0; i < 40 && pe().stage === "toast"; i++) s.advanceGame();
+    expect(away.every((id) => pe().spoke.includes(id)), "the absent ones were passed").toBe(true);
+    expect(pe().stage, "only the held-back houseguest remains: the circle waits for the shown reply").toBe("toast");
+    s.recordToastsShown({ names: [] });
+    for (let i = 0; i < 40 && pe().stage === "toast"; i++) s.advanceGame();
+    expect(pe().stage).toBe("done");
+  });
 });
