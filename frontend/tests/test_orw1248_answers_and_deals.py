@@ -32,7 +32,7 @@ class OfferEng(Eng):
     async def get_game_state(self, user=None, **k):
         st = await super().get_game_state(user=user)
         if self.offer:
-            st["openDealOffer"] = {"from": {"id": "hg1", "name": "Alpha Stone"}, "terms": "a safety deal"}
+            st["openDealOffer"] = {"from": {"id": "hg1", "name": "the HOH"}, "terms": "a safety deal"}
         return st
 
     async def submit_decision(self, decision, user=None, **k):
@@ -133,3 +133,86 @@ def test_a_card_decision_owning_the_turn_leaves_the_offer_open_and_the_next_read
     eng2.offer = eng.offer
     assert go(read(yes("accept")), eng2) is True
     assert ("submit", "deal-offer", "accept") in eng2.calls and eng2.offer is False
+
+
+def test_a_walk_and_a_new_deal_pitch_in_one_message_records_both():
+    """ORW-1629: the move used to swallow the pitch (the pitch path ran only with no move)."""
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal till the jury")
+    pitch["dealKind"] = "safety"
+    assert go(read(P("move", room="kitchen"), pitch), eng) is True
+    assert ("makeDeal", "hg1", "safety") in eng.calls
+
+
+def test_the_pitch_beside_a_walk_keeps_the_walks_queued_acts_and_notes():
+    """ORW-1629: the pitch's answer used to replace the stash, losing a queued nap, the move result and its notes."""
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    assert go(read(P("move", room="kitchen"), pitch), eng) is True
+    st = af.take_stash("u")
+    assert any(d[0] == "moveTo" for d in st["done"]) and any(d[0] == "makeDeal" for d in st["done"])
+    assert len(st["notes"]) >= 2
+
+
+def test_a_pitch_to_one_who_was_not_in_earshot_before_the_walk_is_not_struck():
+    eng = OfferEng(offer=False)
+
+    async def where(user=None, **k):
+        return {"room": "living-room", "present": [{"id": "hg2", "name": "x"}]}
+    eng.whereabouts = where
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    go(read(P("move", room="kitchen"), pitch), eng)
+    assert not [c for c in eng.calls if c[0] == "makeDeal"]
+
+
+def test_a_pitch_said_after_the_walk_is_heard_by_who_is_there_now():
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    seen = []
+
+    async def where(user=None, **k):
+        seen.append(1)
+        who = [{"id": "hg2", "name": "x"}] if len(seen) == 1 else [{"id": "hg1", "name": "y"}]  # the old room first; after the walk, hg1 is the one there
+        return {"room": "living-room", "present": who}
+    eng.whereabouts = where
+    go(read(P("move", room="kitchen"), pitch), eng)
+    assert [c for c in eng.calls if c[0] == "makeDeal"], "the pitch after the walk reaches the engine"
+
+
+def test_an_alliance_pitch_beside_a_walk_does_not_raise():
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1", "hg2"), None, "an alliance of us three")
+    pitch["socialKind"] = "form-alliance"
+    assert go(read(P("move", room="kitchen"), pitch), eng) is True
+
+
+def test_a_pitch_before_a_search_is_heard_by_who_was_there_when_it_was_said():
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    seen = []
+
+    async def where(user=None, **k):
+        seen.append(1)
+        return {"room": "living-room", "present": [{"id": "hg1", "name": "x"}] if len(seen) == 1 else [{"id": "hg2", "name": "y"}]}  # hg1 stays behind
+    eng.whereabouts = where
+    go(read(pitch, P("search", ("hg2",))), eng)
+    assert [c for c in eng.calls if c[0] == "makeDeal"], "heard before the search, so it is struck"
+
+
+def test_a_pitch_said_after_a_search_is_heard_by_who_is_there_after_it():
+    """ORW-1629: the order check reads a search as the act that moves the player, not only a move."""
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    seen = []
+
+    async def where(user=None, **k):
+        seen.append(1)
+        return {"room": "living-room", "present": [{"id": "hg2", "name": "x"}] if len(seen) == 1 else [{"id": "hg1", "name": "y"}]}
+    eng.whereabouts = where
+    go(read(P("search", ("hg2",)), pitch), eng)
+    assert [c for c in eng.calls if c[0] == "makeDeal"], "said after the search: heard by who is there then"
