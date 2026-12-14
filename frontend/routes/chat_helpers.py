@@ -5438,18 +5438,19 @@ def _name_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bo
 # ORW-1288 (TC-2.11): a narrated ENTRANCE into the player's room. The engine alone moves houseguests: an arrival the story writes that the world block did not hand over is a presence failure of the
 # one check (the reply is written again), no longer a move the front end records from the prose. An entrance is the name, then (within two words) a verb of coming in that needs no direction
 # ("enters", "arrives", "appears") or one that takes it ("walks in", "comes over", "steps into the room").
-_ENTRANCE_BARE = r"enter|enters|entered|entering|arrive|arrives|arrived|arriving|appear|appears|appeared|joins|joined|rejoins|rejoined"
+_ENTRANCE_BARE = r"enter|enters|entered|entering|arrive|arrives|arrived|arriving|appear|appears|appeared"
 _ENTRANCE_DIR = (r"walk|walks|walked|come|comes|came|coming|step|steps|stepped|stroll|strolls|strolled|wander|wanders|wandered|slip|slips|slipped|stride|strides|strode|saunter|saunters|"
                  r"sauntered|drift|drifts|drifted|burst|bursts|barge|barges|barged|pad|pads|padded|stomp|stomps|stomped|breeze|breezes|breezed|pop|pops|popped|show|shows|showed")
-_ENTRANCE_PARTICLE = r"(?:in|into|inside|over|up|through|toward|towards|across|along|around|out\s+of|down\s+(?:the|to|into)|downstairs|upstairs|from)\b"
+_ENTRANCE_PARTICLE = r"(?:in|into|inside|over|through|toward|towards|across|along|around|out\s+of|down\s+(?:the|to|into)|downstairs|upstairs)\b"   # no bare "up" or "from": "stepped up" is an idiom, "from" can name where someone LEFT
 
 
 def _arrival_staged(sentence: str, name: str) -> bool:
     """True when the narration (quoted speech blanked) has `name` come into the scene."""
     narr = _narration_only(sentence or "", False)[0]
     n = re.escape(name)
-    bare = rf"\b{n}(?:['\u2019]s)?\b(?:\s+\w+){{0,2}}?\s+(?:{_ENTRANCE_BARE})\b"
-    directed = rf"\b{n}(?:['\u2019]s)?\b(?:\s+\w+){{0,2}}?\s+(?:{_ENTRANCE_DIR})\s+(?:{_ENTRANCE_PARTICLE}|up\s+to\b)"
+    # the name is the SUBJECT: a possessive ("Bo's name comes up", "Bo's photo appears") is a mention of the houseguest, not their arrival
+    bare = rf"\b{n}\b(?!['\u2019]s)(?:\s+\w+){{0,2}}?\s+(?:{_ENTRANCE_BARE})\b"
+    directed = rf"\b{n}\b(?!['\u2019]s)(?:\s+\w+){{0,2}}?\s+(?:{_ENTRANCE_DIR})\s+(?:{_ENTRANCE_PARTICLE}|up\s+to\b)"
     return bool(re.search(bare, narr, re.IGNORECASE) or re.search(directed, narr, re.IGNORECASE))
 
 
@@ -5621,6 +5622,10 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
     # the quotes) and the narration itself carries no elsewhere framing, the dialogue's room word must not exempt them. Staged only inside a quote, the old sentence-wide reading stands (never a new drop).
     _narr = _QUOTED_SPEECH_RE.sub(" ", sentence or "")
     _narr_elsewhere = _elsewhere and _narr != (sentence or "") and _sentence_frames_elsewhere(_narr, facts)
+    if _elsewhere:   # an entrance into the player's room is not a glimpse of another one, even when it names the room the houseguest came from ("Bo walks in from the kitchen")
+        for n in facts.get("adjacent") or ():
+            if n not in _exempt and _arrival_staged_unique(_narr_only, n, first_counts):
+                return n
     if not _elsewhere or (not _narr_elsewhere and _narr != (sentence or "")):
         for n in facts.get("adjacent") or ():
             if n in _exempt:

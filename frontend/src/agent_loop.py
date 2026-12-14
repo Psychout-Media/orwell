@@ -10963,7 +10963,6 @@ async def _stream_agent_loop_impl(
     _progressed = False
     _phase = None
     _recorder_box: dict = {}  # ORW-1317: this turn's one recorder call (orwell_texture.OneCall) and the reply text its scene section was asked about
-    _merged_scene: dict = {}  # ORW-294: the merged extraction's scene section handed to the later scene-record belt
     _turn_confide_nudges = 0  # 0075 confide belt: at most one auto-confide per finishing turn
     _turn_expose_nudges = 0  # 0093 expose belt: at most one auto-exposeSecret per finishing turn
     _turn_trade_nudges = 0  # 0099 trade belt: at most one auto-tradeSecret per finishing turn
@@ -13250,7 +13249,7 @@ async def _stream_agent_loop_impl(
                                 _pf_jobs.append((_auto_alliance, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"applied_out": [], "refused": set(_turn_alliance_refused)}))
                             if (_want_record and _touched and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
-                                    and _merged_scene.get("narration") != cleaned_round and _recorder_box.get("scene") != cleaned_round):
+                                    and _recorder_box.get("scene") != cleaned_round):
                                 _pf_jobs.append((_auto_record_scene, (cleaned_round, _pf_user, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"session_id": session_id, "raw": None}))
                             _pf_jobs = [j for j in _pf_jobs if j[0] in _BELT_PREFETCHABLE]
@@ -13346,10 +13345,7 @@ async def _stream_agent_loop_impl(
                                 and not _progress_only_board_advanced(
                                     owner, _extract_last_user_message(messages), _ledger_beat_seq_before)):
                             _turn_record_nudges += 1  # once per turn
-                            _scene_raw = None  # ORW-294: the merged call's scene section, only for the very narration it read
-                            if _merged_scene.get("narration") == cleaned_round:
-                                _scene_raw = _merged_scene.get("raw")
-                            _merged_scene.clear()
+                            _scene_raw = None  # a section the recorder asked for (below); otherwise the belt asks its own question
                             if _scene_raw is None and _recorder_box.get("scene") == cleaned_round:  # ORW-1317: the recorder asked it; a missing or unreadable section leaves None and the belt asks itself
                                 _raw_all = await _recorder_box["call"].reply()
                                 if _last_json_object_with_key(_raw_all or "", "withIds") is not None:
@@ -13383,7 +13379,7 @@ async def _stream_agent_loop_impl(
                                 _fixed: dict = {}
                                 _roster = "\n".join(f'{h.get("id")} = {h.get("name")}' for h in _house if h.get("id") and h.get("name"))
                                 _last = _extract_last_user_message(messages)
-                                if (_want_record and _roster and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN and _merged_scene.get("narration") != cleaned_round
+                                if (_want_record and _roster and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
                                         and not (_is_ooc_aside_text(cleaned_round) or _is_nondiegetic_scene_text(cleaned_round) or _is_nondiegetic_scene_text(_last))
                                         and _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])):
                                     _fixed["scene"] = _scene_extract_messages(cleaned_round, _last, _roster)
