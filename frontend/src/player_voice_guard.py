@@ -684,6 +684,9 @@ def _same_target(a: frozenset, b: frozenset) -> bool:
     return bool(a) and bool(b) and (a <= b or b <= a)
 
 
+_TIME_TAIL = frozenset({"tonight", "today", "tomorrow", "now", "later", "soon", "then", "eventually"})
+
+
 def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
     """(act, object key) for each judged particle the player typed after their own use of `verb`: "I vote out A" and "I vote A out" -> ("evict", {A}); "with A and against B" -> both."""
     acts: List[Tuple[str, frozenset]] = []
@@ -692,6 +695,8 @@ def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
         for i, w in enumerate(words):
             if verb not in _player_forms([w.lower()]):
                 continue
+            if w.lower() == verb + "s":
+                continue   # "Bravo votes out A": the third person is someone else's act, never the player's
             prev = [x.lower().replace("'", "").replace("\u2019", "") for x in words[max(0, i - 2):i]]
             if (prev[-1:] and prev[-1] in _NEG_TOKENS) or (len(prev) == 2 and prev[1] in _NEG_HELPERS and prev[0] in _NEG_TOKENS):
                 continue   # ORW-1618: "I'm not voting with A", "I won't vote with A": a refused act is not the player's
@@ -701,7 +706,7 @@ def _player_acts(verb: str, player_msg: Any) -> List[Tuple[str, frozenset]]:
                 act = _ACT_PARTICLES.get(words[j].lower())
                 if act is None or words[j - 1].lower().replace("'", "").replace("\u2019", "") in _NEG_TOKENS:
                     continue   # "with A, not against B": a refused particle is not the player's act
-                obj = _particle_object(words[j + 1:j + 1 + _OBJ_SCAN_MAX]) or [x for x in words[i + 1:j] if x.lower() not in _ACT_PARTICLES]   # "vote A out": the object sits before the particle
+                obj = [x for x in _particle_object(words[j + 1:j + 1 + _OBJ_SCAN_MAX]) if x.lower() not in _TIME_TAIL] or [x for x in words[i + 1:j] if x.lower() not in _ACT_PARTICLES]   # "vote A out": the object sits before the particle ("vote A out tonight": a time word is not the object)
                 if obj:
                     acts.append((act, _obj_key(obj)))
     return acts

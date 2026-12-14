@@ -346,3 +346,12 @@ def test_a_recap_set_off_by_commas_is_not_a_new_decision():
 def test_a_percentage_is_a_commitment_not_a_count_of_past_acts():
     assert _found("You've committed to 100% loyalty to Houseguest A.", "I wait.")
     assert not _found("You've agreed to 3 deals so far.", "I wait.")
+
+
+def test_a_time_word_after_the_particle_is_not_the_object_of_the_vote():
+    assert _found("You vote with Alpha.", "I vote Alpha out tonight.", _CAST)       # reverses the stated vote
+    assert not _found("You vote out Alpha.", "I vote Alpha out tonight.", _CAST)    # restates it
+
+
+def test_another_houseguests_vote_does_not_change_what_the_player_stated():  # the player's own act is the support; restating it passes
+    assert not _found("You vote with Alpha.", "I vote with Alpha, and Bravo votes out Alpha.", _CAST)
