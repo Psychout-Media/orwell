@@ -16,6 +16,12 @@ export interface VisibleState {
 /** A public houseguest roster entry (id → public display name). Non-Vault: names are public facts. */
 export type RosterEntry = { id: EntityId; name: string };
 
+/** An event as it leaves for the player: the content scrubbed, and the engine-only `feud` marker dropped (ORW-1611: a quarrel marked `recur` would tell of earlier quarrels the player never saw). */
+function outwardEvent(e: GameEvent, scrub: (s: string) => string): GameEvent {
+  const { feud: _engineOnly, ...rest } = e;
+  return { ...rest, content: scrub(e.content) };
+}
+
 /**
  * The ONLY state source for outward channels. It reads the non-Vault
  * `EventStore` (filtered to events the entity witnessed) plus the entity's
@@ -88,7 +94,7 @@ export class VisibleStateService {
       forEntity: entity,
       visibleEvents: this.events
         .query({ witnessedBy: entity })
-        .map((e) => ({ ...e, content: scrub(e.content) })),
+        .map((e) => outwardEvent(e, scrub)),
       knowledge: this.knowledge
         .knownTo(entity)
         .map((k) => this.toPlayerKnowledge({ ...k, content: scrub(k.content), ...(k.gist !== undefined ? { gist: scrub(k.gist) } : {}) })),
@@ -108,7 +114,7 @@ export class VisibleStateService {
     return this.events
       .eventsSince(Math.max(0, fromIndex))
       .filter((e) => classify(e, entity) === "VISIBLE")
-      .map((e) => ({ ...e, content: scrub(e.content) }));
+      .map((e) => outwardEvent(e, scrub));
   }
 
   /**
