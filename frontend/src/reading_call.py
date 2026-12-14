@@ -230,7 +230,7 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 w = p.get("weeks")
                 if isinstance(w, int) and not isinstance(w, bool) and 1 <= w <= 12:
                     item["weeks"] = w  # ORW-1583: the length the player named; the engine bounds it
-            if p.get("offerAnswer") in ("accept", "decline") and p["kind"] in ("pitch", "talk", "promise"):   # a yes that carries the player's own pledge ("yes, I won't nominate you") is still the answer
+            if p.get("offerAnswer") in ("accept", "decline") and p["kind"] in ("pitch", "talk"):
                 item["offerAnswer"] = p["offerAnswer"]  # ORW-1248: the player answers a standing offer; the engine submits it (a closed word, never guessed)
             if p["kind"] == "other" and p.get("nature") in NATURE_WORDS:
                 item["nature"] = p["nature"]  # ORW-1295: kept only when it is one of the engine's natures
