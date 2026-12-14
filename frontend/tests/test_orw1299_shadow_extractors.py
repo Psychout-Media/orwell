@@ -134,3 +134,11 @@ def test_a_reading_that_is_gone_is_no_reading_not_an_empty_one(monkeypatch):
     monkeypatch.setattr(rt, "take", lambda o: None)
     assert sx._reading_kinds("u-gone") is None
     assert sx.note("u-gone", "auto-confide", "confide") is False  # counted as unread, never as a miss
+
+
+def test_alliance_and_claim_commit_are_reported_but_not_gated():
+    from src import orwell_accuracy_report as rep
+    r = {"shadowMiss": {"auto-alliance": {"turns": 5, "rate": 0.5}, "claim-commit:confide": {"turns": 4, "rate": 0.4}, "auto-confide": {"turns": 2, "rate": 0.2}}}
+    lines = rep.missed_targets(r)
+    text = " ".join(lines)
+    assert "auto-confide" in text and "auto-alliance" not in text and "claim-commit" not in text

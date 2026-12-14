@@ -615,6 +615,10 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             if not (isinstance(apend, dict) and (apend.get("kind") or "").strip()) and await pm.private_ask(alone_with, roster[alone_with], None, text=text, here=here, user=user,
                                                                                                          client_msg_id=client_msg_id, engine=engine, previous_reply=previous_reply):
                 await _accuse(accuse_later)
+                ans_p = answer_from(res.get("proposals"), roster=roster)  # ORW-1248: "Yes, deal. Can we talk alone?" answers the offer too
+                offer_p = state.get("openDealOffer") if isinstance(state, dict) else None
+                if ans_p is not None and isinstance(offer_p, dict) and not state.get("openVotePitch"):
+                    await _dispose_offer_answer(ans_p, offer_p, text=text, user=user, client_msg_id=client_msg_id, engine=engine, merge=True)
                 ri.invite_disposed(user)
                 if alone_with in pm.escort_declined_ids(user):
                     ri.refuse(user, alone_with)
