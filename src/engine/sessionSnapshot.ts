@@ -639,6 +639,8 @@ export interface SessionCore {
    * fact can `reopen` (delete) its entries by design, so it is exempt from the superset/count guards.
    */
   toldLedger?: import("./heldFacts").ToldSnapshot;
+  /** ORW-1624: the per-game random salt of the opaque outward event ids. Never projected; never derived from the seed (a player can choose the seed). An older save gets one minted on restore. */
+  eventSalt?: string;
   /** ORW-509: the previous seasons' competition themes / alliance names / house themes / event lines this season was told to avoid. Absent on a pre-feature save => nothing avoided (byte-identical load). */
   worldAvoid?: import("./data/composedFloor").WorldAvoid;
 }

@@ -204,8 +204,9 @@ the page and never prints the file's contents. If the file also names a `server`
 
 One runtime flag ON then OFF, on a dev box that stands still, on a fresh account that is playable at once, with the `turnDrivers` numbers reported per arm.
 
-    ORWELL_INTERNAL_TOKEN=<the dev box's internal token> \
-      python3 scripts/live-run/live_check.py --base-url http://<dev host>:<port> --flag act_first_enabled --turns 6 [--seed N] [--max-spend 1.0] [--out DIR] [--keep-account]
+    read -rs -p "ops admin password: " ORWELL_OPS_ADMIN_PASSWORD; export ORWELL_OPS_ADMIN_PASSWORD   # a silent prompt: nothing lands in shell history
+    ORWELL_OPS_ADMIN_USER=<an admin account on the dev box> \
+      python3 scripts/live-run/live_check.py --base-url https://<dev host>:<port> --flag act_first_enabled --turns 6 [--seed N] [--max-spend 1.0] [--out DIR] [--keep-account]
     python3 scripts/live-run/live_check.py --dry-run        # offline self-test: a stub server, no network, no spend
 
 1. **Hold.** `POST /api/admin/ops/deploy-hold` writes `data/.deploy-hold` (`until=<epoch>`). `deploy/orwell-update.sh` honours it (the check is `update_deploy_hold_active` in `deploy/orwell-deploy-hold.sh`): a held run prints "deploy HELD until ...", changes nothing and exits 0
@@ -219,12 +220,14 @@ One runtime flag ON then OFF, on a dev box that stands still, on a fresh account
 4. **Report.** `GET /api/admin/health` as the test account: the `turnDrivers` counters for each arm (the delta over that arm), in `report.json` and `report.md`. Numbers only: no player or houseguest text.
 5. **Clear.** Always, even after a failure: restores the flag, deletes the account (unless `--keep-account`), clears the hold.
 
-The three routes (`deploy-hold`, `prepare-test-account`, `delete-test-account`) need the internal token or an admin session and refuse a production deployment (`ORWELL_DEPLOYMENT` unset or `prod`). Set
-`ORWELL_DEPLOYMENT=dev` in the dev box's `data/.env`. The internal token is minted into `data/.env` by `orwell-update.sh` (ORW-1173) and read here from the environment, never from an argument; it is never printed.
+The three routes (`deploy-hold`, `prepare-test-account`, `delete-test-account`) need an admin session and refuse a production deployment (`ORWELL_DEPLOYMENT` unset or `prod`). Set
+`ORWELL_DEPLOYMENT=dev` in the dev box's `data/.env`. The script logs in as the admin named in `ORWELL_OPS_ADMIN_USER` with `ORWELL_OPS_ADMIN_PASSWORD`, both read from the environment, never from an argument; neither is printed (ORW-179).
 
 ### Related ops settings (ORW-1146, ORW-1173)
 
 - `ORWELL_DEPLOYMENT` (data/.env): `prod` (default when unset) or `dev`. On non-prod a NEW account starts with images off (`ORWELL_IMAGE_GEN_NEW_ACCOUNTS=1` keeps them on) and the live-check routes are allowed.
 - `ORWELL_IMAGE_DAILY_CAP_USD`: the day's (UTC) image-spend cap; default none on prod, 1.00 on non-prod, `off` removes it. At the cap every portrait provider call is refused and the `images:daily-cap` alert fires once a day.
   `ORWELL_IMAGE_COST_ESTIMATE_USD` (default 0.05) prices an image when the provider returned no cost. The admin health page row "Image spend today" shows the count and spend.
-- `ORWELL_INTERNAL_TOKEN`: minted once into data/.env by `deploy/orwell-install.sh` (first install) and `deploy/ensure-internal-token.sh` (an existing box; `--check` is the doctor's warning). Never printed.
+- `ORWELL_OPS_ADMIN_USER` / `ORWELL_OPS_ADMIN_PASSWORD` (the operator's shell, never data/.env): an admin account without 2FA that the ops scripts log in as. ORW-179 retired the
+  old `ORWELL_INTERNAL_TOKEN` header: nothing mints or honours it, and a box's leftover line in data/.env is inert. Never printed.
+  The ops scripts need an `https://` base URL, or a box without `SECURE_COOKIES=true`: a Secure session cookie is not sent back over plain http, so the admin login would not stick. The scripts also refuse to send the admin password over plain http to another machine (loopback is fine); `ORWELL_OPS_ALLOW_PLAIN_HTTP=1` overrides that on a network you trust.
