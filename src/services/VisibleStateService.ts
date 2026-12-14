@@ -17,12 +17,6 @@ export interface VisibleState {
 /** A public houseguest roster entry (id → public display name). Non-Vault: names are public facts. */
 export type RosterEntry = { id: EntityId; name: string };
 
-/** An event as it leaves for the player: the content scrubbed, and the engine-only `feud` marker dropped (ORW-1611: a quarrel marked `recur` would tell of earlier quarrels the player never saw). */
-function outwardEvent(e: GameEvent, scrub: (s: string) => string): GameEvent {
-  const { feud: _engineOnly, ...rest } = e;
-  return { ...rest, content: scrub(e.content) };
-}
-
 /**
  * ORW-1624: the fields of an event that may leave for the player. An ALLOW-LIST, never a strip-list: a field added to `GameEvent` stays inside until it is named here with a reason.
  * (A strip-list leaked `interactionKind`, `sceneParties`, `compRound`, `baseContent` (raw ids that undo the content scrub), `reveal`, and `feud`/`houseLife`/`seenBy` rode the same road.)
@@ -186,7 +180,7 @@ export class VisibleStateService {
       forEntity: entity,
       visibleEvents: this.events
         .query({ witnessedBy: entity })
-        .map((e) => outwardEvent(e, scrub)),
+        .map((e, i) => this.outward(e, scrub, i)),
       knowledge: this.knowledge
         .knownTo(entity)
         .map((k, i) => this.toPlayerKnowledge({ ...k, content: scrub(k.content), ...(k.gist !== undefined ? { gist: scrub(k.gist) } : {}) }, i)),
@@ -208,7 +202,7 @@ export class VisibleStateService {
     return this.events
       .eventsSince(from)
       .filter((e) => classify(e, entity) === "VISIBLE")
-      .map((e) => outwardEvent(e, scrub));
+      .map((e) => this.outward(e, scrub, rank++));
   }
 
   /**
