@@ -148,11 +148,11 @@ describe("#544 — coherent proposals are HONORED (AI drives who the houseguests
     const refused = npcs.find((n) => !allowed.has(n.id))!.id;
     const layer = repairDiversityLayer(seed, npcs, { [refused]: { orientation: "gay", out: false } });
     // The proposal changes nothing: the layer is the engine's own deal.
-    const { orientationProposals, ...rest } = layer; // ORW-906: the proposal is COUNTED (one proposed, one relabelled), the deal itself is untouched
+    const { orientationProposals, ...rest } = layer; // ORW-906: the proposal is COUNTED (one proposed, refused by the roll), the deal itself is untouched
     const { orientationProposals: floorCount, ...floorRest } = floor;
     expect(JSON.stringify(rest)).toBe(JSON.stringify(floorRest));
-    expect(floorCount).toEqual({ proposed: 0, relabelled: 0 });
-    expect(orientationProposals).toEqual({ proposed: 1, relabelled: 1 });
+    expect(floorCount).toEqual({ proposed: 0, unfit: 0, rateRefused: 0 });
+    expect(orientationProposals).toEqual({ proposed: 1, unfit: 0, rateRefused: 1 });
   });
 
   it("the cast VARIES game-to-game (a coherent proposal yields a different cast than the bare floor)", () => {

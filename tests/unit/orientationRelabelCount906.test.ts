@@ -9,7 +9,7 @@ const NPCS = (seed: number) => startNewGame({ seed, playerName: "The Player" }).
 describe("orientation proposals are counted, never named (ORW-906)", () => {
   it("no proposal: zero and zero", () => {
     const layer = generateDiversityLayer(5, NPCS(5), {});
-    expect(layer.orientationProposals).toEqual({ proposed: 0, relabelled: 0 });
+    expect(layer.orientationProposals).toEqual({ proposed: 0, unfit: 0, rateRefused: 0 });
   });
 
   it("every proposal is counted, the relabelled are a subset, and the count carries no word or id", () => {
@@ -19,9 +19,9 @@ describe("orientation proposals are counted, never named (ORW-906)", () => {
     const layer = generateDiversityLayer(7, npcs, proposed);
     const c = layer.orientationProposals!;
     expect(c.proposed).toBe(npcs.length);
-    expect(c.relabelled).toBeGreaterThanOrEqual(0);
-    expect(c.relabelled).toBeLessThanOrEqual(c.proposed);
-    expect(Object.keys(c).sort()).toEqual(["proposed", "relabelled"]);
+    expect(c.unfit + c.rateRefused).toBeLessThanOrEqual(c.proposed);
+    expect(c.rateRefused).toBeGreaterThan(0); // under real rates most proposals are refused by the roll
+    expect(Object.keys(c).sort()).toEqual(["proposed", "rateRefused", "unfit"]);
     expect(Object.values(c).every((v) => typeof v === "number")).toBe(true);
   });
 
