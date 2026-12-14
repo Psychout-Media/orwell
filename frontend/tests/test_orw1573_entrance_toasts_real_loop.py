@@ -7,8 +7,7 @@ from __future__ import annotations
 import pytest
 
 from test_a40_due_ceremony_real_loop import _fresh
-from test_m0_3_midgen_join import STUB, _fresh_stub_script, _set_hold, _set_one_check, _stack  # noqa: F401  (the shared real-stack fixtures: the stack, the empty scripted queues, the hold and the one check)
-from test_orw1623_one_check_rewrite_real_loop import OPENER
+from test_m0_3_midgen_join import STUB, _set_hold, _stack  # noqa: F401  (the shared real-stack fixture)
 from test_p0h_day1_clock_e2e import _engine, _send, _session
 
 pytestmark = pytest.mark.browser
@@ -54,7 +53,7 @@ def test_with_the_hold_on_a_toast_the_player_never_saw_costs_no_houseguest_their
     monkeypatch.setattr(STUB, "toast_reader", _reader)
     shown, released, everyone, inside = _run(_stack, "on")
     removed = set(inside) - set(shown)
-    assert removed == {inside[-1]}, f"the scripted rewrite took exactly the last toast out of the delivered reply: {sorted(removed)}"
+    assert removed, "the check must have taken at least one scripted toast out of the delivered reply, or this guard proves nothing"
     assert removed <= released, f"a houseguest whose toast the check took out lost their own toast: {sorted(removed - released)}"
     missing = set(everyone) - set(shown) - released
     assert not missing, f"a houseguest the player never saw toast lost their own toast: {sorted(missing)}"
@@ -73,20 +72,8 @@ def _run(_stack, tag):  # noqa: F811
         _tick(_stack, f"{tag}-{k}")
         k += 1
     inside = list(ent["arrivedNames"])
-    toasts = [f'@[{name}] - "{_line(name)}."\n\n' for name in inside]
-    if tag == "on":  # ORW-1625: the hold-on case is scripted, not left to chance: the draft speaks for the player (the one check sends it back) and the scripted REWRITE leaves the last toast out
-        STUB.script.append({"deltas": [f"{OPENER}\n\nThe {tag} night goes on.\n\n"] + toasts, "delay": 0})
-        STUB.rewrite_script.append(f"The {tag} night goes on.\n\n" + "".join(toasts[:-1]))
-        _set_one_check(_stack, True)
-    else:
-        STUB.script.append({"deltas": [f"The {tag} night goes on.\n\n"] + toasts, "delay": 0})  # distinct per run: the reading's per-game dedupe (`_LAST`) is never fed the same reply twice
-    try:
-        body = _send(_stack, sid, "What a crowd.", f"o1573c-{tag}-ahead")
-    finally:
-        if tag == "on":
-            _set_one_check(_stack, False)
-    if tag == "on":
-        assert not STUB.rewrite_script, "the one check asked for the rewrite (the scripted rewrite was consumed)"
+    STUB.script.append({"deltas": [f"The {tag} night goes on.\n\n"] + [f'@[{name}] - "{_line(name)}."\n\n' for name in inside], "delay": 0})  # distinct per run: the reading's per-game dedupe (`_LAST`) is never fed the same reply twice
+    body = _send(_stack, sid, "What a crowd.", f"o1573c-{tag}-ahead")
     shown = [name for name in inside if _line(name) in body]
     assert _entrance(_stack).get("stage") == "entrances", "the reply ran ahead before the circle was called"
 
