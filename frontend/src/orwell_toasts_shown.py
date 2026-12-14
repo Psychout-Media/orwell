@@ -166,6 +166,11 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: 
                 await _defer(key, owner, text, phase, type(e).__name__, retry=True)
             except Exception:  # failsoft-ok: recorder-self
                 _drop_owed(key, text)
+        elif not force and key is not None and phase == "final" and text:  # ORW-1629: a first reading that failed on the engine read (an outage) is owed a retry too, not only a forced one
+            try:
+                await _defer(key, owner, text, phase, type(e).__name__, retry=False)
+            except Exception:  # failsoft-ok: recorder-self
+                pass
         return 0
 
 
