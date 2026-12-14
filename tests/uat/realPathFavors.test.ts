@@ -35,7 +35,8 @@ describe("0171 REAL PATH: favors the house banked, called in at real votes", () 
         if (type === "betrayal" && scale === FAVOR.refusalScale) landed.push({ holder, debtor: other, before, after: rel.edge(holder, other).trust }); // the refusal's own (a witness's is scaled down)
       });
       let finished = false;
-      const enough = (): boolean => refused.length > 0 && p.favorLedger().some((f) => f.state === "repaid" && f.calledBeat !== undefined);
+      const enough = (): boolean => refused.some((r) => r.before > 0) && // ORW-1611: a refusal costs trust only while the holder has some to lose, so the season must hold one refusal with trust above the floor
+         p.favorLedger().some((f) => f.state === "repaid" && f.calledBeat !== undefined);
       for (let i = 0; i < 20_000 && !finished && !enough(); i++) {
         const before = new Map(p.favorLedger().map((f) => [f.id, f.state]));
         landed.length = 0;
@@ -60,7 +61,8 @@ describe("0171 REAL PATH: favors the house banked, called in at real votes", () 
 
   it("a refusal costs the holder's trust in the debtor on the turn it happens", () => {
     expect(refusalTrust.length, "a favor was refused this season").toBeGreaterThan(0);
-    for (const r of refusalTrust) expect(r.after).toBeLessThan(r.before);
+    for (const r of refusalTrust) { if (r.before > 0) expect(r.after, "a refusal lowers trust that is above the floor").toBeLessThan(r.before); else { expect(Number.isFinite(r.before), "the refusal landed its own betrayal on that turn").toBe(true); expect(r.after, "trust already at the floor stays there").toBe(r.before); } }
+    expect(refusalTrust.some((r) => r.before > 0), "at least one refusal had trust to lose").toBe(true);
   });
 
   it("favors off: the same seed banks nothing", () => {

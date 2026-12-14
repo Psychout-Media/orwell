@@ -12,6 +12,8 @@ export interface KnowledgeFact {
   pathway: string;
   sourceEventId?: string;
   subject?: EntityId;
+  /** ORW-756: who an OVERHEARD fragment was about (the scene's speaker). A hunch, not a held secret: ENGINE-ONLY, read by the secret-break pass alone, never carried outward (the player's hearing stays nameless, ORW-579/1526) and never passed on in a retelling. */
+  heardAbout?: EntityId;
   ts: number;
 
   // --- Belief metadata (present on facts that propagated as gossip) -----------
