@@ -1,0 +1,53 @@
+"""ORW-1626: a remote host that starts with '-' is never handed to ssh, '--' goes before a good one, and the endpoint match is exact."""
+import asyncio
+
+import pytest
+
+from src.ssh_host import is_valid_ssh_host, ssh_host_arg
+
+
+@pytest.mark.parametrize("bad", ["-oProxyCommand=x", "-o ProxyCommand=x", "user@-oProxyCommand=x", "", "a b", "host;rm -rf /", "$(id)", "host'x"])
+def test_bad_hosts_are_refused(bad):
+    assert not is_valid_ssh_host(bad)
+    with pytest.raises(ValueError):
+        ssh_host_arg(bad)
+
+
+@pytest.mark.parametrize("good", ["gpu-box", "10.0.1.5", "user@gpu.example.com", "::1", "fe80::1"])
+def test_plain_hosts_pass_with_a_double_dash(good):
+    assert ssh_host_arg(good).startswith("-- ")
+
+
+def test_stop_serve_refuses_an_option_host_and_guards_a_good_one(monkeypatch):
+    from src import cookbook_serve_lifecycle as c
+    sent = []
+
+    class R:
+        status_code = 200
+        content = b"{}"
+        def json(self):
+            return {"exit_code": 0}
+
+    class Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, json=None, headers=None):
+            sent.append(json["command"]); return R()
+
+    monkeypatch.setattr(c.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(c, "_internal_headers", lambda: {})
+    assert asyncio.run(c._stop_serve("s1", "-oProxyCommand=x", "")) is False and sent == []
+    asyncio.run(c._stop_serve("s1", "gpu-box", ""))
+    assert sent and " -- gpu-box " in sent[0]
+
+
+def test_the_endpoint_fallback_is_an_exact_host_and_port():
+    import inspect
+    from src import cookbook_serve_lifecycle as c
+    src = inspect.getsource(c)
+    assert "hostport in (e.get(" not in src
+    import re
+    host, port = "h", 80
+    pat = lambda url: re.match(r"^[a-z]+://" + re.escape(f"{host}:{port}") + r"(?:[/?#]|$)", url)
+    assert pat("http://h:80/v1") and not pat("http://h:8080/v1")

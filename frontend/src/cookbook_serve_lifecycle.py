@@ -15,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
+import re
 import httpx
 from core.constants import DATA_DIR, internal_api_base
 
@@ -70,8 +72,9 @@ async def _delete_endpoint_for_task(task: dict) -> None:
             # representation diverged.
             ep = next((e for e in eps if e.get("base_url") == base_url), None)
             if not ep:
+                # ORW-1626: an exact host and port, not a substring ('host:80' must not match 'host:8080'); only the scheme and a trailing path may differ.
                 hostport = f"{host}:{port}"
-                ep = next((e for e in eps if hostport in (e.get("base_url") or "")), None)
+                ep = next((e for e in eps if re.match(r"^[a-z]+://" + re.escape(hostport) + r"(?:[/?#]|$)", e.get("base_url") or "")), None)
             if ep:
                 await client.delete(
                     f"{internal_api_base()}/api/model-endpoints/{ep['id']}",
@@ -98,10 +101,16 @@ async def _stop_serve(session_id: str, remote_host: str = "", ssh_port: str = ""
     """
     import shlex
     if remote_host:
+        from src.ssh_host import ssh_host_arg
+        try:
+            host_arg = ssh_host_arg(remote_host)
+        except ValueError:
+            logger.warning("cookbook_serve_lifecycle: refusing to ssh to a remote host that is not a plain host name or address")
+            return False
         port_flag = f"-p {shlex.quote(str(ssh_port))} " if ssh_port and str(ssh_port) != "22" else ""
         cmd = (
             f"ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no "
-            f"{port_flag}{shlex.quote(remote_host)} "
+            f"{port_flag}{host_arg} "
             f"'tmux kill-session -t {shlex.quote(session_id)}'"
         )
     else:
