@@ -15685,6 +15685,8 @@ export class GameSessionAdapter implements GameSession {
    *  Used ONLY to route an emphasized surfaced thread's belief additionally TO THE PLAYER (open-set
    *  knowledge; no fold, no rng, no outcome). False when the layer is off / no note / not on the shortlist. */
   private showrunnerEmphasizes(threadId: string): boolean {
+    // ORW-1632: this to-player routing is the Phase-1 effect, so it follows the SHOWRUNNER switch itself. The reweight (Phase 2) composes a note too, and a note alone must not turn this routing on.
+    if (!this.showrunnerEnabled) return false;
     return emphasisForThread(this.currentShowrunnerNote(), threadId) > SHOWRUNNER.minEmphasis;
   }
 
