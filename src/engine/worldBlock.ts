@@ -74,7 +74,7 @@ export interface WorldBlock {
   beds?: string;
   production: Array<{ kind: WorldBlockProductionKind; text: string; mustVoice: boolean }>;
   summon?: WorldBlockSummon | WorldBlockSummon[];
-  privateTalk?: { with: string; others?: string[]; asked?: Array<{ name: string; left: boolean }> };
+  privateTalk?: { with: string; others?: string[]; asked?: Array<{ name: string; left: boolean }>; drawnIn?: string[] };
   /** ORW-1421: story moves the record has not allowed yet; voiced as pending, never as done. */
   pending?: Array<{ name: string; dir: "coming" | "leaving" }>;
   /** ORW-1519: houseguests held up this turn, with the manner (their own) in which it shows. */
@@ -110,7 +110,7 @@ export interface WorldBlockInput {
   beds?: string;
   production?: WorldBlock["production"];
   summon?: WorldBlock["summon"];
-  privateTalk?: { with: string; others?: string[]; asked?: Array<{ name: string; left: boolean }> };
+  privateTalk?: { with: string; others?: string[]; asked?: Array<{ name: string; left: boolean }>; drawnIn?: string[] };
   pending?: Array<{ name: string; dir: "coming" | "leaving" }>;
   held?: WorldBlockHeld[];
   answers?: WorldBlockAnswer[];
@@ -180,7 +180,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     ...(input.pending?.length ? { pending: input.pending.map((x) => ({ name: clean(x.name, 60), dir: x.dir })) } : {}),
     ...(input.held?.length ? { held: input.held.map((h) => ({ name: clean(h.name, 60), voicing: h.voicing, ...(h.called ? { called: true } : {}) })) } : {}),
     ...(input.answers?.length ? { answers: input.answers.map((a) => ({ ...a, name: clean(a.name, 60), about: clean(a.about, 60), ...(a.says === "room" ? { room: clean(a.room, 60), when: clean(a.when, 40) } : {}), ...(a.says === "tells" ? { content: clean(a.content, 300) } : {}), ...(a.says === "vote" ? { evict: clean(a.evict, 60) } : {}) })) } : {}),
-    ...(input.privateTalk ? { privateTalk: { with: clean(input.privateTalk.with, 60), ...(input.privateTalk.others?.length ? { others: input.privateTalk.others.map((n) => clean(n, 60)) } : {}), ...(input.privateTalk.asked?.length ? { asked: input.privateTalk.asked.map((a) => ({ name: clean(a.name, 60), left: a.left })) } : {}) } } : {}),
+    ...(input.privateTalk ? { privateTalk: { with: clean(input.privateTalk.with, 60), ...(input.privateTalk.others?.length ? { others: input.privateTalk.others.map((n) => clean(n, 60)) } : {}), ...(input.privateTalk.asked?.length ? { asked: input.privateTalk.asked.map((a) => ({ name: clean(a.name, 60), left: a.left })) } : {}), ...(input.privateTalk.drawnIn?.length ? { drawnIn: input.privateTalk.drawnIn.map((n) => clean(n, 60)) } : {}) } } : {}),
     ...(input.upcoming ? { upcoming: clean(input.upcoming, 200) } : {}),
     ...(input.pairs?.length ? { pairs: input.pairs.map((p) => ({ a: clean(p.a, 60), b: clean(p.b, 60), word: clean(p.word, 20) })) } : {}),
     rule: WORLD_BLOCK_RULE,
@@ -293,6 +293,7 @@ export function renderWorldBlock(b: WorldBlock): string {
       const t = b.privateTalk;
       L.push(`Private talk with ${t.with}: ${t.others?.length ? `${t.others.join(", ")} walked in and can hear` : "nobody else is in earshot right now; anyone may walk in"}.`);
       for (const a of t.asked ?? []) L.push(`${t.with} asked ${a.name} for a moment with you (must voice): ${a.name} ${a.left ? "stepped out" : "stayed"}.`);
+      for (const n of t.drawnIn ?? []) L.push(`${t.with} drew ${n} into the talk (must voice, in ${t.with}'s own words): ${n} is part of it now.`); // ORW-1604
     }
     if (b.wakes.length) L.push(`Woke this turn (must voice): ${nameList(b.wakes.map((w) => w.name), Infinity)}.`);
     if (b.fellAsleep?.length) L.push(`Fell asleep here this turn (must voice): ${nameList(b.fellAsleep.map((x) => x.name), Infinity)}.`);
