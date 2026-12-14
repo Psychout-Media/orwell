@@ -77,7 +77,7 @@ DEFAULT_SETTINGS = {
     # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
     # `one_check_active` is true. The removal gate: one dev season with it on shows no stitched reply (TC-0.12 = 0) and rewrites under 5% (TC-0.16), then the paths are deleted.
     # ships-off: ORW-1306 one dev season with it on shows no stitched reply and rewrites under 5%.
-    "game_one_check_no_stitch": False,
+    # `game_one_check_no_stitch` is NOT listed here on purpose (ORW-1306): unset, it follows the deployment (ON when not production, OFF in production; `agent_loop._no_stitch_setting`); an explicit true/false wins.
     # ORW-1299 (TC-3.11): `game_shadow_extractors` is NOT listed here on purpose: unset, it follows the deployment (ON on a non-prod deployment, OFF in production: `shadow_extract.enabled`),
     # so a dev season needs no settings change; an explicit true/false here wins.
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
