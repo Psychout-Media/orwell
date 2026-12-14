@@ -15,9 +15,11 @@ PATHS = [
 
 
 def _sources():
-    for sub in ("src", "routes"):
-        for p in sorted((FE / sub).rglob("*.py")):
-            yield p, p.read_text(encoding="utf-8")
+    for p in sorted(FE.rglob("*.py")):   # every front-end source file, tests and the virtualenv aside
+        rel = p.relative_to(FE).parts
+        if rel[0] in ("tests", ".venv", "venv", "node_modules"):
+            continue
+        yield p, p.read_text(encoding="utf-8")
 
 
 def _calls():
@@ -39,6 +41,28 @@ def test_the_pins_still_match_the_shapes_they_name():
         assert re.search(pat, "x = await _auto_move_npc(a)\nwant_npc_move(\nawait _sr.reconcile(u)\n_note_belt(o, \"companion-reseat\")\n")
 
 
+def test_the_removed_callables_are_not_defined_anywhere():
+    """The pins above read source text; this one reads the live modules, so a rename of a removed call site cannot make them pass silently."""
+    import importlib
+    al = importlib.import_module("src.agent_loop")
+    gates = importlib.import_module("src.agent_gates")
+    sr = importlib.import_module("src.scene_reconcile")
+    assert not any(hasattr(al, n) for n in ("_auto_move_npc", "_move_npc_extract"))
+    assert not hasattr(gates, "want_npc_move") and not hasattr(sr, "reconcile")
+
+
 def test_the_companion_update_made_by_the_loop_moves_nobody_from_the_narration():
     src = (FE / "src" / "agent_loop.py").read_text(encoding="utf-8")
     assert "_oc.update(owner, _extract_last_user_message(messages) or \"\", _turn_narration_full, reseat=False)" in src
+
+
+def test_an_arrival_names_the_subject_not_a_mention_of_them():
+    from routes.chat_helpers import _arrival_staged as a
+    assert a("Bo Lane walks in from the kitchen.", "Bo Lane") and a("Bo Lane enters.", "Bo Lane")
+    for mention in ("Bo Lane's name comes up again.", "Bo Lane's photo appears on the memory wall.", "Bo Lane joins the alliance.", "Bo Lane stepped up."):
+        assert not a(mention, "Bo Lane"), mention
+
+
+def test_a_nearby_houseguest_walking_into_the_players_room_is_caught_though_the_sentence_names_where_they_came_from():
+    from routes.chat_helpers import _arrival_staged_unique as a
+    assert a("Bo Lane walks in from the kitchen.", "Bo Lane", {"bo": 1})

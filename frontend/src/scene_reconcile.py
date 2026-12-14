@@ -4,9 +4,8 @@ Prod 2026-11-28 03:54 to 04:05Z: the story and the player had three houseguests 
 engine and the beat never moved, because nothing ever resolved the disagreement: the system only re-asserted the engine and repeated it. This module is the missing step.
 
 * `note_contradiction` / `note_clean_turn` count how many turns in a row the same disagreement (the same room, overlapping names) shows up. One count per turn, however many guards see it.
-* `reground_allowed` is the "never the same fact twice in a row" gate: the first sighting is re-grounded once, a repeat is handed to `reconcile` instead of nagging again.
-* `reconcile` resolves a repeated disagreement. A person who is awake, in the house, within `MAX_HOPS` rooms and let in is walked over through the engine's own `moveHouseguest` (the engine stays the
-  authority and refuses an illegal move); the narrator is told to voice the arrival. A person who cannot come (asleep, gone, too far, a closed door) is explained once, with the real options.
+* `reground_allowed` is the "never the same fact twice in a row" gate: the first sighting is re-grounded once; a repeat is skipped (ORW-1288 removed the `reconcile` step that used to walk the
+  person over from the narration: presence changes only through the engine, and the one check's presence wall writes the reply again).
 * `regroup` is the logged ops entry point (dry run or commit) for a live save, so nobody needs an ad hoc script. `frontend/scripts/orwell_regroup.py` calls it.
 
 Deterministic, no model. Fail-open: any hiccup returns a no-op outcome and the old re-ground stands."""
@@ -77,7 +76,7 @@ def hops(a: str, b: str) -> Optional[int]:
 
 
 # ── the repeat counter (one count per turn) ──────────────────────────────────────────────────────
-_STREAK: dict = {}   # user key -> {"room", "names": set, "count", "token", "handled"}
+_STREAK: dict = {}   # user key -> {"room", "names": set, "count", "token"}
 
 
 def _k(user) -> str:
@@ -113,12 +112,12 @@ def note_contradiction(user, token, room: str, names: Iterable[str]) -> int:
     if cur and cur["room"] == room and cur["names"] & names:
         cur.update(names=cur["names"] | names, count=cur["count"] + 1, token=token)
         return cur["count"]
-    _STREAK[k] = {"room": room, "names": names, "count": 1, "token": token, "handled": None}
+    _STREAK[k] = {"room": room, "names": names, "count": 1, "token": token}
     return 1
 
 
 def note_clean_turn(user, token) -> None:
-    """A turn with no disagreement ends the streak (a handled one is over, a slip that did not repeat is forgotten)."""
+    """A turn with no disagreement ends the streak (a slip that did not repeat is forgotten)."""
     cur = _STREAK.get(_k(user))
     if cur and cur["token"] is not token:
         _STREAK.pop(_k(user), None)
@@ -130,7 +129,7 @@ def count(user) -> int:
 
 
 def reground_allowed(user) -> bool:
-    """Never re-ground the same fact twice in a row: true for the first sighting only. A repeat goes to `reconcile`, and once it was resolved the plain nag stays off."""
+    """Never re-ground the same fact twice in a row: true for the first sighting only. A repeat is silently skipped (nothing resolves it from the narration any more, ORW-1288)."""
     cur = _STREAK.get(_k(user))
     return not cur or cur["count"] < REPEAT_TURNS
 
