@@ -50,7 +50,7 @@ def test_owner_admin_fails_closed_on_load_failure(tmp_path, monkeypatch):
     broken = _mgr(p)
     assert broken.load_failed is True and broken.is_configured is False
 
-    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None: broken)
+    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None, **_kw: broken)
     # Before the fix this returned True (is_configured==False ⇒ "single user" ⇒ admin), which
     # let is_public_blocked_tool(bash)/etc. through for an unauthenticated caller.
     assert tool_security.owner_is_admin_or_single_user("anyone") is False
@@ -63,7 +63,7 @@ def test_genuine_single_user_still_admin(tmp_path, monkeypatch):
     p = tmp_path / "auth.json"
     fresh = _mgr(p)
     assert fresh.load_failed is False
-    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None: fresh)
+    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None, **_kw: fresh)
     assert tool_security.owner_is_admin_or_single_user("anyone") is True
 
 
@@ -73,7 +73,7 @@ def test_blocked_tool_denied_when_store_unreadable(tmp_path, monkeypatch):
     p = tmp_path / "auth.json"
     p.write_text("nonsense", encoding="utf-8")
     broken = _mgr(p)
-    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None: broken)
+    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None, **_kw: broken)
     assert tool_security.is_public_blocked_tool("bash") is True
     assert tool_security.owner_is_admin_or_single_user("attacker") is False
     # The AND at the enforcement site therefore blocks:
