@@ -4450,6 +4450,12 @@ def _visible_move_narration(text: str) -> str:
     return _MOVE_THINK_RE.sub("", text or "").strip()
 
 
+def _toasts_shown_text(checked: bool, round_texts, full_response) -> str:
+    """ORW-1573/1616: the ONE string both end-of-turn toast hooks read as 'the reply the player was shown': the one check's final text when it has run, else the visible reply. A single source, so
+    one hook can never record a toast the other (reading the check's rewrite) does not see."""
+    return _oc_narration(round_texts) if checked else _visible_move_narration(full_response)
+
+
 def _oc_narration(round_texts) -> str:
     """ORW-1249 S3: the narration every consumer reads once the one check has run: the rounds as the player and a reload see them (reasoning markup removed, blank rounds dropped, joined by a blank line).
     After a rewrite or the plain line the rounds hold exactly that text, so a replaced draft is never read; a draft that passed is read without the reasoning the player never saw."""
@@ -6457,7 +6463,7 @@ def _faith_event_applied(ev: dict) -> bool:
             data = json.loads(out)
         except ValueError:
             return True
-        if isinstance(data, dict) and (data.get("held") or data.get("error")):
+        if isinstance(data, dict) and (data.get("held") or data.get("error") or data.get("moveRefused")):  # ORW-854 review: a refused moveTo moved nobody
             return False
     return True
 
@@ -8607,12 +8613,15 @@ def _pd_qopen_pv(emitted: str) -> bool:
         return False
 
 
-async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: bool = False) -> "tuple[str, list]":
+async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: bool = False, oc_defer: bool = False) -> "tuple[str, list]":
     """ORW-725 - the player-voice net: withhold a whole sentence that speaks or decides for the player (first-person narration and the answer after it, `You say, "..."` the player never typed, a decision they never made)
     or that hands the player's own message to a houseguest as their speech. A detector only (never authors text; `src/player_voice_guard.py`), fail-open, one flag read per call (`ORWELL_PLAYER_VOICE_GUARD`),
     and only in a STARTED game on a fresh cached read (never fetches: a casting producer legitimately speaks in the first person). Returns (text, [(withheld, "")]) so the caller mirrors the cut into the raw buffer.
-    The belt is noted only when a sentence was actually withheld (success-gated)."""
+    The belt is noted only when a sentence was actually withheld (success-gated).
+    ORW-1253: with `oc_defer` (the one check judges this reply) and `player-voice` promoted, the cut stands down: the check rewrites the whole reply instead of the player reading what is left."""
     if not text or not str(player_msg or "").strip():
+        return text, []
+    if oc_defer and _oc_defers("player-voice"):
         return text, []
     try:
         from src import engine_read_cache, player_voice_guard as _pvg
@@ -9672,9 +9681,25 @@ def _landed_tool_events(tool_events):
     — otherwise the loop injects the "call advanceGame NOW" deliver nudge and can advance past a card
     the player has not confirmed (PR #1951 review)."""
     # ORW-706: a REFUSED scene record (recordInteraction/makeDeal/surfaceInformationTo, `exit_code != 0`) wrote nothing either - counting it as "recorded" suppressed the 0055 belt and lost the promise.
+    # ORW-854 review: a moveTo the tool layer refused (the Diary Room the player did not ask for) moved nobody, though it answers exit code 0: it is not the model's move.
     return [ev for ev in tool_events
             if not (isinstance(ev, dict) and ev.get("tool") in ("submitDecision", *_RECORD_TOOLS)
-                    and ev.get("exit_code") not in (None, 0))]
+                    and ev.get("exit_code") not in (None, 0))
+            and not _move_refused(ev)]
+
+
+def _move_refused(ev) -> bool:
+    """ORW-854 review: a moveTo event whose result is the tool layer's refusal (`moveRefused`, nothing moved)."""
+    if not isinstance(ev, dict) or ev.get("tool") != "moveTo":
+        return False
+    out = ev.get("output")
+    if not (isinstance(out, str) and '"moveRefused"' in out):
+        return False
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool(data.get("moveRefused"))
 
 
 def _scene_touched_houseguest(narration: str, messages, house_names) -> bool:
@@ -11607,7 +11632,7 @@ async def _stream_agent_loop_impl(
         guarded, _held_cut = _hold_generic_cutaway(guarded, False, _is_live_game)
         cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg, oc_defer=True)  # ORW-1304: the rewrite is re-checked
         from src.player_voice_guard import PlayerVoiceState as _PVS2
-        pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False)  # a FRESH carry: the draft's open quote and recent words are not the rewrite's
+        pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False, oc_defer=True)  # ORW-1253: the rewrite is re-checked; a FRESH carry: the draft's open quote and recent words are not the rewrite's
         shown = await _knowledge_wall_guard(pv_text, owner, oc_defer=True)  # the rewrite is re-checked
         if not _oc_owns_pw:
             shown = await _presence_wall_guard(shown, owner, alt_state=_pre_bed_state)
@@ -12880,7 +12905,7 @@ async def _stream_agent_loop_impl(
                                     _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg, oc_defer=(_oc_on and not _oc_done))  # N-17; ORW-1304
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
-                                    _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
+                                    _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text), oc_defer=(_oc_on and not _oc_done))  # ORW-725; ORW-1253
                                     round_response = _mirror_confession_replace(round_response, _pv_ops)
                                     _guarded = _guarded._replace(text=_pv_text)
                                     _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
@@ -13235,7 +13260,7 @@ async def _stream_agent_loop_impl(
                 _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg, oc_defer=(_oc_on and not _oc_done))  # N-17; ORW-1304
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
-                _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
+                _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text), oc_defer=(_oc_on and not _oc_done))  # ORW-725; ORW-1253
                 round_response = _mirror_confession_replace(round_response, _pv_ops)
                 _guarded = _guarded._replace(text=_pv_text)
                 _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
@@ -14174,7 +14199,7 @@ async def _stream_agent_loop_impl(
                             logger.debug(f"[comp-repeat] skipped: {_cr_e}")
                         try:  # ORW-1573: banked BEFORE any end-of-turn silent advance, so a toast this reply showed early is never released after it
                             from src import orwell_toasts_shown as _ts_shown
-                            await _ts_shown.after_turn(_turn_narration_visible, owner)
+                            await _ts_shown.after_turn(_toasts_shown_text(_oc_on and _oc_done, round_texts, full_response), owner, phase=("draft" if (_hold_prose and not (_oc_on and _oc_done)) else "final"))  # ORW-1616: a reply the player has not been shown yet (held until checked, and the one check has not run) may still be rewritten or stopped: held, not told
                         except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
                             logger.debug(f"[toasts-shown] skipped: {_ts_e}")
                         try:
@@ -15658,6 +15683,15 @@ async def _stream_agent_loop_impl(
                 result = {"error": "The player did not say they are going anywhere: they stay where they are. Do not move them; narrate this room.", "exit_code": 1, "blocked": True}
                 logger.info("[orwell] ORW-1578 moveTo refused: the player did not ask to go user=%s", owner)
             else:
+                if _is_live_game and block.tool_type == "advanceGame":
+                    # ORW-1573 (slice 2): the narrator's OWN advanceGame, mid-turn. Its reply so far may already voice toasts ahead of the circle's release; read them before the engine releases
+                    # the next speaker, or that houseguest is released after their toast was shown and toasts twice. after_turn reads nothing unless the circle is live and the reply names a
+                    # houseguest outside the current batch (bounded by its own timeout); the end-of-turn reading still reads whatever the reply adds after the call.
+                    try:
+                        from src import orwell_toasts_shown as _ts_pre_adv
+                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner, phase=("draft" if (_hold_prose and not (_oc_on and _oc_done)) else "final"))  # ORW-1616: before the one check has run (or before a Stop) the reply is a draft: held back from the release, told only when the shown reply confirms it; once the check has run it is the shown text
+                    except Exception as _ts_pa_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
+                        logger.debug(f"[toasts-shown] pre-advance skipped: {_ts_pa_e}")
                 yield (
                     f'data: {json.dumps({"type": "tool_start", "tool": block.tool_type, "command": cmd_display, "round": round_num})}\n\n'
                 )
@@ -16158,7 +16192,7 @@ async def _stream_agent_loop_impl(
     if _is_live_game:
         try:  # ORW-1573: every live turn's SHOWN reply (the banking above does not run on every path; the same reply is read once)
             from src import orwell_toasts_shown as _ts_shown_end
-            await _ts_shown_end.after_turn(_visible_move_narration(full_response), owner)
+            await _ts_shown_end.after_turn(_toasts_shown_text(_oc_on and _oc_done, round_texts, full_response), owner)  # ORW-1616: the reply as the player was shown it (the one check's final text), so a toast the check cut is let go
         except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
             logger.debug(f"[toasts-shown] skipped: {_ts_e}")
         _turn_narration_full = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)  # ORW-1249 S3: the post-turn checks read the checked final text too
