@@ -20371,7 +20371,7 @@ export class GameSessionAdapter implements GameSession {
     const options: FinalHohOption[] = rivals.map((evict) => {
       const keep = rivals.find((r) => r !== evict)!;
       const e = rel.edge(hoh, evict);
-      return { evict, keep, myJuryShareVsKeep: estimateJuryShare(hoh, keep, evict, jury, bond, resume), threatOfEvict: e.threat, bondWithEvict: e.affinity, ...(this.live?.playedGame === true && this.live.agendas ? { agendaPush: this.agendaPullOf(evict, hoh).value } : {}) };
+      return { evict, keep, myJuryShareVsKeep: estimateJuryShare(hoh, keep, evict, jury, bond, resume), threatOfEvict: e.threat, bondWithEvict: e.affinity, ...(this.live?.playedGame === true && this.live.agendas ? { agendaPush: this.agendaPullOf(evict, hoh).value } : {}), ...(this.endgameMemoryEnabled ? { memoryPush: this.endgameMemoryFor(evict, hoh) } : {}) }; // ORW-1631: what the HOH remembers of the one they would cut (0 unless a played game with the ledger on)
     });
     return finalHohChoice(me, options, why).evict;
   }
