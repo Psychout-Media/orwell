@@ -69,7 +69,7 @@ def _drive(monkeypatch, *, parallel=True, canon=None, ledger=None, belt=None):
     async def _noop(*a, **k):
         return False
 
-    for n in ("_auto_record_deal", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret"):
+    for n in ("_auto_confide", "_auto_expose_secret", "_auto_trade_secret"):
         monkeypatch.setattr(al, n, _noop)
     monkeypatch.setattr(al, "_note_belt", lambda *a, **k: None)
 
