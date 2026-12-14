@@ -44,7 +44,7 @@ async function run(mode: Mode): Promise<Out> {
       if (i === 15) {
         const here = sess.presence.get(me);
         for (const id of ids) if (id !== x && sess.presence.get(id) === here) put(id, here === "backyard" ? "kitchen" : "backyard");
-        put(x, here); sess.noteConversationPartners([x]); locked = sess.live.talkHold?.private ? 1 : 0;
+        put(x, here); sess.noteConversationPartners([x], "strategy"); locked = sess.live.talkHold?.private ? 1 : 0;
         const rs = (sess.live.routines ??= {}); rs[x] = [...(rs[x] ?? []), { slot: "evening", place: "kitchen", action: "cook", company: "alone", strength: 0.99, source: "authored" }]; // a hard slot for the partner: only an opted-in step may act on it
       }
       if (sess.live.talkHold?.private) lockedSeen++; // a private talk is open

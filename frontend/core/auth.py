@@ -76,11 +76,11 @@ TOKEN_TTL = _token_ttl_seconds()  # default 24h; ORWELL_SESSION_TTL_HOURS overri
 
 # Usernames the auth + middleware layer reserve as internal "synthetic owner"
 # sentinels; they must never belong to a real account. The most dangerous is
-# "internal-tool": `core.middleware.require_admin` treats any request whose
-# `current_user == "internal-tool"` as the in-process tool loopback and grants
-# admin, and because the cookie auth path sets `current_user` to the raw
-# username, an account literally named "internal-tool" would be silently
-# treated as an admin by every `require_admin`-gated route. "api" collides with
+# "internal-tool": the identity label the auth middleware stamps on a tool-layer
+# in-process call. Since ORW-1613 no gate trusts the label itself (trust is
+# `core.middleware.is_internal_tool_request`, which reads the in-process mark),
+# but an account with that name would still be confused with the tool layer in
+# owner attribution and logs. "api" collides with
 # the bearer-token owner-attribution sentinel. "demo"/"system" round out the
 # synthetic-owner set the rest of the codebase already special-cases (see
 # `_SYNTHETIC_OWNERS` in routes/assistant_routes.py and the matching guards in

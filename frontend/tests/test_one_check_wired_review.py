@@ -395,9 +395,9 @@ def test_n2_the_rewrite_pass_gets_a_fresh_player_voice_state(monkeypatch):
     states = []
     real = al._player_voice_guard
 
-    async def spy(text, owner, msg, state, in_quote=False):
+    async def spy(text, owner, msg, state, in_quote=False, **kw):  # ORW-1253: oc_defer passes through
         states.append(state)
-        return await real(text, owner, msg, state, in_quote)
+        return await real(text, owner, msg, state, in_quote, **kw)
     monkeypatch.setattr(al, "_player_voice_guard", spy)
     _on(monkeypatch)
     _rw(monkeypatch, _REDO)
