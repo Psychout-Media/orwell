@@ -10537,11 +10537,34 @@ def _interruption_steer(game_state) -> str:
         return ""
     why = _DESIRE_LINES.get(str(i.get("desire") or ""), _DESIRE_LINES["check-in"])
     tells = str(i.get("tells") or "").strip()
+    if i.get("breaksIn") is True:  # ORW-1535: an urgent want broke into a PRIVATE word: never silent, the player must see the room being broken into
+        told = (f" As they step in they choose to confide something of their own; let them say it in their own words, in character: {tells}") if tells else ""  # ORW-261: the engine already recorded this as told, so a break-in must voice it too
+        return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the private word the player is having - they {why}, and it could not wait. Show it plainly on the page: "
+                f"the door or the doorway, the talk cut short, who is looking at whom.{told} The player or their partner may ask for a minute; let that be theirs to say. Invent no outcome, vote or secret beyond that.")
     if tells:  # ORW-261: the houseguest chose, unprompted, to tell the player something private; the engine authored and recorded the sentence - the narrator only voices it
         return (f"AN INTERRUPTION (engine-decided): {i['npc']} steps into the player's conversation - they {why}, and in the moment they choose to confide something of their own. "
                 f"Voice the entrance and let them say it in their own words, gently and in character: {tells} Add no outcome, vote or other secret beyond that.")
     return (f"AN INTERRUPTION (engine-decided): {i['npc']} steps into the player's conversation - they {why}. Voice the entrance in a line or two and let them speak first; "
             "invent no outcome, vote or secret beyond that.")
+
+
+@_counted_steer
+def _talk_pull_steer(game_state) -> str:
+    """ORW-1603: a houseguest came to take the player's private-talk partner away. The engine decided who asked and (later) whether the partner went; the narrator shows it, never silently, and decides nothing.
+    Names only: no reason, no number. The player may object in words; the objection reaches the engine through askForPrivacy, and only the engine's answer is voiced."""
+    p = game_state.get("talkPull") if isinstance(game_state, dict) else None
+    if not isinstance(p, dict) or not p.get("puller") or not p.get("partner"):
+        return ""
+    who, partner, outcome = p["puller"], p["partner"], p.get("outcome")
+    if outcome == "went":
+        return (f"A PULL-AWAY, ANSWERED (engine truth): {partner} went with {who}; the two of them have left the room together and are not here now. Say so plainly on the page: who left with whom. "
+                f"Write neither of them back into the room. Invent no reason, outcome, vote or secret.")
+    if outcome == "stayed":
+        return (f"A PULL-AWAY, ANSWERED (engine truth): {partner} told {who} no and stayed in the talk with the player. Show the refusal in a short beat, in {partner}'s own way; "
+                f"{who}'s reaction is theirs to show, without a reason or a number. Invent no outcome, vote or secret.")
+    return (f"A PULL-AWAY (engine-decided): {who} comes in on the private word and asks to borrow {partner} for a minute. Show it plainly on the page: the ask, who is looking at whom. "
+            f"{partner} has NOT answered yet: do not have them go or stay. If the player objects in their own words (asks {who} to give them a minute, says not now), call askForPrivacy with npcIds naming {who} (their id, or the name {who}) "
+            "and voice only the answer it returns. Invent no reason, outcome, vote or secret.")
 
 
 @_counted_steer
@@ -12128,6 +12151,12 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _int_steer
         except Exception as e:
             logger.warning("[orwell] interruption steer framing skipped for user=%s: %s", _gkey, e)
+        try:
+            _tp_steer = _talk_pull_steer(game_state)  # ORW-1603
+            if _tp_steer:
+                gm_prompt = gm_prompt + "\n\n" + _tp_steer
+        except Exception as e:
+            logger.warning("[orwell] talk-pull steer framing skipped for user=%s: %s", _gkey, e)
         try:
             _ah_steer = _approach_held_steer(game_state)
             if _ah_steer:
