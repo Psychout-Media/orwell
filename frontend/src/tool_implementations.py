@@ -2530,6 +2530,8 @@ async def _cookbook_servers(owner: Optional[str] = None) -> Dict[str, Any]:
     try:
         async with in_process_client(owner=owner, timeout=10) as client:
             r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+            if r.status_code in (401, 403):
+                return {"default_host": "", "hosts": [], "denied": True}
             state = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     except Exception:
         return {"default_host": "", "hosts": []}
@@ -3706,6 +3708,8 @@ async def do_list_cookbook_servers(content: str, owner: Optional[str] = None) ->
     model, or to show the user options when the target host is
     ambiguous."""
     servers = await _cookbook_servers(owner)
+    if servers.get("denied"):
+        return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
     hosts = servers.get("hosts") or []
     default = servers.get("default_host") or ""
     if not hosts:
@@ -3733,6 +3737,8 @@ async def do_list_serve_presets(content: str, owner: Optional[str] = None) -> Di
     try:
         async with in_process_client(owner=owner, timeout=10) as client:
             resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+            if resp.status_code in (401, 403):  # a refused read is an access error, never "nothing saved"
+                return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
             state = resp.json() or {}
     except Exception as e:
         return {"error": f"Failed to fetch cookbook state: {e}", "exit_code": 1}
@@ -3780,6 +3786,8 @@ async def do_serve_preset(content: str, owner: Optional[str] = None) -> Dict:
     try:
         async with in_process_client(owner=owner, timeout=10) as client:
             resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+            if resp.status_code in (401, 403):  # a refused read is an access error, never "nothing saved"
+                return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
             state = resp.json() or {}
     except Exception as e:
         return {"error": f"Failed to fetch cookbook state: {e}", "exit_code": 1}
@@ -3894,6 +3902,8 @@ async def do_list_cached_models(content: str, owner: Optional[str] = None) -> Di
         try:
             async with in_process_client(owner=owner, timeout=10) as client:
                 st = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+                if st.status_code in (401, 403):
+                    return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
                 st_data = st.json() if st.headers.get("content-type", "").startswith("application/json") else {}
             servers = (st_data.get("env", {}) or {}).get("servers") or []
         except Exception as e:
