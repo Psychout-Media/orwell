@@ -37,13 +37,6 @@ def want_promise_backfill(*, recorded: bool, model_carried_promise: bool, turn_p
     return bool(recorded and (not model_carried_promise) and turn_promise_nudges < max_promise_nudges and player_message_commits())
 
 
-@gate_log.logged("belt-want-move", msg_index=-1)
-def want_move(*, moved: bool, turn_move_nudges: int, max_move_nudges: int, signal_in_user_message: bool, signal_in_narration: bool) -> bool:
-    return ((not moved)
-            and turn_move_nudges < max_move_nudges
-            and bool(signal_in_user_message or signal_in_narration))
-
-
 @gate_log.logged("belt-want-npc-move", msg_index=-1)
 def want_npc_move(*, npc_moved: bool, turn_npc_move_nudges: int, max_npc_move_nudges: int, signal_in_narration: bool) -> bool:
     return ((not npc_moved)

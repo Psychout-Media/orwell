@@ -147,20 +147,6 @@ SEEN_KITCHEN = {"v": 1, "beatSeq": 7, "room": "kitchen", "here": ["npc:1", "npc:
                            {"room": "backyard", "ids": []}]}
 
 
-def test_the_player_move_belt_moves_the_marker_to_the_room_the_reply_walked_to(flag_on, monkeypatch):
-    async def fake_llm(**kw):
-        return '{"room": "kitchen"}'
-
-    async def fake_backfill(owner, fn, *args, **kw):
-        return WA_KITCHEN
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(agent_loop, "_backfill_with_cas", fake_backfill)
-    sb._SEEN["owner-1"] = dict(SERVED)
-    assert _run(agent_loop._auto_move_player("You head into the kitchen.", "I go to the kitchen",
-                                             "http://llm.invalid", "m", {}, "owner-1"))
-    assert sb._SEEN["owner-1"]["room"] == "kitchen" and sb._SEEN["owner-1"]["here"] == ["npc:1", "npc:3"]
-
 
 def test_the_npc_move_belt_moves_only_the_houseguest_the_reply_walked(flag_on, monkeypatch):
     # The reply walked houseguest 1 from the kitchen out to the backyard. Meanwhile houseguest 4 turned up in the
