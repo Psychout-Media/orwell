@@ -208,6 +208,10 @@ describe("authored routine words are cleaned once, when the routine is validated
     expect(got).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u200b-\u200d\u2060\u202a-\u202e\u2066-\u2069]/);
   });
 
+  it("every Unicode format control goes, left-to-right and right-to-left marks and the Arabic letter mark included", () => {
+    expect(clean("hums\u200e the\u200f tune\u061c softly\ufeff")).toBe("hums the tune softly");
+  });
+
   it("ordinary brackets survive", () => {
     expect(clean("hums [sic] the theme")).toBe("hums [sic] the theme");
   });

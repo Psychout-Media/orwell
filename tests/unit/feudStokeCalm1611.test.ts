@@ -88,9 +88,8 @@ describe("the player stokes or calms a feud in words (ORW-1611 slice 2)", () => 
 
 describe("a calmed feud holds off, and a side taken is one metered reaction from one the player spoke with (review of #4334)", () => {
   const warm = { affinity: 0.8, threat: 0 };
-  let clockWas: boolean;
-  beforeAll(() => { clockWas = (GameSessionAdapter as Any).timeOfDayEffective(); GameSessionAdapter.setTimeOfDayEnabled(true); });
-  afterAll(() => { GameSessionAdapter.setTimeOfDayEnabled(clockWas); });
+  beforeAll(() => { GameSessionAdapter.setTimeOfDayEnabled(true); });
+  afterAll(() => { GameSessionAdapter.setTimeOfDayEnabled(null); }); // back to the env default, not pinned to what it read
 
   it("a pair whose reads recovered never boils over, however many clashes (the clash count no longer outgrows the heat floor)", () => {
     for (const n of [3, 4, 5, 6, 9]) expect(feudBoilsOver(n, feudStep(n, [warm, warm])), `clash ${n}`).toBe(false);
@@ -109,7 +108,7 @@ describe("a calmed feud holds off, and a side taken is one metered reaction from
     sess.live.choreFeuds = { [[holder, about].sort().join("|")]: { n: 2, seen: 1 } };
     return { sb, sess, holder, about };
   }
-  const cool = (sb: Any, holder: string, about: string, edges: Any[], kind: string | undefined = "strategy"): number => {
+  const cool = (sb: Any, holder: string, about: string, edges: Any[], kind: string | null | undefined = "strategy"): number => { // null = no kind at all (undefined takes the default)
     const before = sb.engine.relationships.edge(about, PLAYER).affinity;
     sb.commands.recordInteraction({ initiator: PLAYER, witnessSet: [PLAYER, holder, about], content: "The player talked with the two of them about the quarrel.", ...(kind ? { kind } : {}), consequence: { aboutEdges: edges } });
     return before - sb.engine.relationships.edge(about, PLAYER).affinity;
@@ -135,9 +134,9 @@ describe("a calmed feud holds off, and a side taken is one metered reaction from
     const meter = (sb.commands as Any).meterCounts as Map<string, number>;
     expect((sb.commands as Any).foldWindowProvider?.(), "a played game has a meter window").not.toBeNull();
     // a pitch-only scene (no kind): nothing else in it folds the other one's read of the player, so only the side-taking reaction can wear that edge's meter
-    cool(sb, holder, about, [{ holder, about, direction: "cooler" }], undefined);
+    cool(sb, holder, about, [{ holder, about, direction: "cooler" }], null);
     expect(meter.get(`${about}->${PLAYER}`), "the cooled edge is counted on the meter").toBe(1);
-    cool(sb, holder, about, [{ holder, about, direction: "cooler" }], undefined);
+    cool(sb, holder, about, [{ holder, about, direction: "cooler" }], null);
     expect(meter.get(`${about}->${PLAYER}`), "a repeat in the window counts again, so it lands smaller").toBe(2);
   });
 

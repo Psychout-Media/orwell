@@ -597,7 +597,7 @@ export class EngineCommandsAdapter implements EngineCommands {
         const reacted = new Set<EntityId>();
         for (const e of aboutEdges) {
           if (reacted.has(e.about)) continue;
-          if (this.playerFeudPitch(e.holder, e.about, e.direction, witnessSet, parties, (from, to) => { this.wearMeter(from, to); })) reacted.add(e.about);
+          if (this.playerFeudPitch(e.holder, e.about, e.direction, witnessSet, foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties, (from, to) => { this.wearMeter(from, to); })) reacted.add(e.about);
         }
       }
     }
