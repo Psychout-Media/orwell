@@ -6,7 +6,7 @@ What was wrong, and what these pin (every case has a NEGATIVE half; roles only, 
      REQUIRES ``{"confirm": "RESET"}`` and refuses a cross-origin request — while plain HTTP by LAN IP and
      a reverse proxy (rewritten Host / ``ALLOWED_ORIGINS``) still work.
   2. ``require_admin`` passes everyone under ``AUTH_ENABLED=false``. Root operations now use
-     ``require_root_ops`` (modeled on ``require_vault_reveal``): an admin session, the internal token, or —
+     ``require_root_ops`` (modeled on ``require_vault_reveal``): an admin session (ORW-179: the internal token is gone), or —
      auth off — a DIRECT loopback peer (or an explicit operator opt-in).
   4. A flag dropped for a ``.path`` watcher that is installed but NOT active read as "started". Now the
      route reports failure and queues nothing.
@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from core import admin_guard, ops_watcher
+from _admin_session import ADMIN, install_session_auth
 
 arr = importlib.import_module("routes.admin_reset_routes")
 aurr = importlib.import_module("routes.admin_update_reset_routes")
@@ -244,10 +245,24 @@ def test_auth_on_without_an_admin_session_is_refused(box, monkeypatch, lane):
     assert not _flag(box, lane).exists()
 
 
-def test_internal_tool_token_still_passes_the_gate(box, monkeypatch):
+@pytest.mark.parametrize("lane", sorted(LANES))
+def test_a_real_admin_session_passes_the_gate(box, monkeypatch, tmp_path, lane):
+    # ORW-179: the real admin fixture (an authenticated admin session), not the retired loopback token.
     monkeypatch.setenv("AUTH_ENABLED", "true")
-    r = _post(_client(client=("127.0.0.1", 50000)), "update", headers={"X-Orwell-Internal-Token": admin_guard.INTERNAL_TOOL_TOKEN})  # ORW-179: only from the machine itself
-    assert r.status_code == 200
+    app = _app()
+    admin, _player = install_session_auth(app, tmp_path)
+    r = _post(TestClient(app, raise_server_exceptions=False, cookies=admin), lane)
+    assert r.status_code == 200 and _flag(box, lane).exists()
+
+
+def test_a_non_admin_session_and_the_retired_token_header_are_refused(box, monkeypatch, tmp_path):
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    app = _app()
+    _admin, player = install_session_auth(app, tmp_path)
+    assert _post(TestClient(app, raise_server_exceptions=False, cookies=player), "update").status_code == 403
+    r = _post(TestClient(app, raise_server_exceptions=False, client=("127.0.0.1", 50000)), "update",
+              headers={"X-Orwell-Internal-Token": "anything", "X-Orwell-Owner": ADMIN})
+    assert r.status_code == 403 and not _flag(box, "update").exists()
 
 
 def test_trigger_update_on_the_status_page_uses_the_same_gate(box, monkeypatch):

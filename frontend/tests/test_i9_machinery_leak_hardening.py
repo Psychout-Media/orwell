@@ -280,7 +280,7 @@ def _fresh_unconfigured_auth(tmp_path):
 def test_god_mode_tools_fail_closed_under_game_build_when_auth_unconfigured(tmp_path, monkeypatch):
     fresh = _fresh_unconfigured_auth(tmp_path)
     assert fresh.is_configured is False and fresh.load_failed is False
-    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None: fresh)
+    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None, **_kw: fresh)
     monkeypatch.setenv("ORWELL_GAME_BUILD", "1")
 
     # The single-user convenience still holds for the BROADER admin-posture decision (unchanged,
@@ -298,7 +298,7 @@ def test_god_mode_tools_still_reachable_outside_the_game_build(tmp_path, monkeyp
     """Scope check: this lane must NOT change broader auth posture. Outside the game build (the
     inherited workspace / debug build), the single-user convenience is untouched."""
     fresh = _fresh_unconfigured_auth(tmp_path)
-    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None: fresh)
+    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None, **_kw: fresh)
     monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
 
     assert tool_security.owner_may_use_god_mode_tools("anyone") is True
@@ -313,7 +313,7 @@ def test_god_mode_tools_reachable_for_a_genuine_admin_in_the_game_build(tmp_path
     mgr = auth_mod.AuthManager(auth_path=str(p))
     mgr.create_user("owner", "correct horse battery staple", is_admin=True)
     assert mgr.is_configured is True
-    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None: mgr)
+    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None, **_kw: mgr)
     monkeypatch.setenv("ORWELL_GAME_BUILD", "1")
 
     assert tool_security.owner_may_use_god_mode_tools("owner") is True
@@ -331,7 +331,7 @@ def test_god_mode_gate_still_fails_closed_on_a_load_failure(tmp_path, monkeypatc
     p.write_text("}{ corrupt", encoding="utf-8")
     broken = auth_mod.AuthManager(auth_path=str(p))
     assert broken.load_failed is True
-    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None: broken)
+    monkeypatch.setattr("src.auth_helpers.shared_auth_manager", lambda request=None, **_kw: broken)
     monkeypatch.setenv("ORWELL_GAME_BUILD", "1")
     assert tool_security.owner_may_use_god_mode_tools("anyone") is False
     monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
