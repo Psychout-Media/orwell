@@ -73,10 +73,8 @@ DEFAULT_SETTINGS = {
     # `one_check_active` is true. The removal gate: one dev season with it on shows no stitched reply (TC-0.12 = 0) and rewrites under 5% (TC-0.16), then the paths are deleted.
     # ships-off: ORW-1306 one dev season with it on shows no stitched reply and rewrites under 5%.
     "game_one_check_no_stitch": False,
-    # ORW-1299 (TC-3.11): the removal gate for the after-reply extractors, as a measurement. ON only in the dev practice season and the active-player harness: each extractor still in
-    # the loop runs in shadow (its write is counted, not sent) and one read-only question measures the removed ones. OFF in production: no extra model call.
-    # ships-off: ORW-1299 dev measurement only; the next L3 season reads the miss rates.
-    "game_shadow_extractors": False,
+    # ORW-1299 (TC-3.11): `game_shadow_extractors` is NOT listed here on purpose: unset, it follows the deployment (ON on a non-prod deployment, OFF in production: `shadow_extract.enabled`),
+    # so a dev season needs no settings change; an explicit true/false here wins.
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,

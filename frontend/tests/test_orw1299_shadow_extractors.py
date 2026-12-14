@@ -17,6 +17,7 @@ U = "shadow-u"
 def _clean(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, "LEDGER_PATH", tmp_path / "orwell_sync_ledger.json")
     monkeypatch.delenv("ORWELL_SHADOW_EXTRACTORS", raising=False)
+    monkeypatch.delenv("ORWELL_DEPLOYMENT", raising=False)
     ledger.clear(U)
     rt.clear()
     yield
@@ -36,8 +37,15 @@ def _counters():
     return dict(ledger._PENDING_COUNTERS.get(ledger._key(U), {}))
 
 
-def test_it_is_off_by_default_and_on_by_env(monkeypatch):
-    assert sx.enabled() is False
+def test_it_follows_the_deployment_unless_set(monkeypatch):
+    monkeypatch.delenv("ORWELL_DEPLOYMENT", raising=False)
+    assert sx.enabled() is False  # production: off
+    monkeypatch.setenv("ORWELL_DEPLOYMENT", "dev")
+    assert sx.enabled() is True   # not production: on, with no settings change
+    monkeypatch.setenv("ORWELL_SHADOW_EXTRACTORS", "0")
+    assert sx.enabled() is False  # an explicit off wins
+    monkeypatch.delenv("ORWELL_SHADOW_EXTRACTORS")
+    monkeypatch.setenv("ORWELL_DEPLOYMENT", "prod")
     monkeypatch.setenv("ORWELL_SHADOW_EXTRACTORS", "1")
     assert sx.enabled() is True
 

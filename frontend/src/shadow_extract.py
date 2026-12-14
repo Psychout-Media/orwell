@@ -2,7 +2,7 @@
 each extractor still in the loop runs in SHADOW: it asks its model question as it does today, but the engine write it would have made is not sent; it is counted instead
 (`intercept`). The four extractors already removed (player move, talk-alone, promise, deal and offer answer) are measured by ONE read-only question after the reply (`read_turn`).
 A miss is an extractor proposing a commit the reading call did not propose on a turn the reading really read. Counts only: names and numbers, never text. Production leaves the
-setting off, so it pays no extra call. The season report line (`orwell_accuracy_report`) gives the rate per extractor; the card's gate is under 1%, each reviewed.
+setting off (it follows the deployment unless set), so it pays no extra call. The season report line (`orwell_accuracy_report`) gives the rate per extractor; the card's gate is under 1%, each reviewed.
 """
 from __future__ import annotations
 
@@ -36,12 +36,19 @@ _TRUE = ("1", "true", "yes", "on")
 
 
 def enabled() -> bool:
-    """The dev/measurement setting. ships-off: ORW-1299 dev measurement only; the next L3 season reads the miss rates. Fail-closed: any trouble reading it means off."""
-    if (os.environ.get("ORWELL_SHADOW_EXTRACTORS") or "").strip().lower() in _TRUE:
-        return True
+    """The dev/measurement setting: an explicit ``game_shadow_extractors`` (or ``ORWELL_SHADOW_EXTRACTORS``) wins; unset, ON when the deployment is not production (``ORWELL_DEPLOYMENT``),
+    so the dev practice season needs no settings change and production pays no extra call. Fail-closed: any trouble means off.
+    ships-off: ORW-1299 production stays off; the next L3 season reads the miss rates."""
+    env = (os.environ.get("ORWELL_SHADOW_EXTRACTORS") or "").strip().lower()
+    if env:
+        return env in _TRUE
     try:
         from src import settings as _s
-        return bool(_s.get_setting("game_shadow_extractors", False))
+        v = _s.get_setting("game_shadow_extractors", None)
+        if isinstance(v, bool):
+            return v
+        from src.orwell_image_spend import is_prod
+        return not is_prod()
     except Exception:  # failsoft-ok: the measurement stays off
         return False
 
