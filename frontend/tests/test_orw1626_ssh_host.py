@@ -13,7 +13,7 @@ def test_bad_hosts_are_refused(bad):
         ssh_host_arg(bad)
 
 
-@pytest.mark.parametrize("good", ["gpu-box", "10.0.1.5", "user@gpu.example.com", "::1", "fe80::1"])
+@pytest.mark.parametrize("good", ["gpu-box", "192.0.2.5", "user@gpu.example.com", "::1", "fe80::1"])
 def test_plain_hosts_pass_with_a_double_dash(good):
     assert ssh_host_arg(good).startswith("-- ")
 
