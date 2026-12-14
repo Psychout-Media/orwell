@@ -102,16 +102,23 @@ class _TimedASGITransport(httpx.ASGITransport):
             raise
 
 
-def in_process_client(owner: Optional[str] = None, timeout: float = 30.0) -> httpx.AsyncClient:
+def in_process_client(owner: Optional[str] = None, timeout: float = 30.0, *, system: bool = False) -> httpx.AsyncClient:
     """An httpx client whose requests run this app's routes in process, marked as the tool layer.
 
-    Raises :class:`InProcessRefused` in the game build or before the app is bound."""
+    ORW-1615, fail closed: the call names the account it acts for (`owner`), or says it is system-level (`system=True`: a server
+    background job with no account, or a single-user build with no accounts). An empty or missing owner without that marker is
+    refused: no owner is admin-equivalent, so a caller that lost its owner must not silently become an admin.
+
+    Raises :class:`InProcessRefused` in the game build, before the app is bound, or when neither an owner nor `system=True` is given."""
     if not _allowed():
         raise InProcessRefused("in-process tool calls are not available in the game build")
     app = _app
     if app is None:
         raise InProcessRefused("the app is not bound for in-process calls")
-    mark = InProcessCaller((owner or "").strip() or None)
+    who = (owner or "").strip() if isinstance(owner, str) else ""
+    if not who and not system:
+        raise InProcessRefused("an in-process tool call names the account it acts for, or says it is system-level")
+    mark = InProcessCaller(None if system else who)
 
     async def _marked(scope, receive, send):
         if scope.get("type") == "http":

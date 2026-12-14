@@ -998,7 +998,7 @@ async def action_daily_brief(owner: str, **kwargs) -> Tuple[str, bool]:
             # than constructing a fresh one (re-reads auth.json/sessions.json)
             # on every daily brief. Request-free path → cached fallback.
             from src.auth_helpers import shared_auth_manager
-            _allow_null = not shared_auth_manager().is_configured
+            _allow_null = not shared_auth_manager(fresh=True).is_configured
         except Exception:
             _allow_null = False
         db = SessionLocal()
@@ -2026,7 +2026,7 @@ async def action_cookbook_serve(
     import time as _time
     from pathlib import Path
     from core.atomic_io import atomic_write_json
-    from core.internal_call import in_process_client  # ORW-179: in process, no loopback token
+    from src.tool_implementations import in_process_client  # ORW-179: in process, no loopback token (ORW-1615: it fails closed on a missing owner)
     try:
         cfg = json.loads(command or "{}")
     except Exception:
@@ -2119,7 +2119,7 @@ async def action_cookbook_serve(
     if srv.get("platform"): body["platform"] = srv["platform"]
 
     try:
-        async with in_process_client(timeout=30) as client:
+        async with in_process_client(owner=owner, timeout=30) as client:  # ORW-1615: acts for the task's own account
             r = await client.post(f"{internal_api_base()}/api/model/serve",
                                   json=body)
             data = r.json() if r.content else {}
