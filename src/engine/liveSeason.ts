@@ -85,7 +85,8 @@ import {
   runFinale as buildFinaleScript, castJuryVote, juryLean, appealEffect, bestAppeal, gameRespectTerm, JURY_WEIGHTS,
   FINALE_APPEALS, bitterJurorExtra, bitterByPersonality, mannerLeanOf, type EvictionManner, type FinaleAppeal, type FinaleScript, type JuryRel,
 } from "./jury";
-import { MANNER_THRESHOLDS, MANNER_GRADING, MEND_TRACE } from "./juryConstants";
+import { MANNER_THRESHOLDS, MANNER_GRADING, MEND_TRACE, JURY_ROUNDTABLE } from "./juryConstants";
+import { JURY_HOUSE } from "./juryHouseConstants";
 import { RELATIONSHIP_CONSTANTS } from "./relationshipConstants";
 import { maybeFireTwist, triggeredTwist } from "./reserveTwists";
 import type { ReserveTwist, TwistEvent, TwistKind, TwistPlan, TwistSignals } from "./reserveTwists";
@@ -1552,6 +1553,8 @@ export interface SeasonCtx {
   juryGrudgeFor?: (juror: EntityId, finalist: EntityId) => number;
   jurorProfiles?: boolean;
   jurorProfileSalt?: string | number;
+  /** ORW-1609 (0129, `ORWELL_JURY_ROUNDTABLE`): the jury roundtable - each NPC juror's finale read leans a little toward how the jurors they talk to see the finalists (`roundtableNudges`). Absent => no term, byte-identical. */
+  juryRoundtable?: boolean;
   /**
    * ORW-318 (ORW-253 slice 6, Ryne approved 2026-11-12): the juror's voting style from their CHARACTER (`juryMinds.jurorArchetypeFor`) instead of an id hash.
    * Read only when `jurorProfiles` is on. Absent => the id-hash profile (pre-ORW-318).
@@ -3796,38 +3799,80 @@ function otherFinalist(finalists: [EntityId, EntityId], fin: EntityId): EntityId
   return finalists[0] === fin ? finalists[1] : finalists[0];
 }
 
+/** A2 / ORW-318: the juror's OWN voting profile (flag-gated; no rng), or undefined. */
+function jurorProfileFor(ctx: SeasonCtx, juror: EntityId): ReturnType<typeof jurorProfile> | undefined {
+  if (!ctx.jurorProfiles) return undefined;
+  const fromCharacter = ctx.jurorArchetypeFor?.(juror); // ORW-318: the juror's style from who they are
+  return fromCharacter ? profileOfArchetype(fromCharacter) : jurorProfile(juror, ctx.jurorProfileSalt ?? 0);
+}
+
+/** A juror's lean toward a finalist as its named parts (bond+manner+reliability, game respect, memory, grudge), the vote's own terms. Reads state only; no rng. */
+function jurorLeanParts(s: LiveSeasonState, ctx: SeasonCtx, f: FinaleProgress, juror: EntityId): (fin: EntityId) => number[] {
+  const prof = jurorProfileFor(ctx, juror);
+  // 0182 PR 3: the grudge adds only what the manner term and the memory term do not already count (`bitterJurorExtra`). No provider => exactly 0.
+  const bitterTerm = (fin: EntityId, mannerW: number): number => {
+    const raw = bitterByPersonality(ctx.juryGrudgeFor?.(juror, fin) ?? 0, prof?.archetype); // ORW-943: the grudge weighs by who the juror is (no profile => unchanged)
+    if (raw === 0) return 0;
+    const covered = mannerW * Math.max(0, -mannerLeanOf(mannerForVote(s, ctx, f, juror, fin))) + Math.max(0, -(ctx.juryMemoryFor?.(juror, fin) ?? 0));
+    return bitterJurorExtra(raw, covered);
+  };
+  return prof
+    ? (fin: EntityId): number[] => [
+        profiledLean(edgeAsJuryRel(s, juror, fin, ctx), mannerForVote(s, ctx, f, juror, fin), prof),
+        profiledWeights(prof).gameRespect * gameRespectTerm(s.resume?.[fin] ?? 0, s.resume?.[otherFinalist(f.finalists, fin)] ?? 0),
+        (ctx.juryMemoryFor?.(juror, fin) ?? 0),
+        bitterTerm(fin, profiledWeights(prof).manner),
+      ]
+    : (fin: EntityId): number[] => [
+        juryLean(edgeAsJuryRel(s, juror, fin, ctx), mannerForVote(s, ctx, f, juror, fin)),
+        // GAME RESPECT (ruling 2026-06-11): jurors weigh who actually PLAYED — the public resume
+        // (comp wins) splits the two finalists; a goat with no game starts every juror down a
+        // bounded notch. Grievance (manner) can still outvote it: bitter juries stay possible.
+        JURY_WEIGHTS.gameRespect * gameRespectTerm(s.resume?.[fin] ?? 0, s.resume?.[otherFinalist(f.finalists, fin)] ?? 0),
+        (ctx.juryMemoryFor?.(juror, fin) ?? 0), // B26: the juror's memory of the finalist (flag-gated provider)
+        bitterTerm(fin, JURY_WEIGHTS.manner), // 0182 PR 3: the bitter juror, net of manner + memory
+      ];
+}
+
+/**
+ * ORW-1609 (0129) - THE JURY ROUNDTABLE. Before the vote the NPC jurors talk it out, like the show: each juror's margin (their lean for the first finalist minus the second, before any talk)
+ * moves by `JURY_ROUNDTABLE.pull` of the mean margin of the jurors they actually talk to (the jury-house graph: symmetric affinity over `JURY_HOUSE.affinityEdge`), capped at `JURY_ROUNDTABLE.cap`.
+ * One round, every juror read from the same pre-talk margins, so the order of the jury does not matter. The player is neither moved nor a voice in the room (their read is their own, ADR 0003);
+ * a juror with no one they talk to is unmoved. No rng: the finale's draws are the same in number and order. Returns juror -> the signed shift of their margin toward the first finalist.
+ */
+export function roundtableNudges(jurors: readonly EntityId[], margin: (juror: EntityId) => number, talks: (a: EntityId, b: EntityId) => boolean): Map<EntityId, number> {
+  const base = new Map(jurors.map((j) => [j, margin(j)] as const));
+  const out = new Map<EntityId, number>();
+  for (const j of jurors) {
+    const peers = jurors.filter((k) => k !== j && talks(j, k));
+    if (peers.length === 0) continue;
+    const mean = peers.reduce((n, k) => n + base.get(k)!, 0) / peers.length;
+    const shift = Math.max(-JURY_ROUNDTABLE.cap, Math.min(JURY_ROUNDTABLE.cap, JURY_ROUNDTABLE.pull * mean));
+    if (shift !== 0) out.set(j, shift);
+  }
+  return out;
+}
+
 function precomputeVotes(s: LiveSeasonState, ctx: SeasonCtx, f: FinaleProgress, rng: RandomnessSource): Record<EntityId, EntityId> {
   const votes: Record<EntityId, EntityId> = { ...(f.votes ?? {}) };
+  const leanOf = (juror: EntityId): ((fin: EntityId) => number[]) => jurorLeanParts(s, ctx, f, juror);
+  // ORW-1609: the roundtable's shift per NPC juror, from everyone's pre-talk margin (the player-juror's recorded vote stays theirs; they are not a voice in the room).
+  const npcJurors = f.jury.filter((j) => !votes[j] && j !== ctx.player);
+  const nudge = ctx.juryRoundtable
+    ? roundtableNudges(npcJurors, (j) => { const p = leanOf(j); return sumVals(p(f.finalists[0])) - sumVals(p(f.finalists[1])); },
+        (a, b) => Math.max(ctx.rel.peek(a, b).affinity, ctx.rel.peek(b, a).affinity) > JURY_HOUSE.affinityEdge)
+    : undefined;
   for (const juror of f.jury) {
     if (votes[juror]) continue; // the player's own vote (recorded interactively) is kept
-    const fromCharacter = ctx.jurorProfiles ? ctx.jurorArchetypeFor?.(juror) : undefined; // ORW-318: the juror's style from who they are
-    const prof = ctx.jurorProfiles ? (fromCharacter ? profileOfArchetype(fromCharacter) : jurorProfile(juror, ctx.jurorProfileSalt ?? 0)) : undefined; // A2: this juror's OWN profile (flag-gated; no rng)
-    // 0182 PR 3: the grudge adds only what the manner term and the memory term do not already count (`bitterJurorExtra`). No provider => exactly 0.
-    const bitterTerm = (fin: EntityId, mannerW: number): number => {
-      const raw = bitterByPersonality(ctx.juryGrudgeFor?.(juror, fin) ?? 0, prof?.archetype); // ORW-943: the grudge weighs by who the juror is (no profile => unchanged)
-      if (raw === 0) return 0;
-      const covered = mannerW * Math.max(0, -mannerLeanOf(mannerForVote(s, ctx, f, juror, fin))) + Math.max(0, -(ctx.juryMemoryFor?.(juror, fin) ?? 0));
-      return bitterJurorExtra(raw, covered);
-    };
+    const prof = jurorProfileFor(ctx, juror);
     // ORW-639 (S-11): the lean as its named parts (the vote sums them left to right, exactly as before) so the hidden WHY can name each one.
-    const leanNames = ["bond-manner-reliability", "game-respect", "memory", "grudge"];
+    // ORW-1609: with the roundtable on, a fifth part: half the juror's margin shift toward the first finalist, half away from the second (absent when off, so the parts are as before).
+    const shift = nudge?.get(juror);
+    const leanNames = nudge ? ["bond-manner-reliability", "game-respect", "memory", "grudge", "roundtable"] : ["bond-manner-reliability", "game-respect", "memory", "grudge"];
     const wts = prof ? profiledWeights(prof) : JURY_WEIGHTS;
-    const leanParts = prof
-      ? (fin: EntityId): number[] => [
-          profiledLean(edgeAsJuryRel(s, juror, fin, ctx), mannerForVote(s, ctx, f, juror, fin), prof),
-          profiledWeights(prof).gameRespect * gameRespectTerm(s.resume?.[fin] ?? 0, s.resume?.[otherFinalist(f.finalists, fin)] ?? 0),
-          (ctx.juryMemoryFor?.(juror, fin) ?? 0),
-          bitterTerm(fin, profiledWeights(prof).manner),
-        ]
-      : (fin: EntityId): number[] => [
-          juryLean(edgeAsJuryRel(s, juror, fin, ctx), mannerForVote(s, ctx, f, juror, fin)),
-          // GAME RESPECT (ruling 2026-06-11): jurors weigh who actually PLAYED — the public resume
-          // (comp wins) splits the two finalists; a goat with no game starts every juror down a
-          // bounded notch. Grievance (manner) can still outvote it: bitter juries stay possible.
-          JURY_WEIGHTS.gameRespect * gameRespectTerm(s.resume?.[fin] ?? 0, s.resume?.[otherFinalist(f.finalists, fin)] ?? 0),
-          (ctx.juryMemoryFor?.(juror, fin) ?? 0), // B26: the juror's memory of the finalist (flag-gated provider)
-          bitterTerm(fin, JURY_WEIGHTS.manner), // 0182 PR 3: the bitter juror, net of manner + memory
-        ];
+    const leanParts = nudge
+      ? (fin: EntityId): number[] => [...leanOf(juror)(fin), (shift ?? 0) * (fin === f.finalists[0] ? 0.5 : -0.5)]
+      : leanOf(juror);
     const leanFor = (fin: EntityId): number => sumVals(leanParts(fin));
     // Each juror questioned BOTH finalists (18-Q&A), so each has a recorded appeal here — scored
     // symmetrically by the same `appealEffect`; the player's own answers are exactly as weighted as the NPC's.
