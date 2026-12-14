@@ -13,8 +13,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 CASES = [(1920, 1080, 1), (1280, 720, 1.5)]
 _HOUSE = [{"id": "npc:%d" % i, "name": "Houseguest Number %d" % i, "status": "active"} for i in range(1, 16)]
 _ME = {"id": "player", "name": "The Player", "status": "active"}
-_SEASONS = [{"season": n, "placement": 1 + n % 3, "result": "won" if n % 2 else "lost", "castSize": 16, "wins": n,
-             "winner": "Winner %d" % n, "runnerUp": "Runner %d" % n,
+_SEASONS = [{"season": n, "placement": 1 + n % 3, "result": "won" if n % 2 else "lost", "castSize": 16, "compWins": n,
+             "winnerName": "Winner %d" % n, "runnerUpName": "Runner %d" % n,
              "bestMove": {"kind": "alliance-built", "actor": "player", "subject": "npc:%d" % n},
              "worstBetrayal": {"kind": "vote-flip", "actor": "npc:%d" % n, "subject": "player"}} for n in range(1, 7)]
 _FACTS = [{"id": "f%d" % i, "content": "Houseguest Number %d said something worth remembering about the vote this week, at some length." % (i % 15 + 1),
@@ -23,15 +23,20 @@ _FACTS = [{"id": "f%d" % i, "content": "Houseguest Number %d said something wort
 # every visible control of a window: on screen, and at least 24px each way
 _PROBE = """(sel) => { const root = document.querySelector(sel); if (!root) return {missing: true};
   const R = root.getBoundingClientRect(); const W = window.innerWidth, H = window.innerHeight;
-  const off = [], small = [];
+  const off = [], small = [], blocked = [];
   for (const b of root.querySelectorAll('button, [role=button], a[href], input, select, textarea')) {
-    const r = b.getBoundingClientRect(); const cs = getComputedStyle(b);
+    let r = b.getBoundingClientRect(); const cs = getComputedStyle(b);
     if (!r.width || !r.height || cs.visibility === 'hidden' || cs.display === 'none') continue;
     const exempt = b.classList.contains('tap-exempt');   // the kit's window lights, exempt by its own ruling
     if (r.right > W + 1 || r.left < -1) off.push((b.id || b.className || b.tagName) + '');
+    // reachable: scrolled into view, its centre must hit the control itself (not clipped by a container that does not scroll, not covered by another element)
+    b.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    r = b.getBoundingClientRect();
+    const hit = document.elementFromPoint(Math.min(W - 1, Math.max(0, r.left + r.width / 2)), Math.min(H - 1, Math.max(0, r.top + r.height / 2)));
+    if (!exempt && (!hit || !(b === hit || b.contains(hit) || (b.type === 'checkbox' || b.type === 'radio') && (b.closest('label') || b.parentElement).contains(hit)))) blocked.push((b.id || b.className || b.tagName) + '');
     if (!exempt && (r.width < 24 || r.height < 24)) small.push((b.id || b.className || b.tagName) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
   }
-  return {win: [Math.round(R.left), Math.round(R.top), Math.round(R.right), Math.round(R.bottom)], W, H, off, small,
+  return {win: [Math.round(R.left), Math.round(R.top), Math.round(R.right), Math.round(R.bottom)], W, H, off, small, blocked,
           inside: R.left >= -1 && R.top >= -1 && R.right <= W + 1 && R.bottom <= H + 1,
           sideways: root.scrollWidth - root.clientWidth}; }"""
 
@@ -81,6 +86,7 @@ def _check(page, sel, vw, vh, dsf):
     assert got["inside"], "the window is not inside the screen: " + tag
     assert not got["off"], "a control is past the side of the screen: " + tag
     assert not got["small"], "a tap target is under 24px: " + tag
+    assert not got["blocked"], "a control cannot be clicked (clipped or covered): " + tag
     assert got["sideways"] <= 1, "the window scrolls sideways: " + tag
 
 
