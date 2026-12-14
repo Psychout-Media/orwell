@@ -21,13 +21,13 @@ WRITES = {
     "confide": ("auto-confide", "confide"),
     "exposeSecret": ("auto-expose-secret", "expose"),
     "tradeSecret": ("auto-trade-secret", "trade"),
-    "joinAlliance": ("auto-alliance", None),
-    "formAlliance": ("auto-alliance", None),
+    "joinAlliance": ("auto-alliance", "alliance"),
+    "formAlliance": ("auto-alliance", "alliance"),
 }
 #: what the read-only question may name for the removed extractors -> its counted name, and the reading kind that covers it
 REMOVED = {
     "move": ("auto-move-player", "move"),
-    "talk-alone": ("auto-talk-alone", "talk"),
+    "talk-alone": ("auto-talk-alone", "private-move"),
     "promise": ("auto-record-promise", "promise"),
     "deal": ("auto-record-deal", "pitch"),
     "offer-answer": ("auto-answer-deal-offer", "offer-answer"),
@@ -75,6 +75,12 @@ def _reading_kinds(owner) -> Optional[set]:
             return None
         res = _rt.take(owner) or {}
         kinds = {str(p.get("kind")) for p in res.get("proposals") or [] if isinstance(p, dict)}
+        for p in res.get("proposals") or []:  # ORW-1299: a private talk is a move or call-over with `private`, and an alliance is a pitch of that social kind: distinct from plain talk and plain pitch
+            if isinstance(p, dict):
+                if p.get("kind") in ("move", "call-over") and p.get("private"):
+                    kinds.add("private-move")
+                if p.get("kind") == "pitch" and p.get("socialKind") in ("form-alliance", "join-alliance"):
+                    kinds.add("alliance")
         if any(isinstance(p, dict) and p.get("offerAnswer") for p in res.get("proposals") or []):
             kinds.add("offer-answer")
         return kinds
@@ -135,8 +141,10 @@ async def read_turn(owner, last_user: str, narration: str, house: list, call) ->
         raw = await call(messages=[{"role": "system", "content": _PROMPT},
                                    {"role": "user", "content": f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S MESSAGE:\n{last_user[:800]}\n\nWHAT HAPPENED:\n{(narration or '')[:1500]}\n\nJSON:"}]) or ""
         import json
-        i, j = raw.rfind('{"commits"'), raw.rfind("}")
-        data = json.loads(raw[i:j + 1]) if i >= 0 and j > i else {}
+        i, j = raw.find("{"), raw.rfind("}")  # any spacing after the brace is valid JSON
+        data = json.loads(raw[i:j + 1]) if i >= 0 and j > i else None
+        if not isinstance(data, dict):
+            raise ValueError("no JSON object in the reply")
         out = []
         for c in data.get("commits") or []:
             kind = c.get("kind") if isinstance(c, dict) else None
@@ -147,4 +155,9 @@ async def read_turn(owner, last_user: str, narration: str, house: list, call) ->
         return out
     except Exception as exc:  # failsoft-ok: a measurement never touches the turn
         logger.debug("[shadow-extract] read_turn skipped: %s", exc)
+        try:  # the turn was counted but the question did not answer: it leaves the denominator, so a dead shadow model cannot lower the rate
+            from src import orwell_sync_ledger as _led
+            _led.note_counter(owner, "shadow-read-failed")
+        except Exception:  # failsoft-ok: telemetry only
+            pass
         return []
