@@ -16,32 +16,55 @@ import type { RandomnessSource } from "../../ports/RandomnessSource";
 import type { AvoidSets } from "../../domain/recentSeasons";
 import type { BornAbroad } from "../characterFactory";
 import table from "./world/birth-country-names.json";
+import byDecadeTable from "./world/birth-country-names-by-decade.json";
+import { NAMES_REFERENCE_YEAR } from "./worldNames";
 
 /** The youngest arrival age that takes a birth-country name (a teen or adult arrival). */
 export const BIRTH_COUNTRY_NAME_MIN_ARRIVAL = 13;
 
 const COUNTRIES = table.countries as unknown as Record<string, { F: string[]; M: string[] }>;
 
-/** The birth country's names for this sex, or undefined when this person keeps the SSA name. */
-export function birthCountryNameList(born: BornAbroad | undefined, gender: string | undefined): readonly string[] | undefined {
+const BY_DECADE = byDecadeTable.places as unknown as Record<string, Record<string, { F: string[]; M: string[] }>>;
+
+/** ORW-1517: the list of the published decade nearest the person's birth decade (a tie takes the later decade), or undefined when the place has no by-decade table or no age is given. */
+function decadeList(place: string, sex: "F" | "M", age: number | undefined): readonly string[] | undefined {
+  const decades = BY_DECADE[place];
+  if (!decades || age === undefined || !Number.isFinite(age)) return undefined;
+  const birthDecade = Math.floor((NAMES_REFERENCE_YEAR - age) / 10) * 10;
+  let best: string | undefined;
+  for (const d of Object.keys(decades)) {
+    if (best === undefined || Math.abs(Number(d) - birthDecade) < Math.abs(Number(best) - birthDecade) || (Math.abs(Number(d) - birthDecade) === Math.abs(Number(best) - birthDecade) && Number(d) > Number(best))) best = d;
+  }
+  const list = best === undefined ? undefined : decades[best]?.[sex];
+  return list && list.length ? list : undefined;
+}
+
+/** The birth country's names for this sex (and, where the place publishes them, this birth decade), or undefined when this person keeps the SSA name. */
+export function birthCountryNameList(born: BornAbroad | undefined, gender: string | undefined, age?: number): readonly string[] | undefined {
   if (!born || born.arrivedAge < BIRTH_COUNTRY_NAME_MIN_ARRIVAL) return undefined;
   const sex = gender === "woman" ? "F" : gender === "man" ? "M" : undefined;
   if (!sex) return undefined;
+  const dated = decadeList(born.place, sex, age);
+  if (dated) return dated;
   const list = COUNTRIES[born.place]?.[sex];
   return list && list.length ? list : undefined;
 }
 
-/** True when the given name is in the person's birth-country list (the ratchet's measure). */
-export function hasBirthCountryName(givenName: string, born: BornAbroad | undefined, gender: string | undefined): boolean {
-  return birthCountryNameList(born, gender)?.includes(givenName) ?? false;
+/** True when the given name is in the person's birth-country list (the ratchet's measure): the recent list, or any published decade's list for the place. */
+export function hasBirthCountryName(givenName: string, born: BornAbroad | undefined, gender: string | undefined, age?: number): boolean {
+  if (birthCountryNameList(born, gender, age)?.includes(givenName)) return true;
+  if (!born || born.arrivedAge < BIRTH_COUNTRY_NAME_MIN_ARRIVAL) return false;
+  const sex = gender === "woman" ? "F" : gender === "man" ? "M" : undefined;
+  if (!sex) return false;
+  return Object.values(BY_DECADE[born.place] ?? {}).some((d) => d[sex]?.includes(givenName));
 }
 
 /**
  * Draw a birth-country given name not in `used` (and, where possible, not a recent season's), weighted toward the top of the
  * list (rank r weighs 1/(r+1)). Undefined when this person keeps the SSA name or every name of the list is taken.
  */
-export function drawBirthCountryName(rng: RandomnessSource, born: BornAbroad | undefined, gender: string | undefined, used: ReadonlySet<string>, avoid?: AvoidSets): string | undefined {
-  const list = birthCountryNameList(born, gender);
+export function drawBirthCountryName(rng: RandomnessSource, born: BornAbroad | undefined, gender: string | undefined, used: ReadonlySet<string>, avoid?: AvoidSets, age?: number): string | undefined {
+  const list = birthCountryNameList(born, gender, age);
   if (!list) return undefined;
   const recent = new Set([...(avoid?.names ?? [])].map((n: string) => n.split(" ")[0]!.toLowerCase()));
   const lower = new Set([...used].map((u) => u.toLowerCase()));

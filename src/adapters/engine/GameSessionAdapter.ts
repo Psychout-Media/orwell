@@ -14407,7 +14407,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1437: a houseguest born abroad who came at 13 or older takes a given name from their birth country (own sub-stream; the SSA draw above is unchanged).
     const bc = new SeededRandom(hashSeed(`${seed}:birth-country-names`));
     npcs.forEach((n, i) => {
-      const pick = drawBirthCountryName(bc, n.character.bornAbroad, n.character.genderPresentation, new Set([...taken, ...given.filter((_, j) => j !== i)]), avoid);
+      const pick = drawBirthCountryName(bc, n.character.bornAbroad, n.character.genderPresentation, new Set([...taken, ...given.filter((_, j) => j !== i)]), avoid, n.character.age); // ORW-1517: the age picks the birth decade's list where the place publishes one
       if (pick !== undefined) given[i] = pick;
     });
     npcs.forEach((n, i) => {
