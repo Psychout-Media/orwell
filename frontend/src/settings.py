@@ -31,6 +31,9 @@ def _invalidate_caches():
 
 # ── Default values ──
 
+# Settings left out of DEFAULT_SETTINGS on purpose because unset they follow the deployment; the admin settings route still accepts an explicit value for each.
+DEPLOYMENT_FOLLOWING_KEYS = ("game_one_check_no_stitch", "game_shadow_extractors")
+
 DEFAULT_SETTINGS = {
     # ADR 0006 - the in-game time-of-day clock + nightly sleep economy (the engine's ORWELL_TIME_OF_DAY).
     # ON by default; the settings switch flips it on the LIVE engine (admin setTimeOfDay) with no restart.
