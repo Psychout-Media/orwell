@@ -50,8 +50,8 @@ def test_every_measured_gate_is_a_logged_gate():
 
 def test_belt_gates_log_without_a_message():
     from src import agent_gates as ag
-    assert ag.want_move(moved=False, turn_move_nudges=0, max_move_nudges=1, signal_in_user_message=True, signal_in_narration=False) is True
-    assert gate_log.stats()["byGate"]["belt-want-move"] == {"fired": 1, "skipped": 0}
+    ag.want_npc_move(npc_moved=False, turn_npc_move_nudges=0, max_npc_move_nudges=1, signal_in_narration=True)
+    assert gate_log.stats()["byGate"]["belt-want-npc-move"] == {"fired": 1, "skipped": 0}
 
 
 # ── the corpus ────────────────────────────────────────────────────────────────────────────────────────────────────
