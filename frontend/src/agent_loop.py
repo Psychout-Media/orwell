@@ -8596,7 +8596,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception:
         chat_helpers = None
     _rewrite = None
-    if not scene_broken and chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("scene-breaker")):  # ORW-1249 S4: with the rule promoted, the check judges the whole reply: no cut of the rest of the round and no cutaway line here
+    if not scene_broken and chat_helpers is not None and not _no_stitch_now() and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("scene-breaker")):  # ORW-1306: with the stitch paths off the held reply is not cut mid-scene  # ORW-1249 S4: with the rule promoted, the check judges the whole reply: no cut of the rest of the round and no cutaway line here
         try:
             if await chat_helpers.screen_streamed_scene_break(owner, clean):
                 scene_broken = True
@@ -8659,7 +8659,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     counted = await _headcount_wall_guard(screened, owner) if (screened.strip() and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("headcount-wall"))) else screened  # ORW-1249 S7: a promoted count rule judges the count in the check
     emptied_by_count = (bool(screened.strip()) and not counted.strip()) or emptied_by_repeat
     guarded = await _pre_emission_outcome_guard(counted, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {})) if counted.strip() else counted  # ORW-1249 S5
-    if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count:
+    if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count and not _no_stitch_now():  # ORW-1306: no cutaway line; an empty held reply gets the engine's plain line
         # T0-3: the pre-emission guard dropped EVERY sentence this chunk offered (each one asserted a
         # closed-set claim the board couldn't confirm) and the player has seen nothing yet this turn.
         # The removed fallback used to re-emit `clean` HERE — the exact unguarded, unverified prose the
@@ -10109,11 +10109,24 @@ def _hold_until_checked(game_mode) -> bool:
 _ONE_CHECK_NOTE = [False]
 
 
+_NO_STITCH_TURN: contextvars.ContextVar = contextvars.ContextVar("orw_no_stitch_turn", default=False)  # ORW-1306: set once per game turn; the guards below the turn loop read it
+
+
+def _no_stitch_now() -> bool:
+    """ORW-1306: this turn runs with the stitching and cutting paths off (the check's rewrite and the plain line are the only remedy)."""
+    return _NO_STITCH_TURN.get()
+
+
 def _no_stitch_setting() -> bool:
-    """ORW-1306 (S13, dark): the `game_one_check_no_stitch` setting alone. Fail-closed: any trouble reading it means False (today's paths run)."""
+    """ORW-1306 (S13): the `game_one_check_no_stitch` setting. Unset, it follows the deployment (ON when not production, so the dev season measures with the paths off; OFF in production
+    until the measurement passes); an explicit true/false wins. Fail-closed: any trouble reading it means False (today's paths run)."""
     try:
         from src import settings as _os
-        return bool(_os.get_setting("game_one_check_no_stitch", False))
+        v = _os.get_setting("game_one_check_no_stitch", None)
+        if isinstance(v, bool):
+            return v
+        from src.orwell_image_spend import is_prod
+        return not is_prod()
     except Exception as _fs_exc:  # failsoft-ok: an unreadable setting keeps today's paths
         _failsoft_note("agent_loop:_no_stitch_setting", _fs_exc)
         return False
@@ -10194,6 +10207,8 @@ class _HeldReply:
             self.text = d["text"]
             return
         beat = str(d.get("beat") or "").strip()
+        if _no_stitch_now():  # ORW-1306: no excision of a held reply's sentences; the check judges it whole
+            return
         try:
             from routes.chat_helpers import strip_ungrounded_closed_set
             cleaned, excised = await strip_ungrounded_closed_set(self.owner, self.text, self.tools)
@@ -11010,7 +11025,8 @@ async def _stream_agent_loop_impl(
     _oc_owns_pd = _oc_on and _oc_owns_predisplay()
     _oc_done = False
     _OC_JUDGES_NOTES.set(bool(_oc_on and _oc_defers("planning-note")))  # ORW-1305: until the check runs, notes stay in the held reply for it (edge: stripped; in prose: rewritten)
-    _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13 (dark): the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
+    _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13: the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
+    _NO_STITCH_TURN.set(bool(_oc_no_stitch and _hold_until_checked(game_mode)))  # ORW-1306: the guards below the loop (scene screen, cutaway, round-end excision) read this
     _oc_tail = ""
     _oc_regr0: list = []  # ORW-1249 S3: the re-ground queue as this turn found it; what a replaced-by-plain-line draft's rules queued on top of it is taken back
     if _oc_on:
@@ -14875,7 +14891,7 @@ async def _stream_agent_loop_impl(
             # already streamed earlier this turn (e.g. a pre-finalize nudge round) so the retry never
             # reads as "narrate the whole thing again" — the same guard every sibling re-prompt in this
             # block carries (see `test_source_pin_casting_finalize_force_reprompts_carry_the_same_gate`).
-            if (_casting_finalized_this_turn and not _premiere_opener_refire_used
+            if (_casting_finalized_this_turn and not _premiere_opener_refire_used and not _oc_no_stitch  # ORW-1306: no second generation; the held reply gets the plain line
                     and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
                     and not (_visible_chars_at_finalize is not None
                              and len(full_response.strip()) > _visible_chars_at_finalize)):
