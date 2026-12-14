@@ -61,7 +61,7 @@ def _drive(stack, tag, monkeypatch, rewrite):
     ent = _entrance(stack)
     ahead = [name for name in ent["arrivedNames"] if name not in released]
     who = ahead[0]
-    draft = f'{OPENER}\n\n@[{who}] - "{_line(who)}."\n\n'
+    draft = f'{OPENER}\n\nThe {tag} night goes on.\n\n@[{who}] - "{_line(who)}."\n\n'  # distinct per test: the FE keeps the last reply per game (a repeat of it is dropped before the check), and both tests share one FE
     STUB.script.append({"deltas": [draft], "delay": 0, "tool_calls": [{"name": "advanceGame", "args": {}}]})
     STUB.rewrite_script.append(rewrite(who))
     body = _send(stack, sid, "Here we go?", f"{tag}-draft")
