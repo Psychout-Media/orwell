@@ -634,6 +634,10 @@ Then("what the new arrival brought spreads juror to juror, retold, and never to 
   const told = sb.engine.knowledge.knownTo(PLAYER).filter((f) => { const t = tellerOf(f); return t !== undefined && jurorSet.has(t); });
   for (const f of told) {
     const ev = log.find((e) => e.id === f.sourceEventId);
+    // A juror told the player something in the main house BEFORE being seated (an ordinary gossip pass while still a houseguest) is not the jury house's telling: only tellings from the teller's seat on are held to this rule.
+    const evAt = log.findIndex((e) => e.id === f.sourceEventId);
+    const tellerSeat = seats[tellerOf(f)!];
+    if (tellerSeat !== undefined && evAt >= 0 && evAt < tellerSeat) continue;
     assert.ok(ev && ev.type === "surfacing", "anything a juror passed the player came through askJuror's telling, never the gossip pass");
   }
 });
