@@ -68,11 +68,21 @@ def _frame(error: str, status: int, **extra) -> str:
     return f'event: error\ndata: {json.dumps({"error": error, "status": status, "terminal": True, **extra})}\n\n'
 
 
+def _note_outcome(ok: bool) -> None:
+    """ORW-1475: the turn's result for the update's post-takeover watch (src/turn_outcomes.py)."""
+    try:
+        from src import turn_outcomes
+        turn_outcomes.note(ok)
+    except Exception:  # failsoft-ok: the watch's counter is an extra
+        pass
+
+
 async def guard_stream(stream_factory, *, session: Any, user: Any, live_game: bool = True, on_finish=None):
     """Wrap the turn's SSE producer so it ALWAYS ends in a typed terminal chunk: an exception out of the generator, or a normal exit that never emitted ``[DONE]``, becomes a clean
     ``event: error`` (neutral text, `retry: true`) plus ``[DONE]`` on the wire, instead of the body dropping. A body that ends with no ``[DONE]`` reads in the browser as a network drop and
     triggers its auto-recovery; ending cleanly removes that trigger at the source. A client disconnect (cancel / generator exit) is re-raised untouched: the detached run lives on."""
     saw_done = False
+    failed = False
     rows_before = None
     try:
         from src import orwell_sync_ledger as _led
@@ -89,6 +99,8 @@ async def guard_stream(stream_factory, *, session: Any, user: Any, live_game: bo
     except Exception as e:  # noqa: BLE001 - convert ANY generator failure into a surfaced, retryable error
         logger.exception("chat_stream generator failed (session %s)", session)
         handle(user, session, e, rows_before=rows_before, live_game=live_game)
+        failed = True
+        _note_outcome(False)
         if not saw_done:
             yield _frame(NEUTRAL_MESSAGE, 500, retry=True, code="turn-failed")
             yield "data: [DONE]\n\n"
@@ -99,6 +111,8 @@ async def guard_stream(stream_factory, *, session: Any, user: Any, live_game: bo
                 on_finish()
             except Exception:  # pragma: no cover
                 pass
+    if saw_done and not failed:
+        _note_outcome(True)
     if not saw_done:
         # The generator returned without ever emitting [DONE] (an empty / dropped upstream stream): close the body with a typed terminal.
         yield _frame("The stream ended without a reply.", 502, retry=True)
