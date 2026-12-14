@@ -418,8 +418,6 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
     if not f:
         return _content_free(n, announced=fact_kind != "outcome")
     if fact_kind == "presence" and "present" in f:
-        if subject and subject in f["present"]:   # ORW-1288: a houseguest who IS here written leaving with no exit handed over (a departure finding)
-            return f"{subject} is still here: the game has not handed over their exit, so keep them in the room. The people here with the player are {_join(f['present'])}."
         who = f"{subject} is not here. " if subject else ""
         return who + f"the only people here with the player are {_join(f['present'])}."
     if fact_kind == "asleep" and "asleep_here" in f:

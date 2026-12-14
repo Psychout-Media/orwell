@@ -71,10 +71,42 @@ def test_control_a_departure_the_engine_handed_over_is_shown_as_written(monkeypa
     _on(monkeypatch)
     calls = _rw(monkeypatch, _REDO)
     shown, _stored, _extra = _run(monkeypatch, [{"deltas": [CLEAN_A, DEPARTURES[1], TAIL]}], state=board)
-    assert calls == [] and "leaves the room" in shown
+    assert calls == [] and "leaves the room" in shown and _no_fe_moves == []
 
 
 def test_control_leaving_an_object_is_not_a_departure():
     from routes import chat_helpers as ch
     for s in ("Ana Reed leaves the cup on the counter.", "Ana Reed says she left her notes upstairs.", "Ana Reed walks over to the sink."):
         assert not ch._departure_staged(s, "Ana Reed"), s
+
+
+def test_a_denied_or_considered_departure_is_not_a_departure():
+    from routes import chat_helpers as ch
+    for s in ("Ana Reed doesn't leave the room.", "Ana Reed thinks about leaving the room.", "Ana Reed wants to leave the room."):
+        assert not ch._departure_staged(s, "Ana Reed"), s
+
+
+def test_a_departure_finding_names_nobody_so_the_correction_does_not_say_they_are_absent():
+    import asyncio
+    from src.one_check_rules import presence
+    from routes import chat_helpers as ch
+
+    async def fake(owner, text, **kw):
+        kw["report"].append((0, text, "Ana Reed", 1))
+    snap = {"whereabouts": {"present": ["Ana Reed", "Bo Lane"]}}
+
+    class Ctx:
+        owner = "u"
+    orig = ch.screen_presence_wall
+    ch.screen_presence_wall = fake
+    try:
+        hits = asyncio.run(presence.presence_hits("Ana Reed leaves the room.", snap, Ctx()))
+    finally:
+        ch.screen_presence_wall = orig
+    assert len(hits) == 1 and hits[0].subject == ""
+
+
+def test_a_yes_that_carries_a_pledge_keeps_its_offer_answer():
+    from src import reading_call as rc
+    src = open(rc.__file__, encoding="utf-8").read()
+    assert 'p["kind"] in ("pitch", "talk", "promise")' in src
