@@ -11320,11 +11320,11 @@ async def _stream_agent_loop_impl(
         _scrub_active = _is_live_game
     _turn_advance_nudges = 0
     _guardrail_reprompts = 0  # ORW-1433: soft re-prompts actually sent this turn (success-gated: a skipped nudge is not counted)
+    _scene_belt_repaired = False   # ORW-1310: the after-reply scene extractor recorded this turn's scene (so a 'propose-record' verdict was already handled)
     _turn_record_nudges = 0
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
     # post-loop overseer/faithfulness hooks then died on UnboundLocalError (live E-1 soft-fails `overseer:hook-error` / `faith:gate-error`) — skipping both gates that turn.
     _want_record = False
-    _scene_belt_repaired = False   # ORW-1310: the after-reply scene extractor recorded this turn's scene (so a 'propose-record' verdict was already handled)
     # ORW-10 (live replay 6): these two are assigned only inside the conditional finishing block, but the post-loop overseer/faithfulness hooks read them on EVERY turn - a turn that ended on an ask_user question
     # skipped the block and the hook died on UnboundLocalError (soft-fail overseer:hook-error). Defined here so every path has a value.
     _is_lull = False
