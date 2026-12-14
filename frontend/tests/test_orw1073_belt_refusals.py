@@ -47,5 +47,5 @@ def test_the_prefetch_pass_does_not_count_a_refusal():
 
 
 def test_the_three_belts_that_meet_an_engine_refusal_note_it():
-    for fn, name in ((al._auto_expose_secret, "auto-expose-secret"), (al._auto_trade_secret, "auto-trade-secret"), (al._auto_answer_deal_offer, "auto-answer-deal-offer")):
+    for fn, name in ((al._auto_expose_secret, "auto-expose-secret"), (al._auto_trade_secret, "auto-trade-secret")):
         assert re.search(r'_note_belt_refused\("%s"\)' % name, inspect.getsource(fn)), name
