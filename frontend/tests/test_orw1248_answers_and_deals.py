@@ -133,3 +133,12 @@ def test_a_card_decision_owning_the_turn_leaves_the_offer_open_and_the_next_read
     eng2.offer = eng.offer
     assert go(read(yes("accept")), eng2) is True
     assert ("submit", "deal-offer", "accept") in eng2.calls and eng2.offer is False
+
+
+def test_a_walk_and_a_new_deal_pitch_in_one_message_records_both():
+    """ORW-1629: the move used to swallow the pitch (the pitch path ran only with no move)."""
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal till the jury")
+    pitch["dealKind"] = "safety"
+    assert go(read(P("move", room="kitchen"), pitch), eng) is True
+    assert ("makeDeal", "hg1", "safety") in eng.calls
