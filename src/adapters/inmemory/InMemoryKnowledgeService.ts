@@ -104,7 +104,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
 
   surfaceInformationTo(
     entity: EntityId,
-    fact: { content: string; subject?: EntityId; confidence?: number; factId?: string; sounded?: string; gist?: string },
+    fact: { content: string; subject?: EntityId; heardAbout?: EntityId; confidence?: number; factId?: string; sounded?: string; gist?: string },
     pathway: string,
   ): KnowledgeFact | null {
     // Anti-sycophancy anchor (A4): a surfacing must trace to a REAL source. An unanchored "fact" —
@@ -132,7 +132,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
     const gist = fact.gist ?? (teller === undefined ? undefined : this.gistBehind(teller, fact.content));
     return this.pushKnown(entity, {
       ...(gist !== undefined ? { gist } : {}),
-      content: fact.content, pathway, sourceEventId, ts, subject: fact.subject, ...(fact.factId !== undefined ? { factId: fact.factId } : {}), ...(sounded !== undefined ? { sounded } : {}),
+      content: fact.content, pathway, sourceEventId, ts, subject: fact.subject, ...(fact.heardAbout !== undefined ? { heardAbout: fact.heardAbout } : {}), ...(fact.factId !== undefined ? { factId: fact.factId } : {}), ...(sounded !== undefined ? { sounded } : {}),
       ...(fact.confidence !== undefined ? { confidence: fact.confidence } : {}),
     });
   }
@@ -217,7 +217,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
   private pushKnown(
     entity: EntityId,
     f: {
-      content: string; pathway: string; ts: number; sourceEventId?: string; subject?: EntityId;
+      content: string; pathway: string; ts: number; sourceEventId?: string; subject?: EntityId; heardAbout?: EntityId;
       factId?: string; source?: EntityId; confidence?: number; hops?: number;
       distortion?: number; originalContent?: string; sounded?: string; gist?: string;
     },
@@ -229,6 +229,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
       ts: f.ts,
       ...(f.sourceEventId !== undefined ? { sourceEventId: f.sourceEventId } : {}),
       ...(f.subject !== undefined ? { subject: f.subject } : {}),
+      ...(f.heardAbout !== undefined ? { heardAbout: f.heardAbout } : {}),
       ...(f.factId !== undefined ? { factId: f.factId } : {}),
       ...(f.source !== undefined ? { source: f.source } : {}),
       // C14: every entry seam (surfacing, seeding, gossip) clamps certainty into [0,1].
