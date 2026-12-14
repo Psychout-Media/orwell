@@ -669,7 +669,8 @@ export interface SessionSnapshot extends SessionCore {
    * without it loads as before (the streams start fresh), so no schema bump. Every other draw in the live
    * path is a keyed hash of the game seed plus its own key, with nothing to save.
    */
-  streamPos?: { tick?: number; commands?: number };
+  /** `commandsSeason` (ORW-853): the player-action stream was keyed on the season seed and the user; absent = an older save on the per-user stream. */
+  streamPos?: { tick?: number; commands?: number; commandsSeason?: true };
   /** ORW-730: the in-game hour and absolute hour of the last off-screen society tick (the tick's debounce anchors) and the play-clock reading (tick seeds are keyed on it), engine-only like `streamPos`. Optional and additive. */
   tickAnchors?: { hour?: number; abs?: number; clock?: number };
 }
@@ -1095,6 +1096,8 @@ export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: Se
   // streamPos (ORW-730): a seeded stream's position only moves forward (a restore must not rewind it and reroll draws already made).
   if ((earlier.streamPos?.tick ?? 0) > (later.streamPos?.tick ?? 0)) return "streamPos.tick";
   if ((earlier.streamPos?.commands ?? 0) > (later.streamPos?.commands ?? 0)) return "streamPos.commands";
+  // ORW-853: once the player-action stream is keyed on the season, it stays keyed (losing the marker would resume on the per-user stream and change every later roll); an older save may gain it.
+  if (earlier.streamPos?.commandsSeason && !later.streamPos?.commandsSeason) return "streamPos.commandsSeason";
 
   // bonds, grudges, group identity (ORW-606): the season-long stores of Theme 3 are never thinned. (Room tenure is deliberately outside: it resets whenever a houseguest moves.)
   if (!bondStoreSuperset(later.live?.bonds, earlier.live?.bonds)) return "bonds";
