@@ -5435,6 +5435,32 @@ def _name_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bo
     return False
 
 
+# ORW-1288 (TC-2.11): a narrated ENTRANCE into the player's room. The engine alone moves houseguests: an arrival the story writes that the world block did not hand over is a presence failure of the
+# one check (the reply is written again), no longer a move the front end records from the prose. An entrance is the name, then (within two words) a verb of coming in that needs no direction
+# ("enters", "arrives", "appears") or one that takes it ("walks in", "comes over", "steps into the room").
+_ENTRANCE_BARE = r"enter|enters|entered|entering|arrive|arrives|arrived|arriving|appear|appears|appeared|joins|joined|rejoins|rejoined"
+_ENTRANCE_DIR = (r"walk|walks|walked|come|comes|came|coming|step|steps|stepped|stroll|strolls|strolled|wander|wanders|wandered|slip|slips|slipped|stride|strides|strode|saunter|saunters|"
+                 r"sauntered|drift|drifts|drifted|burst|bursts|barge|barges|barged|pad|pads|padded|stomp|stomps|stomped|breeze|breezes|breezed|pop|pops|popped|show|shows|showed")
+_ENTRANCE_PARTICLE = r"(?:in|into|inside|over|up|through|toward|towards|across|along|around|out\s+of|down|downstairs|upstairs|from)\b"
+
+
+def _arrival_staged(sentence: str, name: str) -> bool:
+    """True when the narration (quoted speech blanked) has `name` come into the scene."""
+    narr = _narration_only(sentence or "", False)[0]
+    n = re.escape(name)
+    bare = rf"\b{n}(?:['\u2019]s)?\b(?:\s+\w+){{0,2}}?\s+(?:{_ENTRANCE_BARE})\b"
+    directed = rf"\b{n}(?:['\u2019]s)?\b(?:\s+\w+){{0,2}}?\s+(?:{_ENTRANCE_DIR})\s+(?:{_ENTRANCE_PARTICLE}|up\s+to\b)"
+    return bool(re.search(bare, narr, re.IGNORECASE) or re.search(directed, narr, re.IGNORECASE))
+
+
+def _arrival_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bool:
+    """`_arrival_staged` by the full name, or by the first name alone when it is unique across the roster."""
+    if _arrival_staged(sentence, full_name):
+        return True
+    parts = full_name.split()
+    return len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1 and _arrival_staged(sentence, parts[0])
+
+
 # ORW-1514 (1): "Bo's at the door" is "Bo is at the door", a placement as much as "Bo Lane at the door". Only the NEARNESS prepositions count (never "in" or "on": "Bo's in the
 # kitchen" reports where someone is, "Bo's on the block" is game status), and never a room or an area of the house ("Bo's at the pool" puts him elsewhere).
 _CONTRACTION_NEAR_ALT = r"at|by|beside|near|next\s+to|against|behind|in\s+front\s+of|across\s+from"
@@ -5583,10 +5609,10 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
             if n not in _exempt and (_who == str(n).lower() or (_who == first and first_counts.get(first, 0) <= 1)):
                 return n
     for n in facts.get("evicted") or ():
-        if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
+        if n not in _exempt and (_name_staged_unique(_narr_only, n, first_counts) or _arrival_staged_unique(_narr_only, n, first_counts)):
             return n
     for n in facts.get("active_offscene") or ():
-        if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
+        if n not in _exempt and (_name_staged_unique(_narr_only, n, first_counts) or _arrival_staged_unique(_narr_only, n, first_counts)):  # ORW-1288: an entrance nobody called for
             return n
     # ORW-249 (the hard roster): someone in an ADJACENT room who is staged speaking or acting IN the player's scene is as absent as someone across the house. The one legitimate form is the
     # glimpse/overhear framed as the OTHER room ("you hear Mara laughing in the backyard", "from next door, Mara's voice..."), which stays.
@@ -5600,7 +5626,7 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
             if n in _exempt:
                 continue
             if not _elsewhere:
-                if _name_staged_unique(_narr_only, n, first_counts):  # ORW-1235: next door too, a quoted mention is not a placement
+                if _name_staged_unique(_narr_only, n, first_counts) or _arrival_staged_unique(_narr_only, n, first_counts):  # ORW-1235: next door too, a quoted mention is not a placement
                     return n
             elif _name_staged_unique(_narr, n, first_counts):
                 return n
