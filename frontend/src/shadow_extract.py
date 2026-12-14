@@ -183,8 +183,8 @@ async def read_turn(owner, last_user: str, narration: str, house: list, call) ->
         import json
         i, j = raw.find("{"), raw.rfind("}")  # any spacing after the brace is valid JSON
         data = json.loads(raw[i:j + 1]) if i >= 0 and j > i else None
-        if not isinstance(data, dict):
-            raise ValueError("no JSON object in the reply")
+        if not isinstance(data, dict) or not isinstance(data.get("commits"), list):
+            raise ValueError("no commits list in the reply")  # `{}` or `{"commits": null}` answered nothing: a failed read, not a clean turn
         out = []
         for c in data.get("commits") or []:
             kind = c.get("kind") if isinstance(c, dict) else None

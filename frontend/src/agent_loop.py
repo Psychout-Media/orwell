@@ -6633,7 +6633,7 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         join_id = obj.get("join")
         if isinstance(join_id, str) and join_id in pitches:
             res = await _backfill_with_cas(owner, _oe.join_alliance, join_id, user=owner, defer_fold=True)
-            if isinstance(res, dict) and res.get("id") and not res.get("error"):
+            if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                 logger.info(f"[orwell] auto-joined alliance {join_id} user={owner}")
                 if isinstance(applied_out, list):
                     applied_out.append(join_id)
@@ -6644,10 +6644,10 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         if not _any and isinstance(inviter_id, str) and inviter_id in roster and inviter_id not in refused_join:
             # ORW-1178: the yes answered a houseguest's own invitation. The engine reads the alliance that houseguest is really in (or founds one with them); the narrated roster never decides it.
             res = await _backfill_with_cas(owner, _oe.join_alliance, "", user=owner, defer_fold=True, inviter=inviter_id)
-            if isinstance(res, dict) and res.get("id") and not res.get("error"):
+            if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                 logger.info(f"[orwell] auto-joined the inviter's alliance user={owner}")
                 if isinstance(applied_out, list):
-                    applied_out.append(res.get("id"))
+                    applied_out.append(res.get("id")) if res.get("id") else None
                 _any = True
             else:
                 logger.info(f"[orwell] auto-join inviter alliance: the engine declined - nothing recorded user={owner}")
@@ -6660,10 +6660,10 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
             if len(group_ids) >= 2:
                 group_label = form.get("name") if isinstance(form.get("name"), str) else ""
                 res = await _backfill_with_cas(owner, _oe.form_alliance, group_label.strip()[:60], group_ids, user=owner, defer_fold=True)
-                if isinstance(res, dict) and res.get("id") and not res.get("error"):
+                if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                     logger.info(f"[orwell] auto-formed alliance with {len(group_ids)} houseguests user={owner}")
                     if isinstance(applied_out, list):
-                        applied_out.append(res.get("id"))
+                        applied_out.append(res.get("id")) if res.get("id") else None
                     _any = True
                 else:
                     logger.info(f"[orwell] auto-form alliance: the engine declined - nothing recorded user={owner}")
@@ -13713,9 +13713,9 @@ async def _stream_agent_loop_impl(
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
-                        if _sx_on:
+                        if _sx_on and _turn_narration_visible:  # ORW-1629: a reply the guards emptied was never shown: nothing to measure (and never the raw rounds)
                             _sx.note_turn(owner)
-                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration, _house,
+                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration_visible, _house,  # ORW-1629: what the player was shown, not the reasoning or the cut sentences
                                                 lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
                                                                        call_class="utility-extraction", user=_meter_user(owner), **kw))
                         # 0075: the player pressed an ally to open up but the model never called confide, so
