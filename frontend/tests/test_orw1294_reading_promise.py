@@ -109,6 +109,5 @@ def test_the_scene_belt_drops_only_the_players_own_promise_when_the_reading_took
     block = src[i:i + 500]
     assert 'assurance and "from" not in assurance' in block and 'promise and "from" not in promise' in block  # a houseguest's promise ("from" set) is untouched
     assert "and not _reading_promised(owner, _last_user_for_confide))  # ORW-1294" in src                    # the voiced-promise belt
-    assert "if not _reading_promised(owner, _extract_last_user_message(messages)) and _gates.want_promise_backfill(" in src  # the ORW-860 back-fill
     pc = open(os.path.join(here, "src", "plan_commit.py")).read()
     assert "_rc_pc.enabled() and _rd.promise_took(owner)" in pc

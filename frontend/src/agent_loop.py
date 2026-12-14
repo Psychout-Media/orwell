@@ -5576,7 +5576,6 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
 # ORW-860: a promise typed on a turn the MODEL recorded itself. The scene belt (`_auto_record_scene`) runs only when the model recorded nothing, and the model's own recordInteraction seldom carries
 # the optional `assurance` / `promise`, so a casual promise on such a turn reached no ledger and no later decision. This belt reads the player's OWN typed words and writes the promise through the
 # same closed-set door, as a content-only scene (no `kind`, no consequence: the model's scene already folded its relationship impact, so nothing folds twice).
-_MAX_PROMISE_NUDGES_PER_TURN = 1
 _PROMISE_COMMIT_RE = re.compile(
     r"\b(?:i(?:'ll| will| won't| will not| shall not| promise| swear| vow| guarantee)|i(?:'m| am) (?:with|not (?:going|gonna)|going to|gonna)|you(?:'re| are) (?:safe|good)|you(?:'ve| have) (?:got )?my|"
     r"(?:got|have) your back|count on me|my word|on my (?:life|honou?r)|never (?:put|nominate|vote|evict|touch))", re.I)
@@ -5602,19 +5601,6 @@ def _model_recorded_a_promise(tool_events) -> bool:
     return False
 
 
-_PROMISE_EXTRACT_INSTRUCTIONS = (
-    "You read ONE thing: the PLAYER'S OWN typed words to the people around them in a Big Brother house. Decide whether the player made an explicit promise about what they themselves will or will not do. "
-    "Reply with one JSON object only: "
-    '{"withIds":["<roster id of each houseguest the promise was made to>"],'
-    '"assurance":{"kind":"<safe|vote|loyal>"},'
-    '"promise":{"what":"<the promise kind>","subject":"<houseguest id it concerns>"}}. '
-    "Use `assurance` for a cheap, explicit promise: 'you're safe with me' (safe), 'you have my vote' (vote), 'I'm with you' (loyal). A promise to vote someone OUT is never an assurance or a promise: leave it out, and leave out anything conditional ('if'), hedged or an attempt ('I will try'). "
-    "Use `promise` for an explicit promise about what the player will or will not do on the board; `what` must be exactly one of: no-nominate (will not nominate them), no-evict-vote (will not vote them out), "
-    "use-veto-on (will use the veto on them), not-use-veto-on (will not use the veto on them), final-two (will take them to the final two). `subject` is left out when it concerns the one spoken to. "
-    "Give at most one of the two, whichever fits the words better. Never for a hint, a hope, a threat, a joke, a question or a mere wish, and never about anything the player did not say. "
-    'When the player made no such promise, or you cannot tell who it was made to, reply {"withIds":[]}.')
-
-
 def _reading_promised(owner, text=None) -> bool:
     """ORW-1294: the turn reading proposed a promise in THIS message and the engine disposed it: the promise belts stand down (one promise, decided once). False when the reading is off, failed, or the mark belongs
     to an earlier message, so with the reading off every belt behaves exactly as before."""
@@ -5637,68 +5623,6 @@ def _reading_heard_a_deal(owner) -> bool:
         return any(isinstance(p, dict) and (p.get("kind") == "promise" or (p.get("kind") == "pitch" and (p.get("dealKind") or not p.get("socialKind"))))
                    for p in ((_rt.take(owner) or {}).get("proposals") or []))
     except Exception:  # failsoft-ok: the word-list gate still stands
-        return False
-
-
-async def _auto_record_promise(last_user, house, endpoint_url, model, headers, owner, session_id=None) -> bool:
-    """ORW-860: the promise back-fill for a model-recorded turn (see the block comment above). Success-gated: True only when a promise was actually staged or written. Fail-closed on any hiccup."""
-    try:
-        from src.llm_core import llm_call_async
-        from src import orwell_engine as _oe
-        roster = "\n".join(f'{h.get("id")} = {h.get("name")}' for h in house if h.get("id") and h.get("name"))
-        if not roster or not _player_message_commits(last_user) or _is_ooc_aside_text(last_user):
-            return False
-        msgs = [{"role": "system", "content": _EXTRACTION_UNTRUSTED_FENCE + _PROMISE_EXTRACT_INSTRUCTIONS},
-                {"role": "user", "content": f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S WORDS:\n{(last_user or '')[:800]}\n\nJSON:"}]
-        _note_belt_attempt("auto-record-promise")  # ORW-1042: the gate passed; the extraction call is next
-        raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0, max_tokens=1500, timeout=45,
-                                   call_class="utility-extraction", user=_meter_user(owner))
-        obj = _last_json_object_with_key(raw or "", "withIds")
-        if obj is None:
-            return False
-        valid = {h.get("id") for h in house}
-        ids, _rej = _normalize_with_ids(obj.get("withIds"), valid)
-        if not ids:
-            return False
-        try:  # only people actually in the room heard it (engine whereabouts); a failed read fails open, like the scene belt
-            wb = await _oe.whereabouts(user=owner)
-            present = ({p.get("id") for p in (wb.get("present") or []) if isinstance(p, dict)} if isinstance(wb, dict) else None)
-            if present is not None:
-                present = present - _out_of_earshot_ids(wb)  # ORW-1167: a promise is heard only by who is in earshot
-        except Exception:
-            present = None
-        if present is not None:
-            ids = [i for i in ids if i in present]
-            if not ids:
-                return False
-        # The promiser is always the player here: the words are the player's own, so `by` is never read from the model.
-        a_raw, p_raw = obj.get("assurance"), obj.get("promise")
-        assurance = _validate_assurance({"kind": a_raw.get("kind")}, ids) if isinstance(a_raw, dict) else None
-        promise = _validate_promise({"what": p_raw.get("what"), "subject": p_raw.get("subject")}, ids, valid) if isinstance(p_raw, dict) else None
-        if assurance and promise:
-            assurance = None  # one proposal per scene, and the typed promise writes the matching assurance row itself
-        if assurance or promise:
-            _unfit = _promise_words_unfit(last_user, "vote" if (assurance and assurance.get("kind") == "vote") or (promise and promise.get("what") == "no-evict-vote") else "loyal")
-            if _unfit:  # ORW-1069: the player's own words are checked for polarity and firmness before anything is staged
-                _note_validator_drop("player-promise", _unfit)
-                return False
-        if not assurance and not promise:
-            return False
-        content = (last_user or "").strip()[:400]
-        from routes import chat_helpers as _ch_idem
-        key = _ch_idem._mint_idempotency_key()
-        if session_id is not None:
-            from src import fold_ledger as _fl
-            _fl.stage_pending_fold(owner, session_id, content=content, with_ids=ids, kind=None, consequence=None, felt_minutes=None, idempotency_key=key,
-                                   assurance=assurance, promise=promise)
-            logger.info(f"[orwell] staged a typed promise for deferred settle (ORW-860, with={ids}) user={owner}")
-            return True
-        if await _backfill_with_cas(owner, _oe.record_interaction, content, with_ids=ids, user=owner, defer_fold=True, idempotency_key=key,
-                                    **({"assurance": assurance} if assurance else {}), **({"promise": promise} if promise else {})) is None:
-            return False
-        return True
-    except Exception as _e:
-        logger.warning(f"[orwell] promise back-fill failed: {_e}")
         return False
 
 
@@ -11620,7 +11544,6 @@ async def _stream_agent_loop_impl(
     _turn_advance_nudges = 0
     _guardrail_reprompts = 0  # ORW-1433: soft re-prompts actually sent this turn (success-gated: a skipped nudge is not counted)
     _turn_record_nudges = 0
-    _turn_promise_backfills = 0  # ORW-860
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
     # post-loop overseer/faithfulness hooks then died on UnboundLocalError (live E-1 soft-fails `overseer:hook-error` / `faith:gate-error`) — skipping both gates that turn.
     _want_record = False
@@ -13979,7 +13902,7 @@ async def _stream_agent_loop_impl(
                     async def _bank_belt_chain_ordered(_touched, _touched_deal) -> None:
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
                         nonlocal _turn_deal_nudges, _turn_record_nudges, _turn_confide_nudges, _turn_offer_nudges
-                        nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges, _turn_promise_backfills
+                        nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         _deal_folded_ids: set = set()  # ORW-1042 4(b): the houseguests an applied deal back-fill already folded, when that alone closed the scene record
                         if _want_deal and _touched_deal:
                             _turn_deal_nudges += 1  # once per turn
@@ -14066,13 +13989,6 @@ async def _stream_agent_loop_impl(
                                                    applied_out=_applied_promises, skip_by=_shown_promise_gate.skip_by(owner, _turn_promise_by)):  # ORW-1313
                                 for _ in (_applied_promises or [None]):
                                     _note_belt(owner, "auto-promise")
-                        # ORW-860: the model recorded the scene itself but its call carried no promise, and the player's own words commit to one: bank it (success-gated telemetry).
-                        if not _reading_promised(owner, _extract_last_user_message(messages)) and _gates.want_promise_backfill(recorded=_recorded, model_carried_promise=_model_recorded_a_promise(tool_events), turn_promise_nudges=_turn_promise_backfills,
-                                                        max_promise_nudges=_MAX_PROMISE_NUDGES_PER_TURN,
-                                                        player_message_commits=lambda: _player_message_commits(_extract_last_user_message(messages))):
-                            _turn_promise_backfills += 1  # once per turn
-                            if await _auto_record_promise(_extract_last_user_message(messages), _house, _belt_endpoint, _belt_model, _belt_headers, owner, session_id=session_id):
-                                _note_belt(owner, "auto-record-promise")
                         if (_want_record and _touched and (_turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN or _deal_folded_ids)
                                 and not _progress_only_board_advanced(
                                     owner, _extract_last_user_message(messages), _ledger_beat_seq_before)):
