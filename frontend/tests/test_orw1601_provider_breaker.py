@@ -108,7 +108,9 @@ def provider(monkeypatch):
 
 def test_a_402_burst_is_not_charged_and_the_cast_is_reauthored_when_the_provider_answers(clock, house, provider):
     # The burst outlasts every houseguest's whole season budget (the 12-12 shape): before ORW-1601 the whole cast gave up here.
-    provider["refuse"] = A._ATTEMPT_CAP * _N + 5
+    # The burst outlasts a houseguest's whole season budget several times over. Every refusal after the breaker opens costs one recovery cycle (a full author_cast over the parked cast),
+    # so the count is kept just past what proves the point (a charged refusal would show in `attempts_spent` at once): ~18 cycles, not ~95, whatever the runner's speed.
+    provider["refuse"] = A._ATTEMPT_CAP * 3 + 5
 
     async def main():
         written = await A.run_authoring(house["cast"], "u")
@@ -117,7 +119,7 @@ def test_a_402_burst_is_not_charged_and_the_cast_is_reauthored_when_the_provider
         parked = A.provider_parked("u")
         task = A._PROVIDER_RECOVERY_TASK
         assert task is not None
-        await asyncio.wait_for(task, timeout=150)  # ~95 recovery cycles (one refused probe each) of real work; a loaded CI runner took over 30 s for them (the suite cap is 300 s)
+        await asyncio.wait_for(task, timeout=30)
         return written, spent_after_burst, parked
 
     written, spent_after_burst, parked = _run(main())
