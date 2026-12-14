@@ -124,3 +124,23 @@ def test_an_ownerless_call_is_allowed_when_auth_is_switched_off_and_refused_when
             ti.in_process_client(owner=None)
     finally:
         internal_call.bind_app(None)
+
+
+def test_a_value_the_middleware_does_not_read_as_off_leaves_the_owner_less_call_refused(monkeypatch):
+    import pytest
+    from core import internal_call, middleware
+    from src import tool_implementations as ti
+    monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
+    monkeypatch.setattr("src.tool_security.owner_is_admin_or_single_user", lambda owner: False)
+    internal_call.bind_app(object())
+    try:
+        for odd in ("false\n", " false", "false ", "\nfalse"):
+            monkeypatch.setenv("AUTH_ENABLED", odd)
+            assert middleware.auth_disabled() is False, repr(odd)
+            with pytest.raises(internal_call.InProcessRefused):
+                ti.in_process_client(owner=None)
+        for off in ("false", "FALSE", "False"):
+            monkeypatch.setenv("AUTH_ENABLED", off)
+            assert middleware.auth_disabled() is True and ti.in_process_client(owner=None) is not None
+    finally:
+        internal_call.bind_app(None)

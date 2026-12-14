@@ -2512,8 +2512,8 @@ def in_process_client(owner: Optional[str] = None, timeout: float = 30.0, *, sys
     a server background job with no account."""
     from core.internal_call import in_process_client as _client
     if not system and not (owner or "").strip():
-        import os as _os
-        if _os.getenv("AUTH_ENABLED", "true").strip().lower() == "false":
+        from core.middleware import auth_disabled
+        if auth_disabled():  # the middleware's own reader, so the two can never disagree (no strip: "false\n" is NOT off)
             system = True  # auth is switched off (read live, never cached): no caller has an account, the owner-less call is the intended one
         else:
             from src.tool_security import owner_is_admin_or_single_user
