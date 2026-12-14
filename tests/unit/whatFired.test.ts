@@ -47,6 +47,16 @@ describe("flag and feature discovery (no hand list)", () => {
   });
 });
 
+describe("a season's event total (ORW-1611 review)", () => {
+  it("counts the events played, not the event-kind table: a feud marker adds a kind row but never a second event", () => {
+    const one = season(1);
+    const marked = { ...one, eventTypes: { conflict: 3, "feud-recur": 2, "feud-blowup": 1 }, eventCount: 3 };
+    const s = buildSummary(inputs({ seasons: [marked] }));
+    expect(s.seasons[0]!.events).toBe(3);
+    expect(s.eventTypes.map((e) => e.type)).toEqual(expect.arrayContaining(["feud-recur", "feud-blowup"]));
+  });
+});
+
 describe("the diff against the last report", () => {
   const flagKey = discoverFlags()[0]!.envKey;
   const zeroed = (k: string): Inputs => { const i = inputs(); return { ...i, ablations: i.ablations.map((a) => (a.envKey === k ? { ...a, fired: false, divergedAt: null, stopped: "finished" } : a)) }; };
