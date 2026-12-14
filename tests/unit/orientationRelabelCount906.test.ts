@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { generateDiversityLayer } from "../../src/engine/diversity";
+import { generateDiversityLayer, fitProposedOrientation } from "../../src/engine/diversity";
+import { canBeDrawnTo } from "../../src/engine/attraction";
 import type { ProposedIdentityFacets } from "../../src/engine/diversity";
 import { startNewGame } from "../../src/engine/characterFactory";
 
@@ -25,15 +26,28 @@ describe("orientation proposals are counted, never named (ORW-906)", () => {
     expect(Object.values(c).every((v) => typeof v === "number")).toBe(true);
   });
 
-  it("a gay or lesbian word that does not fit the gender presentation is counted unfit, whatever the roll did to it", () => {
+  it("unfit counts only true contradictions: lesbian on a man or a nonbinary houseguest, never gay on a woman", () => {
     const npcs = NPCS(11);
     const gender = generateDiversityLayer(11, npcs, {});
-    const proposed: Record<string, ProposedIdentityFacets> = {};
-    for (const n of npcs) proposed[n.id] = { orientation: gender.public[n.id]!.genderPresentation === "woman" ? "gay" : "lesbian" } as ProposedIdentityFacets; // the wrong word for a woman / for everyone else
-    const c = generateDiversityLayer(11, npcs, proposed).orientationProposals!;
-    expect(c.proposed).toBe(npcs.length);
-    expect(c.unfit).toBeGreaterThan(0);
-    expect(c.unfit).toBeLessThanOrEqual(c.proposed);
+    for (const [word, contradicts] of [["lesbian", (g: string) => g !== "woman"], ["gay", (g: string) => g === "nonbinary"]] as const) {
+      const proposed: Record<string, ProposedIdentityFacets> = {};
+      for (const n of npcs) proposed[n.id] = { orientation: word } as ProposedIdentityFacets;
+      const c = generateDiversityLayer(11, npcs, proposed).orientationProposals!;
+      expect(c.proposed).toBe(npcs.length);
+      expect(c.unfit).toBe(npcs.filter((n) => contradicts(gender.public[n.id]!.genderPresentation)).length);
+    }
+  });
+
+  it("a lesbian man is fitted to gay, and a gay woman stays gay and is drawn to women", () => {
+    expect(fitProposedOrientation("lesbian", "man")).toBe("gay");
+    expect(fitProposedOrientation("gay", "woman")).toBe("gay");
+    expect(fitProposedOrientation("lesbian", "woman")).toBe("lesbian");
+    expect(fitProposedOrientation("gay", "man")).toBe("gay");
+    expect(fitProposedOrientation("gay", "nonbinary")).toBe("queer");
+    expect(fitProposedOrientation("lesbian", "nonbinary")).toBe("queer");
+    expect(fitProposedOrientation("bisexual", "man")).toBe("bisexual");
+    expect(canBeDrawnTo("gay", "woman", "woman")).toBe(true);
+    expect(canBeDrawnTo("gay", "woman", "man")).toBe(false);
   });
 
   it("a straight proposal is not a queer proposal", () => {

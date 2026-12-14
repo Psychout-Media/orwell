@@ -261,13 +261,13 @@ describe("#544 — the boundary holds: descriptive only, never a hidden weight; 
   it("a proposed PRIVATE orientation is sealed into the Vault and NEVER reaches player or admin", () => {
     const { sb } = liveGame("id-vault", 1);
     const card = allowedCard(sb, 1);
-    sb.session.recordCastIdentity({ facets: { [card.id]: { orientation: "lesbian", out: false } } });
+    sb.session.recordCastIdentity({ facets: { [card.id]: { orientation: "bisexual", out: false } } }); // ORW-906: a word that fits any presentation (a "lesbian" on a man is now fitted to "gay")
 
     // Sealed into the Vault (engine-only audit copy) under the private-orientation id.
     const sealed = sb.engine.vault.readHidden().some((r) => r.id === privateOrientationVaultId(card.id));
     expect(sealed).toBe(true);
     // And it is the authoritative in-memory private map (drives 0059 eligibility; persists).
-    expect(sb.session.snapshot().privateOrientations?.[card.id]).toBe("lesbian");
+    expect(sb.session.snapshot().privateOrientations?.[card.id]).toBe("bisexual");
 
     // Never on any player projection, the moment prompt, npcVoice, or the admin inspect.
     const playerSurface = JSON.stringify(sb.session.getGameState())

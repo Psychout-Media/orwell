@@ -152,6 +152,15 @@ function pickNonStraightLabel(u: number): Orientation {
   for (const [o, w] of NON_STRAIGHT_LABEL_WEIGHTS) { r -= w; if (r < 0) return o; }
   return NON_STRAIGHT_LABEL_WEIGHTS[NON_STRAIGHT_LABEL_WEIGHTS.length - 1]![0];
 }
+/**
+ * ORW-906: a model's PROPOSED gay/lesbian word is changed only when it truly contradicts the presentation: "lesbian" on a man becomes "gay", and "gay" or "lesbian" on a nonbinary houseguest becomes "queer".
+ * "gay" on a woman is a real usage and stands: the attraction reading (`canBeDrawnTo`) takes gay and lesbian alike as drawn to the same presentation, so a gay woman is drawn to women. Every other word stands.
+ */
+export function fitProposedOrientation(o: Orientation, g: GenderPresentation): Orientation {
+  if (o === "lesbian" && g === "man") return "gay";
+  if ((o === "gay" || o === "lesbian") && g === "nonbinary") return "queer";
+  return o;
+}
 /** gay/lesbian fitted to the gender presentation: a man is gay, a woman is lesbian, a nonbinary houseguest is queer. Every other orientation stands. */
 export function coherentOrientation(o: Orientation, g: GenderPresentation): Orientation {
   if (o !== "gay" && o !== "lesbian") return o;
@@ -428,8 +437,8 @@ export function generateDiversityLayer(
     }
   }
 
-  // ── 6b. Coherence — gay/lesbian name the houseguest's own gender (ORW-893): "man, lesbian" and "woman, gay" never stand. A man or woman is relabelled to the matching word; a nonbinary houseguest holds the open "queer". A model's proposed orientation is left as proposed.
-  for (const d of drafts) if (!d.orientationProposed) d.orientation = coherentOrientation(d.orientation, d.genderPresentation);
+  // ── 6b. Coherence — gay/lesbian name the houseguest's own gender (ORW-893): "man, lesbian" and "woman, gay" never stand. A man or woman is relabelled to the matching word; a nonbinary houseguest holds the open "queer". A model's proposed word is fitted only where it truly contradicts the presentation (`fitProposedOrientation`, ORW-906: lesbian on a man, gay/lesbian on a nonbinary houseguest); "gay" on a woman stands.
+  for (const d of drafts) d.orientation = d.orientationProposed ? fitProposedOrientation(d.orientation, d.genderPresentation) : coherentOrientation(d.orientation, d.genderPresentation);
 
   // ── 7. Disclosure — character-driven: some queer houseguests are OUT (public), some PRIVATE ───────
   // A seeded per-houseguest roll (NOT a uniform rule). Only NON-straight orientations can be "private";
@@ -522,9 +531,9 @@ export function generateDiversityLayer(
     };
     if (isQueer(d.orientation) && !d.out) privateOrientations[d.id] = d.orientation;
   }
-  // ORW-906: counts of the model's recognized non-straight orientation proposals: how many there were, how many the age-rate roll refused (information), and how many name a word that does not fit the final gender presentation by the ORW-893 rule (UNFIT, `coherentOrientation`: a proposed gay for a woman, lesbian for a man), counted on the proposal whether or not the engine kept it. The prompt's fit rule reads unfit / proposed. Counts only: no word, no id, no value.
+  // ORW-906: counts of the model's recognized non-straight orientation proposals: how many there were, how many the age-rate roll refused (information), and how many name a word that does not fit the final gender presentation by the ORW-893 rule (UNFIT, `fitProposedOrientation`: lesbian for a man, gay or lesbian for a nonbinary houseguest), counted on the proposal whether or not the engine kept it. The prompt's fit rule reads unfit / proposed. Counts only: no word, no id, no value.
   const proposals = drafts.filter((d) => d.proposedOrientation !== undefined && isQueer(d.proposedOrientation));
-  const orientationProposals = { proposed: proposals.length, unfit: proposals.filter((d) => coherentOrientation(d.proposedOrientation!, d.genderPresentation) !== d.proposedOrientation).length, rateRefused: proposals.filter((d) => d.rateRefused === true).length };
+  const orientationProposals = { proposed: proposals.length, unfit: proposals.filter((d) => fitProposedOrientation(d.proposedOrientation!, d.genderPresentation) !== d.proposedOrientation).length, rateRefused: proposals.filter((d) => d.rateRefused === true).length };
   return { public: pub, privateOrientations, orientationProposals };
 }
 
