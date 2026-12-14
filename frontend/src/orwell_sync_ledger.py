@@ -619,6 +619,8 @@ def _note_window_beats(user_key: str, name: str, result: Any, keyed: bool = Fals
     n = result.get("beatsCommitted") if isinstance(result, dict) else None
     nm = _clean_names([name])
     if nm and keyed and isinstance(result, dict) and (isinstance(n, bool) or not isinstance(n, int) or n <= 0):
+        if result.get("applied") is False or result.get("error") or str(result.get("outcome") or "") in ("nobody", "refused", "declined", "noop"):
+            return   # a fresh call that changed nothing (nobody to ask, a refusal) is a no-op, not a repeat answered from the cache
         with _LOCK:
             bucket = _WINDOW_DISPATCHED.setdefault(user_key, {})
             key = nm[0] + _REPLAY_KEY

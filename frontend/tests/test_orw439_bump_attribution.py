@@ -510,3 +510,14 @@ def test_an_unkeyed_call_with_no_count_keeps_the_per_call_cap(_led, monkeypatch)
     _dispatch("moveHouseguest", "noteMessage")
     expl, _ = _finish_turn(before=14, last_after=10)
     assert expl["kind"] == "unexplained"
+
+
+def test_a_fresh_keyed_call_that_changed_nothing_is_not_marked_a_replay(_led, monkeypatch):
+    """ORW-1608 review: `askForPrivacy` answering `nobody` carries no count because nothing committed, not because the cache answered; it must not lend the window a replay allowance."""
+    async def transport(name, args=None, user=None, timeout=None, **_kw):
+        return {"ok": True, "outcome": "nobody"}
+    monkeypatch.setattr(oe, "_call_inner", transport)
+    asyncio.run(oe._call("askForPrivacy", {"idempotencyKey": "k"}, user="player"))
+    with ledger._LOCK:
+        marks = [k for b in ledger._WINDOW_DISPATCHED.values() for k in b if k.endswith(ledger._REPLAY_KEY)]
+    assert marks == []
