@@ -335,3 +335,38 @@ def test_the_negative_feeling_still_covers_its_own_target():
     from src.player_voice_guard import _player_said_negative_feeling
     assert _player_said_negative_feeling("trust", ["Alpha"], "I don't trust Alpha.")
     assert not _player_said_negative_feeling("trust", ["Bravo"], "I don't trust Alpha.")
+
+
+# ── review of #4338, rounds 5-6 ──
+
+def test_a_recap_set_off_by_commas_is_not_a_new_decision():
+    assert not _found("You've volunteered, twice now, to be a pawn.", "I wait.")
+
+
+def test_a_percentage_is_a_commitment_not_a_count_of_past_acts():
+    assert _found("You've committed to 100% loyalty to Houseguest A.", "I wait.")
+    assert not _found("You've agreed to 3 deals so far.", "I wait.")
+
+
+def test_a_time_word_after_the_particle_is_not_the_object_of_the_vote():
+    assert _found("You vote with Alpha.", "I vote Alpha out tonight.", _CAST)       # reverses the stated vote
+    assert not _found("You vote out Alpha.", "I vote Alpha out tonight.", _CAST)    # restates it
+
+
+def test_another_houseguests_vote_does_not_change_what_the_player_stated():  # the player's own act is the support; restating it passes
+    assert not _found("You vote with Alpha.", "I vote with Alpha, and Bravo votes out Alpha.", _CAST)
+
+
+def test_a_later_use_of_the_feeling_does_not_excuse_a_reversed_one():
+    assert _found("You can't trust Bravo.", "I don't trust Alpha but I trust Bravo.", _CAST)
+    assert not _found("You can't trust Alpha.", "I don't trust Alpha but I trust Bravo.", _CAST)
+
+
+def test_each_joined_target_is_judged_on_its_own_act():
+    assert _found("You vote out Alpha and Bravo.", "I vote with Alpha and against Bravo.", _CAST)
+    assert not _found("You vote with Alpha and out Bravo.", "I vote with Alpha and against Bravo.", _CAST)
+
+
+def test_a_compound_time_phrase_does_not_hide_an_added_target():
+    assert _found("You vote out Alpha and Bravo before the eviction ceremony.", "I vote out Alpha.", _CAST)
+    assert not _found("You vote out Alpha and Bravo before the eviction ceremony.", "I vote out Alpha and Bravo.", _CAST)
