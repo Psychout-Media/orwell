@@ -112,8 +112,8 @@ _SYSTEM = (
     + ", ".join(_HERITAGES) + ".\n"
     '  "genderPresentation": one of "man", "woman", "nonbinary".\n'
     '  "orientation": their sexuality as one word, "straight" for most people. A word must FIT the genderPresentation you give that same houseguest: '
-    '"gay" is a man\'s word, "lesbian" a woman\'s, and "bisexual", "queer" and "pansexual" fit anyone (a nonbinary houseguest is "queer", "bisexual" or "pansexual"). '
-    'A word that does not fit is changed by the engine to the one that does ("gay" for a man, "lesbian" for a woman, "queer" for a nonbinary houseguest).\n'
+    '"gay" fits a man or a woman, "lesbian" a woman, and "bisexual", "queer" and "pansexual" fit anyone (a nonbinary houseguest is "queer", "bisexual" or "pansexual"). '
+    'A word that contradicts the presentation is changed by the engine to one that fits ("lesbian" for a man becomes "gay"; "gay" or "lesbian" for a nonbinary houseguest becomes "queer").\n'
     '  "out": true if their orientation is publicly known, false if they hold it privately (only matters '
     "for a non-straight orientation).\n"
     f'  "age": an integer age, at least {_MIN_AGE}.\n'

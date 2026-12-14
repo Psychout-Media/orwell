@@ -3531,6 +3531,8 @@ export interface RecordCastIdentityResult {
   accepted: boolean;
   /** How many houseguests had a proposed facet RECOGNIZED + applied (after validate/repair). */
   applied: number;
+  /** ORW-906: counts only (no word, value or id): the orientation proposals recognized, how many the engine changed as unfit, and how many the age-rate roll refused. Absent when not accepted. */
+  orientationProposals?: { proposed: number; unfit: number; rateRefused: number };
   /** Set when not accepted (no cast warmed / no game started). Vault-free reason. */
   reason?: string;
 }
