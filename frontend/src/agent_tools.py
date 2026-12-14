@@ -184,7 +184,7 @@ NARRATOR_STATE_CHANGING_TOOLS = frozenset({
 #: ORW-1300: of those, the ones the reading call decides itself, so only these leave the prose request. The rest stay with the narrator until the reading covers them (ORW-1541; confront and accuseTie have no other path).
 NARRATOR_READING_OWNED_TOOLS = frozenset({
     "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy", "makeDeal", "callInFavor",
-    "runCompetition", "submitDecision",  # ORW-1248 (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
+    "runCompetition", "submitDecision", "recordInteraction",  # ORW-1248 (slice 6: recordInteraction; the reading and the scene belt record the player's scenes) (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
     "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",  # ORW-1541. exposeSecret and tradeSecret stay: the reading never proposes a bluff
 })
 
