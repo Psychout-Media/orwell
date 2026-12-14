@@ -161,7 +161,7 @@ import { validateTraits, validateCulture, validateReflection } from "../../engin
 import { jurorArchetypeFor, finalHohChoice, estimateJuryShare, type FinalHohOption } from "../../engine/juryMinds";
 import type { Agenda, Goal, AgendaCharacter, AgendaView, AgendaBoard, AgendaTrigger } from "../../engine/agenda";
 import { seedAgenda, recheckAgenda, mullAgenda, tieAvoids, agendaRoll } from "../../engine/agenda";
-import { CHORE_FEUD, feudPicks, feudStep, feudBoilsOver, routineWords, subjectFromWords, takesSide } from "../../engine/choreFeud"; // ORW-48
+import { CHORE_FEUD, feudPicks, feudStep, feudBoilsOver, historySubject, routineWords, subjectFromWords, takesSide, type PairHistory } from "../../engine/choreFeud"; // ORW-48
 import { AUDIENCE, crowdFor, emptyStanding, evictionKey, fanThreatFor, favoriteOf, foldMoment, tasteOf, type CrowdReaction } from "../../engine/audience";
 import type { EditMoment, EditMomentKind } from "../../engine/editWorthiness";
 import { questionLive, questionAnswered } from "../../engine/voteQuestions";
@@ -19869,6 +19869,8 @@ export class GameSessionAdapter implements GameSession {
     const rec = ((s.choreFeuds ??= {})[key] ??= { n: 0, seen: 0 });
     const ids = key.split("|");
     if (rec.subject === undefined) {
+      const hist = this.feudHistoryOf(ids[0]!, ids[1]!); // ORW-1611 (12-14 ruling): what really happened between the two comes first; the routines only when there is no history
+      if (hist) { rec.subject = historySubject(hist); rec.fromHistory = true; rec.place = hist.place ?? place; return rec.subject; }
       const picks = feudPicks(ids.map((id) => this.feudSheetOf(id, seed)), { place, timeOfDay }, (k) => agendaRoll(seed, key, `chore-subject:${k}`));
       rec.picks = picks.map((r) => (r ? routineKey(r) : ""));
       rec.place = place;
@@ -19883,6 +19885,22 @@ export class GameSessionAdapter implements GameSession {
       parts.push(routineWords(r, knowsRoutine((s.routineSightings?.[ids[i]!]?.[k] ?? []).length)));
     }
     return subjectFromWords(parts, rec.place);
+  }
+  /**
+   * ORW-1611 (12-14 ruling): the pair's last real clash, slight or betrayal on the record that the player saw (a hidden scene is never a quarrel's subject: the line is told to the player). Newest first;
+   * the kind is the one the engine filed it under, the room is the event's own. Undefined when the pair has none.
+   */
+  private feudHistoryOf(a: EntityId, b: EntityId): PairHistory | undefined {
+    const events = this.record?.events() ?? [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!;
+      if (e.hidden || e.id.startsWith("chore-") || !e.witnessSet.includes(a) || !e.witnessSet.includes(b)) continue;
+      const kind = e.interactionKind ?? e.type;
+      if (kind !== "conflict" && kind !== "betrayal") continue;
+      if (e.feud !== undefined || e.houseLife?.action === "chore-fight") continue; // an earlier chore quarrel is the feud itself, not its history
+      return { kind, ...(e.houseLife?.place ? { place: e.houseLife.place } : {}) };
+    }
+    return undefined;
   }
   /** ORW-1611 slice 2: a feud's step now (`n` clashes on its subject plus the heat of the two's reads of each other). Engine-only; never projected. */
   private feudStepOf(a: EntityId, b: EntityId, n: number): number {

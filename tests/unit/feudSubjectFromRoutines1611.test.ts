@@ -81,6 +81,7 @@ describe("the feud subject comes from the pair's own routines (ORW-1611)", () =>
       });
       const events = sess.record.events() as Any[];
       for (const [key, r] of Object.entries((sess.live.choreFeuds ?? {}) as Record<string, { n: number; subject?: string; blown?: true }>)) {
+        if ((r as { fromHistory?: true }).fromHistory) continue; // 12-14 ruling: a pair with an earlier clash on record quarrels about that (feudSubjectFromHistory1611.test.ts)
         const words = key.split("|").flatMap((id) => (sess.live.routines?.[id] ?? []).map(ownWords));
         expect(words.length, `seed ${seed}: the pair's routines are on record`).toBeGreaterThan(0);
         expect(words.some((w) => r.subject!.includes(w)), `seed ${seed}: the subject is written from the pair's own routines`).toBe(true);

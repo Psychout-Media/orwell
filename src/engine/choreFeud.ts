@@ -101,3 +101,18 @@ export function choreSubject(sheets: readonly (readonly Routine[])[], clash: Cho
   const parts = feudPicks(sheets, clash, roll).flatMap((r, i) => (r ? [routineWords(r, known(i, r))] : []));
   return subjectFromWords(parts, clash.place);
 }
+
+/** What the pair's own record holds of an earlier real clash or slight between them: the kind the engine filed it under, and the room if it was in one. */
+export interface PairHistory {
+  kind: string;
+  place?: string;
+}
+
+/**
+ * ORW-1611 (Coordinator ruling 12-14): a pair's quarrel is about what actually happened between the two, not a habit: their last real clash, slight or betrayal on record. The phrase is
+ * written from that event's own facts (the kind the engine filed it under, its room), never a table. Only when the pair has no such history does the subject fall back to the pair's routines.
+ */
+export function historySubject(h: PairHistory): string {
+  const kind = words(h.kind).trim() || "clash";
+  return `the ${kind} they already had${h.place ? ` in the ${words(h.place)}` : ""}`;
+}
