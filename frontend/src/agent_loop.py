@@ -889,7 +889,7 @@ def _build_system_prompt(
         # live season, "casting" for the framed pre-game interview (P3 — previously the
         # producer persona stacked on the full generic preamble because substitution keyed
         # on game_active, false pre-game).
-        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else game_agent_preamble(_prose_toolless_this_turn(owner))  # ORW-1328: the reading read this turn: no calling guidance for tools it took
+        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else game_agent_preamble(_prose_toolless_this_turn(owner))
         _skill_index_block = ""
         relevant_tools = None  # no skill/RAG block on game turns
     # With RAG tools, cache key includes the selected tools
