@@ -107,3 +107,20 @@ def test_the_tool_layer_wrapper_refuses_a_lost_owner_once_accounts_exist(monkeyp
         assert ti.in_process_client(owner=None) is not None
     finally:
         internal_call.bind_app(None)
+
+
+def test_an_ownerless_call_is_allowed_when_auth_is_switched_off_and_refused_when_it_is_on(monkeypatch):
+    import pytest
+    from core import internal_call
+    from src import tool_implementations as ti
+    monkeypatch.setenv("ORWELL_GAME_BUILD", "0")
+    monkeypatch.setattr("src.tool_security.owner_is_admin_or_single_user", lambda owner: False)  # accounts exist
+    internal_call.bind_app(object())
+    try:
+        monkeypatch.setenv("AUTH_ENABLED", "false")
+        assert ti.in_process_client(owner=None) is not None      # accounts exist but auth is off: the owner-less tool call is the intended one
+        monkeypatch.setenv("AUTH_ENABLED", "true")               # read live: flipping it back refuses again with no restart
+        with pytest.raises(internal_call.InProcessRefused):
+            ti.in_process_client(owner=None)
+    finally:
+        internal_call.bind_app(None)

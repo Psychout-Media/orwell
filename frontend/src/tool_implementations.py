@@ -2508,12 +2508,16 @@ def in_process_client(owner: Optional[str] = None, timeout: float = 30.0, *, sys
     owner header). Refused in the game build, where none of these verticals exist.
 
     ORW-1615: a call acts for `owner`. With no owner it is refused, except on a single-user build that has no accounts
-    (auth not configured: the one local user is the admin), where it is system-level by construction. `system=True` is for
+    (auth not configured: the one local user is the admin), or when AUTH_ENABLED is switched off (read live), where it is system-level by construction. `system=True` is for
     a server background job with no account."""
     from core.internal_call import in_process_client as _client
     if not system and not (owner or "").strip():
-        from src.tool_security import owner_is_admin_or_single_user
-        system = bool(owner_is_admin_or_single_user(None))  # True only when auth is genuinely not configured; a load failure or a configured store stays refused
+        import os as _os
+        if _os.getenv("AUTH_ENABLED", "true").strip().lower() == "false":
+            system = True  # auth is switched off (read live, never cached): no caller has an account, the owner-less call is the intended one
+        else:
+            from src.tool_security import owner_is_admin_or_single_user
+            system = bool(owner_is_admin_or_single_user(None))  # True only when auth is genuinely not configured; a load failure or a configured store stays refused
     return _client(owner=owner, timeout=timeout, system=system)
 
 
