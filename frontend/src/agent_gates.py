@@ -1,6 +1,6 @@
 """A60 (#1814 R3) - the agent loop's nudge GATES as pure functions.
 
-These five booleans decide whether the FE error-corrects a model that skipped a call (advance the game / record the scene / move the player / move an NPC / voice an approach). They used to be inline expressions
+These booleans decide whether the FE error-corrects a model that skipped a call (advance the game / record the scene / voice a promise / voice an approach / drain an eviction). The move-player and move-NPC gates were removed (ORW-1248, ORW-1288). They used to be inline expressions
 inside the ~3000-line `agent_loop` generator over ~15 local variables, so nothing could call them. Each function body below is the ORIGINAL EXPRESSION, VERBATIM, over the same locals passed as arguments:
 this is a mechanical, behavior-neutral extraction, pinned by the table-driven harness in tests/test_a60_gating_lattice.py (which compares every permutation against a frozen copy of the original expressions and has
 flip-one-gate mutants). No behavior lives here that is not in the original; do not "improve" a gate in this file without changing that test on purpose."""
@@ -29,11 +29,6 @@ def want_record(*, recorded: bool, is_lull: bool, lull_message_carries_talk: Cal
             and turn_record_nudges < max_record_nudges)
 
 
-@gate_log.logged("belt-want-npc-move", msg_index=-1)
-def want_npc_move(*, npc_moved: bool, turn_npc_move_nudges: int, max_npc_move_nudges: int, signal_in_narration: bool) -> bool:
-    return ((not npc_moved)
-            and turn_npc_move_nudges < max_npc_move_nudges
-            and bool(signal_in_narration))
 
 
 def want_approach(*, is_lull: bool, progressed: bool, stale: bool, emitted_visible: bool, turn_approach_nudges: int, max_approach_nudges: int) -> bool:

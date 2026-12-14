@@ -4516,7 +4516,7 @@ def _meter_user(owner):
 def _resolve_belt_endpoint(owner, fallback_url, fallback_model, fallback_headers):
     """Resolve the cheap UTILITY endpoint+model for the ``_auto_*`` error-correction extraction belts.
 
-    The belts (`_auto_record_scene`, `_auto_move_player`/`_auto_move_npc`, `_auto_record_deal`,
+    The belts (`_auto_record_scene`, `_auto_move_player` and the NPC-move belt (both removed), `_auto_record_deal`,
     `_auto_confide`, `_auto_expose_secret`/`_auto_trade_secret`, `_auto_record_casting`) are pure JSON
     extraction and always pass ``call_class="utility-extraction"``. But they were handed the session's
     ``endpoint_url``/``model`` — the expensive NARRATION model (e.g. z-ai/glm-4.7) — because
@@ -4567,11 +4567,6 @@ def _season_room_names(owner):
         return None
 
 
-def _themed_move_signal(text: str, owner) -> bool:
-    """ORW-466: the movement pre-filter's second half - `text` names one of this season's themed rooms ("leaves for the Coral Reef Room"), which `_MOVE_SIGNAL_RE` cannot know. False without a theme."""
-    return bool(_themed_rooms_in(text, _season_room_names(owner)))
-
-
 def _themed_rooms_note(room_names) -> str:
     """ORW-466: the one extra sentence a themed season adds to a move-extraction prompt ("" without a theme)."""
     return (" This season the rooms have themed names (in brackets after each id): a themed name, or a short form of it, means that room; "
@@ -4598,406 +4593,9 @@ def _player_move_instructions(room_names=None) -> str:
     )
 
 
-# ── ORW-294: one structured call for the per-turn scene / NPC-move / player-move extractions ──────────────────────────────
-# The three belts each re-read the SAME narration with their own constrained call. When one turn would run all three, this
-# merged call asks for one JSON object {"scene":…, "npcMoves":…, "playerRoom":…} whose three values are EXACTLY the objects the
-# separate calls return today; each is validated by the SAME belt code (the belts take the section as their `raw`). Any call
-# error or a section that does not parse falls back to that section's own separate call, so behaviour is never worse than
-# today. FE-only flag (the engine's featureFlags registry does not carry it), default ON since the 2026-11-12 live check (12 turns, same snapshot: -18% calls per turn, -30% extraction calls, scene recorded 10/10, no failures); ORWELL_MERGED_EXTRACTION=0 turns it off.
-_MERGED_EXTRACTION_FLAG = "ORWELL_MERGED_EXTRACTION"
-
-
-def _merged_extract_instructions(room_names=None) -> str:
-    """The three existing instruction blocks, verbatim (the same constants/builders the separate calls use, so the wording cannot
-    drift), under one output envelope (the caller prepends the untrusted-data fence, like every extraction belt). Vault-free like each block alone.
-    `room_names`: ORW-466, the season's themed room names, handed to both move blocks."""
-    return (
-        "You make THREE independent judgements about ONE Big Brother scene (the user message). Reply IMMEDIATELY with ONLY ONE JSON "
-        "object — no analysis, no thinking, no prose, no code fence — with exactly these three keys:\n"
-        '{"scene":<the JSON object described in SECTION 1>,"npcMoves":<the JSON object described in SECTION 2>,'
-        '"playerRoom":<the JSON object described in SECTION 3>}\n'
-        "Decide each section on its own, from its own instructions; each section's value is the whole object that section describes "
-        "(an empty answer is still that object, e.g. {\"withIds\":[]}, {\"moves\":[]}, {\"room\":null}).\n\n"
-        "=== SECTION 1 (key \"scene\") ===\n" + _scene_extract_instructions() + "\n\n"
-        "=== SECTION 2 (key \"npcMoves\") ===\n" + _npc_move_instructions(room_names) + "\n\n"
-        "=== SECTION 3 (key \"playerRoom\") ===\n" + _player_move_instructions(room_names))
-
-
-def _parse_merged_reply(raw: str) -> dict:
-    """Strictly split a merged reply into per-section RAW strings (JSON of exactly the shape each belt parses today). A section that is
-    missing or fails its shape check is None - the caller then runs that section's own separate call. Takes the LAST object carrying any
-    section key (reasoning models emit the answer last)."""
-    out = {"scene": None, "npcMoves": None, "playerRoom": None}
-    if not raw:
-        return out
-    dec = json.JSONDecoder()
-    best = None
-    for m in re.finditer(r"\{\s*\"", raw):
-        try:
-            cand, _ = dec.raw_decode(raw, m.start())
-        except Exception:
-            continue  # failsoft-ok: tolerant parse of model output: a non-JSON candidate is skipped and the next one tried
-        if isinstance(cand, dict) and any(k in cand for k in out):
-            best = cand
-    if best is None:
-        return out
-    sc, nm, pr = best.get("scene"), best.get("npcMoves"), best.get("playerRoom")
-    if isinstance(sc, dict) and isinstance(sc.get("withIds"), list):
-        out["scene"] = json.dumps(sc, ensure_ascii=False)
-    if isinstance(nm, dict) and isinstance(nm.get("moves"), list):
-        out["npcMoves"] = json.dumps(nm, ensure_ascii=False)
-    if isinstance(pr, dict) and "room" in pr and (pr["room"] is None or isinstance(pr["room"], str)):
-        out["playerRoom"] = json.dumps(pr, ensure_ascii=False)
-    return out
 
 
 
-
-
-
-
-# ADR 0009 — the houseguests' move belt (the player's own move belt is gone: ORW-1248, the reading call proposes it and the engine disposes). The SAME under-call class bites houseguest
-# movement: the model narrates "Marcus heads to the kitchen" but never calls moveHouseguest, so the
-# engine's OPEN presence layer still has Marcus in his seeded room and the whereabouts gadget snaps
-# him back — the chat↔board location desync the player sees. So when the turn's narration clearly
-# walked a houseguest somewhere and the model did NOT record it, the FE GUARANTEES the move: a
-# constrained extraction proposes the {id, room} relocations and we call move_houseguest ourselves,
-# folding each legal narrated move into the OPEN occupancy so the board agrees with the prose. The
-# ENGINE is the authority — it refuses the player, a non-existent houseguest, the diary room, and any
-# unwalkable/unknown room (returning "illegal"), and no-ops a move to the same room — so we only ever
-# RELAY a move the narration made; the engine decides if it's legal. Bounded (one extraction, a few
-# moves), fail-open, Vault-free (whereabouts is a Vault-free projection). Model-driven moveHouseguest
-# always wins (the `_npc_moved` gate short-circuits this belt). Cost note: this adds one extraction
-# call on a turn whose narration carries movement language — a future optimization could fold it into
-# the _auto_move_player extraction (one call returning both the player's and the houseguests' moves).
-_MAX_NPC_MOVE_NUDGES_PER_TURN = 1  # at most one NPC-move extraction per finishing turn
-_MAX_NPC_MOVES_PER_TURN = 4        # …relocating at most a handful of houseguests from it
-
-
-_SUMMON_RE = re.compile(
-    r"\b(come|comes|coming|get|grab|bring|call|calls|calling|fetch|invite|summon|join|find|go\s+(?:get|find)|"
-    r"pull\s+\w+\s+aside|ask|asks|tell|tells|wave|waves|beckon)\b", re.I)
-
-
-def _companion_ids(owner) -> set:
-    """ORW-1030: the houseguests who agreed to walk with the player (engine-fact store); empty on any hiccup."""
-    try:
-        from src import orwell_companions as _oc
-        return set(_oc.companions_of(owner))
-    except Exception:
-        return set()
-
-
-def _player_summoned(last_user, name) -> bool:
-    """ORW-210: did the PLAYER's message ask this houseguest to come over (their name + a summoning verb)?
-    Only then may the FE turn a narrated arrival into a real move. Merely naming them is not enough.
-    Matches the first name or the full name, case-insensitive; deterministic, no LLM."""
-    text = (last_user or "")
-    if not name or not text:
-        return False
-    first = str(name).split()[0]
-    if not re.search(r"\b" + re.escape(first) + r"\b", text, re.I):
-        return False
-    return bool(_SUMMON_RE.search(text))
-
-
-def _player_invited_unnamed(last_user, roster_names) -> bool:
-    """ORW-1168: the player's message invites someone along ("do you wanna come with?", "invite her outside", "bring them out") and names NO houseguest, so `_player_summoned` (which needs a name)
-    could not match it. True only for that shape; deterministic, no LLM."""
-    try:
-        from src import act_first as _af
-        if not _af.escort_cue(last_user or "", strict=True):
-            return False
-        low = (last_user or "").lower()
-        return not any(re.search(r"(?<![\w'])" + re.escape(str(n).split()[0].lower()) + r"(?![\w'])", low) for n in (roster_names or {}).values() if n and str(n).split())
-    except Exception:  # failsoft-ok: a hiccup keeps today's stricter rule
-        return False
-
-
-def _narration_voices(narration, name) -> bool:
-    """ORW-1228: did the story BRING this houseguest in and then VOICE them? True when a speaker-tagged line `@[Name]` (full or first name) comes AFTER narration that sets the scene (an untagged paragraph before it),
-    the shape of an entrance followed by their words. A houseguest whose tagged line OPENS the reply was already there speaking (and a later exit is a different story); merely being named is not voicing.
-    A real arrival the engine must commit (location is bidirectional: the story and the engine both move people, one record). Deterministic, no LLM."""
-    if not name or not narration:
-        return False
-    full = str(name).strip().lower()
-    first = full.split()[0] if full.split() else ""
-    seen_untagged = False
-    for p in re.split(r"\n\s*\n", narration):
-        if not p.strip():
-            continue
-        m = _SPEAKER_TAG_RE.match(p)
-        if not m:
-            seen_untagged = True
-            continue
-        tag = m.group(1).strip().lower()
-        if seen_untagged and (tag == full or (first and tag.split() and tag.split()[0] == first)):
-            return True
-    return False
-
-
-def _npc_move_instructions(room_names=None) -> str:
-    """The NPC-move extraction instruction block (ORW-294: shared verbatim by _move_npc_extract and the merged call). `room_names`: ORW-466, the season's themed names."""
-    rooms = _room_id_list([r for r in _HOUSE_ROOMS if r != "diary-room"], room_names)  # NPCs never walk the player's DR
-    return (
-        "Decide which OTHER houseguests (NOT the player) walked to a new room in this Big "
-        "Brother scene, and where each one ended up. Reply IMMEDIATELY with ONLY a JSON object "
-        "— no analysis, no thinking, no prose, no code fence:\n"
-        '{"moves":[{"id":"<houseguest id from the roster>","room":"<one of the room ids>"}]}\n'
-        f"Room ids: {rooms}.\n"
-        "Include a houseguest ONLY when the scene clearly walks THEM to that room (\"Marcus "
-        "heads to the kitchen\", \"she wanders out back\", \"they slip into the bedroom\"). Map "
-        "loose names to the closest id (\"out back\"/\"yard\" → backyard, \"couch\" → living-room, "
-        "\"games room\" → lounge, \"hall\" → hallway, \"bedroom\" → bedroom-a, \"HOH\" → hoh-room). Do NOT include the player. "
-        "A houseguest who speaks or acts in the room AFTER the exit did not leave; when the exit names nobody "
-        "(\"she slips out\"), it is the room's one houseguest who neither speaks nor is named in the scene. "
-        'If no houseguest clearly moved, reply {"moves":[]}.'
-        + _themed_rooms_note(room_names)
-    )
-
-
-async def _move_npc_extract(narration, last_user, house, endpoint_url, model, headers, owner) -> str:
-    """ORW-173: the NPC-move EXTRACTION call alone (no engine write), so it can run concurrently with the player-move extraction."""
-    from src.llm_core import llm_call_async
-    roster = "\n".join(f'{h.get("id")} = {h.get("name")}'
-                       for h in house if h.get("id") and h.get("name"))
-    if not roster:
-        return ""
-    msgs = [
-        {"role": "system", "content": _EXTRACTION_UNTRUSTED_FENCE + _npc_move_instructions(_season_room_names(owner))},
-        {"role": "user", "content":
-            f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S MOVE:\n{(last_user or '')[:800]}\n\n"
-            f"WHAT HAPPENED:\n{(narration or '')[:1500]}\n\nJSON:"},
-    ]
-    # Room for a reasoning model to think THEN emit the moves JSON (see _auto_record_scene).
-    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                               temperature=0, max_tokens=1500, timeout=45,
-                               call_class="utility-extraction", user=_meter_user(owner))
-    return raw or ""
-
-
-_EXIT_LINE_RE = re.compile(
-    r"\b(?:slips?|steps?|walks?|heads?|goes|went|wanders?|ducks?|leaves?|left|pads?|hurries|hurried|excuses)\b[^.]{0,40}\b(?:out|off|away|into|to|toward|down|upstairs|downstairs)\b", re.IGNORECASE)
-_SPEAKER_TAG_RE = re.compile(r"^\s*@\[([^\]]+)\]", re.MULTILINE)
-
-
-def _reconcile_unnamed_exit(narration, picks, present_ids, roster_names):
-    """ORW-1149: the extractor resolves an UNNAMED exit ("She slips out into the hall...") by guessing, and
-    it can pick a houseguest who then keeps talking in the same room (live 11-28: the engine moved the
-    wrong person, the next prompt contradicted the prose). A pick whose houseguest SPEAKS in a paragraph
-    after an untagged exit line did not leave: re-point it to the room's one houseguest who neither
-    speaks nor is named anywhere in the narration (elimination), else drop it. Returns the picks list."""
-    paras = [p for p in re.split(r"\n\s*\n", narration or "") if p.strip()]
-    exit_idx = next((i for i, p in enumerate(paras)
-                     if not _SPEAKER_TAG_RE.match(p) and _EXIT_LINE_RE.search(p)), None)
-    if exit_idx is None:
-        return picks
-    text = narration or ""
-    after = {m.group(1).strip().lower() for p in paras[exit_idx + 1:] for m in _SPEAKER_TAG_RE.finditer(p)}
-    tagged = {m.group(1).strip().lower() for m in _SPEAKER_TAG_RE.finditer(text)}
-
-    def _named(name):
-        nm = (name or "").lower()
-        return bool(nm) and (nm in text.lower() or re.search(rf"\b{re.escape(nm.split()[0])}\b", text.lower()) is not None)
-
-    unseen = [h for h in present_ids if (roster_names.get(h) or "").lower() not in tagged and not _named(roster_names.get(h))]
-    out = []
-    for hid, room in picks:
-        if (roster_names.get(hid) or "").lower() in after:
-            if len(unseen) == 1 and unseen[0] not in {h for h, _ in picks}:
-                logger.info(f"[orwell] auto-move-npc: {hid} speaks after the exit; re-pointed the unnamed exit to {unseen[0]}")
-                out.append((unseen[0], room))
-            else:
-                logger.info(f"[orwell] auto-move-npc: dropped {hid}, who speaks after the narrated exit")
-            continue
-        out.append((hid, room))
-    return out
-
-
-async def _auto_move_npc(narration, last_user, house, endpoint_url, model, headers, owner, raw=None) -> int:
-    """GUARANTEE whereabouts cohesion for the HOUSEGUESTS (ADR 0009), mirroring _auto_move_player for
-    the player. When the turn's narration walked one or more houseguests to new rooms but the model
-    never called moveHouseguest, a constrained extraction proposes the {id, room} moves and we record
-    them ourselves — so the engine's open presence layer matches what the chat just said and the
-    whereabouts gadget stops snapping NPCs back to their seeded room. The engine OWNS the move (it
-    refuses the player / a non-existent houseguest / the diary room / an unwalkable room and no-ops a
-    same-room move); we only relay moves the narration clearly made, and count only the ones the
-    engine actually applied ("moved"). Fail-open: any hiccup just skips (next turn re-grounds against
-    the board). Whereabouts is a Vault-free projection, so nothing secret is touched. Returns the
-    number of houseguest moves the engine applied."""
-    try:
-        from src import fold_ledger as _fl_wo0
-        _fl_wo0.note_walked_out(owner, ())  # ORW-328: a fresh turn starts with nobody walked out
-    except Exception as _fs_exc:
-        _failsoft_note("agent_loop:_auto_move_npc:1", _fs_exc)
-        pass
-    try:
-        from src.llm_core import llm_call_async
-        from src import orwell_engine as _oe
-        roster = "\n".join(f'{h.get("id")} = {h.get("name")}'
-                           for h in house if h.get("id") and h.get("name"))
-        if not roster:
-            return 0
-        _roster_names = {h.get("id"): h.get("name")
-                         for h in house if h.get("id") and h.get("name")}
-        _note_belt_attempt("auto-move-npc")  # ORW-1042: the gate passed; its extraction is next (live, or the turn's prefetched one)
-        if raw is None:
-            raw = await _move_npc_extract(narration, last_user, house, endpoint_url, model, headers, owner)
-        obj = _last_json_object_with_key(raw or "", "moves")
-        if obj is None:
-            logger.info(f"[orwell] auto-move-npc: no parseable JSON (len={len(raw or '')})")
-            return 0
-        valid = {h.get("id") for h in house}
-        seen: set[str] = set()
-        picks: list[tuple[str, str]] = []
-        _names466 = _season_room_names(owner)  # ORW-466: a themed-name echo still maps to its id
-        for mv in (obj.get("moves") or []):
-            if not isinstance(mv, dict):
-                continue
-            hid, room = mv.get("id"), _room_id_of(mv.get("room"), _names466)
-            if not isinstance(hid, str) or hid not in valid or hid in seen:
-                continue
-            if not room or room == "diary-room":
-                continue
-            seen.add(hid)
-            picks.append((hid, room))
-            if len(picks) >= _MAX_NPC_MOVES_PER_TURN:
-                break
-        # ORW-210: MENTIONING someone never pulls them into the room. The narrator can write an absent
-        # houseguest's entrance after the player merely names them; relaying that as a real move made them
-        # appear and react as if they'd heard. An ARRIVAL INTO THE PLAYER'S ROOM is only relayed when the
-        # player actually asked that houseguest to come (an engine-driven approach never goes through this
-        # belt - the engine moves its own people). Moves elsewhere in the house are the NPCs' own business.
-        _pre_present: set = set()  # ORW-328: who shared the player's room BEFORE any relocation below
-        if picks:
-            try:
-                _w = await _oe.whereabouts(user=owner)
-            except Exception:
-                _w = None
-            if isinstance(_w, dict):
-                _pre_present = {p.get("id") for p in (_w.get("present") or []) if isinstance(p, dict) and p.get("id")}
-            _proom = _w.get("room") if isinstance(_w, dict) else None
-            picks = _reconcile_unnamed_exit(narration, picks, sorted(h for h in _pre_present if h), _roster_names)  # ORW-1149
-            # ORW-1072: a destination the narration never names is invented ("she storms off" became a walk to a bedroom): refuse it, never default one. A walk into the
-            # player's own room is judged by the arrival rules below instead (an arrival is told by who joins, not by naming the room).
-            try:
-                from src import act_first as _af_g
-                _grounded = []
-                _told = re.sub(r"[\"\u201c\u201d\u2018\u2019]", " ", narration or "")  # a room said aloud in a line of dialogue still names it (grounded() skips quoted text)
-                for hid, room in picks:
-                    if room != _proom and not _af_g.grounded(room, _told, _names466):
-                        _note_validator_drop("npc-move", "destination-not-named")
-                        continue
-                    _grounded.append((hid, room))
-                picks = _grounded
-            except Exception as _fs_exc:
-                _failsoft_note("agent_loop:_auto_move_npc:grounded", _fs_exc)
-            if not picks:
-                return 0
-            if _proom:
-                _kept = []
-                try:  # ORW-1300: when the reading call read this message, who was asked to come is its answer and no word gate runs
-                    from src import reading_intents as _ri
-                    _seen = _ri.verdict(owner)  # this turn's (cleared at the start of every turn; the loop's own nudges may sit after the player's words)
-                except Exception:  # failsoft-ok: the word gates run as before
-                    _seen = None
-                _asked = None if _seen is None else _seen["asked"] - _seen["refused"]
-                _unnamed_invite = False if _seen is not None else _player_invited_unnamed(last_user, _roster_names)  # ORW-1168: "invite her outside" names nobody, yet it is a request
-                try:
-                    from src.orwell_player_move import escort_declined_ids as _esc_no
-                    _declined = _esc_no(owner)
-                except Exception:  # failsoft-ok: no refusal list means today's rules
-                    _declined = set()
-                if _seen is not None:
-                    _declined = set(_declined) | _seen["refused"]
-                for hid, room in picks:
-                    if room == _proom and hid in _declined:
-                        logger.info(f"[orwell] auto-move-npc: dropped the arrival of {hid}, whom the engine declined to bring along")
-                        continue
-                    _summons = hid in _asked if _asked is not None else _player_summoned(last_user, _roster_names.get(hid))
-                    if room == _proom and not _summons and not _unnamed_invite and hid not in _companion_ids(owner) and not _narration_voices(narration, _roster_names.get(hid)):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
-                        logger.info(f"[orwell] auto-move-npc: dropped unrequested arrival of {hid} into the player's room")
-                        _note_belt_outcome(owner, "dropped:auto-move-npc")
-                        # ORW-1168: the prose already showed them arriving; the engine did not move them. Correct the narration next turn, never leave it silently contradicted.
-                        try:
-                            from routes import chat_helpers as _ch_d
-                            _ch_d._reground_enqueue(_ch_d._desync_key(owner), (
-                                f"RE-GROUND ON WHO CAME - last turn's narration brought {_roster_names.get(hid) or 'a houseguest'} into the player's room, but the engine did not move them and the player had not asked for them. "
-                                "Re-read `whereabouts` and keep them where the engine has them; do not narrate them here."))
-                        except Exception as _fs_exc:
-                            _failsoft_note("agent_loop:_auto_move_npc:5", _fs_exc)
-                        continue
-                    _kept.append((hid, room))
-                picks = _kept
-        if not picks:
-            return 0
-        recorded = 0
-        _walked_out: set = set()
-        _proom_arrival = locals().get("_proom")  # ORW-1228: the player's room, for telling a refused arrival from a refused exit
-        try:
-            from routes import chat_helpers as _ch
-        except Exception:
-            _ch = None
-        for hid, room in picks:
-            try:
-                res = await _oe.move_houseguest(hid, room, user=owner)
-                # The engine is the authority: count only an APPLIED move ("moved"); "noop"/"illegal"
-                # are legitimate (already there / not a legal move) and simply don't count.
-                if isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None and room == _proom_arrival:
-                    # ORW-1228: the narration walked them into the player's room and the engine has a hard reason (asleep, in a ceremony, locked in a talk elsewhere, evicted, not arrived): correct the narration next turn.
-                    try:
-                        _ch._reground_enqueue(_ch._desync_key(owner), (
-                            f"RE-GROUND ON WHO CAME - last turn's narration brought {_roster_names.get(hid) or 'a houseguest'} into the player's room, but the engine cannot have them here right now. "
-                            "Re-read `whereabouts` and keep them where the engine has them; do not narrate them here."))
-                    except Exception as _fs_exc:
-                        _failsoft_note("agent_loop:_auto_move_npc:6", _fs_exc)
-                elif isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None:
-                    # ORW-1149 (ADR 0009): the engine refused a move the prose made - correct the narration next turn, never leave it silently contradicted.
-                    try:
-                        _ch._reground_enqueue(_ch._desync_key(owner), (
-                            f"RE-GROUND ON WHO LEFT - last turn's narration sent {_roster_names.get(hid) or 'a houseguest'} out of the room, but the engine did not "
-                            "make that move. Re-read `whereabouts` and keep them where the engine has them (or have the move made); do not narrate them gone."))
-                    except Exception as _fs_exc:
-                        _failsoft_note("agent_loop:_auto_move_npc:4", _fs_exc)
-                if isinstance(res, dict) and res.get("status") == "moved":
-                    recorded += 1
-                    if hid in _pre_present:
-                        _walked_out.add(hid)
-                    # A29: an applied move COMMITS in the engine (bumps beatSeq) - adopt the post-commit token it returns, or the next compare-and-swap call
-                    # (e.g. the deferred scene-fold settle) carries a stale expectedBeatSeq and 409s for nothing.
-                    if _ch is not None:
-                        try:
-                            _ch._refresh_beat_seq(owner, res)
-                        except Exception as _fs_exc:
-                            _failsoft_note("agent_loop:_auto_move_npc:2", _fs_exc)
-                            pass
-                    # ADR 0009 (D1): fold this engine-confirmed move into the per-turn occupancy freeze
-                    # so the gadget shows the move the player just read (preserves D2). Best-effort.
-                    if _ch is not None:
-                        _ch.freeze_record_npc_move(owner, hid, room, _roster_names.get(hid))
-                    # Showrunner memory (ORWELL_SHOW_BRIEF, default OFF ⇒ a no-op): the reply already narrated
-                    # this walk, so the Show Brief's "last seen" marker moves just this houseguest (K6 §5.1).
-                    try:
-                        from src import orwell_show_brief as _sb
-                        _sb.note_narrated_npc_move(owner, hid, res)
-                    except Exception as _sb_e:  # pragma: no cover - the marker must never break the belt
-                        logger.debug(f"[show-brief] last-seen marker not moved after a houseguest move: {_sb_e}")
-            except Exception as e:
-                logger.warning(f"[orwell] auto move_houseguest failed for {hid}: "
-                               f"{type(e).__name__}: {e}".rstrip(': '))
-        # ORW-328: whoever was in the player's room and just walked out of it WAS a witness of this turn's scene; hand that to the scene belt.
-        try:
-            from src import fold_ledger as _fl_wo
-            _fl_wo.note_walked_out(owner, _walked_out)
-        except Exception as _fs_exc:
-            _failsoft_note("agent_loop:_auto_move_npc:3", _fs_exc)
-            pass
-        if recorded:
-            logger.info(f"[orwell] auto-moved {recorded} houseguest(s) user={owner}")
-        return recorded
-    except Exception as _e:
-        logger.warning(f"[orwell] auto-move-npc failed: {_e}")
-        return 0
 
 
 async def _auto_mark_premiere_intros(narration, owner) -> int:
@@ -8974,7 +8572,6 @@ def _record_sync_ledger_turn(owner, *, session_id, tool_events, beat_seq_before,
 
 
 def _overseer_debug_live_verdicts(*, model_tools: set, advance_nudges: int, record_nudges: int,
-                                  npc_move_nudges: int,
                                   premiere_marks: int):
     """Build the per-turn corrector-guardrail verdicts for a LIVE-game turn (Tier 1 — observe what
     NATURALLY happened). One :class:`GuardrailVerdict` per LIVE decision point, derived from the
@@ -9019,16 +8616,6 @@ def _overseer_debug_live_verdicts(*, model_tools: set, advance_nudges: int, reco
                      else "no engaged unrecorded scene this turn"),
         injected_tool=None if _rec_model else ("recordInteraction" if record_nudges > 0 else None),
         injected_args=([] if _rec_model or record_nudges == 0 else ["withIds", "kind", "content"]),
-    ))
-    # ADR 0009 NPC auto-move → moveHouseguest.
-    _npc_model = "moveHouseguest" in model_tools
-    out.append(_GV(
-        name="_auto_move_npc",
-        verdict=_verdict(_npc_model, npc_move_nudges > 0),
-        description=("model called moveHouseguest itself" if _npc_model
-                     else "relayed a houseguest's room change" if npc_move_nudges > 0
-                     else "no houseguest moved this turn"),
-        injected_tool=None if _npc_model else ("moveHouseguest" if npc_move_nudges > 0 else None),
     ))
     # #380 premiere markHouseguestMet auto-belt.
     _met_model = "markHouseguestMet" in model_tools
@@ -11379,7 +10966,6 @@ async def _stream_agent_loop_impl(
     _progressed = False
     _phase = None
     _recorder_box: dict = {}  # ORW-1317: this turn's one recorder call (orwell_texture.OneCall) and the reply text its scene section was asked about
-    _merged_scene: dict = {}  # ORW-294: the merged extraction's scene section handed to the later scene-record belt
     _turn_confide_nudges = 0  # 0075 confide belt: at most one auto-confide per finishing turn
     _turn_expose_nudges = 0  # 0093 expose belt: at most one auto-exposeSecret per finishing turn
     _turn_trade_nudges = 0  # 0099 trade belt: at most one auto-tradeSecret per finishing turn
@@ -11390,7 +10976,6 @@ async def _stream_agent_loop_impl(
     _turn_confide_failed = False  # ORW-835: the MODEL's own confide was refused or errored (even with no readable houseguest id): the confide belt may recover it once
     _turn_alliance_refused: dict = {"join": set(), "form": []}  # ORW-793: what the engine refused the MODEL's own joinAlliance / formAlliance this turn (the belt never re-proposes it)
     _turn_slept = False  # ORW-940: a turnIn applied this turn (the bed or a doze): no move for the player unless their own words asked to go somewhere
-    _turn_npc_move_nudges = 0  # ADR 0009 NPC auto-move belt: at most one per finishing turn
     _turn_approach_nudges = 0  # 0036/0049: at most one NPC-approach nudge per finishing turn
     _emitted_visible = False  # did the player see ANY narration this turn? (scrub can empty a
     _turn_opened = False  # ORW-1360 (R4-D11): the opening sentence of the reply has been produced this turn (judged once per turn; a re-prompt starts a new attempt)
@@ -13376,16 +12961,6 @@ async def _stream_agent_loop_impl(
                 # corrective pathway. Gate on the player's message OR the narration (mirroring the NPC
                 # belt); the constrained `_auto_move_player` extraction — which already reads BOTH and
                 # returns room:null when the PLAYER did not move — stays the gatekeeper.
-                # ADR 0009 NPC auto-move belt: the turn's NARRATION walked one or more houseguests to a
-                # room but the model never called moveHouseguest, so the engine's open presence still has
-                # them in their seeded room and the whereabouts gadget snaps them back. Gated on a cheap
-                # movement-language pre-filter over the WHOLE turn's narration (where NPCs move) and the
-                # per-turn cap. NOT gated on `_progressed`/`_is_lull` (a houseguest can drift off on any
-                # turn). The constrained extraction (moves:[] when none moved) is the real gatekeeper.
-                # Model-driven moveHouseguest always wins (`_npc_moved` short-circuits).
-                _want_npc_move = _gates.want_npc_move(
-                    npc_moved=_npc_moved, turn_npc_move_nudges=_turn_npc_move_nudges, max_npc_move_nudges=_MAX_NPC_MOVE_NUDGES_PER_TURN,
-                    signal_in_narration=bool(_MOVE_SIGNAL_RE.search(_turn_narration_visible)) or _themed_move_signal(_turn_narration_visible, owner))
                 # NPC-approach nudge (0036/0049): the house lives between the player's beats — NPCs play
                 # THEIR game and come to the player, not only the other way around. With the "Wants a
                 # word" notification panel removed (owner ruling 2026-06-18 — that intent must never reach
@@ -13412,7 +12987,7 @@ async def _stream_agent_loop_impl(
                 # state, not a tool gap), so we always need the game state to know if the season is
                 # over — fetch it whenever any nudge MIGHT fire.
                 _want_reapproach = _turn_reapproach_nudges < _MAX_REAPPROACH_NUDGES_PER_TURN
-                if _want_confide or _want_expose or _want_trade or _want_advance or _want_record or _want_npc_move or _want_approach or _want_reapproach:
+                if _want_confide or _want_expose or _want_trade or _want_advance or _want_record or _want_approach or _want_reapproach:
                     _phase, _house, _moment = None, [], None
                     _beat_key_at_read = None  # F7: the beat we OBSERVED stalled, to detect a race before forcing
                     # L-F3 (#1742): the open player pending's identity AT THIS READ, if any — used
@@ -13526,23 +13101,6 @@ async def _stream_agent_loop_impl(
                     # ceremony. It never re-prompts the model or ends the turn; the narration the player
                     # already saw stands and we just make the engine agree with it. Model-driven moveTo
                     # always wins. Vault-free (whereabouts).
-                    _nm_raw = None
-                    # ── ADR 0009 NPC auto-move belt (also a pure persist side effect, never a re-prompt).
-                    # The narration walked one or more houseguests to a room but the model never called
-                    # moveHouseguest, so the engine's open presence would snap them back. A constrained
-                    # extraction proposes the {id, room} relocations and we record the legal ones — the
-                    # board agrees with the prose (no visible historic conflict). Runs alongside the
-                    # player belt, before the advance/post-season branches, so it lands even on a turn
-                    # that also advances a beat. Model-driven moveHouseguest wins (`_npc_moved` gate).
-                    if _want_npc_move:
-                        _turn_npc_move_nudges += 1  # once per turn
-                        _npc_moves_applied = int(await _auto_move_npc(_turn_narration_visible, _last_user_for_move,
-                                                                      _house, _belt_endpoint, _belt_model,
-                                                                      _belt_headers, owner, raw=_nm_raw) or 0)
-                        if _npc_moves_applied:
-                            # gap #3 telemetry — count only ENGINE-APPLIED moves (the helper
-                            # returns the applied count; a moves:[] extraction is a no-op)
-                            _note_belt(owner, "auto-move-npc", _npc_moves_applied)
                     # ── Post-season re-approach (0057): the season is over and the player wandered
                     # off into free chat. Count their off-finale turns; once they've taken a couple,
                     # have the producer re-invite OUT OF FICTION to the next season (escalating,
@@ -13694,7 +13252,7 @@ async def _stream_agent_loop_impl(
                                 _pf_jobs.append((_auto_alliance, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"applied_out": [], "refused": set(_turn_alliance_refused)}))
                             if (_want_record and _touched and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
-                                    and _merged_scene.get("narration") != cleaned_round and _recorder_box.get("scene") != cleaned_round):
+                                    and _recorder_box.get("scene") != cleaned_round):
                                 _pf_jobs.append((_auto_record_scene, (cleaned_round, _pf_user, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"session_id": session_id, "raw": None}))
                             _pf_jobs = [j for j in _pf_jobs if j[0] in _BELT_PREFETCHABLE]
@@ -13790,10 +13348,7 @@ async def _stream_agent_loop_impl(
                                 and not _progress_only_board_advanced(
                                     owner, _extract_last_user_message(messages), _ledger_beat_seq_before)):
                             _turn_record_nudges += 1  # once per turn
-                            _scene_raw = None  # ORW-294: the merged call's scene section, only for the very narration it read
-                            if _merged_scene.get("narration") == cleaned_round:
-                                _scene_raw = _merged_scene.get("raw")
-                            _merged_scene.clear()
+                            _scene_raw = None  # a section the recorder asked for (below); otherwise the belt asks its own question
                             if _scene_raw is None and _recorder_box.get("scene") == cleaned_round:  # ORW-1317: the recorder asked it; a missing or unreadable section leaves None and the belt asks itself
                                 _raw_all = await _recorder_box["call"].reply()
                                 if _last_json_object_with_key(_raw_all or "", "withIds") is not None:
@@ -13828,7 +13383,7 @@ async def _stream_agent_loop_impl(
                                 _fixed: dict = {}
                                 _roster = "\n".join(f'{h.get("id")} = {h.get("name")}' for h in _house if h.get("id") and h.get("name"))
                                 _last = _extract_last_user_message(messages)
-                                if (_want_record and _roster and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN and _merged_scene.get("narration") != cleaned_round
+                                if (_want_record and _roster and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
                                         and not (_is_ooc_aside_text(cleaned_round) or _is_nondiegetic_scene_text(cleaned_round) or _is_nondiegetic_scene_text(_last))
                                         and _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])):
                                     _fixed["scene"] = _scene_extract_messages(cleaned_round, _last, _roster)
@@ -15594,8 +15149,7 @@ async def _stream_agent_loop_impl(
             logger.warning(f"[orwell] post-turn presence check failed: {_pres_err}")
         try:  # ORW-1030: register/end the player's agreed companions and re-seat them in the player's room through the engine
             from src import orwell_companions as _oc
-            if await _oc.update(owner, _extract_last_user_message(messages) or "", _turn_narration_full):
-                _note_belt(owner, "companion-reseat")
+            await _oc.update(owner, _extract_last_user_message(messages) or "", _turn_narration_full, reseat=False)  # ORW-1288: it registers and ends the agreed companions only; no move is made from the narration
         except Exception as _comp_err:  # failsoft-ok: companions are an aid; the next turn re-checks
             logger.warning(f"[orwell] companions update failed: {_comp_err}")
 
@@ -15818,8 +15372,7 @@ async def _stream_agent_loop_impl(
                 gap_explanation=_ledger_gap_explanation,
                 nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
                               + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
-                auto_backfills=(_turn_record_nudges
-                                + _turn_npc_move_nudges),
+                auto_backfills=_turn_record_nudges,
             ))
 
         # VERBOSE OVERSEER/CORRECTOR DEBUG TELEMETRY (opt-in, default OFF — byte-identical when off).
@@ -15841,7 +15394,6 @@ async def _stream_agent_loop_impl(
                     model_tools=set(_ovd_model_tools),
                     advance_nudges=_turn_advance_nudges,
                     record_nudges=_turn_record_nudges,
-                    npc_move_nudges=_turn_npc_move_nudges,
                     premiere_marks=_turn_premiere_marks,
                 )
                 # TIER 2 (force) — EXPENSIVE. On turns the record belt would normally SKIP (the model
