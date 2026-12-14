@@ -2366,6 +2366,7 @@ function withoutConfrontMisfire(base: string): string {
 export const READING_OWNED_LEVERS = [
   "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
   "runCompetition", "submitDecision", // ORW-1248 (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
+  "surfaceInformationTo", // ORW-1248 (step 3, slice 10): what a houseguest tells the player reaches their knowledge through the game's own pathways (an ask, a confidence, a listened-in talk), never through a claim of the narrator's
   "askJuror", // ORW-1248 (step 3, slice 9): the reading puts the player's question to a juror to the game; the answer arrives as a note
   "requestSelfEviction", // ORW-1248 (step 3, slice 8): the reading raises the confirmation card on a clear out-of-character wish to leave; the answer arrives as a note
   "exposeSecret", "tradeSecret", // ORW-1248 (step 3, slice 7): the reading puts an outing or a trade (a bluff when it flags one and nothing learned fits) to the game; the answer arrives as a note
@@ -2375,6 +2376,8 @@ export const READING_OWNED_LEVERS = [
 
 /** Each passage that tells the narrator to call one of those levers, and what stands in its place. A passage that no longer matches fails the ORW-1328 test. */
 const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/or surfaceInformationTo moved it to them\)/, "or the game moved it to them)"],
+  [/Use recordInteraction for scenes; surfaceInformationTo when a houseguest lets the player in on something\. /, "The game records the scenes, and moves what a houseguest lets the player in on into their knowledge. "],
   [/When the player asks a juror what they know, call askJuror — the GAME decides whether they tell and what; when `told` is false they DO NOT tell — play a closed face or a deflection and invent no answer\./, "When the player asks a juror what they know, the GAME decides whether they tell and what, and hands you the answer as a note; when it says they do NOT tell, play a closed face or a deflection and invent no answer."],
   [/When askJuror returns `refused`, say its `reason` plainly and in the scene/, "When the note says the jurors are done for the day, say so plainly and in the scene"],
   [/when the player answers, call askJuror with \S+ for what they share\./, "when the player answers, the game hands you what they share as a note."],
