@@ -9386,7 +9386,13 @@ export class GameSessionAdapter implements GameSession {
    * lands after a restart decides the same way.
    */
   noteFoldedSceneKind(ids: readonly EntityId[], kind: string, about: readonly EntityId[], eventId: string, aloneAtScene: boolean): void {
-    if (!PRIVATE_TALK_TOPICS.has(kind)) return;
+    if (!PRIVATE_TALK_TOPICS.has(kind)) {
+      // a casual scene inside a private talk still carries whom it was about (the display record sent none): the talk keeps its subject for whoever walks in
+      const only = ids.filter((i) => i !== PLAYER);
+      const inTalk = this.talkHoldNow();
+      if (about.length && only.length === 1 && inTalk?.private && inTalk.npc === only[0]) this.holdPrivateTalk(only, { about });
+      return;
+    }
     const partners = ids.filter((i) => i !== PLAYER);
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
@@ -9529,7 +9535,7 @@ export class GameSessionAdapter implements GameSession {
     const arriving = hold.since !== undefined && now - hold.since < TALK_WALK_IN.arriveHours;
     // ORW-1599: whoever the arrival window kept out comes in now, one at a time, by an ordinary entrance the pair sees (the same engine move a planned walk is). Only one entrance per stretch: a nosy drift-in waits its turn.
     let entered = false;
-    if (!arriving && hold.deferred?.length && hold.brokeIn !== true && !this.live?.talkPull) { // ORW-1535/1603: a stretch with a break-in under way (or one already spent this talk) does not also bring in a deferred entrant
+    if (!arriving && hold.deferred?.length && hold.brokeIn !== true && !this.live?.talkPull && hold.deferredAt !== now) { // ORW-1535/1603: a stretch with a break-in under way (or one already spent this talk) does not also bring in a deferred entrant
       const tethered = this.tetheredIds();
       const keep: string[] = []; // a houseguest who cannot come in THIS stretch (asleep, away, a closed door, busy) waits for the next; only one who already joined or spoke outside is dropped
       const queue = [...hold.deferred];
@@ -9543,6 +9549,7 @@ export class GameSessionAdapter implements GameSession {
         entered = true;
         hold.deferredAt = now;
         if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) out.push({ id, from, to: h.room });
+        else if (!this.deferredRoomMoves.some((d) => d.id === id)) keep.push(id); // refused outright (a summons, a closed door), not queued: the entrance waits for the next stretch
       }
       hold.deferred = keep;
     }
@@ -9593,7 +9600,7 @@ export class GameSessionAdapter implements GameSession {
     const partner = h && h.npc !== PLAYER ? h.npc : null;
     const present = this.companionsOfPlayer(here).filter((id) => id !== partner);
     const talking = partner ? new Set<EntityId>() : this.conversationHold();
-    const asked = req.npcIds?.length ? present.filter((id) => req.npcIds!.includes(id)) : present.filter((id) => !talking.has(id));
+    const asked = req.npcIds?.length ? present.filter((id) => req.npcIds!.includes(id)) : present.filter((id) => !talking.has(id) && live.talkHold?.joined?.[id]?.drawnIn !== true); // a houseguest the partner drew into the talk is part of it: a default ask does not send them away
     if (asked.length === 0) { if (pull) this.persist(); return finish({ outcome: "nobody", answers: [], ...(pull ? { pull } : {}) }); } // ORW-1603: the objection's answer (and any walk-out) is saved even when nobody is left to ask
     const answers = asked.map((id) => ({ id, answer: this.answerPrivacyAsk(id, PLAYER, here) }));
     const stayedHere = this.companionsOfPlayer(here);
