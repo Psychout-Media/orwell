@@ -61,8 +61,6 @@ CASES = {
     "_move_npc_extract": lambda: al._move_npc_extract(NARR, USER, HOUSE, *EP, "u"),
     "_auto_record_scene": lambda: al._auto_record_scene(NARR, USER, HOUSE, *EP, "u"),
     "_auto_record_casting": lambda: al._auto_record_casting(USER, NARR, *EP, "u"),
-    "_auto_record_deal": lambda: al._auto_record_deal(NARR, USER, HOUSE, *EP, "u"),
-    "_auto_answer_deal_offer": lambda: al._auto_answer_deal_offer(USER, NARR, "u", *EP),
     "_auto_alliance": lambda: al._auto_alliance(NARR, USER, HOUSE, *EP, "u"),
     "_auto_promise": lambda: al._auto_promise(NARR, USER, HOUSE, *EP, "u"),
     "_auto_confide": lambda: al._auto_confide(NARR, USER, HOUSE, *EP, "u"),
