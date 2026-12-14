@@ -849,6 +849,22 @@ def _orw1574_own_premiere_record(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reset_reading_turn_state():
+    """ORW-1629: the reading's per-user state ("this turn's message was really read", the stashed result) is process-global and keyed by owner, and most tests use the same owner. A
+    test that drove the reading left that owner marked as read; the next test in the SAME xdist worker then ran its prose request without the reading's tools (ORW-1553/1298), and a
+    belt test saw its model's tool call dropped as a 'prose call'. It failed only on the workers that happened to run the two in that order. Cleared before and after every test."""
+    def _clear() -> None:
+        mod = sys.modules.get("src.reading_turn")
+        if mod is not None:
+            with contextlib.suppress(Exception):
+                mod.clear()
+                mod._FELL_BACK_THIS_TURN.clear()
+    _clear()
+    yield
+    _clear()
+
+
+@pytest.fixture(autouse=True)
 def _orw1627_forget_the_app_account_binding():
     """ORW-1627: importing `app` binds its own account manager into `src.auth_helpers` for the whole process. A later test that builds its own manager on a temp path (the singleton tests, the
     tool-security tests) must not be silently fed the app's store, so every test starts and ends with nothing bound."""
