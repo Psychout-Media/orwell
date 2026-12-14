@@ -18,5 +18,5 @@ def test_the_turn_loop_no_longer_runs_a_player_move_belt():
 
 
 def test_the_belt_registry_does_not_list_the_player_move_belt():
-    names = [g.name for g in agent_loop._overseer_debug_live_verdicts(model_tools=set(), advance_nudges=0, record_nudges=0, deal_nudges=0, premiere_marks=0)]
+    names = [g.name for g in agent_loop._overseer_debug_live_verdicts(model_tools=set(), advance_nudges=0, record_nudges=0, premiere_marks=0)]
     assert "_auto_move_player" not in names and "_auto_move_npc" not in names

@@ -686,6 +686,10 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
     we strip the payload to timing metadata only (the seal prevents the Vault leak through the
     I/O tap described in R-VLT-5: docs/audits/2026-07-22-full-repo-audit-backlog.md).
     """
+    from src import shadow_extract as _shadow  # ORW-1299: inside a shadow scope an extractor's write is counted, never sent
+    _shadowed = _shadow.intercept(name, args, user)
+    if _shadowed is not None:
+        return _shadowed
     import time as _t
     from src import log_rings as _rings
     t0 = _t.monotonic()

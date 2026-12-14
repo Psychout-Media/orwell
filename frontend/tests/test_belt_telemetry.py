@@ -381,9 +381,6 @@ def test_every_agent_loop_belt_notes_its_fire_as_a_real_call():
         '"forced-advance:"',              # _commit_advance_silently (preview-commit / stall / forced-stall)
         '"forced-tool-choice:"',          # the ONE gated note site (live beat-force + casting force)
         '"auto-record-scene"',
-        '"auto-record-deal"',
-        '"auto-record-deal-renewal"',     # ORW-987: a spoken renewal the model never recorded
-        '"auto-answer-deal-offer"',
         '"auto-confide"',
         '"auto-expose-secret"',
         '"auto-trade-secret"',
@@ -416,9 +413,6 @@ def test_success_gated_belts_fire_only_after_the_helper_applied():
     helper call (cap behavior preserved)."""
     src = _src("src/agent_loop.py")
     for helper, token in (
-        ("_auto_record_deal", '"auto-record-deal"'),
-        ("_auto_record_deal", '"auto-record-deal-renewal"'),   # ORW-987: gated on the same helper's applied renewals
-        ("_auto_answer_deal_offer", '"auto-answer-deal-offer"'),
         ("_auto_confide", '"auto-confide"'),
         ("_auto_expose_secret", '"auto-expose-secret"'),
         ("_auto_trade_secret", '"auto-trade-secret"'),

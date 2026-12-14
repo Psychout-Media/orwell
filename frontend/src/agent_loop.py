@@ -1734,14 +1734,6 @@ def _other_recorded(owner) -> bool:
         return False
 
 
-def _pitch_disposed(owner) -> bool:
-    try:
-        from src.reading_dispose import pitch_disposed
-        return bool(pitch_disposed(owner))
-    except Exception:  # failsoft-ok: no flag means today's belt runs
-        return False
-
-
 def _prose_toolless_this_turn(owner) -> bool:
     """ORW-1553: the storyteller goes without the reading's tools only on a turn the reading actually read."""
     if not prose_toolless_enabled():
@@ -5174,7 +5166,6 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
 # ORW-860: a promise typed on a turn the MODEL recorded itself. The scene belt (`_auto_record_scene`) runs only when the model recorded nothing, and the model's own recordInteraction seldom carries
 # the optional `assurance` / `promise`, so a casual promise on such a turn reached no ledger and no later decision. This belt reads the player's OWN typed words and writes the promise through the
 # same closed-set door, as a content-only scene (no `kind`, no consequence: the model's scene already folded its relationship impact, so nothing folds twice).
-_MAX_PROMISE_NUDGES_PER_TURN = 1
 _PROMISE_COMMIT_RE = re.compile(
     r"\b(?:i(?:'ll| will| won't| will not| shall not| promise| swear| vow| guarantee)|i(?:'m| am) (?:with|not (?:going|gonna)|going to|gonna)|you(?:'re| are) (?:safe|good)|you(?:'ve| have) (?:got )?my|"
     r"(?:got|have) your back|count on me|my word|on my (?:life|honou?r)|never (?:put|nominate|vote|evict|touch))", re.I)
@@ -5200,19 +5191,6 @@ def _model_recorded_a_promise(tool_events) -> bool:
     return False
 
 
-_PROMISE_EXTRACT_INSTRUCTIONS = (
-    "You read ONE thing: the PLAYER'S OWN typed words to the people around them in a Big Brother house. Decide whether the player made an explicit promise about what they themselves will or will not do. "
-    "Reply with one JSON object only: "
-    '{"withIds":["<roster id of each houseguest the promise was made to>"],'
-    '"assurance":{"kind":"<safe|vote|loyal>"},'
-    '"promise":{"what":"<the promise kind>","subject":"<houseguest id it concerns>"}}. '
-    "Use `assurance` for a cheap, explicit promise: 'you're safe with me' (safe), 'you have my vote' (vote), 'I'm with you' (loyal). A promise to vote someone OUT is never an assurance or a promise: leave it out, and leave out anything conditional ('if'), hedged or an attempt ('I will try'). "
-    "Use `promise` for an explicit promise about what the player will or will not do on the board; `what` must be exactly one of: no-nominate (will not nominate them), no-evict-vote (will not vote them out), "
-    "use-veto-on (will use the veto on them), not-use-veto-on (will not use the veto on them), final-two (will take them to the final two). `subject` is left out when it concerns the one spoken to. "
-    "Give at most one of the two, whichever fits the words better. Never for a hint, a hope, a threat, a joke, a question or a mere wish, and never about anything the player did not say. "
-    'When the player made no such promise, or you cannot tell who it was made to, reply {"withIds":[]}.')
-
-
 def _reading_promised(owner, text=None) -> bool:
     """ORW-1294: the turn reading proposed a promise in THIS message and the engine disposed it: the promise belts stand down (one promise, decided once). False when the reading is off, failed, or the mark belongs
     to an earlier message, so with the reading off every belt behaves exactly as before."""
@@ -5223,80 +5201,6 @@ def _reading_promised(owner, text=None) -> bool:
         from src import reading_dispose as _rd
         return _rd.promise_took(owner, text)
     except Exception:  # failsoft-ok: the belts run as before
-        return False
-
-
-def _reading_heard_a_deal(owner) -> bool:
-    """ORW-1583: this turn's reading understood the player as offering a deal or a promise. The back-up extraction then runs whatever words the answer used; it still records only what both sides agreed."""
-    try:
-        from src import reading_turn as _rt
-        if not _rt.turn_was_read(owner):
-            return False
-        return any(isinstance(p, dict) and (p.get("kind") == "promise" or (p.get("kind") == "pitch" and (p.get("dealKind") or not p.get("socialKind"))))
-                   for p in ((_rt.take(owner) or {}).get("proposals") or []))
-    except Exception:  # failsoft-ok: the word-list gate still stands
-        return False
-
-
-async def _auto_record_promise(last_user, house, endpoint_url, model, headers, owner, session_id=None) -> bool:
-    """ORW-860: the promise back-fill for a model-recorded turn (see the block comment above). Success-gated: True only when a promise was actually staged or written. Fail-closed on any hiccup."""
-    try:
-        from src.llm_core import llm_call_async
-        from src import orwell_engine as _oe
-        roster = "\n".join(f'{h.get("id")} = {h.get("name")}' for h in house if h.get("id") and h.get("name"))
-        if not roster or not _player_message_commits(last_user) or _is_ooc_aside_text(last_user):
-            return False
-        msgs = [{"role": "system", "content": _EXTRACTION_UNTRUSTED_FENCE + _PROMISE_EXTRACT_INSTRUCTIONS},
-                {"role": "user", "content": f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S WORDS:\n{(last_user or '')[:800]}\n\nJSON:"}]
-        _note_belt_attempt("auto-record-promise")  # ORW-1042: the gate passed; the extraction call is next
-        raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0, max_tokens=1500, timeout=45,
-                                   call_class="utility-extraction", user=_meter_user(owner))
-        obj = _last_json_object_with_key(raw or "", "withIds")
-        if obj is None:
-            return False
-        valid = {h.get("id") for h in house}
-        ids, _rej = _normalize_with_ids(obj.get("withIds"), valid)
-        if not ids:
-            return False
-        try:  # only people actually in the room heard it (engine whereabouts); a failed read fails open, like the scene belt
-            wb = await _oe.whereabouts(user=owner)
-            present = ({p.get("id") for p in (wb.get("present") or []) if isinstance(p, dict)} if isinstance(wb, dict) else None)
-            if present is not None:
-                present = present - _out_of_earshot_ids(wb)  # ORW-1167: a promise is heard only by who is in earshot
-        except Exception:
-            present = None
-        if present is not None:
-            ids = [i for i in ids if i in present]
-            if not ids:
-                return False
-        # The promiser is always the player here: the words are the player's own, so `by` is never read from the model.
-        a_raw, p_raw = obj.get("assurance"), obj.get("promise")
-        assurance = _validate_assurance({"kind": a_raw.get("kind")}, ids) if isinstance(a_raw, dict) else None
-        promise = _validate_promise({"what": p_raw.get("what"), "subject": p_raw.get("subject")}, ids, valid) if isinstance(p_raw, dict) else None
-        if assurance and promise:
-            assurance = None  # one proposal per scene, and the typed promise writes the matching assurance row itself
-        if assurance or promise:
-            _unfit = _promise_words_unfit(last_user, "vote" if (assurance and assurance.get("kind") == "vote") or (promise and promise.get("what") == "no-evict-vote") else "loyal")
-            if _unfit:  # ORW-1069: the player's own words are checked for polarity and firmness before anything is staged
-                _note_validator_drop("player-promise", _unfit)
-                return False
-        if not assurance and not promise:
-            return False
-        content = (last_user or "").strip()[:400]
-        from routes import chat_helpers as _ch_idem
-        key = _ch_idem._mint_idempotency_key()
-        if session_id is not None:
-            from src import fold_ledger as _fl
-            _fl.stage_pending_fold(owner, session_id, content=content, with_ids=ids, kind=None, consequence=None, felt_minutes=None, idempotency_key=key,
-                                   assurance=assurance, promise=promise)
-            logger.info(f"[orwell] staged a typed promise for deferred settle (ORW-860, with={ids}) user={owner}")
-            return True
-        if await _backfill_with_cas(owner, _oe.record_interaction, content, with_ids=ids, user=owner, defer_fold=True, idempotency_key=key,
-                                    **({"assurance": assurance} if assurance else {}), **({"promise": promise} if promise else {})) is None:
-            return False
-        return True
-    except Exception as _e:
-        logger.warning(f"[orwell] promise back-fill failed: {_e}")
         return False
 
 
@@ -6155,226 +6059,10 @@ async def _auto_record_casting(last_user, narration, endpoint_url, model, header
 # pre-filter keeps the extra extraction rare; the extraction itself is the gatekeeper (HIGH bar) so
 # loose "let's work together" chatter never becomes a phantom commitment.
 _DEAL_KINDS = {"safety", "vote", "final-two", "target-other"}
-# A deliberately BROAD pre-filter — deal-sealing language is varied (a handshake, "bloc vote", "no
-# nominations", "ride or die"), and a missed signal means a lost deal, while a false hit only costs a
-# rare extraction call that returns struck=false. So we err wide here and let the HIGH-bar extraction
-# be the real gatekeeper. (The "shake" alternatives exclude "shake … head" so a head-shake isn't a deal.)
-_DEAL_SIGNAL_RE = re.compile(
-    r"\b(deals?|pact|alliance|agreement|agree(?:d|s)?|promise|"
-    r"(?:my|your|his|her) word|final[\s-]?(?:two|2)|f2|ride[\s-]?or[\s-]?die|work together|"
-    r"watch (?:your|my|each ?other'?s?) back|got (?:your|my) back|"
-    r"(?:won'?t|will not|don'?t|do not|never) (?:put you up|nominate|target)|no[\s-]?nominat\w*|"
-    r"keep (?:you|each other) safe|protect (?:you|each other)|"
-    r"(?:you|we|they|i) shake(?! (?:your |my |his |her )?heads?)|"
-    r"shakes? (?:on it|hands|your hand|her hand|his hand)|shook (?:on it|hands|your hand|her hand|his hand)|"
-    r"(?:sticks?|stuck|extends?|extended|offers?|holds?|held|puts?|put) (?:out )?(?:a|her|his|your|the) hand|"
-    r"handshake|swear|vote (?:with you|together|as a bloc)|bloc|"
-    r"we have a deal|i'?m with you|stick together|lock(?:ed)? (?:it )?in|"
-    # ORW-987: a RENEWAL of a deal that ran out ("we're still good", "same deal next week", "our deal still stands", "re-up") is a deal struck again, and the model leaves it unrecorded
-    r"still (?:good|on|with you|you and me|us)|same (?:deal|terms|arrangement|as (?:last week|before))|renew(?:s|ed|ing|al)?|(?:our|the) (?:deal|arrangement|thing) (?:still )?(?:stands|holds)|re-?up(?:ping)?)\b", re.I)
-
-
-async def _auto_record_deal(narration, last_user, house, endpoint_url, model, headers, owner,
-                            skip_ids=None, applied_out=None, renewed_out=None) -> bool:
-    """GUARANTEE every struck deal is RECORDED (0039 back-fill). When an engaged turn's narration seals a
-    deal but the model skipped makeDeal, a constrained extraction proposes the deals {withId, kind, terms}
-    and we call makeDeal ourselves for EACH - so the promise is real, reconciles against later play, and shows
-    on the deals surface. ORW-732: one turn can seal several handshakes with different houseguests (the old
-    one-deal-per-turn shape lost the rest), and a turn where the model recorded one deal still gets the others
-    back-filled: `skip_ids` are the partners the model already dealt with this turn (recorded OR refused by
-    the engine), never re-driven. HIGH BAR: a deal is created ONLY for a clear, explicit, MUTUAL agreement
-    (both sides committed to concrete terms); loose talk / a one-sided pitch / a maybe yields no deal. Model-driven makeDeal always takes precedence. Fail-closed: any hiccup just skips. Each deal is
-    player<->ONE houseguest (the engine's deal shape). Returns True iff at least one deal was APPLIED;
-    `applied_out` (a list) receives one entry per applied deal, for success-gated telemetry. ORW-987: `renewed_out` receives the partner id of each APPLIED deal the extraction flagged as the renewal of a deal that ran out (telemetry only; the flag never changes what is recorded)."""
-    try:
-        from src.llm_core import llm_call_async
-        from src import orwell_engine as _oe
-        roster = "\n".join(f'{h.get("id")} = {h.get("name")}'
-                           for h in house if h.get("id") and h.get("name"))
-        if not roster:
-            return False
-        # Focus the extraction on the deal moment: in a multi-round turn (one that also advanced a
-        # ceremony) the handshake may sit anywhere in the narration, so center the window on the first
-        # deal-signal hit rather than blindly taking the head (which could be a comp/eviction beat). The
-        # window runs long enough to hold several back-to-back handshakes (ORW-732).
-        _m = _DEAL_SIGNAL_RE.search(narration or "")
-        scene = (narration[max(0, _m.start() - 600): _m.start() + 3400] if _m else (narration or "")[:4000])
-        # 0121 R2 - the kinds the extraction may pick track the engine's deal-depth flag (comp-throw/veto-save
-        # only when it is on); off => the original four => the prompt is unchanged.
-        _kinds = current_deal_kinds()
-        _kinds_csv = ", ".join(_kinds)
-        _kind_desc = ("safety = won't nominate / will protect; vote = how to vote; final-two = go to the end "
-                      "together; target-other = agree to come after a third person")
-        if "comp-throw" in _kinds:
-            _kind_desc += "; comp-throw = throw a competition for them; veto-save = use the veto to save them"
-        msgs = [
-            {"role": "system", "content":
-                _EXTRACTION_UNTRUSTED_FENCE +
-                "Decide which BINDING DEALS the player just struck with a houseguest in this Big "
-                "Brother scene (each deal is between the player and ONE houseguest; one scene can hold several). "
-                "Reply IMMEDIATELY with ONLY a JSON object - no analysis, no thinking, no prose, no code fence:\n"
-                '{"deals":[{"withId":"<the houseguest id from the roster>",'
-                '"kind":"<one of: ' + _kinds_csv + '>",'
-                '"terms":"<one short clause of what was promised, as spoken>",'
-                '"termWeeks":<integer weeks it runs counting this week (\'this week\' is 1), ONLY if a duration was explicitly named, else null>,'
-                '"renewal":<true ONLY if this deal is both sides renewing a deal that ran out, else false>}]}\n'
-                "List a deal ONLY when BOTH sides explicitly AGREED to a concrete commitment, with the kind that matches "
-                "the words actually spoken; if no listed kind matches what was spoken, leave that deal out. If it was loose talk, a one-sided pitch, a 'maybe', or a refusal, leave it "
-                "out; no deal at all => an empty list. A RENEWAL that both sides agree to ('we are still good', 'same deal again this week') IS a deal struck now, with the kind of the thing renewed. kind: " + _kind_desc + "."},
-            {"role": "user", "content":
-                f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S MOVE:\n{(last_user or '')[:800]}\n\n"
-                f"WHAT HAPPENED:\n{scene}\n\nJSON:"},
-        ]
-        # Room for a reasoning model to think THEN emit the deal JSON (see _auto_record_scene).
-        _note_belt_attempt("auto-record-deal")  # ORW-1042: the gate passed; the extraction call is next
-        raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0, max_tokens=1600, timeout=45,
-                                   call_class="utility-extraction", user=_meter_user(owner)) or ""
-        obj = None
-        for cand in reversed(re.findall(r"\{(?:[^{}]|\{[^{}]*\})*\}", raw, re.DOTALL)):
-            if '"deals"' not in cand and '"struck"' not in cand:
-                continue
-            try:
-                obj = json.loads(cand); break
-            except Exception:
-                continue  # failsoft-ok: tolerant parse of model output: a non-JSON candidate is skipped and the next one tried
-        logger.info(f"[orwell] deal back-fill extraction: parsed={obj} (raw_len={len(raw)}) user={owner}")
-        if not isinstance(obj, dict):
-            return False
-        # The list shape (ORW-732); the legacy single-deal shape {"struck", "withId", ...} still parses.
-        if isinstance(obj.get("deals"), list):
-            proposals = [d for d in obj["deals"] if isinstance(d, dict)]
-        elif obj.get("struck"):
-            proposals = [obj]
-        else:
-            proposals = []
-        if not proposals:
-            return False
-        valid = {h.get("id") for h in house}
-        _skip = set(skip_ids or ())
-        _seen = set()
-        _any = False
-        from routes import chat_helpers as _ch_idem
-        from src.tool_implementations import guard_make_deal as _guard_deal
-        from src.tool_implementations import is_deal_refusal as _is_deal_refusal
-        for prop in proposals[:4]:
-            with_id = prop.get("withId")
-            if with_id not in valid:
-                logger.info(f"[orwell] deal back-fill: withId {with_id!r} not on roster - skipped user={owner}")
-                continue
-            if with_id in _skip or (with_id, prop.get("kind")) in _seen:
-                continue  # the model already dealt with this houseguest this turn / a repeat of this very deal
-            _seen.add((with_id, prop.get("kind")))
-            kind = prop.get("kind")
-            if kind not in set(_kinds):
-                # ORW-732: the belt never engine-authors a kind. A deal filed under a kind other than the one spoken is a
-                # deal with terms other than the spoken ones, so an off-enum kind records NOTHING (no deal, no belt fire).
-                logger.info(f"[orwell] deal back-fill: kind {kind!r} is not in the closed deal-kind set - skipped, no deal recorded user={owner}")
-                continue
-            terms = (prop.get("terms") or "").strip()[:200]
-            if not terms:
-                # ORW-1072: no spoken terms means no deal the engine could judge; the belt never invents a default clause (it used to file final-two and target-other deals under a made-up protection clause).
-                _note_validator_drop("deal", "no-terms")
-                continue
-            # 0109 - a duration the scene explicitly named rides along (shape-filtered; the ENGINE bounds it).
-            _tw = prop.get("termWeeks")
-            _term_kw = {"term": {"weeks": _tw}} if isinstance(_tw, int) and not isinstance(_tw, bool) and _tw >= 1 else {}
-            # N-4: the back-fill rides the SAME partner/term guard as the model-driven write.
-            _g_err, _g_term = await _guard_deal(with_id, _term_kw.get("term"), owner, last_user or "")
-            if _g_err:
-                logger.info(f"[orwell] deal back-fill refused by the N-4 guard: {_g_err} user={owner}")
-                try:  # ORW-1022: counted per refusal (the guard is right to refuse a wrong partner; the doctor shows how often the extraction picks one)
-                    from src import log_rings
-                    log_rings.record_soft_failure("deal-backfill:partner-refused", _g_err[:160], corrected="deal-not-recorded", user=owner)
-                except Exception:  # failsoft-ok: the health record must never break the belt
-                    pass
-                continue
-            _term_kw = {"term": _g_term} if _g_term else {}
-            # 0065 Part A / A10 / #591 / R1c: one stable at-most-once key per deal, threaded through every
-            # attempt (the single stale-409 retry and the CON-11 deferred queue); the engine dedups by it.
-            _deal_res = await _backfill_with_cas(owner, _oe.make_deal, with_id, kind, terms,
-                                                 user=owner, defer_fold=True,
-                                                 idempotency_key=_ch_idem._mint_idempotency_key(), **_term_kw)
-            if _deal_res is None:
-                continue
-            if _is_deal_refusal(_deal_res):
-                # The ENGINE decided: the NPC declines (consent) or the deal is illegal (ORW-727). NO deal exists. The belt never overrules it - no retry, no re-ask.
-                logger.info(f"[orwell] deal back-fill: {with_id} declined ({_deal_res.get('reason') or _deal_res.get('illegal')}) - no deal recorded user={owner}")
-                continue
-            logger.info(f"[orwell] auto-recorded deal (kind={kind}, with={with_id}) user={owner}")
-            if isinstance(applied_out, list):
-                applied_out.append(with_id)
-            if prop.get("renewal") is True and isinstance(renewed_out, list):
-                renewed_out.append(with_id)
-            _any = True
-        return _any
-    except Exception as _e:
-        logger.warning(f"[orwell] auto-record deal failed: {_e}")
-        return False
-
-
-# ── 0123 / ORW-86 — the in-chat DEAL-OFFER ANSWER under-call belt (the _auto_record_deal sibling) ──
-#
-# A houseguest's standing offer (`openDealOffer`) is open state voiced in chat, never a card. The player answers in
-# chat and the narrator must call `submitDecision({kind:"deal-offer", vote})`. When the model narrates the answer
-# but skips that call, an accepted offer is narrated-but-unrecorded: it silently lapses at week's end and cools the
-# houseguest. So when an offer STANDS after the turn (the engine's own state, read fresh - a model-driven answer
-# has already consumed it, which makes this a no-op) and the player's line reads as an answer, one constrained
-# extraction decides accept | decline | none and the FE submits it. The ENGINE adjudicates; `none` (not an answer /
-# ambiguous) records nothing. Model-driven submitDecision always wins.
+# A yes or a no to an offer, as the alliance belt reads it (the deal-offer answer belt itself is gone: ORW-1248, the reading call carries `offerAnswer` and the engine submits it).
 _OFFER_ANSWER_RE = re.compile(
     r"\b(?:yes|yeah|yep|sure|okay|ok|deal|accept(?:ed)?|agreed?|i'?m in|count me in|you got it|let'?s do it|shake on it|"
     r"no|nope|nah|decline|pass|no thanks|not interested|i can'?t|i won'?t|sorry)\b", re.I)
-
-
-async def _auto_answer_deal_offer(last_user, narration, owner, endpoint_url, model, headers) -> bool:
-    """Record the player's in-chat answer to a standing NPC deal offer the model never submitted. True only when the
-    engine APPLIED a submitDecision (success-gated telemetry contract); any hiccup, no standing offer, or an
-    ambiguous answer is a silent no-op."""
-    try:
-        from src.llm_core import llm_call_async
-        from src import orwell_engine as _oe
-        state = await _oe.get_game_state(user=owner)
-        offer = (state or {}).get("openDealOffer") if isinstance(state, dict) else None
-        if not isinstance(offer, dict):
-            return False
-        who = (offer.get("from") or {}).get("name") or "a houseguest"
-        msgs = [
-            {"role": "system", "content":
-                _EXTRACTION_UNTRUSTED_FENCE +
-                "A houseguest has put a deal offer to the player. Decide whether the player's message CLEARLY answers it. "
-                "Reply IMMEDIATELY with ONLY a JSON object, no prose, no code fence:\n"
-                '{"answer":"<accept|decline|none>"}\n'
-                "accept = the player agreed to this offer; decline = the player turned it down; none = the message does "
-                "not answer the offer, or it is ambiguous / a counter-proposal / a question."},
-            {"role": "user", "content":
-                f"THE OFFER (from {who}): {str(offer.get('terms') or '')[:300]}\n\n"
-                f"THE PLAYER'S MESSAGE:\n{(last_user or '')[:800]}\n\nJSON:"},
-        ]
-        _note_belt_attempt("auto-answer-deal-offer")  # ORW-1042: the gate passed; the extraction call is next
-        raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0, max_tokens=600, timeout=45,
-                                   call_class="utility-extraction", user=_meter_user(owner)) or ""
-        ans = None
-        for cand in reversed(re.findall(r"\{[^{}]*\"answer\"[^{}]*\}", raw, re.DOTALL)):
-            try:
-                ans = (json.loads(cand).get("answer") or "").strip().lower()
-                break
-            except Exception:
-                continue  # failsoft-ok: tolerant parse of model output: a non-JSON candidate is skipped and the next one tried
-        if ans not in ("accept", "decline"):
-            return False
-        res = await _backfill_with_cas(owner, _oe.submit_decision, {"kind": "deal-offer", "vote": ans},
-                                       user=owner, defer_fold=True)
-        if not isinstance(res, dict) or res.get("error") or res.get("refused") is True:
-            if isinstance(res, dict) and (res.get("error") or res.get("refused") is True):
-                _note_belt_refused("auto-answer-deal-offer")  # ORW-1073
-            return False
-        logger.info(f"[orwell] auto-answered deal offer ({ans}) user={owner}")
-        return True
-    except Exception as _e:
-        logger.warning(f"[orwell] auto-answer deal offer failed: {_e}")
-        return False
 
 
 # ── ORW-780 — the ALLIANCE-yes under-call belt (the _auto_answer_deal_offer / _auto_record_deal sibling) ──
@@ -6616,42 +6304,6 @@ def _validate_voiced_promises(raw_items, roster_ids, standing, skip_by) -> list:
         if len(out) >= 3:
             break
     return out
-
-
-# ORW-750 part 1: the player asks a houseguest for a private word, the narrator voices them agreeing, and the model never calls askToTalkAlone, so nothing moves. The belt runs the lever; the ENGINE asks their consent and moves.
-_TALK_ALONE_RE = re.compile(
-    r"\b(?:talk|chat|speak)\b[^.!?]{0,30}\b(?:alone|in private|privately|one[\s-]on[\s-]one)\b|\b(?:a|have a) (?:private )?word\b|\bcome (?:here|with me|talk)\b|\bjust (?:us|the two of us)\b|\bsomewhere (?:quiet|private)\b|\bfind me (?:in|at)\b",
-    re.IGNORECASE)
-
-
-async def _auto_talk_alone(narration, last_user, house, endpoint_url, model, headers, owner) -> bool:
-    """Call askToTalkAlone when the player asked for a private word and the scene shows the houseguest agreeing but the model never called it. True only when the ENGINE accepted (success-gated)."""
-    try:
-        from src import orwell_engine as _oe
-        roster = {h.get("id"): h.get("name") for h in house if h.get("id") and h.get("name")}
-        if not roster:
-            return False
-        msgs = [
-            {"role": "system", "content":
-                _EXTRACTION_UNTRUSTED_FENCE +
-                "The player asked a houseguest for a private word or to come over. Reply IMMEDIATELY with ONLY a JSON object, no prose, no code fence:\n"
-                '{"agreed":<true only if the houseguest visibly agrees in WHAT HAPPENED>,"npc":"<their id from the ROSTER, or null>","private":<false if the player asked them to come to where the player is, else true>}\n'
-                'A refusal, a hesitation, or no clear houseguest => {"agreed":false,"npc":null}. NEVER invent an id not in the ROSTER.'},
-            {"role": "user", "content":
-                "ROSTER (id = name):\n" + "\n".join(f"{i} = {n}" for i, n in roster.items())
-                + f"\n\nTHE PLAYER'S MOVE:\n{(last_user or '')[:600]}\n\nWHAT HAPPENED:\n{(narration or '')[:3000]}\n\nJSON:"},
-        ]
-        _note_belt_attempt("auto-talk-alone")  # ORW-1042: the gate passed; the extraction call is next
-        raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0, max_tokens=800, timeout=45,
-                              call_class="utility-extraction", user=_meter_user(owner)) or ""
-        obj = _last_json_object_with_key(raw, "agreed")
-        if not isinstance(obj, dict) or obj.get("agreed") is not True or obj.get("npc") not in roster:
-            return False
-        res = await _backfill_with_cas(owner, _oe.ask_to_talk_alone, obj["npc"], None, obj.get("private") is not False, user=owner)
-        return isinstance(res, dict) and res.get("outcome") == "accepted"
-    except Exception as _e:
-        logger.warning(f"[orwell] auto-talk-alone failed: {_e}")
-        return False
 
 
 async def _auto_promise(narration, last_user, house, endpoint_url, model, headers, owner, applied_out=None, skip_by=None) -> bool:
@@ -7287,7 +6939,7 @@ _GAME_LEAK_START_RE = re.compile(
 
 
 # ORW-910: the belts the chain may prefetch. Only these originals: a stand-in (a test double, a wrapper) may write before its extraction, so it is never run extract-only.
-_BELT_PREFETCHABLE = frozenset({_auto_record_scene, _auto_record_deal, _auto_answer_deal_offer, _auto_alliance, _auto_confide, _auto_expose_secret, _auto_trade_secret})
+_BELT_PREFETCHABLE = frozenset({_auto_record_scene, _auto_alliance, _auto_confide, _auto_expose_secret, _auto_trade_secret})
 
 def _split_complete_sentences(buf: str, release_number_dot: bool = False):
     """Split a streaming buffer into (complete_prefix, remainder) at the LAST sentence boundary —
@@ -8540,7 +8192,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception:
         chat_helpers = None
     _rewrite = None
-    if not scene_broken and chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("scene-breaker")):  # ORW-1249 S4: with the rule promoted, the check judges the whole reply: no cut of the rest of the round and no cutaway line here
+    if not scene_broken and chat_helpers is not None and not _no_stitch_now() and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("scene-breaker")):  # ORW-1306: with the stitch paths off the held reply is not cut mid-scene  # ORW-1249 S4: with the rule promoted, the check judges the whole reply: no cut of the rest of the round and no cutaway line here
         try:
             if await chat_helpers.screen_streamed_scene_break(owner, clean):
                 scene_broken = True
@@ -8603,7 +8255,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     counted = await _headcount_wall_guard(screened, owner) if (screened.strip() and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("headcount-wall"))) else screened  # ORW-1249 S7: a promoted count rule judges the count in the check
     emptied_by_count = (bool(screened.strip()) and not counted.strip()) or emptied_by_repeat
     guarded = await _pre_emission_outcome_guard(counted, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {})) if counted.strip() else counted  # ORW-1249 S5
-    if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count:
+    if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count and not _no_stitch_now():  # ORW-1306: no cutaway line; an empty held reply gets the engine's plain line
         # T0-3: the pre-emission guard dropped EVERY sentence this chunk offered (each one asserted a
         # closed-set claim the board couldn't confirm) and the player has seen nothing yet this turn.
         # The removed fallback used to re-emit `clean` HERE — the exact unguarded, unverified prose the
@@ -8892,7 +8544,6 @@ def _record_sync_ledger_turn(owner, *, session_id, tool_events, beat_seq_before,
 
 
 def _overseer_debug_live_verdicts(*, model_tools: set, advance_nudges: int, record_nudges: int,
-                                  deal_nudges: int,
                                   premiere_marks: int):
     """Build the per-turn corrector-guardrail verdicts for a LIVE-game turn (Tier 1 — observe what
     NATURALLY happened). One :class:`GuardrailVerdict` per LIVE decision point, derived from the
@@ -8937,16 +8588,6 @@ def _overseer_debug_live_verdicts(*, model_tools: set, advance_nudges: int, reco
                      else "no engaged unrecorded scene this turn"),
         injected_tool=None if _rec_model else ("recordInteraction" if record_nudges > 0 else None),
         injected_args=([] if _rec_model or record_nudges == 0 else ["withIds", "kind", "content"]),
-    ))
-    # 0039 deal back-fill → makeDeal.
-    _deal_model = "makeDeal" in model_tools
-    out.append(_GV(
-        name="_auto_record_deal",
-        verdict=_verdict(_deal_model, deal_nudges > 0),
-        description=("model called makeDeal itself" if _deal_model
-                     else "back-filled a narrated deal" if deal_nudges > 0
-                     else "no struck deal this turn"),
-        injected_tool=None if _deal_model else ("makeDeal" if deal_nudges > 0 else None),
     ))
     # #380 premiere markHouseguestMet auto-belt.
     _met_model = "markHouseguestMet" in model_tools
@@ -10037,11 +9678,24 @@ def _hold_until_checked(game_mode) -> bool:
 _ONE_CHECK_NOTE = [False]
 
 
+_NO_STITCH_TURN: contextvars.ContextVar = contextvars.ContextVar("orw_no_stitch_turn", default=False)  # ORW-1306: set once per game turn; the guards below the turn loop read it
+
+
+def _no_stitch_now() -> bool:
+    """ORW-1306: this turn runs with the stitching and cutting paths off (the check's rewrite and the plain line are the only remedy)."""
+    return _NO_STITCH_TURN.get()
+
+
 def _no_stitch_setting() -> bool:
-    """ORW-1306 (S13, dark): the `game_one_check_no_stitch` setting alone. Fail-closed: any trouble reading it means False (today's paths run)."""
+    """ORW-1306 (S13): the `game_one_check_no_stitch` setting. Unset, it follows the deployment (ON when not production, so the dev season measures with the paths off; OFF in production
+    until the measurement passes); an explicit true/false wins. Fail-closed: any trouble reading it means False (today's paths run)."""
     try:
         from src import settings as _os
-        return bool(_os.get_setting("game_one_check_no_stitch", False))
+        v = _os.get_setting("game_one_check_no_stitch", None)
+        if isinstance(v, bool):
+            return v
+        from src.orwell_image_spend import is_prod
+        return not is_prod()
     except Exception as _fs_exc:  # failsoft-ok: an unreadable setting keeps today's paths
         _failsoft_note("agent_loop:_no_stitch_setting", _fs_exc)
         return False
@@ -10122,6 +9776,8 @@ class _HeldReply:
             self.text = d["text"]
             return
         beat = str(d.get("beat") or "").strip()
+        if _no_stitch_now():  # ORW-1306: no excision of a held reply's sentences; the check judges it whole
+            return
         try:
             from routes.chat_helpers import strip_ungrounded_closed_set
             cleaned, excised = await strip_ungrounded_closed_set(self.owner, self.text, self.tools)
@@ -10938,7 +10594,8 @@ async def _stream_agent_loop_impl(
     _oc_owns_pd = _oc_on and _oc_owns_predisplay()
     _oc_done = False
     _OC_JUDGES_NOTES.set(bool(_oc_on and _oc_defers("planning-note")))  # ORW-1305: until the check runs, notes stay in the held reply for it (edge: stripped; in prose: rewritten)
-    _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13 (dark): the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
+    _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13: the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
+    _NO_STITCH_TURN.set(bool(_oc_no_stitch and _hold_until_checked(game_mode)))  # ORW-1306: the guards below the loop (scene screen, cutaway, round-end excision) read this
     _oc_tail = ""
     _oc_regr0: list = []  # ORW-1249 S3: the re-ground queue as this turn found it; what a replaced-by-plain-line draft's rules queued on top of it is taken back
     if _oc_on:
@@ -11041,6 +10698,11 @@ async def _stream_agent_loop_impl(
                 _cc_plan = _cc.commit_plan([c for c, _s in relevant], _extract_last_user_message(messages) or "", rooms=_cc_rooms, room_names=_cc_wh.get("roomNames"), here=_cc_wh.get("room"),
                                            claimed_room_id=_cc.claimed_room(relevant[0][1], _cc_wh))
                 _cc_done = []
+                from src import shadow_extract as _sx_cc
+                if _sx_cc.enabled():  # ORW-1299: in shadow the plan is counted, not committed
+                    for _cc_tool, _cc_args in _cc_plan:
+                        _sx_cc.note_claim_commit(owner, _cc_tool)
+                    _cc_plan = []
                 for _cc_tool, _cc_args in _cc_plan:
                     _cc_json = json.dumps(_cc_args)
                     events.append(f'data: {json.dumps({"type": "tool_start", "tool": _cc_tool, "command": _cc_json, "round": round_num})}\n\n')
@@ -11250,7 +10912,6 @@ async def _stream_agent_loop_impl(
     _turn_advance_nudges = 0
     _guardrail_reprompts = 0  # ORW-1433: soft re-prompts actually sent this turn (success-gated: a skipped nudge is not counted)
     _turn_record_nudges = 0
-    _turn_promise_backfills = 0  # ORW-860
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
     # post-loop overseer/faithfulness hooks then died on UnboundLocalError (live E-1 soft-fails `overseer:hook-error` / `faith:gate-error`) — skipping both gates that turn.
     _want_record = False
@@ -11261,15 +10922,11 @@ async def _stream_agent_loop_impl(
     _phase = None
     _recorder_box: dict = {}  # ORW-1317: this turn's one recorder call (orwell_texture.OneCall) and the reply text its scene section was asked about
     _merged_scene: dict = {}  # ORW-294: the merged extraction's scene section handed to the later scene-record belt
-    _turn_deal_nudges = 0  # 0039 deal back-fill: at most one belt run per finishing turn
-    _turn_model_deal_partners: set = set()  # ORW-732: partners the MODEL already called makeDeal for this turn (the belt skips them)
-    _turn_offer_nudges = 0  # 0123 deal-offer answer belt: at most one auto-answer per finishing turn
     _turn_confide_nudges = 0  # 0075 confide belt: at most one auto-confide per finishing turn
     _turn_expose_nudges = 0  # 0093 expose belt: at most one auto-exposeSecret per finishing turn
     _turn_trade_nudges = 0  # 0099 trade belt: at most one auto-tradeSecret per finishing turn
     _turn_alliance_nudges = 0  # ORW-780 alliance belt: at most one auto join/form per finishing turn
     _turn_promise_nudges = 0  # ORW-750 voiced-promise belt: at most one run per finishing turn
-    _turn_talk_nudges = 0  # ORW-750 part 1 askToTalkAlone belt: at most one run per turn; 1 once the model calls the lever itself
     _turn_promise_by: set = set()  # ORW-750: the houseguests the MODEL recorded a promise or assurance for this turn (the belt never re-records them)
     _turn_secret_refused: dict = {"confide": set(), "expose": set(), "trade": set()}  # ORW-835: what the engine refused the MODEL's own confide (npcId) / exposeSecret (factId) / tradeSecret ((factId, toNpcId)) this turn: the belts never re-issue it
     _turn_confide_failed = False  # ORW-835: the MODEL's own confide was refused or errored (even with no readable houseguest id): the confide belt may recover it once
@@ -12488,6 +12145,11 @@ async def _stream_agent_loop_impl(
                             _pd_rw_pending.conflicts, _extract_last_user_message(messages) or "", rooms=_cc_rooms, room_names=_cc_wh.get("roomNames"), here=_cc_wh.get("room"),
                             claimed_room_id=_cc.claimed_room(_pd_rw_pending.sentence, _cc_wh))
                         _cc_done = []
+                        from src import shadow_extract as _sx_cc
+                        if _sx_cc.enabled():  # ORW-1299: in shadow the plan is counted, not committed
+                            for _cc_tool, _cc_args in _cc_plan:
+                                _sx_cc.note_claim_commit(owner, _cc_tool)
+                            _cc_plan = []
                         for _cc_tool, _cc_args in _cc_plan:
                             _cc_json = json.dumps(_cc_args)
                             yield f'data: {json.dumps({"type": "tool_start", "tool": _cc_tool, "command": _cc_json, "round": round_num})}\n\n'
@@ -13178,14 +12840,6 @@ async def _stream_agent_loop_impl(
                 _want_record = _gates.want_record(
                     recorded=_recorded, is_lull=_is_lull, lull_message_carries_talk=lambda: _lull_message_carries_talk(messages),
                     turn_record_nudges=_turn_record_nudges, max_record_nudges=_MAX_RECORD_NUDGES_PER_TURN)
-                # 0039 deal back-fill: the turn narrated a struck deal but never called makeDeal. Gated
-                # on a cheap deal-language pre-filter over the WHOLE turn's narration (a deal struck in
-                # an early round of a turn that also advanced a ceremony still counts) and the per-turn
-                # cap (`_turn_deal_nudges` is set to 1 when the model calls makeDeal itself, so model-
-                # driven deals always win). Deliberately NOT gated on `_progressed`/`_is_lull`/`_recorded`:
-                # a deal commonly gets struck on the same turn the player also advances a beat or records
-                # a generic scene — the high-bar extraction (struck=false for loose talk) is the real
-                # gatekeeper against phantom deals, not these gates.
                 _turn_narration = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)  # ORW-1249 S3: with the check run, the belts read the checked final text (the setting off: the raw round texts, as before)
                 if _oc_on and _oc_done:
                     cleaned_round = _oc_narration([cleaned_round])  # S3: the last round's text the scene record and the guards below read is what the player saw, without the reasoning markup
@@ -13203,12 +12857,6 @@ async def _stream_agent_loop_impl(
                 # inline `<think>` in the CONTENT channel can survive the game-scrub). The OTHER belts
                 # (deal/confide/expose/trade) keep raw `_turn_narration` — pre-existing, out of scope.
                 _turn_narration_visible = _visible_move_narration(full_response)
-                # ORW-732: a model-driven makeDeal no longer switches the belt off - one turn can seal several
-                # handshakes and the model records one; the belt back-fills the OTHERS (it skips the partners the
-                # model already dealt with, whether the engine took or refused them). Still one belt run per turn.
-                _want_deal = (_turn_deal_nudges < (2 if _turn_model_deal_partners else 1)
-                              and (bool(_DEAL_SIGNAL_RE.search(_turn_narration)) or _reading_heard_a_deal(owner))  # ORW-1583: the answer can be a yes no word list knows
-                              and not _pitch_disposed(owner))  # ORW-1291: the engine already answered this message's pitch before the narrator; no second, extracted deal
                 # 0075 confide belt: the player PRESSED an ally to open up but the model never called
                 # confide, so the trust-gated disclosure never fired. Gated on a cheap press-language
                 # pre-filter over the player's OWN last message (the player is the one pressing) and the
@@ -13218,7 +12866,6 @@ async def _stream_agent_loop_impl(
                 # The constrained extraction (npcId:null when no ally is pressed) AND the engine's motive
                 # gate (`{disclosed:false}` when unearned) are the real gatekeepers, not these gates.
                 _last_user_for_confide = _extract_last_user_message(messages) or ""
-                _want_offer_answer = (_turn_offer_nudges < 1 and bool(_OFFER_ANSWER_RE.search(_last_user_for_confide)))
                 # ORW-1200: a landed confide stands the belt down; ORW-835: not when the MODEL's own call was refused / errored (keyed on that, not on a readable id)
                 if "confide" in _tool_names:
                     if not _turn_confide_failed:
@@ -13253,7 +12900,6 @@ async def _stream_agent_loop_impl(
                 # ORW-750: a promise the narrator voiced (a vote, or not putting someone up) that the model never recorded. The pre-filter is a cheap signal over the turn's narration;
                 # the helper reads the engine's own open ledger and the constrained extraction names who/about/kind, the engine validates.
                 _want_promise = (_turn_promise_nudges < 1 and bool(_PROMISE_SIGNAL_RE.search(_turn_narration_visible or "")) and not _reading_promised(owner, _last_user_for_confide))  # ORW-1294
-                _want_talk = (_turn_talk_nudges < 1 and bool(_TALK_ALONE_RE.search(_extract_last_user_message(messages) or "")))
                 # L21/L24 auto-move belt: the player walked somewhere this turn but the model never
                 # called moveTo, so the engine still has them in the OLD room and next turn's
                 # whereabouts will snap back. Gated on a cheap movement-language pre-filter over the
@@ -13297,7 +12943,7 @@ async def _stream_agent_loop_impl(
                 # state, not a tool gap), so we always need the game state to know if the season is
                 # over — fetch it whenever any nudge MIGHT fire.
                 _want_reapproach = _turn_reapproach_nudges < _MAX_REAPPROACH_NUDGES_PER_TURN
-                if _want_confide or _want_expose or _want_trade or _want_advance or _want_record or _want_deal or _want_talk or _want_approach or _want_reapproach:
+                if _want_confide or _want_expose or _want_trade or _want_advance or _want_record or _want_approach or _want_reapproach:
                     _phase, _house, _moment = None, [], None
                     _beat_key_at_read = None  # F7: the beat we OBSERVED stalled, to detect a race before forcing
                     # L-F3 (#1742): the open player pending's identity AT THIS READ, if any — used
@@ -13530,7 +13176,7 @@ async def _stream_agent_loop_impl(
                         caps; telemetry is success-gated. Strictly one after another: each belt's engine write
                         carries the beat counter the previous one left, and a later belt reads what an earlier
                         one banked."""
-                        nonlocal _turn_deal_nudges, _turn_record_nudges, _turn_confide_nudges, _turn_offer_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         nonlocal _want_confide, _want_expose, _want_trade
                         _touched = _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])
@@ -13552,11 +13198,6 @@ async def _stream_agent_loop_impl(
                         if _belt_prefetch_enabled():
                             _pf_jobs = []
                             _pf_user = _extract_last_user_message(messages)
-                            if _want_deal and _touched_deal:
-                                _pf_jobs.append((_auto_record_deal, (_turn_narration, _pf_user, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
-                                                 {"skip_ids": _turn_model_deal_partners, "applied_out": []}))
-                            if _want_offer_answer:
-                                _pf_jobs.append((_auto_answer_deal_offer, (_last_user_for_confide, _turn_narration, owner, _belt_endpoint, _belt_model, _belt_headers), {}))
                             if _want_confide and _touched_deal:
                                 _pf_jobs.append((_auto_confide, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner), {"refused": set(_turn_secret_refused["confide"])}))
                             if _want_expose and _touched_deal:
@@ -13582,34 +13223,15 @@ async def _stream_agent_loop_impl(
 
                     async def _bank_belt_chain_ordered(_touched, _touched_deal) -> None:
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
-                        nonlocal _turn_deal_nudges, _turn_record_nudges, _turn_confide_nudges, _turn_offer_nudges
-                        nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges, _turn_promise_backfills, _turn_talk_nudges
-                        _deal_folded_ids: set = set()  # ORW-1042 4(b): the houseguests an applied deal back-fill already folded, when that alone closed the scene record
-                        if _want_deal and _touched_deal:
-                            _turn_deal_nudges += 1  # once per turn
-                            _applied_deals: list = []
-                            _renewed_deals: list = []
-                            if await _auto_record_deal(_turn_narration, _extract_last_user_message(messages),
-                                                       _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                       skip_ids=_turn_model_deal_partners, applied_out=_applied_deals,
-                                                       renewed_out=_renewed_deals):
-                                if _turn_record_nudges == 0:
-                                    _deal_folded_ids = {d for d in _applied_deals if d}
-                                _turn_record_nudges = max(_turn_record_nudges, 1)  # deal banked the fold (for its partners: the scene belt below still folds anyone else)
-                                # gap #3 telemetry - only a genuinely APPLIED deal counts (no deal / a failed
-                                # extraction / an engine refusal is a no-op, not a correction): one fire per applied deal
-                                for _ in (_applied_deals or [None]):  # a True return always counts at least once
-                                    _note_belt(owner, "auto-record-deal")
-                                # ORW-987: the renewals among them are counted on their own too (a renewal the model never recorded, applied by the engine)
-                                for _ in _renewed_deals:
-                                    _note_belt(owner, "auto-record-deal-renewal")
-                        # 0123: a standing houseguest deal offer the player answered in chat but the model never
-                        # submitted - record the answer (the engine adjudicates). Only an APPLIED submit counts.
-                        if _want_offer_answer:
-                            _turn_offer_nudges += 1  # once per turn
-                            if await _auto_answer_deal_offer(_last_user_for_confide, _turn_narration,
-                                                             owner, _belt_endpoint, _belt_model, _belt_headers):
-                                _note_belt(owner, "auto-answer-deal-offer")
+                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
+                        from src import shadow_extract as _sx
+                        _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
+                        if _sx_on:
+                            _sx.note_turn(owner)
+                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration, _house,
+                                                lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
+                                                                       call_class="utility-extraction", user=_meter_user(owner), **kw))
                         # 0075: the player pressed an ally to open up but the model never called confide, so
                         # the trust-gated disclosure never fired. Back-fill it — the ENGINE adjudicates
                         # (whether they disclose, how much, truth-vs-lie); an unearned motive returns
@@ -13620,9 +13242,11 @@ async def _stream_agent_loop_impl(
                         # (_turn_confide_nudges is set to 1 on its tool call, which makes _want_confide False).
                         if _want_confide and _touched_deal:
                             _turn_confide_nudges += 1  # once per turn
-                            if await _auto_confide(_turn_narration, _last_user_for_confide,
+                            with _sx.scope(_sx_on):  # ORW-1299: in shadow the write is counted, not sent
+                                _confide_ok = await _auto_confide(_turn_narration, _last_user_for_confide,
                                                    _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                   refused=_turn_secret_refused["confide"]):
+                                                   refused=_turn_secret_refused["confide"])
+                            if _confide_ok and not _sx_on:
                                 # gap #3 telemetry — only a confide the belt actually FIRED counts
                                 # (npcId:null / off-roster / failed extraction is a no-op)
                                 _note_belt(owner, "auto-confide")
@@ -13633,9 +13257,11 @@ async def _stream_agent_loop_impl(
                         # invented secret). Model-driven exposeSecret always wins (precedence set on tool use).
                         if _want_expose and _touched_deal:
                             _turn_expose_nudges += 1  # once per turn
-                            if await _auto_expose_secret(_turn_narration, _last_user_for_confide,
+                            with _sx.scope(_sx_on):  # ORW-1299: in shadow the write is counted, not sent
+                                _expose_ok = await _auto_expose_secret(_turn_narration, _last_user_for_confide,
                                                          _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                         refused=_turn_secret_refused["expose"]):
+                                                         refused=_turn_secret_refused["expose"])
+                            if _expose_ok and not _sx_on:
                                 # gap #3 telemetry — only an exposeSecret the belt actually FIRED counts
                                 _note_belt(owner, "auto-expose-secret")
                         # 0099: the player traded a secret they already know to a specific houseguest but the
@@ -13644,9 +13270,11 @@ async def _stream_agent_loop_impl(
                         # roster only. Model-driven tradeSecret always wins.
                         if _want_trade and _touched_deal:
                             _turn_trade_nudges += 1  # once per turn
-                            if await _auto_trade_secret(_turn_narration, _last_user_for_confide,
+                            with _sx.scope(_sx_on):  # ORW-1299: in shadow the write is counted, not sent
+                                _trade_ok = await _auto_trade_secret(_turn_narration, _last_user_for_confide,
                                                         _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                        refused=_turn_secret_refused["trade"]):
+                                                        refused=_turn_secret_refused["trade"])
+                            if _trade_ok and not _sx_on:
                                 # gap #3 telemetry — only a tradeSecret the belt actually FIRED counts
                                 _note_belt(owner, "auto-trade-secret")
                         # ORW-780: the player said yes to an alliance aloud but the model never called joinAlliance /
@@ -13655,17 +13283,15 @@ async def _stream_agent_loop_impl(
                         if _want_alliance:
                             _turn_alliance_nudges += 1  # once per turn
                             _applied_alliances: list = []
-                            if await _auto_alliance(_turn_narration, _last_user_for_confide,
-                                                    _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                    applied_out=_applied_alliances, refused=_turn_alliance_refused,
-                                                    prior=_prior_assistant_text(messages)):
+                            with _sx.scope(_sx_on):  # ORW-1299: in shadow the write is counted, not sent
+                                _alliance_ok = await _auto_alliance(_turn_narration, _last_user_for_confide,
+                                                                    _house, _belt_endpoint, _belt_model, _belt_headers, owner,
+                                                                    applied_out=_applied_alliances, refused=_turn_alliance_refused,
+                                                                    prior=_prior_assistant_text(messages))
+                            if _alliance_ok and not _sx_on:
                                 for _ in (_applied_alliances or [None]):
                                     _note_belt(owner, "auto-alliance")
                         # ORW-750: a voiced promise the model never recorded. Only a promise the ledger actually GAINED counts toward telemetry.
-                        if _want_talk:
-                            _turn_talk_nudges += 1  # once per turn
-                            if await _auto_talk_alone(_turn_narration_visible, _extract_last_user_message(messages), _house, _belt_endpoint, _belt_model, _belt_headers, owner):
-                                _note_belt(owner, "auto-talk-alone")
                         if _want_promise:
                             _turn_promise_nudges += 1  # once per turn
                             _applied_promises: list = []
@@ -13674,14 +13300,7 @@ async def _stream_agent_loop_impl(
                                                    applied_out=_applied_promises, skip_by=_shown_promise_gate.skip_by(owner, _turn_promise_by)):  # ORW-1313
                                 for _ in (_applied_promises or [None]):
                                     _note_belt(owner, "auto-promise")
-                        # ORW-860: the model recorded the scene itself but its call carried no promise, and the player's own words commit to one: bank it (success-gated telemetry).
-                        if not _reading_promised(owner, _extract_last_user_message(messages)) and _gates.want_promise_backfill(recorded=_recorded, model_carried_promise=_model_recorded_a_promise(tool_events), turn_promise_nudges=_turn_promise_backfills,
-                                                        max_promise_nudges=_MAX_PROMISE_NUDGES_PER_TURN,
-                                                        player_message_commits=lambda: _player_message_commits(_extract_last_user_message(messages))):
-                            _turn_promise_backfills += 1  # once per turn
-                            if await _auto_record_promise(_extract_last_user_message(messages), _house, _belt_endpoint, _belt_model, _belt_headers, owner, session_id=session_id):
-                                _note_belt(owner, "auto-record-promise")
-                        if (_want_record and _touched and (_turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN or _deal_folded_ids)
+                        if (_want_record and _touched and (_turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN)
                                 and not _progress_only_board_advanced(
                                     owner, _extract_last_user_message(messages), _ledger_beat_seq_before)):
                             _turn_record_nudges += 1  # once per turn
@@ -13695,7 +13314,7 @@ async def _stream_agent_loop_impl(
                                     _scene_raw = _raw_all
                             if await _auto_record_scene(cleaned_round, _extract_last_user_message(messages),
                                                         _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                        session_id=session_id, raw=_scene_raw, skip_ids=_deal_folded_ids or None):
+                                                        session_id=session_id, raw=_scene_raw):
                                 # gap #3 telemetry — only a recordInteraction the belt actually FIRED
                                 # counts (a withIds:[] extraction / failed call is a no-op)
                                 _note_belt(owner, "auto-record-scene")
@@ -14813,7 +14432,7 @@ async def _stream_agent_loop_impl(
             # already streamed earlier this turn (e.g. a pre-finalize nudge round) so the retry never
             # reads as "narrate the whole thing again" — the same guard every sibling re-prompt in this
             # block carries (see `test_source_pin_casting_finalize_force_reprompts_carry_the_same_gate`).
-            if (_casting_finalized_this_turn and not _premiere_opener_refire_used
+            if (_casting_finalized_this_turn and not _premiere_opener_refire_used and not _oc_no_stitch  # ORW-1306: no second generation; the held reply gets the plain line
                     and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
                     and not (_visible_chars_at_finalize is not None
                              and len(full_response.strip()) > _visible_chars_at_finalize)):
@@ -15193,8 +14812,6 @@ async def _stream_agent_loop_impl(
                 "output": _persisted_output,
                 "exit_code": result.get("exit_code"),
             }
-            if block.tool_type == "askToTalkAlone":
-                _turn_talk_nudges = 1  # the model asked itself: nothing to back-fill
             if block.tool_type == "turnIn" and _turn_in_applied(result):
                 clear_bed_ask(_force_owner)  # ORW-1154: the night ended; no ask is outstanding
                 _turn_slept = True
@@ -15260,16 +14877,6 @@ async def _stream_agent_loop_impl(
             if (_is_live_game and block.tool_type in _RECORD_TOOLS
                     and (not isinstance(result, dict) or result.get("exit_code") in (None, 0))):
                 _turn_record_nudges = 1  # model recorded organically — don't also auto-record (ORW-706: only when the record LANDED; a refused one leaves the 0055 belt armed)
-            if _is_live_game and block.tool_type == "makeDeal":
-                _turn_deal_nudges = 1  # model struck a deal itself - the belt still runs once for any OTHER handshake (ORW-732), skipping this partner
-                try:
-                    _mdw = (json.loads(block.content) or {}).get("with") or ""
-                    if isinstance(_mdw, str) and _mdw.strip():
-                        _turn_model_deal_partners.add(_mdw.strip())
-                except Exception:
-                    pass  # failsoft-ok: tolerant parse of model output: a non-JSON candidate is skipped and the next one tried
-            if _is_live_game and block.tool_type == "submitDecision":
-                _turn_offer_nudges = 1  # model submitted a decision itself - don't also auto-answer a deal offer (0123)
             if _is_live_game and block.tool_type in ("confide", "exposeSecret", "tradeSecret"):
                 # 0075 / 0093 / 0099: the model called the lever itself - don't also back-fill one. ORW-835: only when the engine TOOK the call (confide's {disclosed:false} is a taken, normal result);
                 # a refusal recorded nothing, so the omission remains and the belt stays armed (once, as ever) - but never for the houseguest / fact / pair the engine just refused,
@@ -15712,7 +15319,7 @@ async def _stream_agent_loop_impl(
                 gap_explanation=_ledger_gap_explanation,
                 nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
                               + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
-                auto_backfills=(_turn_record_nudges + _turn_deal_nudges),
+                auto_backfills=_turn_record_nudges,
             ))
 
         # VERBOSE OVERSEER/CORRECTOR DEBUG TELEMETRY (opt-in, default OFF — byte-identical when off).
@@ -15734,7 +15341,6 @@ async def _stream_agent_loop_impl(
                     model_tools=set(_ovd_model_tools),
                     advance_nudges=_turn_advance_nudges,
                     record_nudges=_turn_record_nudges,
-                    deal_nudges=_turn_deal_nudges,
                     premiere_marks=_turn_premiere_marks,
                 )
                 # TIER 2 (force) — EXPENSIVE. On turns the record belt would normally SKIP (the model

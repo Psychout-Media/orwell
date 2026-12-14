@@ -87,7 +87,6 @@ def _drive(monkeypatch, *, loop_stalled, user_msg="At dinner I sit down and pass
         deals.append(narration)
         return deal_struck
 
-    monkeypatch.setattr(al, "_auto_record_deal", fake_deal)
     for _name, _bucket in (("_auto_confide", confides), ("_auto_expose_secret", exposes),
                            ("_auto_trade_secret", trades)):
         def _mk(bucket):
@@ -152,19 +151,6 @@ DEAL_SCENE = ("Contestant Alpha takes your hand across the table. \"Final two, y
               "I give you my word.\" You shake on it, and Contestant Beta pretends not to watch.")
 
 
-def test_belt_forced_advance_still_backfills_a_struck_deal(monkeypatch):
-    recorded, belts, advanced, deals = _drive(monkeypatch, loop_stalled=True, scene=DEAL_SCENE,
-                                              user_msg="I offer Contestant Alpha a final two deal.")
-    assert advanced
-    assert len(deals) == 1 and "final two" in deals[0].lower()
-    assert "auto-record-deal" in belts
-    assert recorded == [], "a banked deal already folds the consequence — no double fold from the scene record"
-
-
-def test_no_deal_language_means_the_deal_belt_stays_quiet_on_the_forced_path(monkeypatch):
-    recorded, belts, advanced, deals = _drive(monkeypatch, loop_stalled=True)
-    assert deals == [] and "auto-record-deal" not in belts
-    assert len(recorded) == 1
 
 
 # ── A-10b: confide / exposeSecret / tradeSecret ride the same skipped finishing block ──────────────
