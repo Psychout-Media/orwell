@@ -4973,6 +4973,17 @@ async def do_create_character(
     try:
         from src import enrichment_policy as _enrichment_g
         from src import orwell_cast_genesis as _genesis_gate
+        # ORW-1600: under the strict policy, slots the provider failed (the cast committed without them) are asked again now, inside the same wall as the genesis kick, and the start waits until they
+        # are authored. (Under soft, the retry list asks later.)
+        _owed_ok = True
+        if _enrichment_g.is_strict() and _genesis_gate.slots_owed(owner):
+            try:
+                _owed_ok = await asyncio.wait_for(_genesis_gate.redo_owed_slots(owner), timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
+            except asyncio.TimeoutError:
+                _owed_ok = False
+        if not _owed_ok:
+            _enrichment_g.record_failure(owner, "cast-genesis", "casting finalize refused — some cast slots are still owed (the provider failed them)")
+            return {"error": await _refusal_with_warm(owner, _genesis_gate.owed_refusal_message()), "exit_code": 1}
         if _enrichment_g.is_strict() and _genesis_gate.strict_failed(owner):
             _enrichment_g.record_failure(
                 owner, "cast-genesis",
