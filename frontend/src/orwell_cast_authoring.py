@@ -427,9 +427,30 @@ _attempt_ledger: dict = {}   # user_key -> {houseguest_id: llm calls spent}
 _gaveup_logged: set = set()  # (user_key, houseguest_id) — warn once per give-up, not per re-kick
 
 
+# ORW-1601: the spend made for the NEXT model call of this task, so a call the provider refused account-wide (401/402,
+# the breaker in `orwell_provider_breaker`) is handed back: a billing or auth outage is not the houseguest's failure.
+_PENDING_SPEND: contextvars.ContextVar = contextvars.ContextVar("orwell_authoring_pending_spend", default=None)
+# ORW-1601: the houseguest the current authoring task is writing (set per houseguest task in `author_cast`), so a call the
+# breaker refused parks THAT houseguest for re-authoring once the provider answers again.
+_AUTHORING_HID: contextvars.ContextVar = contextvars.ContextVar("orwell_authoring_hid", default=None)
+
+
 def _spend_attempt(user_key: str, hid: str) -> None:
     self_map = _attempt_ledger.setdefault(user_key, {})
     self_map[hid] = self_map.get(hid, 0) + 1
+    _PENDING_SPEND.set((user_key, hid))
+
+
+def _refund_attempt(user_key: str, hid: str) -> None:
+    """ORW-1601: hand back one spend (the call it paid for never reached a provider that could answer)."""
+    self_map = _attempt_ledger.get(user_key)
+    if not self_map or hid not in self_map:
+        return
+    self_map[hid] -= 1
+    if self_map[hid] <= 0:
+        self_map.pop(hid, None)
+    if not self_map:
+        _attempt_ledger.pop(user_key, None)
 
 
 def _given_up(user_key: str, hid: str) -> bool:
@@ -454,6 +475,7 @@ def reset_attempts(user) -> None:
     """New-season scrub: clear the give-up ledger so the fresh cast authors from zero."""
     key = _safe_user(user)
     _attempt_ledger.pop(key, None)
+    _PROVIDER_PARKED.pop(key, None)  # ORW-1601: the old cast's parked ids no longer apply
     for k in [t for t in _gaveup_logged if t[0] == key]:
         _gaveup_logged.discard(k)
 
@@ -3328,10 +3350,45 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
     _trial_t0 = time.monotonic()
     _trial = {"calls": 0, "truncated_retries": 0}
     _llm_inner = llm_fn
+    from src import orwell_provider_breaker as PB
+    _brk = _safe_user(user)
+    _paused_ids: set = set()  # ORW-1601: houseguests a provider-wide refusal stopped in this run
 
-    async def llm_fn(*args, **kwargs):  # noqa: F811 - the same model fn, counted
+    async def llm_fn(*args, **kwargs):  # noqa: F811 - the same model fn, counted and behind the provider breaker
+        # ORW-1601: a provider-wide refusal (401/402) trips the breaker; while it is open no call goes out (one probe after
+        # each growing wait). Neither the refusal nor the local "paused" answer is charged to the houseguest: the spend made
+        # for this call is handed back and the houseguest is parked for re-authoring when the provider answers.
+        pend = _PENDING_SPEND.get()
+        _PENDING_SPEND.set(None)
+
+        def _paused(status):
+            if pend:
+                _refund_attempt(*pend)
+            h = _AUTHORING_HID.get()
+            if h:
+                _paused_ids.add(h)
+            return PB.ProviderPaused(status)
+        if not PB.allow(_brk):
+            raise _paused(None)
         _trial["calls"] += 1
-        return await _llm_inner(*args, **kwargs)
+        try:
+            out = await _llm_inner(*args, **kwargs)
+        except asyncio.CancelledError:
+            PB.release(_brk)
+            raise
+        except Exception as e:
+            st = PB.provider_wide_status(e)
+            if st is not None:
+                PB.trip(_brk, st)
+                raise _paused(st) from e
+            PB.release(_brk)
+            raise
+        PB.ok(_brk)
+        return out
+
+    def _stop(hid_: str) -> bool:
+        """The retry ladders stop at the season cap, and at once while the provider refuses every call (ORW-1601)."""
+        return _given_up(_brk, hid_) or PB.is_open(_brk)
 
     # ORW-1337 (stage 2, option 9): the photo-sheet de-duplication walks the cards AS THEY LAND (the batch walk's
     # result exactly, see `IncrementalDedupe`), so only the cast-level audits are left after the last card. The look
@@ -3361,6 +3418,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
     look_fell_back = 0    # ORW-1215: cards whose look fell back to the seeded brief after that retry (the photo may not match the written face)
     floor_gaveup = 0      # M1-10: the per-season attempt cap is spent — give up loudly, stop calling
     floor_call_failed = 0  # RC6 S6c: the provider call RAISED (timeout/HTTP/network) — no completion body
+    floor_provider_paused = 0  # ORW-1601: the provider refused account-wide (401/402): parked, not charged, re-authored on recovery
     coherence_stripped = 0  # F2 (#1660): NPCs whose authored dossier PROSE contradicted the pinned identity
     identity_pinned = 0     # F1 (#1660): NPCs whose authored STRUCTURED field crosswired the committed roster
     secret_pinned = 0       # F5 (#1660): NPCs whose hidden threads were dropped (authored around a crosswired job)
@@ -3426,7 +3484,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         out = await RP.run_with_retry(
             _ask, step="cast-authoring:call", check=lambda v: (state["shape"] or "no-usable-profile") if v["retry"] else None,
             owner=user, item=hid, defer=RP.Defer(kind=_gate.UNAUTHORED_KIND, owner=user, item=hid, substitute="seeded-floor"),
-            give_up_if=lambda: _given_up(ukey, hid), sleep=_slot_sleep)
+            give_up_if=lambda: _stop(hid), sleep=_slot_sleep)
         profile = out.value["profile"] if out.ok else None
         return profile, state["text"], (state["err"] if profile is None else None)
 
@@ -3488,11 +3546,12 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
 
     async def _author_one(npc: dict) -> int:
         nonlocal floor_no_json, floor_empty, floor_truncated, floor_degradation, floor_below, \
-            floor_gaveup, floor_call_failed, coherence_stripped, identity_pinned, secret_pinned, \
+            floor_gaveup, floor_call_failed, floor_provider_paused, coherence_stripped, identity_pinned, secret_pinned, \
             facet_stripped, voice_repaired, look_failed, look_fell_back
         hid = npc.get("id")
         if not hid or hid == "player":
             return 0
+        _AUTHORING_HID.set(hid)  # ORW-1601: this task's houseguest (a breaker-refused call parks it)
         # M1-10: the season budget for this NPC is spent — give up LOUDLY (once), never silently
         # re-burst on every re-kick. /admin/status surfaces the list via giveups(); the ledger
         # resets on the new-season scrub.
@@ -3518,6 +3577,11 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             return 0
         async with sem:
             profile, text, call_error = await _call_with_retries(npc, hid)
+            if not profile and hid in _paused_ids:
+                # ORW-1601: the provider refused account-wide. Not this houseguest's failure: nothing charged, and the
+                # recovery loop re-authors it when the provider answers again (`_author_and_land` parks it).
+                floor_provider_paused += 1
+                return 0
             if not profile:
                 # RC6 S6c: a provider EXCEPTION with no completion body is NOT an empty-visible
                 # reasoning misroute — it's a timeout/HTTP/network fault. Count it apart so it is
@@ -3688,7 +3752,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                 res = await RP.run_with_retry(
                     _once, step=FIELD_REASK_STEP, check=lambda v: v.get("reason"), owner=user, item=hid,
                     backoff_retries=FIELD_REASK_BACKOFF_RETRIES,
-                    give_up_if=lambda: _given_up(ukey, hid),
+                    give_up_if=lambda: _stop(hid),
                     defer=RP.Defer(kind=_gate.UNAUTHORED_KIND if whole else AUTHORING_FIELDS_KIND, owner=user, item=hid,
                                    payload={"codes": codes}, substitute="seeded-floor" if whole else "floored-fields-stand"))
                 # The draft's failure is a fault (#1599) whatever the re-ask did: each class is recorded under its own name with how it
@@ -3832,7 +3896,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                 _lr = await RP.run_with_retry(
                     _look_call, step="cast-authoring:look-retry", check=_look_check, owner=user, item=hid,
                     defer=RP.Defer(LOOK_KIND, user, hid, payload=_look_payload, substitute="seeded-brief"),
-                    give_up_if=lambda: _given_up(ukey, hid))
+                    give_up_if=lambda: _stop(hid))
                 _dropped = {}
                 if _lr.ok:
                     profile, faults = _lr.value, _ls.get("ok_faults", {})
@@ -3968,9 +4032,14 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             logger.warning(f"[cast-authoring] could not list {hid_} for retry: {type(e_).__name__}")
 
     async def _author_and_land(npc) -> int:
+        n = 0
         try:
-            return await _author_one(npc)
+            n = await _author_one(npc)
+            return n
         finally:
+            _hp = str(npc.get("id")) if isinstance(npc, dict) and npc.get("id") else None
+            if not n and _hp and _hp in _paused_ids and live_look_sink:
+                _park_for_provider(user, _hp)  # ORW-1601: re-authored once the provider answers (a holding-store run is re-kicked by its own seam)
             hid_ = str(npc.get("id")) if isinstance(npc, dict) and npc.get("id") else None
             if _dedupe_walk is not None and hid_:
                 await _dedupe_walk.land(hid_)
@@ -4031,7 +4100,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         f"[cast-authoring] cast authoring: authored {written}/{total} houseguests "
         f"(floor fallback for {floor}: {floor_no_json} no-JSON, {floor_empty} empty, "
         f"{floor_truncated} truncated, {floor_degradation} degradation, {floor_below} below-floor, "
-        f"{floor_gaveup} given-up, {floor_call_failed} call-failed; "
+        f"{floor_gaveup} given-up, {floor_call_failed} call-failed, {floor_provider_paused} provider-paused; "
         f"{coherence_stripped} identity-incoherent prose-strip(s), "
         f"{identity_pinned} roster-contradiction field-strip(s), "
         f"look checks: {look_failed} failed first draft(s), {look_fell_back} fell back to the seeded brief, "
@@ -4373,7 +4442,7 @@ async def _resolve_llm_fn(owner: Optional[str], *, prefix: str = "utility",
         if finish == "error":
             # ORW-437: a failed stream RAISES (never returns the frame as text): every consumer already wraps the call in a
             # try/except and takes its own failure path (nothing stored, a retry or the floor), and nothing is retried-over or recovered.
-            raise RuntimeError("provider-error-frame")
+            raise _error_frame_exc(text)  # ORW-1601: it carries the frame's status (a 402/401 is the account, not the houseguest)
         # 2026-07-13 retry-on-length: `finish_reason == "length"` means the completion was CUT OFF
         # by the output cap — for a JSON-authoring call the body is chopped mid-object and
         # unparseable, so a same-cap retry (#1057) can never fix it. Re-issue EXACTLY ONCE at
@@ -4395,7 +4464,7 @@ async def _resolve_llm_fn(owner: Optional[str], *, prefix: str = "utility",
             retry_text, _retry_finish, retry_reasoning = await _once(messages, retry_cap)
             if _retry_finish == "error":
                 # ORW-437: the doubled-cap retry ended in an error frame: raise, never hand the frame back as a completion.
-                raise RuntimeError("provider-error-frame")
+                raise _error_frame_exc(retry_text)
             if retry_text:
                 return retry_text
             # The retry's visible body was also empty — carry its reasoning as an extra recovery source.
@@ -4412,6 +4481,26 @@ async def _resolve_llm_fn(owner: Optional[str], *, prefix: str = "utility",
         return text
 
     return _fn
+
+
+def _error_frame_exc(frame) -> RuntimeError:
+    """ORW-437 / ORW-1601: the exception a stream that ended in an ``event: error`` frame raises. The message stays
+    ``provider-error-frame``; the frame's HTTP status rides on ``.status`` and its short reason on ``.detail`` so the
+    provider breaker can tell an account-wide refusal (401/402, an empty balance) from a failed request."""
+    e = RuntimeError("provider-error-frame")
+    e.status = None
+    e.detail = ""
+    try:
+        for line in str(frame or "").split("\n"):
+            if line.startswith("data:"):
+                d = json.loads(line[5:].strip())
+                if isinstance(d, dict):
+                    e.status = d.get("status")
+                    e.detail = str(d.get("error_type") or d.get("error") or d.get("text") or "")[:200]
+                break
+    except Exception:  # failsoft-ok: an unparseable frame is still a failed call; only the status is unknown
+        pass
+    return e
 
 
 def _delta_text(chunk) -> str:
@@ -4883,6 +4972,100 @@ async def backfill_unauthored(missing_ids: list, user: Optional[str]) -> int:
         except Exception as e:  # failsoft-ok: the list is recovery bookkeeping
             logger.info(f"[cast-authoring] could not list the unfinished backfill: {type(e).__name__}")
     return written
+
+
+# ── ORW-1601: re-author the houseguests a provider-wide refusal parked ─────────────────────────────
+# A 401/402 burst used to spend every houseguest's season budget, so the cast stayed on the floor after the provider was
+# back until a restart. Now the refused calls are not charged (`author_cast`'s breaker-guarded model fn) and the houseguests
+# they stopped are parked here; ONE background loop per process waits on the breaker (its waits grow), and once the probe
+# may go out it runs the ordinary backfill for them: the first call is the probe; if it answers, the breaker closes and the
+# rest follow. A houseguest that is authored by another route meanwhile is skipped; a run for a game that has not started
+# (a holding-store run) is not parked here: its own seam re-kicks it, and nothing is charged to it any more.
+
+_PROVIDER_PARKED: dict = {}  # user key -> {"owner": owner, "ids": set of houseguest ids}
+_PROVIDER_RECOVERY_TASK: Optional["asyncio.Task"] = None
+_PROVIDER_RECOVERY_BUSY_WAIT_S = 2.0  # a parked id another run still holds is looked at again after this
+
+
+def _park_for_provider(owner: Optional[str], hid: str) -> None:
+    ent = _PROVIDER_PARKED.setdefault(_safe_user(owner), {"owner": owner, "ids": set()})
+    ent["ids"].add(str(hid))
+    _ensure_provider_recovery()
+
+
+def provider_parked(owner: Optional[str]) -> list:
+    """The houseguest ids waiting for the provider to answer again (admin visibility; ids only)."""
+    ent = _PROVIDER_PARKED.get(_safe_user(owner))
+    return sorted(ent["ids"]) if ent else []
+
+
+def _ensure_provider_recovery() -> Optional["asyncio.Task"]:
+    global _PROVIDER_RECOVERY_TASK
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None  # no loop (a sync caller): the next kick on a loop starts it
+    t = _PROVIDER_RECOVERY_TASK
+    if t is not None and not t.done() and t.get_loop() is loop:
+        return t
+    _PROVIDER_RECOVERY_TASK = loop.create_task(_provider_recovery_loop())
+    return _PROVIDER_RECOVERY_TASK
+
+
+async def _reauthor_parked(owner: Optional[str], ids: list) -> Optional[int]:
+    """Run the backfill for the parked ids still on the floor. None when no game runs (the ids no longer apply)."""
+    state = await pipeline_cast_for(owner)
+    if state is None:
+        from src import orwell_engine
+        state = await orwell_engine.get_game_state(user=owner)
+    if not isinstance(state, dict) or state.get("started") is False:
+        return None
+    try:
+        from routes.orwell_routes import roster_cards
+        cards = roster_cards(state, owner)
+        on_roster = {str(c.get("id")) for c in cards if isinstance(c, dict) and c.get("id")}
+        floor = set(unauthored_ids(owner, cards))
+        todo = [i for i in ids if i not in on_roster or i in floor]  # authored by another route meanwhile: skipped
+    except Exception as e:  # failsoft-ok: the backfill below re-reads the cast and authors only what it is given
+        logger.info(f"[cast-authoring] parked re-author roster read failed: {type(e).__name__}")
+        todo = list(ids)
+    if not todo:
+        return 0
+    return await backfill_unauthored(todo, owner)
+
+
+async def _provider_recovery_loop() -> None:
+    from src import orwell_provider_breaker as PB
+    while _PROVIDER_PARKED:
+        waits = {k: PB.until_probe(k) for k in list(_PROVIDER_PARKED)}
+        due = [k for k, w in waits.items() if w <= 0]
+        if not due:
+            await PB.sleep(min(waits.values()))
+            continue
+        for k in due:
+            ent = _PROVIDER_PARKED.get(k)
+            if not ent:
+                continue
+            busy = set(_AUTHORING_INFLIGHT.get(k, {}))
+            ids = sorted(i for i in ent["ids"] if i not in busy)
+            if not ids:  # every parked id is still held by the run that parked it: look again shortly
+                await PB.sleep(_PROVIDER_RECOVERY_BUSY_WAIT_S)
+                continue
+            ent["ids"].difference_update(ids)  # a run that is refused again parks them again
+            if not ent["ids"]:
+                _PROVIDER_PARKED.pop(k, None)
+            try:
+                n = await _reauthor_parked(ent["owner"], ids)
+            except Exception as e:  # failsoft-ok: logged; the persisted retry list still holds these cards
+                logger.warning(f"[cast-authoring] parked re-author failed for {k}: {type(e).__name__}")
+                for hid in ids:  # a transient failure keeps them waiting for the next probe, not dropped
+                    _park_for_provider(ent["owner"], hid)
+                n = 0
+            if n is None:
+                logger.info(f"[cast-authoring] {len(ids)} parked houseguest(s) for {k} no longer apply (no game running)")
+            else:
+                logger.info(f"[cast-authoring] provider recovery for {k}: authored {n}/{len(ids)} parked houseguest(s)")
+            await asyncio.sleep(0)
 
 
 def kickoff_authoring_backfill(missing_ids: list, user: Optional[str], force: bool = False) -> bool:
