@@ -2495,31 +2495,43 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
 
 # ── Cookbook tools ──
 
-# In-process loopback base for agent tools that call Orwell's own API
-# (cookbook state, model serve, gallery, email, calendar). We ride the
-# per-process internal token so require_admin lets us through. See
-# core/middleware.py. Resolution (override / APP_PORT / 7000) lives in
-# core.constants.internal_api_base().
+# Base URL the agent tools address Orwell's own API by. ORW-179: the calls go IN PROCESS through core.internal_call
+# (an ASGI transport; no network hop, no token, no owner header). core.internal_call marks the request scope, and
+# core.middleware.is_internal_tool_request decides what the mark is worth (admin-equivalent only for no account or an
+# admin account; never in the game build). Do not reintroduce a token or an identity header. The base URL still
+# resolves (override / APP_PORT / 7000) through core.constants.internal_api_base().
 _INTERNAL_BASE = internal_api_base()
 
 
-def _internal_headers(owner: Optional[str] = None) -> Dict[str, str]:
-    from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
-    headers = {INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN}
-    if owner:
-        headers["X-Orwell-Owner"] = owner
-    return headers
+def in_process_client(owner: Optional[str] = None, timeout: float = 30.0, *, system: bool = False):
+    """ORW-179: the agent tools reach Orwell's own API IN PROCESS (no HTTP loopback, no token, no
+    owner header). Refused in the game build, where none of these verticals exist.
+
+    ORW-1615: a call acts for `owner`. With no owner it is refused, except on a single-user build that has no accounts
+    (auth not configured: the one local user is the admin), or when AUTH_ENABLED is switched off (read live), where it is system-level by construction. `system=True` is for
+    a server background job with no account."""
+    from core.internal_call import in_process_client as _client
+    if not system and not (owner or "").strip():
+        from core.middleware import auth_disabled
+        if auth_disabled():  # the middleware's own reader, so the two can never disagree (no strip: "false\n" is NOT off)
+            system = True  # auth is switched off (read live, never cached): no caller has an account, the owner-less call is the intended one
+        else:
+            from src.tool_security import owner_is_admin_or_single_user
+            system = bool(owner_is_admin_or_single_user(None))  # True only when auth is genuinely not configured; a load failure or a configured store stays refused
+    return _client(owner=owner, timeout=timeout, system=system)
 
 
-async def _cookbook_servers() -> Dict[str, Any]:
+async def _cookbook_servers(owner: Optional[str] = None) -> Dict[str, Any]:
     """Return the cookbook's configured servers + the currently-selected
     default host. Shape: {default_host, hosts: [{host, platform, env, envPath}]}.
     The agent uses this to route downloads/serves to the right machine
     instead of silently defaulting to localhost."""
     import httpx
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state", headers=_internal_headers())
+        async with in_process_client(owner=owner, timeout=10) as client:
+            r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+            if r.status_code in (401, 403):
+                return {"default_host": "", "hosts": [], "denied": True}
             state = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     except Exception:
         return {"default_host": "", "hosts": []}
@@ -2540,7 +2552,7 @@ async def _cookbook_servers() -> Dict[str, Any]:
     return {"default_host": env.get("remoteHost") or "", "hosts": hosts}
 
 
-async def _resolve_cookbook_host(name_or_host: str) -> str:
+async def _resolve_cookbook_host(name_or_host: str, owner: Optional[str] = None) -> str:
     """Map a friendly server NAME ('gpu-box', 'workstation') to its ssh host
     string ('user@192.0.2.10'). If the input already looks like an
     ssh host (contains '@' or matches a known host), or matches nothing,
@@ -2551,7 +2563,7 @@ async def _resolve_cookbook_host(name_or_host: str) -> str:
     low = val.lower()
     if low in ("local", "localhost", "this machine", "here"):
         return ""
-    servers = await _cookbook_servers()
+    servers = await _cookbook_servers(owner)
     # Exact host match → already an ssh host
     for h in servers.get("hosts") or []:
         if h.get("host") and h["host"] == val:
@@ -2569,7 +2581,7 @@ async def _resolve_cookbook_host(name_or_host: str) -> str:
     return val
 
 
-async def _cookbook_env_for_host(host: str) -> Dict[str, Any]:
+async def _cookbook_env_for_host(host: str, owner: Optional[str] = None) -> Dict[str, Any]:
     """Resolve env_prefix / gpus / platform / hf_token / ssh_port for a
     given host by looking it up in cookbook_state.env. The user
     configures these per-host in the Cookbook UI; without them, raw
@@ -2581,11 +2593,10 @@ async def _cookbook_env_for_host(host: str) -> Dict[str, Any]:
     Falls back to the top-level env settings if no per-host entry exists.
     """
     import httpx
-    headers = _internal_headers()
     state: Dict[str, Any] = {}
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state", headers=headers)
+        async with in_process_client(owner=owner, timeout=10) as client:
+            r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
             state = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     except Exception as e:
         logger.debug(f"cookbook env lookup failed for host={host!r}: {e}")
@@ -2634,7 +2645,7 @@ async def _cookbook_env_for_host(host: str) -> Dict[str, Any]:
 
 
 async def _cookbook_register_task(session_id: str, model: str, host: str,
-                                  cmd: str, task_type: str = "serve") -> bool:
+                                  cmd: str, task_type: str = "serve", owner: Optional[str] = None) -> bool:
     """Append a task entry to cookbook_state.json after the agent
     launches via /api/model/serve or /api/model/download. The route
     spawns tmux but leaves state-writing to the UI; the agent needs to
@@ -2642,10 +2653,9 @@ async def _cookbook_register_task(session_id: str, model: str, host: str,
     Returns True on success, False if the write failed (best-effort)."""
     import httpx
     import time as _time
-    headers = _internal_headers()
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state", headers=headers)
+        async with in_process_client(owner=owner, timeout=10) as client:
+            r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
             state = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     except Exception as e:
         logger.debug(f"cookbook state read failed: {e}")
@@ -2688,9 +2698,9 @@ async def _cookbook_register_task(session_id: str, model: str, host: str,
     })
     state["tasks"] = tasks
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with in_process_client(owner=owner, timeout=10) as client:
             r = await client.post(f"{_INTERNAL_BASE}/api/cookbook/state",
-                                  json=state, headers=headers)
+                                  json=state)
         return r.status_code < 400
     except Exception as e:
         logger.debug(f"cookbook state write failed: {e}")
@@ -2780,9 +2790,8 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
         # `filter` keyword (substring match on path or summary).
         kw = (args.get("filter") or "").lower()
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
-                resp = await client.get(f"{base}/openapi.json",
-                                        headers=_internal_headers())
+            async with in_process_client(owner=owner, timeout=15) as client:
+                resp = await client.get(f"{base}/openapi.json")
                 data = resp.json()
         except Exception as e:
             return {"error": f"OpenAPI fetch failed: {e}", "exit_code": 1}
@@ -2854,10 +2863,10 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
     # Pass owner so the backend impersonates the user — without this,
     # POSTs (notes, calendar, todos, ...) get owner="internal-tool"
     # and the user that asked for them can't see the result.
-    headers = {**_internal_headers(owner=owner), "Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json"}
 
     try:
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with in_process_client(owner=owner, timeout=60) as client:
             resp = await client.request(
                 method, f"{base}{path}",
                 json=body if body is not None and method in ("POST", "PUT", "PATCH") else None,
@@ -3010,13 +3019,13 @@ async def do_download_model(content: str, owner: Optional[str] = None) -> Dict:
     host = (args.get("host") or "").strip()
     # Resolve a friendly server NAME ("gpu-box") to its ssh host string.
     if host:
-        host = await _resolve_cookbook_host(host)
+        host = await _resolve_cookbook_host(host, owner)
     # No host specified → default to the cookbook's currently-selected
     # server rather than silently downloading to localhost (which is
     # usually NOT where the GPUs / model cache live).
     _host_defaulted = False
     if not host and not args.get("local"):
-        _servers = await _cookbook_servers()
+        _servers = await _cookbook_servers(owner)
         if _servers.get("default_host"):
             host = _servers["default_host"]
             _host_defaulted = True
@@ -3026,21 +3035,21 @@ async def do_download_model(content: str, owner: Optional[str] = None) -> Dict:
     if args.get("include"):
         payload["include"] = args["include"]
     # Per-host env_prefix + hf_token from cookbook_state (same as serve).
-    env_cfg = await _cookbook_env_for_host(host)
+    env_cfg = await _cookbook_env_for_host(host, owner)
     if env_cfg.get("env_prefix"): payload["env_prefix"] = env_cfg["env_prefix"]
     if env_cfg.get("hf_token"):   payload["hf_token"]   = env_cfg["hf_token"]
     if env_cfg.get("platform"):   payload["platform"]   = env_cfg["platform"]
     if env_cfg.get("ssh_port"):   payload["ssh_port"]   = env_cfg["ssh_port"]
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with in_process_client(owner=owner, timeout=30) as client:
             resp = await client.post(f"{_INTERNAL_BASE}/api/model/download",
-                                     json=payload, headers=_internal_headers())
+                                     json=payload)
             data = resp.json()
         if data.get("ok"):
             sid = data.get("session_id", "?")
             registered = await _cookbook_register_task(
                 session_id=sid, model=repo_id, host=host,
-                cmd=f"hf download {repo_id}", task_type="download",
+                cmd=f"hf download {repo_id}", task_type="download", owner=owner,
             )
             note = "" if registered else " (state-write failed — download may not show in UI)"
             where = host or "local"
@@ -3064,9 +3073,9 @@ async def do_serve_model(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": "repo_id and cmd are required", "exit_code": 1}
     host = (args.get("host") or "").strip()
     if host:
-        host = await _resolve_cookbook_host(host)
+        host = await _resolve_cookbook_host(host, owner)
     if not host and not args.get("local"):
-        _servers = await _cookbook_servers()
+        _servers = await _cookbook_servers(owner)
         if _servers.get("default_host"):
             host = _servers["default_host"]
     payload = {"repo_id": repo_id, "cmd": cmd}
@@ -3076,7 +3085,7 @@ async def do_serve_model(content: str, owner: Optional[str] = None) -> Dict:
     # hf_token, platform, ssh_port) from cookbook_state — same path
     # the UI uses. Without env_prefix, `vllm serve …` lands in a shell
     # without the user's venv and fails 'command not found'.
-    env_cfg = await _cookbook_env_for_host(host)
+    env_cfg = await _cookbook_env_for_host(host, owner)
     # Rewrite bare `vllm` / `python3` leading tokens to the venv's absolute
     # binary path when the target host has a venv configured. SSH non-
     # interactive shells often leave ~/.local/bin ahead of the venv bin on
@@ -3108,15 +3117,15 @@ async def do_serve_model(content: str, owner: Optional[str] = None) -> Dict:
     if env_cfg.get("platform"):   payload["platform"]   = env_cfg["platform"]
     if env_cfg.get("ssh_port"):   payload["ssh_port"]   = env_cfg["ssh_port"]
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with in_process_client(owner=owner, timeout=30) as client:
             resp = await client.post(f"{_INTERNAL_BASE}/api/model/serve",
-                                     json=payload, headers=_internal_headers())
+                                     json=payload)
             data = resp.json()
         if data.get("ok"):
             sid = data.get("session_id", "?")
             registered = await _cookbook_register_task(
                 session_id=sid, model=repo_id,
-                host=host, cmd=cmd, task_type="serve",
+                host=host, cmd=cmd, task_type="serve", owner=owner,
             )
             note = "" if registered else " (state-write failed — task may not show in UI)"
             return {"output": f"Serving {repo_id} (session: {sid}){note}", "session_id": sid, "exit_code": 0}
@@ -3148,9 +3157,8 @@ async def do_list_served_models(content: str, owner: Optional[str] = None) -> Di
     # this is unreachable).
     cookbook_tasks: List[Dict[str, Any]] = []
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/tasks/status",
-                                    headers=_internal_headers())
+        async with in_process_client(owner=owner, timeout=15) as client:
+            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/tasks/status")
             cookbook_tasks = (resp.json() or {}).get("tasks") or []
     except Exception as e:
         logger.debug(f"cookbook tasks/status fetch failed: {e}")
@@ -3248,7 +3256,7 @@ async def do_list_served_models(content: str, owner: Optional[str] = None) -> Di
 
 
 async def _cookbook_kill_session(session_id: str, *, remote_host: str = "",
-                                 ssh_port: str = "", verb: str = "Stopped") -> Dict:
+                                 ssh_port: str = "", verb: str = "Stopped", owner: Optional[str] = None) -> Dict:
     """Kill a cookbook tmux session — remote-aware — AND mark the task
     stopped in cookbook_state.json. Shared by stop_served_model and
     cancel_download so both behave identically.
@@ -3260,15 +3268,14 @@ async def _cookbook_kill_session(session_id: str, *, remote_host: str = "",
     """
     import httpx
     import shlex
-    headers = _internal_headers()
     remote = remote_host or ""
     sport = ssh_port or ""
 
     # Look up the task's host + confirm it exists in state.
     state: Dict[str, Any] = {}
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state", headers=headers)
+        async with in_process_client(owner=owner, timeout=10) as client:
+            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
             state = resp.json() or {}
     except Exception as e:
         logger.debug(f"cookbook state lookup failed for {session_id}: {e}")
@@ -3296,9 +3303,9 @@ async def _cookbook_kill_session(session_id: str, *, remote_host: str = "",
         target_label = session_id
 
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with in_process_client(owner=owner, timeout=15) as client:
             resp = await client.post(f"{_INTERNAL_BASE}/api/shell/exec",
-                                     json={"command": cmd}, headers=headers)
+                                     json={"command": cmd})
         if resp.status_code >= 400:
             return {"error": f"shell/exec returned HTTP {resp.status_code}: {resp.text[:200]}", "exit_code": 1}
         try:
@@ -3317,9 +3324,9 @@ async def _cookbook_kill_session(session_id: str, *, remote_host: str = "",
         if matched is not None:
             try:
                 matched["status"] = "stopped"
-                async with httpx.AsyncClient(timeout=10) as client:
+                async with in_process_client(owner=owner, timeout=10) as client:
                     await client.post(f"{_INTERNAL_BASE}/api/cookbook/state",
-                                      json=state, headers=headers)
+                                      json=state)
             except Exception as e:
                 logger.debug(f"failed to mark {session_id} stopped in state: {e}")
 
@@ -3342,6 +3349,7 @@ async def do_stop_served_model(content: str, owner: Optional[str] = None) -> Dic
         session_id,
         remote_host=args.get("remote_host") or args.get("host") or "",
         ssh_port=args.get("ssh_port") or "",
+        owner=owner,
         verb="Stopped server",
     )
 
@@ -3372,7 +3380,6 @@ async def do_tail_serve_output(content: str, owner: Optional[str] = None) -> Dic
     except (TypeError, ValueError):
         tail = 400
     tail = max(20, min(tail, 4000))
-    headers = _internal_headers()
     remote = (args.get("remote_host") or args.get("host") or "").strip()
     sport = (args.get("ssh_port") or "").strip()
     # Resolve host from cookbook state if caller didn't pass one — same
@@ -3380,8 +3387,8 @@ async def do_tail_serve_output(content: str, owner: Optional[str] = None) -> Dic
     if not remote:
         state: Dict[str, Any] = {}
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state", headers=headers)
+            async with in_process_client(owner=owner, timeout=10) as client:
+                resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
                 state = resp.json() or {}
         except Exception as e:
             logger.debug(f"cookbook state lookup failed for {session_id}: {e}")
@@ -3418,9 +3425,9 @@ async def do_tail_serve_output(content: str, owner: Optional[str] = None) -> Dic
         cmd = inner
         host_label = "local"
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with in_process_client(owner=owner, timeout=20) as client:
             resp = await client.post(f"{_INTERNAL_BASE}/api/shell/exec",
-                                     json={"command": cmd}, headers=headers)
+                                     json={"command": cmd})
         if resp.status_code >= 400:
             return {"error": f"shell/exec returned HTTP {resp.status_code}: {resp.text[:200]}", "exit_code": 1}
         data = resp.json() if resp.content else {}
@@ -3469,9 +3476,8 @@ async def do_list_downloads(content: str, owner: Optional[str] = None) -> Dict:
     """List in-flight model downloads (filters /api/cookbook/tasks/status to type=download)."""
     import httpx
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/tasks/status",
-                                    headers=_internal_headers())
+        async with in_process_client(owner=owner, timeout=15) as client:
+            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/tasks/status")
             data = resp.json()
         tasks = [t for t in data.get("tasks", []) if (t.get("type") or "").lower() == "download"]
         if not tasks:
@@ -3501,6 +3507,7 @@ async def do_cancel_download(content: str, owner: Optional[str] = None) -> Dict:
         session_id,
         remote_host=args.get("remote_host") or args.get("host") or "",
         ssh_port=args.get("ssh_port") or "",
+        owner=owner,
         verb="Cancelled download",
     )
 
@@ -3520,9 +3527,9 @@ async def do_search_hf_models(content: str, owner: Optional[str] = None) -> Dict
     if limit:
         params["limit"] = str(limit)
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with in_process_client(owner=owner, timeout=30) as client:
             resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/hf-latest",
-                                    params=params, headers=_internal_headers())
+                                    params=params)
             data = resp.json()
         models = data.get("models") if isinstance(data, dict) else data
         if not models:
@@ -3580,15 +3587,14 @@ async def do_adopt_served_model(content: str, owner: Optional[str] = None) -> Di
         return {"error": "tmux_session and model are required", "exit_code": 1}
 
     # Verify tmux session exists on the target host
-    headers = _internal_headers()
     if host:
         check = f"ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no {shlex.quote(host)} 'tmux has-session -t {shlex.quote(sess)} 2>&1'"
     else:
         check = f"tmux has-session -t {shlex.quote(sess)} 2>&1"
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with in_process_client(owner=owner, timeout=10) as client:
             r = await client.post(f"{_INTERNAL_BASE}/api/shell/exec",
-                                  json={"command": check}, headers=headers)
+                                  json={"command": check})
             data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
         if r.status_code >= 400 or (data.get("exit_code") not in (None, 0)):
             err = (data.get("stderr") or data.get("error") or r.text[:200]).strip()
@@ -3603,9 +3609,9 @@ async def do_adopt_served_model(content: str, owner: Optional[str] = None) -> Di
         health_cmd = f"curl -s -m 3 http://localhost:{int(port)}/v1/models"
     server_up = False
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with in_process_client(owner=owner, timeout=10) as client:
             r = await client.post(f"{_INTERNAL_BASE}/api/shell/exec",
-                                  json={"command": health_cmd}, headers=headers)
+                                  json={"command": health_cmd})
             body = (r.json() or {}).get("stdout", "") if r.headers.get("content-type", "").startswith("application/json") else ""
             server_up = '"data"' in body or '"object"' in body
     except Exception:
@@ -3614,8 +3620,8 @@ async def do_adopt_served_model(content: str, owner: Optional[str] = None) -> Di
     # Read+modify+write cookbook state. APPEND a task entry; do NOT
     # overwrite the whole file (that'd nuke presets).
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state", headers=headers)
+        async with in_process_client(owner=owner, timeout=10) as client:
+            r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
             state = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     except Exception as e:
         return {"error": f"could not read cookbook state: {e}", "exit_code": 1}
@@ -3650,9 +3656,9 @@ async def do_adopt_served_model(content: str, owner: Optional[str] = None) -> Di
         tasks.append(new_task)
         state["tasks"] = tasks
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
+            async with in_process_client(owner=owner, timeout=10) as client:
                 await client.post(f"{_INTERNAL_BASE}/api/cookbook/state",
-                                  json=state, headers=headers)
+                                  json=state)
         except Exception as e:
             return {"error": f"could not save cookbook state: {e}", "exit_code": 1}
 
@@ -3701,7 +3707,9 @@ async def do_list_cookbook_servers(content: str, owner: Optional[str] = None) ->
     current default. Use this to decide where to download/serve a
     model, or to show the user options when the target host is
     ambiguous."""
-    servers = await _cookbook_servers()
+    servers = await _cookbook_servers(owner)
+    if servers.get("denied"):
+        return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
     hosts = servers.get("hosts") or []
     default = servers.get("default_host") or ""
     if not hosts:
@@ -3727,9 +3735,10 @@ async def do_list_serve_presets(content: str, owner: Optional[str] = None) -> Di
     launch by preset instead of fabricating tmux commands."""
     import httpx
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state",
-                                    headers=_internal_headers())
+        async with in_process_client(owner=owner, timeout=10) as client:
+            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+            if resp.status_code in (401, 403):  # a refused read is an access error, never "nothing saved"
+                return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
             state = resp.json() or {}
     except Exception as e:
         return {"error": f"Failed to fetch cookbook state: {e}", "exit_code": 1}
@@ -3775,9 +3784,10 @@ async def do_serve_preset(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": "name (preset name) is required. Call list_serve_presets to see what's available.", "exit_code": 1}
 
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state",
-                                    headers=_internal_headers())
+        async with in_process_client(owner=owner, timeout=10) as client:
+            resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+            if resp.status_code in (401, 403):  # a refused read is an access error, never "nothing saved"
+                return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
             state = resp.json() or {}
     except Exception as e:
         return {"error": f"Failed to fetch cookbook state: {e}", "exit_code": 1}
@@ -3811,7 +3821,7 @@ async def do_serve_preset(content: str, owner: Optional[str] = None) -> Dict:
     # Resolve per-host env settings the same way the UI does — pulls
     # env_prefix (source ~/vllm-env/bin/activate), gpus, hf_token,
     # etc. from cookbook_state.env so launches actually find vllm.
-    env_cfg = await _cookbook_env_for_host(host)
+    env_cfg = await _cookbook_env_for_host(host, owner)
     if env_cfg.get("env_prefix"): payload["env_prefix"] = env_cfg["env_prefix"]
     if env_cfg.get("gpus"):       payload["gpus"]       = env_cfg["gpus"]
     if env_cfg.get("hf_token"):   payload["hf_token"]   = env_cfg["hf_token"]
@@ -3819,15 +3829,15 @@ async def do_serve_preset(content: str, owner: Optional[str] = None) -> Dict:
     if env_cfg.get("ssh_port"):   payload["ssh_port"]   = env_cfg["ssh_port"]
 
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with in_process_client(owner=owner, timeout=30) as client:
             resp = await client.post(f"{_INTERNAL_BASE}/api/model/serve",
-                                     json=payload, headers=_internal_headers())
+                                     json=payload)
             data = resp.json()
         if data.get("ok"):
             sid = data.get("session_id", "?")
             registered = await _cookbook_register_task(
                 session_id=sid, model=repo_id, host=host,
-                cmd=cmd, task_type="serve",
+                cmd=cmd, task_type="serve", owner=owner,
             )
             note = "" if registered else " (state-write failed — task may not show in UI)"
             return {"output": f"Launched preset {chosen.get('name')!r}: {repo_id} on {host or 'local'} (session: {sid}){note}", "session_id": sid, "exit_code": 0}
@@ -3849,7 +3859,6 @@ async def do_list_cached_models(content: str, owner: Optional[str] = None) -> Di
     except ValueError:
         return {"error": "Invalid JSON arguments", "exit_code": 1}
     raw_host = (args.get("host") or "").strip()
-    headers = _internal_headers()
 
     async def _scan_one(host_label: str, host_val: str, ssh_port: str = "",
                         platform: str = "", model_dir: str = "") -> list:
@@ -3871,9 +3880,9 @@ async def do_list_cached_models(content: str, owner: Optional[str] = None) -> Di
         elif args.get("platform"):
             p["platform"] = args["platform"]
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
+            async with in_process_client(owner=owner, timeout=60) as client:
                 resp = await client.get(f"{_INTERNAL_BASE}/api/model/cached",
-                                        params=p, headers=headers)
+                                        params=p)
                 data = resp.json()
             ms = data.get("models", []) if isinstance(data, dict) else (data or [])
             for m in ms:
@@ -3891,8 +3900,10 @@ async def do_list_cached_models(content: str, owner: Optional[str] = None) -> Di
         # modelDirs both when caller specifies a host and when we scan all).
         servers: list = []
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                st = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state", headers=headers)
+            async with in_process_client(owner=owner, timeout=10) as client:
+                st = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+                if st.status_code in (401, 403):
+                    return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
                 st_data = st.json() if st.headers.get("content-type", "").startswith("application/json") else {}
             servers = (st_data.get("env", {}) or {}).get("servers") or []
         except Exception as e:
@@ -3918,7 +3929,7 @@ async def do_list_cached_models(content: str, owner: Optional[str] = None) -> Di
             return ""
 
         if raw_host:
-            host = await _resolve_cookbook_host(raw_host)
+            host = await _resolve_cookbook_host(raw_host, owner)
             # Find this host's saved record so its modelDirs apply too.
             srv = next(
                 (s for s in servers if isinstance(s, dict)
@@ -3962,8 +3973,8 @@ async def do_list_cached_models(content: str, owner: Optional[str] = None) -> Di
             # a model is absent and re-download it.
             downloaded = []
             try:
-                async with httpx.AsyncClient(timeout=10) as client:
-                    st = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state", headers=headers)
+                async with in_process_client(owner=owner, timeout=10) as client:
+                    st = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
                     state = st.json() if st.headers.get("content-type", "").startswith("application/json") else {}
                 for t in (state.get("tasks") or []):
                     if not isinstance(t, dict) or t.get("type") != "download":
@@ -4149,9 +4160,9 @@ async def do_trigger_research(content: str, owner: Optional[str] = None) -> Dict
     if args.get("search_provider"):
         payload["search_provider"] = args["search_provider"]
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with in_process_client(owner=owner, timeout=30) as client:
             resp = await client.post(f"{_INTERNAL_BASE}/api/research/start",
-                                     json=payload, headers=_internal_headers(owner))
+                                     json=payload)
         if resp.status_code >= 400:
             return {"error": f"research/start returned HTTP {resp.status_code}: {resp.text[:200]}", "exit_code": 1}
         data = resp.json()
@@ -5969,8 +5980,39 @@ async def do_whereabouts(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
-async def do_move_to(content: str, owner: Optional[str] = None) -> Dict:
-    """L21/L24: the player walks to a room they named. `content` is the tool args JSON ({room})."""
+def _names_diary_room(value, room_names=None) -> bool:
+    """ORW-854: does a moveTo room argument name the Diary Room (its id, the engine's aliases "diary" / "dr", a loose prefix the engine's
+    resolver would take, or this season's themed name)? A check on the MODEL's tool argument, never on the player's words."""
+    from src.diary_room_named import player_named_diary_room as _player_named_diary_room
+    from src.house_rooms import engine_loose_room, room_id_of
+    text = str(value or "")
+    # Read the argument the way the engine will: a value that names a room (exactly, by this season's themed name, or by the resolver's loose match) is THAT room, so another
+    # room's themed name that happens to hold a Diary Room word ("the Ticket Booth") is never refused. Only a value that names no room falls back to the Diary Room's plain words.
+    named = room_id_of(text, room_names) or engine_loose_room(text)
+    if named is not None:
+        return named == "diary-room"
+    return _player_named_diary_room(text, room_names)
+
+
+def diary_room_move_refusal(room, owner=None) -> Optional[Dict]:
+    """ORW-854 (ADR 0009, 0210 C2; the model-side twin of ORW-734b's auto-move belt): the player is INVITED to the Diary Room, never sent.
+    A MODEL-driven moveTo into the Diary Room goes through only when the player's own words this turn name it; otherwise nothing moves and
+    the result says so (a fact for the narrator, not a line to read). Returns the tool result to send back, or None to let the move run."""
+    from src.agent_loop import _season_room_names
+    from src.diary_room_named import player_named_diary_room as _player_named_diary_room
+    names = _season_room_names(owner)
+    if not _names_diary_room(room, names) or _player_named_diary_room(PLAYER_TURN_TEXT.get(), names):
+        return None
+    logger.info(f"[orwell] ORW-854: model moveTo diary-room not asked for by the player, no move user={owner}")
+    return {"output": json.dumps({"moved": False, "moveRefused": {
+        "reason": "diary-room-not-asked",
+        "detail": "The player did not ask to go to the Diary Room this turn, so they have not moved. Production may invite them; only the player's own words take them in.",
+    }}, indent=2), "exit_code": 0}
+
+
+async def do_move_to(content: str, owner: Optional[str] = None, model_driven: bool = False) -> Dict:
+    """L21/L24: the player walks to a room they named. `content` is the tool args JSON ({room}).
+    `model_driven` (the agent's own moveTo call): ORW-854 keeps the model from walking the player into the Diary Room uninvited."""
     from src import orwell_engine
     try:
         room = ""
@@ -5978,6 +6020,10 @@ async def do_move_to(content: str, owner: Optional[str] = None) -> Dict:
             room = (json.loads(content) or {}).get("room", "") if content else ""
         except Exception:
             room = (content or "").strip()
+        if model_driven:
+            refused = diary_room_move_refusal(room, owner)
+            if refused is not None:
+                return refused
         res = await orwell_engine.move_to(str(room), user=owner)
         if res is None:
             return {"output": "No game is running yet.", "exit_code": 0}

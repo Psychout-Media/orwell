@@ -2365,14 +2365,27 @@ function withoutConfrontMisfire(base: string): string {
 /** ORW-1328 (TC-7.4): the levers the reading call decides, which the front end takes out of the narrator's request (`NARRATOR_READING_OWNED_TOOLS` in frontend/src/agent_tools.py; a test pins the two lists as one). */
 export const READING_OWNED_LEVERS = [
   "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
+  "runCompetition", "submitDecision", // ORW-1248 (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
+  "diaryRoom", // ORW-1248 (step 3, slice 11): the diary window writes the player's confessional itself; the narrator never needed the tool
+  "surfaceInformationTo", // ORW-1248 (step 3, slice 10): what a houseguest tells the player reaches their knowledge through the game's own pathways (an ask, a confidence, a listened-in talk), never through a claim of the narrator's
+  "askJuror", // ORW-1248 (step 3, slice 9): the reading puts the player's question to a juror to the game; the answer arrives as a note
+  "requestSelfEviction", // ORW-1248 (step 3, slice 8): the reading raises the confirmation card on a clear out-of-character wish to leave; the answer arrives as a note
+  "exposeSecret", "tradeSecret", // ORW-1248 (step 3, slice 7): the reading puts an outing or a trade (a bluff when it flags one and nothing learned fits) to the game; the answer arrives as a note
+  "recordInteraction", // ORW-1248 (step 3, slice 6): the reading records the player's words with who was there, and the after-reply scene belt covers the rest
   "makeDeal", "callInFavor", "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",
 ] as const;
 
 /** Each passage that tells the narrator to call one of those levers, and what stands in its place. A passage that no longer matches fails the ORW-1328 test. */
 const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/or surfaceInformationTo moved it to them\)/, "or the game moved it to them)"],
+  [/Use recordInteraction for scenes; surfaceInformationTo when a houseguest lets the player in on something\. /, "The game records the scenes, and moves what a houseguest lets the player in on into their knowledge. "],
+  [/When the player asks a juror what they know, call askJuror — the GAME decides whether they tell and what; when `told` is false they DO NOT tell — play a closed face or a deflection and invent no answer\./, "When the player asks a juror what they know, the GAME decides whether they tell and what, and hands you the answer as a note; when it says they do NOT tell, play a closed face or a deflection and invent no answer."],
+  [/When askJuror returns `refused`, say its `reason` plainly and in the scene/, "When the note says the jurors are done for the day, say so plainly and in the scene"],
+  [/when the player answers, call askJuror with \S+ for what they share\./, "when the player answers, the game hands you what they share as a note."],
+  [/Ending the season is the player's own act:/, "A self-eviction is raised by the game on the player's card. Never treat their line as the confirmation — only the player's own explicit confirmation binds it. Ending the season is the player's own act:"],
   [/until you have CALLED for\nit and received it: runCompetition[\s\S]*?to resolve\nthe beat\./, "until the game has handed it to you."],
   [/  · runCompetition only PREVIEWS the winner — it locks NOTHING in\.[\s\S]*?and it may well be someone else\./, [
-    "  · runCompetition only PREVIEWS the winner — it locks NOTHING in. A result is official, and a new week exists, only",
+    "  · A result is official, and a new week exists, only",
     "    when the game hands it to you: voice that ONE beat, then let the day be played (a `day-break` is the night passing).",
     "    NEVER announce a new Head of Household, new nominees, or ANY next-week result — ABOVE ALL the PLAYER winning —",
     "    before the game has handed it to you.",
@@ -2388,6 +2401,7 @@ const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/; askToTalkAlone gives it; askForPrivacy asks others out\./, "."],
   [/`day-break` or `turnIn` result/, "`day-break` or bedtime result"],
   [/heads to bed \(turnIn\)/, "heads to bed"],
+  [/decision card's confirm: present the choice and WAIT \(submitDecision refuses them\); never narrate past\nit\. Only comp-intent \/ comp-round and deal-offer answers may be submitted, if unambiguous; never invent\na choice from ambiguous prose\./, "decision card's confirm: present the choice and WAIT; never narrate past\nit. Never invent a choice from ambiguous prose."],
 ];
 
 /** The rules those passages carried that still bind a narrator with no such lever (no phantom board claim, nothing said about why or whether something was true). */
@@ -2754,7 +2768,7 @@ export function buildSystemPrompt(
   if (levers?.proseToolless === true) base = withoutReadingOwnedLevers(base); // ORW-1328: its block covers advanceGame, so the appended override is not needed
   else if (levers?.worldFirst === true) base = withoutAdvanceLever(base);
   const gate = uncommittedCeremonyGate(moment, view);
-  return [
+  const assembled = [
     base,
     moment === "premiere" && view.premiere && premiereEntranceOf(view.premiere)
       ? premiereEntrancesFragment()
@@ -2774,6 +2788,8 @@ export function buildSystemPrompt(
     // a live-turn happening, not a resume recap, so it must ride the ordinary per-turn prompt too.
     ...(surfacedFacts ? [surfacedFacts] : []),
   ].join("\n\n");
+  // ORW-1248: the moment fragment and the per-turn facts also told the narrator to call a lever the reading now owns
+  return levers?.proseToolless === true ? READING_OWNED_PASSAGES.reduce((t, [re, instead]) => t.replace(re, () => instead), assembled) : assembled;
 }
 
 const MEETING_CLAIM: Readonly<Record<string, (c: { subject: string; object?: string }, caller: string) => string>> = {

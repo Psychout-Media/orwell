@@ -536,3 +536,19 @@ def test_ordinary_scene_never_triggers_expose_or_trade_signal():
     for line in ordinary:
         assert not al._EXPOSE_SIGNAL_RE.search(line), line
         assert not al._TRADE_SIGNAL_RE.search(line), line
+
+
+def test_a_flagged_bluff_is_not_sent_when_a_learned_fact_could_have_been_meant():
+    """ORW-1629: a pick that came back empty (ambiguous, malformed, no model) is not 'nothing fits': a flagged bluff goes out only when the player has no learned fact at all."""
+    import asyncio
+    from src import reading_secrets as rs
+
+    class E:
+        def __init__(self): self.calls = []
+        async def get_visible_state(self, user=None): return {"knowledge": [{"id": "f1", "factId": "f1", "content": "a thing", "subject": "npc:1", "kind": "belief"}]}
+        async def expose_secret(self, **k): self.calls.append(k); return {"exposed": True}
+
+    async def none(cands, doing): return None
+    eng = E()
+    out = asyncio.run(rs.act({"kind": "expose", "bluff": True}, ["npc:1"], here={"npc:1", "npc:2"}, engine=eng, user="u", roster={"npc:1": "A", "npc:2": "B"}, pick=none, idem=None))
+    assert out is None and eng.calls == []

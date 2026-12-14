@@ -228,6 +228,21 @@ production note that says the game already recorded the scene is the record); le
 engine decide everything it owns.
 """
 
+#: ORW-1328 (TC-7.4): with the reading call deciding the player's acts, the narrator holds no advanceGame and the reading records the scene, so these two bullets of the preamble tell it to call what
+#: it no longer calls. The text is not rewritten: the two bullets are taken out of the same constant, so no rule line is added (the failure and decision bullets stay).
+_PREAMBLE_READING_DEAD = ("- A COMPETITION WINNER is the engine's to decide", "- The player's free text is play, not commands")
+
+
+def game_agent_preamble(reading: bool = False) -> str:
+    """The game turn's tool contract. `reading` (the reading call read this turn and the request holds none of its tools) leaves out the bullets in `_PREAMBLE_READING_DEAD`."""
+    if not reading:
+        return GAME_AGENT_PREAMBLE
+    head, _, rest = GAME_AGENT_PREAMBLE.partition("RULES:\n")
+    bullets = [b for b in re.split(r"(?m)^(?=- )", rest) if b.strip()]  # a bullet starts a line with "- "
+    kept = [b for b in bullets if not b.startswith(_PREAMBLE_READING_DEAD)]
+    return head + "RULES:\n" + "".join(kept)
+
+
 # P3 (ADR-0003, same substitution rule as GAME_AGENT_PREAMBLE): the minimal tool contract for a
 # FRAMED PRE-GAME turn — the producer's casting interview (0050). The engine's interview moment
 # prompt above is the persona authority; this adds only the casting tool rules. Without it the
@@ -874,7 +889,7 @@ def _build_system_prompt(
         # live season, "casting" for the framed pre-game interview (P3 — previously the
         # producer persona stacked on the full generic preamble because substitution keyed
         # on game_active, false pre-game).
-        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else GAME_AGENT_PREAMBLE
+        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else game_agent_preamble(_prose_toolless_this_turn(owner))
         _skill_index_block = ""
         relevant_tools = None  # no skill/RAG block on game turns
     # With RAG tools, cache key includes the selected tools
@@ -4190,7 +4205,9 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
     from routes import chat_helpers as _ch
     # Opportunistically flush any earlier fold this owner deferred after a double stale-409 (CON-11) —
     # bounded, best-effort; a failure here never blocks the NEW call below.
-    await _ch._drain_deferred_folds(owner)
+    from src import shadow_extract as _sx_drain
+    with _sx_drain.scope(False):  # ORW-1299: a fold queued on an earlier turn is a real write: it is retried for real even while this turn's extractors are shadowed
+        await _ch._drain_deferred_folds(owner)
     try:
         result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
     except Exception as _e:
@@ -4570,7 +4587,6 @@ def _player_move_instructions(room_names=None) -> str:
     )
 
 
-_DIARY_NAMED_RE = re.compile(r"\b(?:diary|booth|confessional|on\s+the\s+record|dr)\b", re.IGNORECASE)
 
 
 
@@ -5756,7 +5772,7 @@ def _faith_event_applied(ev: dict) -> bool:
             data = json.loads(out)
         except ValueError:
             return True
-        if isinstance(data, dict) and (data.get("held") or data.get("error")):
+        if isinstance(data, dict) and (data.get("held") or data.get("error") or data.get("moveRefused")):  # ORW-854 review: a refused moveTo moved nobody
             return False
     return True
 
@@ -6206,7 +6222,7 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         join_id = obj.get("join")
         if isinstance(join_id, str) and join_id in pitches:
             res = await _backfill_with_cas(owner, _oe.join_alliance, join_id, user=owner, defer_fold=True)
-            if isinstance(res, dict) and res.get("id") and not res.get("error"):
+            if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                 logger.info(f"[orwell] auto-joined alliance {join_id} user={owner}")
                 if isinstance(applied_out, list):
                     applied_out.append(join_id)
@@ -6217,10 +6233,10 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         if not _any and isinstance(inviter_id, str) and inviter_id in roster and inviter_id not in refused_join:
             # ORW-1178: the yes answered a houseguest's own invitation. The engine reads the alliance that houseguest is really in (or founds one with them); the narrated roster never decides it.
             res = await _backfill_with_cas(owner, _oe.join_alliance, "", user=owner, defer_fold=True, inviter=inviter_id)
-            if isinstance(res, dict) and res.get("id") and not res.get("error"):
+            if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                 logger.info(f"[orwell] auto-joined the inviter's alliance user={owner}")
                 if isinstance(applied_out, list):
-                    applied_out.append(res.get("id"))
+                    applied_out.append(res.get("id")) if res.get("id") else None
                 _any = True
             else:
                 logger.info(f"[orwell] auto-join inviter alliance: the engine declined - nothing recorded user={owner}")
@@ -6233,10 +6249,10 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
             if len(group_ids) >= 2:
                 group_label = form.get("name") if isinstance(form.get("name"), str) else ""
                 res = await _backfill_with_cas(owner, _oe.form_alliance, group_label.strip()[:60], group_ids, user=owner, defer_fold=True)
-                if isinstance(res, dict) and res.get("id") and not res.get("error"):
+                if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                     logger.info(f"[orwell] auto-formed alliance with {len(group_ids)} houseguests user={owner}")
                     if isinstance(applied_out, list):
-                        applied_out.append(res.get("id"))
+                        applied_out.append(res.get("id")) if res.get("id") else None
                     _any = True
                 else:
                     logger.info(f"[orwell] auto-form alliance: the engine declined - nothing recorded user={owner}")
@@ -8697,9 +8713,25 @@ def _landed_tool_events(tool_events):
     — otherwise the loop injects the "call advanceGame NOW" deliver nudge and can advance past a card
     the player has not confirmed (PR #1951 review)."""
     # ORW-706: a REFUSED scene record (recordInteraction/makeDeal/surfaceInformationTo, `exit_code != 0`) wrote nothing either - counting it as "recorded" suppressed the 0055 belt and lost the promise.
+    # ORW-854 review: a moveTo the tool layer refused (the Diary Room the player did not ask for) moved nobody, though it answers exit code 0: it is not the model's move.
     return [ev for ev in tool_events
             if not (isinstance(ev, dict) and ev.get("tool") in ("submitDecision", *_RECORD_TOOLS)
-                    and ev.get("exit_code") not in (None, 0))]
+                    and ev.get("exit_code") not in (None, 0))
+            and not _move_refused(ev)]
+
+
+def _move_refused(ev) -> bool:
+    """ORW-854 review: a moveTo event whose result is the tool layer's refusal (`moveRefused`, nothing moved)."""
+    if not isinstance(ev, dict) or ev.get("tool") != "moveTo":
+        return False
+    out = ev.get("output")
+    if not (isinstance(out, str) and '"moveRefused"' in out):
+        return False
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool(data.get("moveRefused"))
 
 
 def _scene_touched_houseguest(narration: str, messages, house_names) -> bool:
@@ -13230,9 +13262,9 @@ async def _stream_agent_loop_impl(
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
-                        if _sx_on:
+                        if _sx_on and _turn_narration_visible:  # ORW-1629: a reply the guards emptied was never shown: nothing to measure (and never the raw rounds)
                             _sx.note_turn(owner)
-                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration, _house,
+                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration_visible, _house,  # ORW-1629: what the player was shown, not the reasoning or the cut sentences
                                                 lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
                                                                        call_class="utility-extraction", user=_meter_user(owner), **kw))
                         # 0075: the player pressed an ally to open up but the model never called confide, so
@@ -15119,6 +15151,8 @@ async def _stream_agent_loop_impl(
                                              strip_ungrounded_closed_set as _strip_cs)
             from src.one_check_rules import overclaim as _oc_belt
             if _oc_on and all(_oc_defers(r) for r in _oc_belt.BELT_RULES):  # ORW-1249 S9: every family the belt covers is judged by the check before display
+                raise _OcBeltDeferred()
+            if _no_stitch_now():  # ORW-1306: a held reply is judged whole (no excision), so its saved text must not be excised either: shown and saved stay the same text
                 raise _OcBeltDeferred()
             _s2a = await _enforce_grounded(owner, _turn_narration_full, _desync_tool_names)
             if _s2a.action == "replaced" and _s2a.text and _s2a.text.strip():

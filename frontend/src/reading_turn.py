@@ -20,10 +20,33 @@ _READ_THIS_TURN: set = set()  # ORW-1553: owners whose CURRENT turn's message wa
 _FELL_BACK_THIS_TURN: set = set()  # ORW-1578: owners whose CURRENT turn's reading was made and failed
 
 
-def start_turn(user) -> None:
-    """A new turn: nothing has been read for it yet (a card open or a vote beat makes no reading at all)."""
-    _READ_THIS_TURN.discard(user or "default")
-    _FELL_BACK_THIS_TURN.discard(user or "default")
+_GEN: dict = {}  # ORW-1629: user -> the generation of that owner's CURRENT turn (each start_turn opens the next one)
+
+
+def start_turn(user) -> int:
+    """A new turn: nothing has been read for it yet (a card open or a vote beat makes no reading at all). Returns this turn's token."""
+    key = user or "default"
+    with _LOCK:
+        _GEN[key] = _GEN.get(key, 0) + 1
+        token = _GEN[key]
+    _READ_THIS_TURN.discard(key)
+    _FELL_BACK_THIS_TURN.discard(key)
+    return token
+
+
+def current_token(user) -> int:
+    return _GEN.get(user or "default", 0)
+
+
+def end_turn(user, token: Optional[int] = None) -> None:
+    """ORW-1629: the turn is over, however it ended. With its `token`, only that turn's mark is cleared: a newer turn for the same owner (a send during a stream, a mid-generation join) has
+    opened since, and its mark (the reading already applied its acts) must stand, or its prose would get the tools back and apply them a second time."""
+    key = user or "default"
+    with _LOCK:
+        if token is not None and _GEN.get(key, 0) != token:
+            return
+    _READ_THIS_TURN.discard(key)
+    _FELL_BACK_THIS_TURN.discard(key)
 
 
 def turn_reading_failed(user) -> bool:
@@ -137,7 +160,7 @@ async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Op
             return None  # a card decision is open: the card owns the turn
         wa = await engine.whereabouts(user=user)
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
-        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
+        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") in ("active", "jury")}  # ORW-1248: a juror is named too (askJuror asks one); the engine decides what any act toward them can do
         from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE, _HOUSE_ROOMS
         kw: dict = {}
         if call is None:

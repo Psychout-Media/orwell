@@ -146,9 +146,11 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
     # ORW-1299 (TC-3.11): the shadow miss rate per extractor: turns the reading read where an extractor would have committed what the reading did not, over the shadowed turns that
     # the reading read. The card's removal gate is under 1% each, every one reviewed.
-    sh_turns = _sum("shadow-turns")
+    sh_turns = max(0, _sum("shadow-turns") - _sum("shadow-read-failed"))  # a read that failed does not count as a clean turn
     sh_names = sorted({k[len("shadow-would:"):] for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("shadow-would:")})
-    shadow_miss = {n: {"turns": _sum("shadow-would:" + n), "rate": round(_sum("shadow-would:" + n) / sh_turns, 4) if sh_turns else None} for n in sh_names}
+    def _turns_with(name: str) -> int:  # turns, not commits: a reply with two missed deals is one missed turn
+        return sum(1 for e in rows if isinstance(e.get("counters"), dict) and strict_count(e["counters"].get(name)))
+    shadow_miss = {n: {"turns": _turns_with("shadow-would:" + n), "rate": round(_turns_with("shadow-would:" + n) / sh_turns, 4) if sh_turns else None} for n in sh_names}
     judge_slips = {k[len("judge-slip:"):]: _sum(k) for k in sorted({k for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("judge-slip:")})}  # ORW-1309
     judge_unc = {k[len("judge-uncaught:"):]: _sum(k) for k in sorted({k for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("judge-uncaught:")})}
     ov_would = {k[len("overseer-would:"):]: _sum(k) for k in sorted({k for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("overseer-would:")})}  # ORW-1310
@@ -304,6 +306,8 @@ def missed_targets(r: dict) -> list[str]:
     if isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr >= REDO_MAX_RATE:
         out.append("replies written twice: %s of turns (target under %d%%)" % (_pct(rr), round(REDO_MAX_RATE * 100)))
     for name, v in sorted((r.get("shadowMiss") or {}).items()):  # ORW-1299: an extractor the reading left a miss rate of 1% or more is not yet safe to remove
+        if name == "auto-alliance" or name.startswith("claim-commit:"):
+            continue  # reported in the line, not gated: the reading has no comparable kind for them (see the design note)
         if isinstance(v.get("rate"), float) and v["rate"] >= SHADOW_MAX_RATE:
             out.append("shadow extractor %s missed by the reading on %s of read turns (target under %d%%)" % (name, _pct(v["rate"]), round(SHADOW_MAX_RATE * 100)))
     for lever, n in sorted((r.get("overseerWouldPull") or {}).items()):  # ORW-1310: the removal gate reads zero
@@ -376,9 +380,12 @@ def _stitch_gate_line(r: dict) -> str:
     """ORW-1306 (TC-4.7): the two figures of the stitch-removal gate in one place: sentences deleted from a shown reply (TC-0.12, target 0) and replies written twice (TC-0.16, target under 5%)."""
     rr = r.get("redoRate")
     cut, ok_cut = r.get("sentencesCut", 0), r.get("sentencesCut", 0) == 0
-    ok_redo = isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr < REDO_MAX_RATE
+    n, rt = r.get("turns"), r.get("redoTurns")
+    exact = (rt / n) if isinstance(n, int) and not isinstance(n, bool) and n > 0 and isinstance(rt, int) and not isinstance(rt, bool) else rr  # the gate reads the unrounded share: 5 in 101 is 4.95%, under 5%
+    measured = isinstance(exact, (int, float)) and not isinstance(exact, bool)
+    ok_redo = measured and exact < REDO_MAX_RATE
     return ", stitch gate (ORW-1306): sentences cut %d (target 0), replies written twice %s (target under %d%%): %s" % (
-        cut, _pct(rr), round(REDO_MAX_RATE * 100), "MET" if ok_cut and ok_redo else "NOT MET")
+        cut, _pct(rr), round(REDO_MAX_RATE * 100), "NOT MEASURED" if not measured else "MET" if ok_cut and ok_redo else "NOT MET")
 
 
 def format_line(user: str, season: str, r: dict) -> str:

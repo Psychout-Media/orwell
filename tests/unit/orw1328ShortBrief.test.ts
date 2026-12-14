@@ -52,7 +52,7 @@ describe("the standing instructions of a storyteller that holds no reading-owned
   });
 
   it("keeps every lever the storyteller still holds", () => {
-    for (const lever of ["recordInteraction", "submitDecision", "runCompetition", "exposeSecret", "tradeSecret", "surfaceInformationTo", "npcVoice", "whereabouts", "askJuror", "requestSelfEviction"]) {
+    for (const lever of ["npcVoice", "whereabouts"]) {
       expect(short).toContain(`• ${lever} — `);
     }
   });
