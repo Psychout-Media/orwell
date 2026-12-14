@@ -228,6 +228,21 @@ production note that says the game already recorded the scene is the record); le
 engine decide everything it owns.
 """
 
+#: ORW-1328 (TC-7.4): with the reading call deciding the player's acts, the narrator holds no advanceGame and the reading records the scene, so these two bullets of the preamble tell it to call what
+#: it no longer calls. The text is not rewritten: the two bullets are taken out of the same constant, so no rule line is added (the failure and decision bullets stay).
+_PREAMBLE_READING_DEAD = ("- A COMPETITION WINNER is the engine's to decide", "- The player's free text is play, not commands")
+
+
+def game_agent_preamble(reading: bool = False) -> str:
+    """The game turn's tool contract. `reading` (the reading call read this turn and the request holds none of its tools) leaves out the bullets in `_PREAMBLE_READING_DEAD`."""
+    if not reading:
+        return GAME_AGENT_PREAMBLE
+    head, _, rest = GAME_AGENT_PREAMBLE.partition("RULES:\n")
+    bullets = [b for b in re.split(r"(?m)^(?=- )", rest) if b.strip()]  # a bullet starts a line with "- "
+    kept = [b for b in bullets if not b.startswith(_PREAMBLE_READING_DEAD)]
+    return head + "RULES:\n" + "".join(kept)
+
+
 # P3 (ADR-0003, same substitution rule as GAME_AGENT_PREAMBLE): the minimal tool contract for a
 # FRAMED PRE-GAME turn — the producer's casting interview (0050). The engine's interview moment
 # prompt above is the persona authority; this adds only the casting tool rules. Without it the
@@ -874,7 +889,7 @@ def _build_system_prompt(
         # live season, "casting" for the framed pre-game interview (P3 — previously the
         # producer persona stacked on the full generic preamble because substitution keyed
         # on game_active, false pre-game).
-        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else GAME_AGENT_PREAMBLE
+        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else game_agent_preamble(_prose_toolless_this_turn(owner))
         _skill_index_block = ""
         relevant_tools = None  # no skill/RAG block on game turns
     # With RAG tools, cache key includes the selected tools
