@@ -34,6 +34,10 @@ export const UNREACHABLE_IN_SCRIPT: Readonly<Record<string, string>> = {
   ORWELL_SAY_IT_FIRST: "opens only when most of the house holds a secret about the player; the scripted player never comes to own one",
   ORWELL_SEASON_MEMORY: "a returning player's reputation; the script plays one first season per account",
   ORWELL_MEMORY_CALLBACKS: "read only by the front end (the narrator's framing); an engine-only season cannot see it",
+  // ORW-1633: three more that act only on a front-end write-back the scripted player never makes
+  ORWELL_GEN_COMPETITIONS: "acts on the competition fiction the front end writes back (recordCompetitionFiction, a utility-model call); the scripted player writes none",
+  ORWELL_NARRATION_USAGE: "acts on the narration the front end reports using (recordNarrationUse); the scripted player sends no narration",
+  ORWELL_ROOM_CANON: "acts on room details the front end writes back (recordRoomCanon / recordTexture); the scripted player writes none",
 };
 export interface FlagRow { envKey: string; source: string; defaultOn: boolean; verdict: FlagVerdict; firedIn: number; measuredIn: number; firstFire: number | null; specs: string[]; themes: string[] }
 export interface Summary {
