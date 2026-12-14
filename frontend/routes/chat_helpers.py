@@ -5474,14 +5474,21 @@ _DEPART_GO = (r"walk|walks|walked|step|steps|stepped|slip|slips|slipped|storm|st
 _DEPART_DIR = r"(?:out|off|away|upstairs|downstairs|to\s+bed|to\s+the\s+(?:door|bedroom)|(?:themselves|herself|himself)\b)"
 
 
+_NOT_A_DEPARTURE_RE = re.compile(r"\b(?:not|never|n['\u2019]t|cannot|can['\u2019]?t|won['\u2019]?t|doesn['\u2019]?t|didn['\u2019]?t|about|thinks?|thought|considers?|considered|wants?|wanted|wishes|wished|wonders?|wondered|might|may|could|would|should|if|whether|decides?\s+against|almost|nearly|tempted|tries|tried|threatens?|threatened)\b", re.IGNORECASE)
+
+
 def _departure_staged(sentence: str, name: str) -> bool:
     """True when the narration (quoted speech blanked) has `name` go out of the scene."""
     narr = _narration_only(sentence or "", False)[0]
     n = re.escape(name)
-    head = rf"\b{n}(?:['\u2019]s)?\b[,]?\s+(?:(?-i:(?![A-Z]))[\w,'\u2019-]+\s+){{0,6}}?"  # up to six lower-case words (never another name) between the name and the verb
-    return bool(re.search(head + rf"(?:{_DEPART_LEAVE})\s+{_DEPART_LEAVE_OBJ}", narr, re.IGNORECASE)
-                or re.search(head + r"exit(?:s|ed)?\b", narr, re.IGNORECASE)
-                or re.search(head + rf"(?:{_DEPART_GO})\s+{_DEPART_DIR}", narr, re.IGNORECASE))
+    head = rf"\b{n}\b(?!['\u2019]s)[,]?\s+(?:(?-i:(?![A-Z]))[\w,'\u2019-]+\s+){{0,6}}?"  # up to six lower-case words (never another name) between the name and the verb
+    # a denied, considered or wished departure is not one ("doesn't leave", "thinks about leaving", "wants to leave"): the words between the name and the verb say so
+    pats = (head + rf"(?:{_DEPART_LEAVE})\s+{_DEPART_LEAVE_OBJ}", head + r"exit(?:s|ed)?\b", head + rf"(?:{_DEPART_GO})\s+{_DEPART_DIR}")
+    for pat in pats:
+        for m in re.finditer(pat, narr, re.IGNORECASE):
+            if not _NOT_A_DEPARTURE_RE.search(m.group(0)):
+                return True
+    return False
 
 
 def _departure_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bool:
