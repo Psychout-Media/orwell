@@ -4456,7 +4456,7 @@ export class GameSessionAdapter implements GameSession {
   private static saltEnvWarned = false;
   private static mintEventSalt(): string {
     const fixed = process.env["ORWELL_TEST_EVENT_SALT"];
-    if (fixed && process.env["VITEST"]) return fixed;
+    if (fixed && (process.env["VITEST"] || process.env["CUCUMBER_TOTAL_WORKERS"] !== undefined || process.env["ORWELL_BDD_RUNNER"] === "1")) return fixed; // the vitest and the cucumber runners
     if (fixed && !GameSessionAdapter.saltEnvWarned) { GameSessionAdapter.saltEnvWarned = true; console.warn("[orwell] ORWELL_TEST_EVENT_SALT is a test seam and is ignored outside the test runner"); }
     return randomBytes(16).toString("hex");
   }
