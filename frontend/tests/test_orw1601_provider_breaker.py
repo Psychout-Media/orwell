@@ -224,3 +224,19 @@ def test_the_admin_reauthor_lever_clears_the_spent_budget():
     src = inspect.getsource(ahr)
     lever = src[src.index('"/ops/reauthor-cast"'):src.index('"/ops/release-season-hold"')]
     assert "reset_attempts_for" in lever
+
+
+def test_a_stale_authoring_claim_does_not_hold_the_recovery_loop(clock, house, provider):
+    """A claim a run never released (past the TTL) must not keep a parked houseguest 'busy' for ever: the loop would spin on its short wait and never re-author them."""
+    import time
+    provider["refuse"] = 8
+    A._AUTHORING_INFLIGHT["u"] = {c["id"]: time.time() - A._AUTHORING_CLAIM_TTL_S - 5 for c in house["cast"]}
+
+    async def main():
+        await A.run_authoring(house["cast"], "u")
+        task = A._PROVIDER_RECOVERY_TASK
+        if task is not None:
+            await asyncio.wait_for(task, timeout=30)
+    _run(main())
+    assert house["authored"] == {c["id"] for c in house["cast"]}
+    assert A.provider_parked("u") == []
