@@ -71,20 +71,22 @@ def _stopped_overrun(stack, sid, tag, released):
             out["error"] = f"{type(e).__name__}: {e}"
     t = threading.Thread(target=run, daemon=True)
     t.start()
-    deadline = time.time() + 60
-    while time.time() < deadline and any(e is entry for e in STUB.script):  # the narrator has the turn (its deltas are written before the gate)
-        time.sleep(0.1)
-    assert not any(e is entry for e in STUB.script), "the overrunning turn never reached the narrator"
-    time.sleep(1.5)  # the streamed deltas reach the run
-    canon = _canon(stack)
-    stopped = False
-    while time.time() < deadline and not stopped:
-        stopped = _post_json(stack["fe"], f"/api/chat/stop/{canon}", {}).get("stopped") is True
-        if not stopped:
-            time.sleep(0.2)
-    assert stopped, "the open reply was not stoppable"
-    gate.set()
-    t.join(timeout=90)
+    try:
+        deadline = time.time() + 60
+        while time.time() < deadline and any(e is entry for e in STUB.script):  # the narrator has the turn (its deltas are written before the gate)
+            time.sleep(0.1)
+        assert not any(e is entry for e in STUB.script), "the overrunning turn never reached the narrator"
+        time.sleep(1.5)  # the streamed deltas reach the run
+        canon = _canon(stack)
+        stopped = False
+        while time.time() < deadline and not stopped:
+            stopped = _post_json(stack["fe"], f"/api/chat/stop/{canon}", {}).get("stopped") is True
+            if not stopped:
+                time.sleep(0.2)
+        assert stopped, "the open reply was not stoppable"
+    finally:  # a failed assertion above must not leave the narrator parked on its gate with the turn thread running into the next test
+        gate.set()
+        t.join(timeout=90)
     assert not t.is_alive(), "the stopped turn never finished"
     assert "error" not in out, out.get("error")
     shown = out.get("text") or ""
