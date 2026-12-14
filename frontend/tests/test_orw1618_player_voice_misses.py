@@ -49,7 +49,20 @@ _WRONGLY_FLAGGED = [  # (player typed, narrator wrote, cast): the player's own a
     ("I vote out Echo.", "You vote out Charlie Echo.", _CAST),
     ("I agree to the deal.", f"You agree to the deal and {_A} and {_B} nod.", None),      # 7. "and A and B nod" opens another clause; they are not targets
     ("I agree to the deal.", "You agree to the deal and Alpha and Charlie nod.", _CAST),
+    ("I agree to the deal.", "You agree to the deal and Alpha in the kitchen cheers.", _CAST),   # follow-up: a name plus a place phrase and then a verb is a new clause's subject
+    ("I agree to the deal.", f"You agree to the deal and {_A} and {_B} in the kitchen cheer.", None),
 ]
+
+
+_STILL_COUNTED_WITH_MODIFIER = [  # (player typed, narrator wrote, cast): a modifier that closes the object keeps the chain of targets (the control for the follow-up above)
+    ("I agree to the deal.", "You agree to the deal and Alpha and Charlie before the ceremony.", _CAST),
+    ("I agree to the deal.", "You vote out Alpha and Charlie for the whole week.", _CAST),
+]
+
+
+@pytest.mark.parametrize("typed,reply,cast", _STILL_COUNTED_WITH_MODIFIER)
+def test_a_modifier_that_ends_the_object_keeps_its_targets(typed, reply, cast):
+    assert _found(reply, typed, cast), f"not counted: {reply!r} after {typed!r}"
 
 
 @pytest.mark.parametrize("typed,reply,cast", _WRONGLY_FLAGGED)
@@ -306,3 +319,54 @@ def test_the_delivered_reply_counter_reads_the_same_cast_as_the_rule(monkeypatch
     assert notes == [], "the player's own target, named by its unique surname, was counted"
     agent_loop._count_spoken_for("You vote out Will Foxtrot.", "u", "I will vote out the nominee.")
     assert notes == [("player-spoken-for", 1)]
+
+
+def test_a_long_run_of_one_feeling_verb_is_read_in_linear_time():
+    """ORW-1618 follow-up: "I don't trust trust trust ..." re-read the whole tail for every use of the verb (6 s at 96k characters)."""
+    import time
+    from src.player_voice_guard import _player_said_negative_feeling
+    typed = "I " + "don't trust " * 4000   # every use carries its own negative, so every use reads its target
+    t0 = time.perf_counter()
+    _player_said_negative_feeling("trust", ["Houseguest", "A"], typed)
+    assert time.perf_counter() - t0 < 3
+
+
+def test_the_negative_feeling_still_covers_its_own_target():
+    from src.player_voice_guard import _player_said_negative_feeling
+    assert _player_said_negative_feeling("trust", ["Alpha"], "I don't trust Alpha.")
+    assert not _player_said_negative_feeling("trust", ["Bravo"], "I don't trust Alpha.")
+
+
+# ── review of #4338, rounds 5-6 ──
+
+def test_a_recap_set_off_by_commas_is_not_a_new_decision():
+    assert not _found("You've volunteered, twice now, to be a pawn.", "I wait.")
+
+
+def test_a_percentage_is_a_commitment_not_a_count_of_past_acts():
+    assert _found("You've committed to 100% loyalty to Houseguest A.", "I wait.")
+    assert not _found("You've agreed to 3 deals so far.", "I wait.")
+
+
+def test_a_time_word_after_the_particle_is_not_the_object_of_the_vote():
+    assert _found("You vote with Alpha.", "I vote Alpha out tonight.", _CAST)       # reverses the stated vote
+    assert not _found("You vote out Alpha.", "I vote Alpha out tonight.", _CAST)    # restates it
+
+
+def test_another_houseguests_vote_does_not_change_what_the_player_stated():  # the player's own act is the support; restating it passes
+    assert not _found("You vote with Alpha.", "I vote with Alpha, and Bravo votes out Alpha.", _CAST)
+
+
+def test_a_later_use_of_the_feeling_does_not_excuse_a_reversed_one():
+    assert _found("You can't trust Bravo.", "I don't trust Alpha but I trust Bravo.", _CAST)
+    assert not _found("You can't trust Alpha.", "I don't trust Alpha but I trust Bravo.", _CAST)
+
+
+def test_each_joined_target_is_judged_on_its_own_act():
+    assert _found("You vote out Alpha and Bravo.", "I vote with Alpha and against Bravo.", _CAST)
+    assert not _found("You vote with Alpha and out Bravo.", "I vote with Alpha and against Bravo.", _CAST)
+
+
+def test_a_compound_time_phrase_does_not_hide_an_added_target():
+    assert _found("You vote out Alpha and Bravo before the eviction ceremony.", "I vote out Alpha.", _CAST)
+    assert not _found("You vote out Alpha and Bravo before the eviction ceremony.", "I vote out Alpha and Bravo.", _CAST)

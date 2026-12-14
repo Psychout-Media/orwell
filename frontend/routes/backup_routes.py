@@ -178,7 +178,7 @@ def setup_backup_routes(memory_manager, preset_manager, skills_manager) -> APIRo
 
         # ── Settings ──
         if "settings" in body and isinstance(body["settings"], dict):
-            current = load_settings()
+            current = dict(load_settings())   # a copy: the loader's cached dict is shared with every other reader for its 2 s, and a failed save must not leave it edited
             current.update(body["settings"])
             # ORW-1253: a backup from before a one-time migration carries no version marker. The merged defaults would give it the CURRENT one and skip the migration, so the restored
             # old values would stay; drop the marker the backup does not hold so the next load migrates them. ORW-1618: only when the backup supplies a value that migration
