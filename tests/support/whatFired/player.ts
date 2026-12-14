@@ -478,7 +478,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
         if (roomWas !== null && roomWas.me === pres.get(me)) for (const id of new Set([...here, ...roomWas.here])) if (here.has(id) !== roomWas.here.has(id)) roomChanges++;
         roomWas = { me: pres.get(me) as string, here };
       }
-      if (h !== undefined) { if (hourWas !== null && h > hourWas) gameHours += h - hourWas; hourWas = h; }
+      if (h !== undefined) { if (hourWas !== null && h > hourWas && !out) gameHours += h - hourWas; hourWas = h; } // hours count only while the player is in the house: after an eviction their room changes stop, so spectator hours would dilute the rate
     }
     const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]), ...(trackView ? { nv: narratorView } : {}) };
     if (msg % sampleEvery === 0) row.st = sampleState();

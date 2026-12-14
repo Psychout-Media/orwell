@@ -1,4 +1,3 @@
-import { WORLD_FIRST_ROOM_RATE } from "../../../src/engine/presenceConstants";
 import { mixShares, type MixScene } from "../houseMixDriver";
 import type { FlagInfo, FeatureInfo } from "./discover";
 import type { SeasonRecord } from "./player";
@@ -192,7 +191,7 @@ export function renderMarkdown(s: Summary, d: Diff): string {
   L.push("### House-life actions per season (rarest first)", "", tbl(["action", "per season", "seasons"], s.houseLifeActions.map((e) => [e.action, e.perSeason, `${e.seasons}/${s.seasons.length}`])), "");
   { // ORW-1243 (TC-2.3, acceptance 4): the entrances and exits of the player's room per game hour, over the seasons that played
     const mv = s.milestones.find((m) => m.name === "player-room changes"), hr = s.milestones.find((m) => m.name === "game hours played");
-    if (mv && hr && hr.perSeason > 0) L.push(`Room changes in the player's room: ${mv.perSeason} per season over ${hr.perSeason} game hours, ${(mv.perSeason / hr.perSeason).toFixed(2)} per game hour (the owners' bound is about ${WORLD_FIRST_ROOM_RATE.perGameHour} per game hour for the covered movers; production and summons are not separated here, so this reads high).`, "");
+    if (mv && hr && hr.perSeason > 0) L.push(`Room changes in the player's room: ${mv.perSeason} per season over ${hr.perSeason} game hours the player was in the house, ${(mv.perSeason / hr.perSeason).toFixed(2)} per game hour. Information only: these seasons play the default (legacy) movement mode and count every mover, production and summons included, so this is not comparable to the opted-in world-first bound; that comparison needs a separate opted-in run.`, "");
   }
   L.push(`### Milestones reached in the played seasons (${s.milestones.length})`, "", "Derived footprints, not a feature list: `state.<key>` = the size of a saved-state list or map at the end of the season; `view.<part>.<field>:<value>` = a kind, shape or action the post-season views carried (the edit's moments, the story shapes, the reunion); `pathway.<word>` = how the facts the player holds reached them (told, overheard, witnessed ...). A footprint a feature should leave and that is missing here is a feature that never fired in play.", "", tbl(["milestone", "per season", "seasons"], s.milestones.map((m) => [m.name, m.perSeason, `${m.seasons}/${s.seasons.length}`])), "");
   L.push(`### Saved-state keys that never became non-empty (${s.stateKeysNeverPopulated.length})`, "", s.stateKeysNeverPopulated.length ? s.stateKeysNeverPopulated.map((k) => `\`${k}\``).join(" ") : "none", "");
