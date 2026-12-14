@@ -428,7 +428,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             # per admin check. No request is in scope here, so use the cached
             # request-free instance.
             from src.auth_helpers import shared_auth_manager
-            auth = shared_auth_manager()
+            auth = shared_auth_manager(fresh=True)
             if not auth.is_configured:
                 # Unconfigured single-user deploy: trust the local owner.
                 return True

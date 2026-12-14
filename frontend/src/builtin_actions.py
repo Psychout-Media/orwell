@@ -998,7 +998,7 @@ async def action_daily_brief(owner: str, **kwargs) -> Tuple[str, bool]:
             # than constructing a fresh one (re-reads auth.json/sessions.json)
             # on every daily brief. Request-free path → cached fallback.
             from src.auth_helpers import shared_auth_manager
-            _allow_null = not shared_auth_manager().is_configured
+            _allow_null = not shared_auth_manager(fresh=True).is_configured
         except Exception:
             _allow_null = False
         db = SessionLocal()

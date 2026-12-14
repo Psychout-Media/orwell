@@ -21,7 +21,7 @@ from fastapi import Request, HTTPException
 _SHARED_AUTH_MANAGER: Any = None
 
 
-def shared_auth_manager(request: Optional[Request] = None) -> Any:
+def shared_auth_manager(request: Optional[Request] = None, *, fresh: bool = False) -> Any:
     """Return the one shared :class:`AuthManager`, never re-reading per call.
 
     Resolution order:
@@ -32,6 +32,9 @@ def shared_auth_manager(request: Optional[Request] = None) -> Any:
 
     Construction of ``AuthManager`` is the slow/log-spammy part, so it happens
     at most once here outside the app's own startup instance.
+
+    ORW-1627: with ``fresh=True`` (the security gates: admin, single-user, god-mode) a copy that is NOT the app's own manager is re-read from disk first, so the "no accounts" reading can
+    never be a stale one. The app's own manager is always current and is never reloaded here.
     """
     global _SHARED_AUTH_MANAGER
     if request is not None:
@@ -44,6 +47,8 @@ def shared_auth_manager(request: Optional[Request] = None) -> Any:
     if _SHARED_AUTH_MANAGER is None:
         from core.auth import AuthManager
         _SHARED_AUTH_MANAGER = AuthManager()
+    elif fresh:
+        _SHARED_AUTH_MANAGER._load()  # ORW-1627: no app bound its manager: this is a copy, and a copy can be stale, so a security reading starts from the file
     return _SHARED_AUTH_MANAGER
 
 
