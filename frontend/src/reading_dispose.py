@@ -357,6 +357,45 @@ async def _record_other(rec: dict, *, text: Any, user: Optional[str], client_msg
     return True
 
 
+def answer_from(proposals: Any, *, roster: dict) -> Optional[dict]:
+    """ORW-1248: the player's answer to a deal a houseguest put to them, as {vote: accept|decline}; None unless exactly one proposal carries a closed `offerAnswer` (two different answers in one message are no answer)."""
+    votes = {p["offerAnswer"] for p in (proposals if isinstance(proposals, list) else []) if isinstance(p, dict) and p.get("offerAnswer") in ("accept", "decline")}
+    return {"vote": next(iter(votes))} if len(votes) == 1 else None
+
+
+async def _dispose_offer_answer(ans: dict, offer: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any) -> bool:
+    """ORW-1248: the player answered the houseguest's standing offer. The ENGINE adjudicates (it may refuse an accept on the houseguest's own state) and the narrator is told the outcome as fact. True once the engine answered."""
+    r = await engine.submit_decision({"kind": "deal-offer", "vote": ans["vote"]}, **({"idempotency_key": f"offer-answer:{client_msg_id}"} if client_msg_id else {}), user=user)
+    if not isinstance(r, dict) or r.get("error"):
+        return False
+    who = str(((offer.get("from") or {}) if isinstance(offer.get("from"), dict) else {}).get("name") or "the houseguest")
+    refused = r.get("refused") is True
+    accepted = ans["vote"] == "accept" and not refused
+    from src import act_first as af
+    _PITCH_DISPOSED.add(user or "default")
+    note = (f"The player answered the deal {who} put to them and the game's answer is: ACCEPTED. The deal is recorded. Voice it as agreed; do not add or change terms." if accepted else
+            f"The player answered the deal {who} put to them and the game's answer is: DECLINED. No deal exists"
+            f"{(' (the stated reason is ' + str(r.get('reason')) + ')') if refused and r.get('reason') else ''}. Voice that, in the houseguests' own words; never have it accepted.")
+    af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [("submitDecision", {"kind": "deal-offer", "vote": ans["vote"]}, True)] if accepted else [], "pending": [],
+                                     "blocked": [] if accepted else [("submitDecision", {"kind": "deal-offer"})], "notes": [note]})
+    af.put_commit_memo(user or "default", client_msg_id, [note])
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(user, "reading-disposed", 1)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+    return True
+
+
+def pitch_other(proposals: Any, *, roster: dict) -> Optional[dict]:
+    """ORW-1248: a pitch the engine has no deal rule for (no closed kind, two partners, more than one pitch) is still the player's act: {ids, words}, to be recorded in their own words and never dropped. None unless
+    the message holds pitches that name at least one roster houseguest and carry words."""
+    ps = [p for p in (proposals if isinstance(proposals, list) else []) if isinstance(p, dict) and p.get("kind") == "pitch"]
+    ids = list(dict.fromkeys(i for p in ps for i in ((p.get("targets") or {}).get("ids") or []) if isinstance(i, str) and i in roster))[:8]
+    words = " ".join(str(p.get("words") or "").strip() for p in ps).strip()[:300]
+    return {"ids": ids, "words": words} if ps and ids and words else None
+
+
 def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
     """ORW-1291: the ONE deal the reading found, as {id, name, kind, terms}; None unless exactly one pitch names a known deal kind and exactly one roster houseguest (a vote deal naming two, an unclear kind, or two pitches stay with the old paths).
     ORW-1541: a proposed alliance may name several, and is {social: "form-alliance", ids, names, allianceName}."""
@@ -588,13 +627,21 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
                 return await _ask_which_place(places, proposals=res["proposals"], roster=roster, wa=wa, text=text, user=user, client_msg_id=client_msg_id, previous_reply=previous_reply, engine=engine)
             if acts == [] and await dispose_privacy(res.get("proposals") or [], user=user, text=text, client_msg_id=client_msg_id, engine=engine):
                 return True  # ORW-1523: asking for privacy moves nobody of the player's; no old move slot reads these words
+            ans = answer_from(res.get("proposals"), roster=roster)
+            offer = state.get("openDealOffer") if isinstance(state, dict) else None
+            if ans is not None and isinstance(offer, dict):  # ORW-1248: a yes or no to the deal a houseguest put to the player
+                ost0 = await engine.game_status(user=user)
+                opend0 = ((ost0 or {}).get("pending") or {}) if isinstance(ost0, dict) else {}
+                if not (isinstance(opend0, dict) and (opend0.get("kind") or "").strip() and opend0.get("kind") != "deal-offer"):
+                    if await _dispose_offer_answer(ans, offer, text=text, user=user, client_msg_id=client_msg_id, engine=engine):
+                        return True
             pitch = pitch_from(res.get("proposals") or [], roster=roster)
             if pitch is not None:
                 pst = await engine.game_status(user=user)
                 ppend = ((pst or {}).get("pending") or {}) if isinstance(pst, dict) else {}
                 if not (isinstance(ppend, dict) and (ppend.get("kind") or "").strip()):  # a card decision open: the card owns the turn
                     return await _dispose_pitch(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
-            rec = other_from(res.get("proposals") or [], roster=roster)
+            rec = other_from(res.get("proposals") or [], roster=roster) or pitch_other(res.get("proposals") or [], roster=roster)  # ORW-1248: a pitch no deal rule fits is recorded in the player's words
             if rec is not None:
                 ost = await engine.game_status(user=user)
                 opend = ((ost or {}).get("pending") or {}) if isinstance(ost, dict) else {}

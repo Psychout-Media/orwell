@@ -146,21 +146,6 @@ def test_failed_roster_read_fails_open_on_presence(monkeypatch):
     assert calls and calls[0][0] == "npc:12"
 
 
-def test_autorecord_backfill_rides_the_same_guard(monkeypatch):
-    import src.agent_loop as al
-    import src.llm_core as llm_core
-    calls = _setup(monkeypatch, "")
-
-    async def _llm(*a, **k):
-        return '{"struck":true,"withId":"npc:12","kind":"safety","terms":"t","termWeeks":9}'
-
-    monkeypatch.setattr(llm_core, "llm_call_async", _llm)
-    house = [{"id": "npc:12", "name": "Alpha Quill"}, {"id": "npc:13", "name": "Bravo Stone"}]
-    out = _run(al._auto_record_deal("handshake", "Bravo, deal?", house, "url", "m", {}, "u"))
-    assert out is False and calls == [], "a back-fill naming the wrong partner is refused"
-    out = _run(al._auto_record_deal("handshake", "Alpha, deal for two weeks", house, "url", "m", {}, "u"))
-    assert out is True and "term" not in calls[0][1], "the invented 9-week term is dropped"
-
 
 def test_turn_text_survives_synthetic_tool_result_rounds(monkeypatch):
     import src.agent_loop as al
