@@ -6041,8 +6041,38 @@ async def do_whereabouts(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
-async def do_move_to(content: str, owner: Optional[str] = None) -> Dict:
-    """L21/L24: the player walks to a room they named. `content` is the tool args JSON ({room})."""
+def _names_diary_room(value, room_names=None) -> bool:
+    """ORW-854: does a moveTo room argument name the Diary Room (its id, the engine's aliases "diary" / "dr", a loose prefix the engine's
+    resolver would take, or this season's themed name)? A check on the MODEL's tool argument, never on the player's words."""
+    from src.agent_loop import _player_named_diary_room
+    from src.house_rooms import engine_loose_room, room_id_of
+    text = str(value or "")
+    # Read the argument the way the engine will: a value that names a room (exactly, by this season's themed name, or by the resolver's loose match) is THAT room, so another
+    # room's themed name that happens to hold a Diary Room word ("the Ticket Booth") is never refused. Only a value that names no room falls back to the Diary Room's plain words.
+    named = room_id_of(text, room_names) or engine_loose_room(text)
+    if named is not None:
+        return named == "diary-room"
+    return _player_named_diary_room(text, room_names)
+
+
+def diary_room_move_refusal(room, owner=None) -> Optional[Dict]:
+    """ORW-854 (ADR 0009, 0210 C2; the model-side twin of ORW-734b's auto-move belt): the player is INVITED to the Diary Room, never sent.
+    A MODEL-driven moveTo into the Diary Room goes through only when the player's own words this turn name it; otherwise nothing moves and
+    the result says so (a fact for the narrator, not a line to read). Returns the tool result to send back, or None to let the move run."""
+    from src.agent_loop import _player_named_diary_room, _season_room_names
+    names = _season_room_names(owner)
+    if not _names_diary_room(room, names) or _player_named_diary_room(PLAYER_TURN_TEXT.get(), names):
+        return None
+    logger.info(f"[orwell] ORW-854: model moveTo diary-room not asked for by the player, no move user={owner}")
+    return {"output": json.dumps({"moved": False, "moveRefused": {
+        "reason": "diary-room-not-asked",
+        "detail": "The player did not ask to go to the Diary Room this turn, so they have not moved. Production may invite them; only the player's own words take them in.",
+    }}, indent=2), "exit_code": 0}
+
+
+async def do_move_to(content: str, owner: Optional[str] = None, model_driven: bool = False) -> Dict:
+    """L21/L24: the player walks to a room they named. `content` is the tool args JSON ({room}).
+    `model_driven` (the agent's own moveTo call): ORW-854 keeps the model from walking the player into the Diary Room uninvited."""
     from src import orwell_engine
     try:
         room = ""
@@ -6050,6 +6080,10 @@ async def do_move_to(content: str, owner: Optional[str] = None) -> Dict:
             room = (json.loads(content) or {}).get("room", "") if content else ""
         except Exception:
             room = (content or "").strip()
+        if model_driven:
+            refused = diary_room_move_refusal(room, owner)
+            if refused is not None:
+                return refused
         res = await orwell_engine.move_to(str(room), user=owner)
         if res is None:
             return {"output": "No game is running yet.", "exit_code": 0}
