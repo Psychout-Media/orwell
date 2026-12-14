@@ -120,15 +120,20 @@ describe("the outward event is an allow-list (ORW-1624)", () => {
     }
   });
 
-  it("the test salt is honoured only under the test runner: elsewhere it is ignored (and said once)", () => {
-    const keep = { vitest: process.env["VITEST"], salt: process.env["ORWELL_TEST_EVENT_SALT"] };
+  it("the test salt is honoured only under a test runner marker: with each marker absent it is ignored (and said once)", () => {
+    const keep = { vitest: process.env["VITEST"], bdd: process.env["ORWELL_BDD_RUNNER"], salt: process.env["ORWELL_TEST_EVENT_SALT"] };
     process.env["ORWELL_TEST_EVENT_SALT"] = "fixed";
-    delete process.env["VITEST"];
+    delete process.env["VITEST"]; delete process.env["ORWELL_BDD_RUNNER"];
     try {
       const reg = new GameSessionRegistry().sandboxFor("salt-env").session as unknown as { createCharacter(r: object): unknown; eventIdSalt(): string };
       reg.createCharacter({ playerName: "The Player", seed: 3 });
       expect(reg.eventIdSalt()).not.toBe("fixed");
+      process.env["ORWELL_BDD_RUNNER"] = "1"; // the BDD marker alone honours it
+      const bdd = new GameSessionRegistry().sandboxFor("salt-env-bdd").session as unknown as { createCharacter(r: object): unknown; eventIdSalt(): string };
+      bdd.createCharacter({ playerName: "The Player", seed: 3 });
+      expect(bdd.eventIdSalt()).toBe("fixed");
     } finally {
+      if (keep.bdd !== undefined) process.env["ORWELL_BDD_RUNNER"] = keep.bdd; else delete process.env["ORWELL_BDD_RUNNER"];
       if (keep.vitest !== undefined) process.env["VITEST"] = keep.vitest;
       if (keep.salt !== undefined) process.env["ORWELL_TEST_EVENT_SALT"] = keep.salt; else delete process.env["ORWELL_TEST_EVENT_SALT"];
     }

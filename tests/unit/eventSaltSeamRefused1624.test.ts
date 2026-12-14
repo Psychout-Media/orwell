@@ -14,6 +14,7 @@ describe("the event salt test seam", () => {
   });
   it("the adapter honours the fixed salt only under vitest or the BDD runner", () => {
     const src = readFileSync(join(root, "src", "adapters", "engine", "GameSessionAdapter.ts"), "utf8");
-    expect(src).toContain('if (fixed && (process.env["VITEST"] || process.env["ORWELL_BDD_RUNNER"] === "1")) return fixed;');
+    expect(src).toContain('if (fixed && (process.env["VITEST"] || process.env["ORWELL_BDD_RUNNER"] === "1")) {');
+    expect(src).toContain("the event salt is FIXED by the test seam");
   });
 });

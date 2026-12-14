@@ -4454,9 +4454,13 @@ export class GameSessionAdapter implements GameSession {
   private eventSalt: string | null = null;
   /** ORW-1624: random bytes. TEST seam only: `ORWELL_TEST_EVENT_SALT` (set by tests/support/deterministicEventSalt.ts) fixes it so snapshots compared across runs stay comparable; a deployment never sets it. */
   private static saltEnvWarned = false;
+  private static saltFixedWarned = false;
   private static mintEventSalt(): string {
     const fixed = process.env["ORWELL_TEST_EVENT_SALT"];
-    if (fixed && (process.env["VITEST"] || process.env["ORWELL_BDD_RUNNER"] === "1")) return fixed; // the vitest and the cucumber runners
+    if (fixed && (process.env["VITEST"] || process.env["ORWELL_BDD_RUNNER"] === "1")) { // the vitest and the BDD runners only
+      if (!GameSessionAdapter.saltFixedWarned) { GameSessionAdapter.saltFixedWarned = true; console.warn("[orwell] WARNING: the event salt is FIXED by the test seam (ORWELL_TEST_EVENT_SALT); the opaque event ids are predictable. This must never appear on a server."); }
+      return fixed;
+    }
     if (fixed && !GameSessionAdapter.saltEnvWarned) { GameSessionAdapter.saltEnvWarned = true; console.warn("[orwell] ORWELL_TEST_EVENT_SALT is a test seam and is ignored outside the test runner"); }
     return randomBytes(16).toString("hex");
   }
