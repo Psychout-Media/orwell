@@ -18,15 +18,10 @@ import logging
 import time
 from pathlib import Path
 
-import httpx
 from core.constants import DATA_DIR, internal_api_base
+from core.internal_call import in_process_client  # ORW-179: in process, no loopback token
 
 logger = logging.getLogger(__name__)
-
-
-def _internal_headers() -> dict:
-    from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
-    return {INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN}
 
 
 async def _delete_endpoint_for_task(task: dict) -> None:
@@ -57,10 +52,9 @@ async def _delete_endpoint_for_task(task: dict) -> None:
         port = 8080
     base_url = f"http://{host}:{port}/v1"
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
+        async with in_process_client(timeout=8) as client:
             r = await client.get(
                 f"{internal_api_base()}/api/model-endpoints",
-                headers=_internal_headers(),
             )
             if r.status_code >= 400:
                 return
@@ -75,7 +69,6 @@ async def _delete_endpoint_for_task(task: dict) -> None:
             if ep:
                 await client.delete(
                     f"{internal_api_base()}/api/model-endpoints/{ep['id']}",
-                    headers=_internal_headers(),
                 )
                 logger.info(
                     f"cookbook_serve_lifecycle: deleted endpoint {ep.get('id')} "
@@ -107,11 +100,10 @@ async def _stop_serve(session_id: str, remote_host: str = "", ssh_port: str = ""
     else:
         cmd = f"tmux kill-session -t {shlex.quote(session_id)}"
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
+        async with in_process_client(timeout=15) as client:
             r = await client.post(
                 f"{internal_api_base()}/api/shell/exec",
                 json={"command": cmd},
-                headers=_internal_headers(),
             )
             if r.status_code >= 400:
                 return False

@@ -2024,12 +2024,9 @@ async def action_cookbook_serve(
     """
     import json
     import time as _time
-    import httpx
     from pathlib import Path
-    from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
     from core.atomic_io import atomic_write_json
-
-    headers = {INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN}
+    from core.internal_call import in_process_client  # ORW-179: in process, no loopback token
     try:
         cfg = json.loads(command or "{}")
     except Exception:
@@ -2122,9 +2119,9 @@ async def action_cookbook_serve(
     if srv.get("platform"): body["platform"] = srv["platform"]
 
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with in_process_client(timeout=30) as client:
             r = await client.post(f"{internal_api_base()}/api/model/serve",
-                                  json=body, headers=headers)
+                                  json=body)
             data = r.json() if r.content else {}
     except Exception as e:
         return f"Launch HTTP failed: {e}", False

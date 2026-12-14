@@ -1587,7 +1587,7 @@ async def execute_tool_block(
         result = await do_whereabouts(content, owner=owner)
     elif tool == "moveTo":
         desc = "moveTo"
-        result = await do_move_to(content, owner=owner)
+        result = await do_move_to(content, owner=owner, model_driven=True)  # ORW-854: the model's own move
     elif tool == "searchForHouseguest":
         desc = "searchForHouseguest"
         result = await do_search_for_houseguest(content, owner=owner)

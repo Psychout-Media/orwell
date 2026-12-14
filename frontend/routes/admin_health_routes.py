@@ -2563,6 +2563,8 @@ def setup_admin_health_routes() -> APIRouter:
         if not isinstance(state, dict) or state.get("started") is False:
             return {"reauthored": False, "reason": "no active game"}
         missing = orwell_cast_authoring.unauthored_ids(user, _roster_cards(state, user))
+        for _hid in missing:  # ORW-1601: an explicit admin act clears the spent in-memory budget for the cards it re-authors
+            orwell_cast_authoring.reset_attempts_for(user, _hid)
         kicked = orwell_cast_authoring.kickoff_authoring_backfill(missing, user, force=True)
         logger.info("[ops] admin cast re-authoring: queued=%d kicked=%s", len(missing), kicked)
         return {"reauthored": True, "queued": len(missing), "kicked": bool(kicked)}
