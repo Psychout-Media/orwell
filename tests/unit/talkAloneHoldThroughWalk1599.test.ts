@@ -57,7 +57,7 @@ describe("ORW-1599: the private room holds only the two the moment they arrive",
     put(PLAYER, room); put(partner, room);
     for (const id of npcs.slice(1)) put(id, "living-room");
     sess.talkSheetOf = () => ({ nosiness: 1, candor: 0.5 }); // everyone as nosy as can be: the window, not the dice, is what keeps them out
-    sess.noteConversationPartners([partner]);
+    sess.noteConversationPartners([partner], "strategy"); // ORW-1604: a talk is private only when its scene is (a casual chat is not)
     expect(sess.live.talkHold).toMatchObject({ npc: partner, room, private: true });
     const now = sess.absHour();
     const mark = Math.ceil(now / TALK_WALK_IN.slotHours) * TALK_WALK_IN.slotHours;
