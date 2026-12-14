@@ -591,7 +591,8 @@ function importSnapshot(sb: UserSandbox, snap: SessionSnapshot): void {
   // first delta a resumed session serves (keyed on the resumed token) slices its tail instead of looping
   // on full-refresh. (`restore` clears the ring; events arrive only above, after it.)
   sb.session.seedDeltaBaseline();
-  sb.session.armRestoredMeetTheCast(); // ORW-800: an old save in the toast with no introduction record arms now (after the relationship layer is back)
+  sb.session.baselineRestoredJurySeats(); // ORW-1609 review: an old save's seated jurors are a jury-gossip baseline from the moment it loads, before any commit seats a newcomer
+    sb.session.armRestoredMeetTheCast(); // ORW-800: an old save in the toast with no introduction record arms now (after the relationship layer is back)
 }
 
 export class GameSessionRegistry {
