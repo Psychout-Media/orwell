@@ -844,18 +844,13 @@
    "path": "frontend/src/orwell_cast_identity.py",
    "kind": "menu",
    "name": "text",
-   "max": 2,
+   "max": 1,
    "owner": "ORW-511",
    "reason": "closed by design: structural enumerations the response validator checks (gender, orientation); not an example the model copies",
    "sites": [
     {
      "line": 73,
      "anchor": ". \"genderPresentation\": one of \"man\", \"woman\", \"nonbinary\". ",
-     "reason": "closed by design: structural enumerations the cast-identity response validator checks; not an example the model copies"
-    },
-    {
-     "line": 74,
-     "anchor": "\"woman\", \"nonbinary\". \"orientation\": one of \"straight\", \"gay",
      "reason": "closed by design: structural enumerations the cast-identity response validator checks; not an example the model copies"
     }
    ]
