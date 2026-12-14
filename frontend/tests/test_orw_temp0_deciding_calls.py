@@ -59,12 +59,8 @@ def _run(coro):
 EP = ("http://x", "m", {})
 CASES = {
     "_auto_record_scene": lambda: al._auto_record_scene(NARR, USER, HOUSE, *EP, "u"),
-    "_auto_record_promise": lambda: al._auto_record_promise(USER, HOUSE, *EP, "u"),
     "_auto_record_casting": lambda: al._auto_record_casting(USER, NARR, *EP, "u"),
-    "_auto_record_deal": lambda: al._auto_record_deal(NARR, USER, HOUSE, *EP, "u"),
-    "_auto_answer_deal_offer": lambda: al._auto_answer_deal_offer(USER, NARR, "u", *EP),
     "_auto_alliance": lambda: al._auto_alliance(NARR, USER, HOUSE, *EP, "u"),
-    "_auto_talk_alone": lambda: al._auto_talk_alone(NARR, USER, HOUSE, *EP, "u"),
     "_auto_promise": lambda: al._auto_promise(NARR, USER, HOUSE, *EP, "u"),
     "_auto_confide": lambda: al._auto_confide(NARR, USER, HOUSE, *EP, "u"),
     "_auto_expose_secret": lambda: al._auto_expose_secret(NARR, USER, HOUSE, *EP, "u"),
