@@ -17,6 +17,12 @@ Inputs (fetched once by hand with the requests documented below, not by the buil
                   Central Statistics Office Ireland, PxStat tables VSA10 / VSA11 "Boys / Girls Names Registered in Ireland" (1998 to 2019),
                   https://ws.cso.ie/public/api.restful/PxStat.Data.Cube_API.ReadDataset/VSA10/JSON-stat/2.0/en. Licence: CC BY 4.0. Attribution required.
 
+How to fetch each input (the same recipe for the PxWeb offices, Norway, Sweden and Iceland): POST to the table URL above a JSON body that selects EVERY value of EVERY dimension and asks for
+json-stat2, for example {"query": [{"code": "<dimension code>", "selection": {"filter": "all", "values": ["*"]}}, ...one entry per dimension of the table...], "response": {"format": "json-stat2"}};
+a GET of the same URL lists the dimension codes. Ireland's CSO cubes are plain GETs of the URLs above. Save each response under the file name listed. Iceland's two files are not the raw
+response: they are reduced to {"names": {<name key>: <name>}, "ages": {<age-group key>: <age-group label>}, "data": [{"key": [<name key>, <age-group key>], "values": [<rank>]}, ...]}, which is
+what `iceland()` reads (a rank of ".." or empty is skipped). Check a rebuild by running this script with --out to a scratch path and diffing it against the committed table: the two must match.
+
 For each place and decade it keeps the 40 most common names per sex, ranked by births in that decade (Sweden and Ireland: births in the years the office publishes; a decade with
 fewer than 3 published years is dropped), letters only, written in title case. A person's decade is read from their age (NAMES_REFERENCE_YEAR minus age).
 Standard library only.

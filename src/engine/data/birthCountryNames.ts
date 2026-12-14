@@ -56,6 +56,7 @@ export function hasBirthCountryName(givenName: string, born: BornAbroad | undefi
   if (!born || born.arrivedAge < BIRTH_COUNTRY_NAME_MIN_ARRIVAL) return false;
   const sex = gender === "woman" ? "F" : gender === "man" ? "M" : undefined;
   if (!sex) return false;
+  if (COUNTRIES[born.place]?.[sex]?.includes(givenName)) return true;   // the recent list too, whichever list the age picked above
   return Object.values(BY_DECADE[born.place] ?? {}).some((d) => d[sex]?.includes(givenName));
 }
 

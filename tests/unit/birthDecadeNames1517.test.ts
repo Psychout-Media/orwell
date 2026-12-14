@@ -75,4 +75,10 @@ describe("ORW-1517: foreign-born given names by birth decade", () => {
     expect(notice).toMatch(/CC BY 4\.0/);
     expect(notice).toMatch(/CC0/);
   });
+
+  it("review of #4369: a name only on the recent list still counts for a person whose age picks a decade list", () => {
+    expect(birthCountryNameList(born("Iceland"), "man", ageBornIn(1980))).not.toContain("Atlas");
+    expect(hasBirthCountryName("Atlas", born("Iceland"), "man", ageBornIn(1980))).toBe(true);
+    expect(hasBirthCountryName("Atlas", born("Iceland", 12), "man", ageBornIn(1980))).toBe(false); // arrived before 13: the SSA name, so no birth-country name counts
+  });
 });
