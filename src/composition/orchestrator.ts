@@ -1204,6 +1204,10 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // is untouched. When on, the fire check runs on a DEDICATED rng INSIDE the session (never this shared
   // stream above) — the load-bearing calibration-neutrality guarantee. The precipitant is THIS tick's fresh
   // sparks: a conflict/betrayal scene anchors the eruption to a live moment (the no-cold-open guarantee).
+  // ORW-1614 (traced on played seed 11): this check is always reached by the tick that ran house life, but not always FIRST. `campaignTick` (above) can persist (`formNpcAlliances` -> `persist` ->
+  // the registry commit -> `commitPlayerTurn` -> `maybeTurnDrivenTick`), and when the in-game hour allows it that starts a NESTED tick (its own house-life stretch and its own check) before this
+  // outer tick gets here. So the outer stretch's check runs after the nested tick's, in the same outer `advance`. Nothing is skipped or thrown; anything held for "the next check" (the ORW-1611
+  // boiling-over spark) is spent by whichever check runs next. tests/unit/triggerCheckReachedSameTick1614.test.ts pins that every outer tick that ran house life also ran the check.
   if (sandbox.session.triggersEnabledNow()) {
     const precipitants = new Map<EntityId, number>();
     for (const s of scenes) {
