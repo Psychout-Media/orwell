@@ -12,7 +12,7 @@ UPDATE = ROOT / "deploy" / "orwell-update.sh"
 def _block() -> str:
     src = UPDATE.read_text(encoding="utf-8")
     start = src.index('PHASE="the data/.env reconcile"')
-    end = src.index("# ORW-1173: ORWELL_INTERNAL_TOKEN minted once")
+    end = src.index("# ORW-179: no front-end internal token is minted any more")
     return src[start:end]
 
 

@@ -38,7 +38,6 @@ load_dotenv(encoding="utf-8-sig")
 
 import asyncio
 import logging
-import secrets
 from datetime import datetime
 from typing import Dict
 
@@ -103,6 +102,10 @@ app = FastAPI(
     version=_release_version(),   # the one release version (src/orwell_version.py), same as /api/version
 )
 
+# ORW-179: the tool layer reaches this app's own routes IN PROCESS (core.internal_call), never over HTTP.
+from core.internal_call import bind_app as _bind_in_process_app
+_bind_in_process_app(app)
+
 # ========= CORS =========
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")
 app.add_middleware(
@@ -116,8 +119,8 @@ app.add_middleware(
         "Content-Type",
         "X-API-Key",
         "X-Auth-Token",
-        # ORW-179 / SEC-18: the loopback credential headers (X-Orwell-Internal-Token, X-Orwell-Owner) are NEVER advertised to a cross-origin page. The in-process agent tools send them server-side, and the
-        # browser FE is same-origin and never sends either.
+        # ORW-179 / SEC-18: no internal credential header is advertised to a cross-origin page. The loopback token and
+        # owner headers are gone: the tool layer calls the app in process (core.internal_call).
         "X-Requested-With",
         "X-TZ-Offset",
     ],
@@ -320,28 +323,20 @@ if AUTH_ENABLED:
                 return await call_next(request)
             if _is_auth_exempt(path):
                 return await call_next(request)
-            # In-process internal-tool token bypass. Used by the agent
-            # tool layer when it HTTP-loopbacks to admin-gated routes
-            # (no admin cookie available in that context). Restricted to
-            # loopback clients + matching token to keep it locked down.
-            try:
-                from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN as _ITT
-                _hdr = request.headers.get(INTERNAL_TOOL_HEADER)
-                if _hdr and secrets.compare_digest(_hdr, _ITT) and _is_trusted_loopback(request):
-                    # Impersonation: when the agent's loopback call sets
-                    # X-Orwell-Owner, attribute the request to that user only
-                    # if they exist. Authorization checks remain separate; this
-                    # is just owner attribution for notes/calendar/etc.
-                    _impersonate = (request.headers.get("X-Orwell-Owner") or "").strip()
-                    _auth_mgr = getattr(request.app.state, "auth_manager", None) or auth_manager
-                    if _impersonate and _impersonate in getattr(_auth_mgr, "users", {}):
-                        request.state.current_user = _impersonate
-                    else:
-                        request.state.current_user = "internal-tool"
-                    request.state.api_token = False
-                    return await call_next(request)
-            except Exception:
-                pass
+            # ORW-179: the tool layer's IN-PROCESS call (core.internal_call). Its mark lives in the ASGI
+            # scope, which no network request can set; there is no token or header that opens this, and
+            # it is never honoured in the game build. The tool acts for its owner only if that account
+            # exists; otherwise it is the reserved "internal-tool" identity. Authorization stays per route.
+            from core.internal_call import in_process_caller as _in_process_caller
+            _caller = _in_process_caller(request)
+            if _caller is not None:
+                _auth_mgr = getattr(request.app.state, "auth_manager", None) or auth_manager
+                if _caller.owner and _caller.owner in getattr(_auth_mgr, "users", {}):
+                    request.state.current_user = _caller.owner
+                else:
+                    request.state.current_user = "internal-tool"
+                request.state.api_token = False
+                return await call_next(request)
             # Allow DIRECT localhost requests (internal service calls from
             # heartbeats etc.). Tunnel/proxy-forwarded requests are excluded by
             # _is_trusted_loopback so LOCALHOST_BYPASS can't be abused over a

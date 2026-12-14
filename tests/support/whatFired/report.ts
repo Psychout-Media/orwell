@@ -110,7 +110,7 @@ export function buildSummary(inp: Inputs): Summary {
   return {
     date: inp.date,
     seeds: rs.map((r) => r.seed),
-    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: Object.values(r.eventTypes).reduce((a, b) => a + b, 0), playerWeeks: r.playerOutWeek ?? r.week, playerStayed: r.playerOutWeek === undefined, playerOutWeek: r.playerOutWeek ?? null, active: r.active === true })),
+    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: r.eventCount ?? Object.values(r.eventTypes).reduce((a, b) => a + b, 0), playerWeeks: r.playerOutWeek ?? r.week, playerStayed: r.playerOutWeek === undefined, playerOutWeek: r.playerOutWeek ?? null, active: r.active === true })),
     flags, specs, themes,
     eventTypes: ev.map((e) => ({ type: e.k, perSeason: e.perSeason, seasons: e.seasons })),
     houseLifeActions: hl.map((e) => ({ action: e.k, perSeason: e.perSeason, seasons: e.seasons })),
