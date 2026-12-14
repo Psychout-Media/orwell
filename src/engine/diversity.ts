@@ -522,9 +522,9 @@ export function generateDiversityLayer(
     };
     if (isQueer(d.orientation) && !d.out) privateOrientations[d.id] = d.orientation;
   }
-  // ORW-906: counts of the model's recognized non-straight orientation proposals: how many there were, how many the age-rate roll refused (information), and how many the roll allowed but did not stand as proposed (UNFIT: fitted to the gender). The prompt's fit rule reads unfit / proposed. Counts only: no word, no id, no value.
+  // ORW-906: counts of the model's recognized non-straight orientation proposals: how many there were, how many the age-rate roll refused (information), and how many name a word that does not fit the final gender presentation by the ORW-893 rule (UNFIT, `coherentOrientation`: a proposed gay for a woman, lesbian for a man), counted on the proposal whether or not the engine kept it. The prompt's fit rule reads unfit / proposed. Counts only: no word, no id, no value.
   const proposals = drafts.filter((d) => d.proposedOrientation !== undefined && isQueer(d.proposedOrientation));
-  const orientationProposals = { proposed: proposals.length, unfit: proposals.filter((d) => d.rateRefused !== true && d.orientation !== d.proposedOrientation).length, rateRefused: proposals.filter((d) => d.rateRefused === true).length };
+  const orientationProposals = { proposed: proposals.length, unfit: proposals.filter((d) => coherentOrientation(d.proposedOrientation!, d.genderPresentation) !== d.proposedOrientation).length, rateRefused: proposals.filter((d) => d.rateRefused === true).length };
   return { public: pub, privateOrientations, orientationProposals };
 }
 
