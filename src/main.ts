@@ -14,6 +14,11 @@ function parsePort(raw: string | undefined, fallback: number): number {
   const n = parseInt((raw ?? "").trim(), 10);
   return n > 0 && n < 65536 ? n : fallback;
 }
+// ORW-1624: the fixed event salt is a TEST seam. The server entry never runs under a test runner, so it refuses the seam outright (a fixed salt on a server would make the opaque event ids predictable):
+// both names are removed before anything is composed, and the refusal is logged once (names only).
+for (const seam of ["ORWELL_TEST_EVENT_SALT", "ORWELL_BDD_RUNNER"]) {
+  if (process.env[seam] !== undefined) { delete process.env[seam]; console.error(`[orwell] ${seam} is a test seam and is refused by the server (removed)`); }
+}
 // ORWELL_* are the primary names; BBAI_* are kept as silent deprecated fallbacks so a pre-rename
 // .env keeps working.
 const port = parsePort(
