@@ -6678,7 +6678,7 @@ export class GameSessionAdapter implements GameSession {
     if (ctx.prewarm) this.persist();
     else this.backgroundPersist();
 
-    return { accepted: true, applied };
+    return { accepted: true, applied, ...(layer.orientationProposals ? { orientationProposals: layer.orientationProposals } : {}) };
   }
 
   /**
