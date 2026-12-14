@@ -282,6 +282,13 @@ def _reset_portrait_billing_breaker() -> None:
         orwell_provider_breaker.reset()
         from src import orwell_cast_authoring as _ca1601
         _ca1601._PROVIDER_PARKED.clear()
+        _t1601 = _ca1601._PROVIDER_RECOVERY_TASK  # the worker of a previous test sits on that test's closed loop
+        if _t1601 is not None and not _t1601.done():
+            try:
+                _t1601.cancel()
+            except Exception:  # failsoft-ok: test-hygiene (a closed loop)
+                pass
+        _ca1601._PROVIDER_RECOVERY_TASK = None
     except Exception:  # failsoft-ok: test-hygiene
         pass
     yield

@@ -75,7 +75,7 @@ def provider_wide_status(exc: BaseException) -> Optional[int]:
 
 def wait_s(trips: int) -> float:
     """The wait before the next probe after ``trips`` failed answers in a row (1 = the first)."""
-    return min(CAP_WAIT_S, BASE_WAIT_S * (FACTOR ** max(0, int(trips) - 1)))
+    return min(CAP_WAIT_S, BASE_WAIT_S * (FACTOR ** min(60, max(0, int(trips) - 1))))  # the exponent is clamped first: a week-long outage must not overflow the power before the cap applies
 
 
 def _key(owner: Any) -> str:

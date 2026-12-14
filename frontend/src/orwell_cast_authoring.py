@@ -5058,7 +5058,9 @@ async def _provider_recovery_loop() -> None:
                 n = await _reauthor_parked(ent["owner"], ids)
             except Exception as e:  # failsoft-ok: logged; the persisted retry list still holds these cards
                 logger.warning(f"[cast-authoring] parked re-author failed for {k}: {type(e).__name__}")
-                n = None
+                for hid in ids:  # a transient failure keeps them waiting for the next probe, not dropped
+                    _park_for_provider(ent["owner"], hid)
+                n = 0
             if n is None:
                 logger.info(f"[cast-authoring] {len(ids)} parked houseguest(s) for {k} no longer apply (no game running)")
             else:
