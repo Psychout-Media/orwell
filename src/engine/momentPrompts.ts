@@ -2366,6 +2366,7 @@ function withoutConfrontMisfire(base: string): string {
 export const READING_OWNED_LEVERS = [
   "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
   "runCompetition", "submitDecision", // ORW-1248 (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
+  "diaryRoom", // ORW-1248 (step 3, slice 11): the diary window writes the player's confessional itself; the narrator never needed the tool
   "surfaceInformationTo", // ORW-1248 (step 3, slice 10): what a houseguest tells the player reaches their knowledge through the game's own pathways (an ask, a confidence, a listened-in talk), never through a claim of the narrator's
   "askJuror", // ORW-1248 (step 3, slice 9): the reading puts the player's question to a juror to the game; the answer arrives as a note
   "requestSelfEviction", // ORW-1248 (step 3, slice 8): the reading raises the confirmation card on a clear out-of-character wish to leave; the answer arrives as a note
