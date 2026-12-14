@@ -18340,12 +18340,6 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /**
-   * ORW-1609 (0129 jury gossip): stamp each NPC juror's seat once, at the beat that seated them (the event-record length after it), so the jury house knows what each juror missed.
-   * A juror who returns to the house loses the stamp (and their place among the news-bringers), so a second eviction seats them afresh. Played games with the jury house on only; no rng.
-   * The record starts at the game's first commit, before anyone is seated. A save from before jury gossip (no record, jurors already seated) makes those seats a BASELINE: their true seat
-   * is unknown, so they never tell and are not caught up; only a later arrival does (review of #4323). The first juror of a season has nobody to bring news to, so they are marked told.
-   */
-  /**
    * Review of #4323/#4335: a save from before jury gossip (jurors seated, no `juryGossip`) is given its baseline WHEN IT IS LOADED, from the jurors seated in the save. Stamping it at the
    * first commit instead swept in a juror that commit seated (an old save loaded just before an eviction), and that newcomer then never told or heard. Called after a restore; no rng.
    */
@@ -18358,6 +18352,12 @@ export class GameSessionAdapter implements GameSession {
     live.juryGossip = { seatedAt: Object.fromEntries(seated.map((id) => [id, at])), told: [...seated], baseline: [...seated] };
   }
 
+  /**
+   * ORW-1609 (0129 jury gossip): stamp each NPC juror's seat once, at the beat that seated them (the event-record length after it), so the jury house knows what each juror missed.
+   * A juror who returns to the house loses the stamp (and their place among the news-bringers), so a second eviction seats them afresh. Played games with the jury house on only; no rng.
+   * The record starts at the game's first commit, before anyone is seated. A save from before jury gossip (no record, jurors already seated) makes those seats a BASELINE: their true seat
+   * is unknown, so they never tell and are not caught up; only a later arrival does (review of #4323). The first juror of a season has nobody to bring news to, so they are marked told.
+   */
   private stampJurySeats(): void {
     const live = this.live;
     if (!this.juryHouseEnabled || !live || live.playedGame !== true || !this.record || !this.house) return;
