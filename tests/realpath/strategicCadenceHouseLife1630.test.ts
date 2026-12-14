@@ -12,7 +12,7 @@ const TURNS = 250;
 const TARGET_CLAUSE = /plotting to take .+ out| fed up with | wants .+ gone next/;
 
 function play(seed: number, tweak: (s: GameSessionAdapter) => void) {
-  const g = playedGame({ seed, before: tweak });
+  const g = playedGame({ seed, user: `cadence-1630-${seed}`, before: tweak });
   for (let i = 0; i < TURNS; i++) {
     try { g.turn(); } catch { break; }
     if ((g.s as any).live?.finished) break;
@@ -30,13 +30,16 @@ const sum = (rs: Array<Record<string, number>>, k: string) => rs.reduce((n, r) =
 describe("ORW-1630: the 0120 switches act in a played game", () => {
   it("ORWELL_SCHEME_TARGETS: hidden house-life scheming names a real third party (and none with the switch off)", () => {
     const on = SEEDS.slice(0, 2).map((sd) => play(sd, (s) => { s.setSchemeTargetsEnabled(true); }));
+    // not as shipped: the switch-off arm is the comparison that proves the switch changes the played game
     const off = SEEDS.slice(0, 2).map((sd) => play(sd, (s) => { s.setSchemeTargetsEnabled(false); }));
     expect(sum(off, "named")).toBe(0);
     expect(sum(on, "named")).toBeGreaterThan(0);
   }, 300_000);
 
   it("ORWELL_STRATEGIC_CADENCE: the less strategic initiate fewer scheming scenes (the switch off holds the uniform count)", () => {
+    // not as shipped: scheme targets are held off so only the cadence differs between the two arms
     const on = SEEDS.map((sd) => play(sd, (s) => { s.setStrategicCadenceEnabled(true); s.setSchemeTargetsEnabled(false); }));
+    // not as shipped: the cadence-off arm is the uniform-count comparison
     const off = SEEDS.map((sd) => play(sd, (s) => { s.setStrategicCadenceEnabled(false); s.setSchemeTargetsEnabled(false); }));
     expect(sum(off, "scheming")).toBeGreaterThan(0);
     expect(sum(on, "scheming")).toBeLessThan(sum(off, "scheming"));
