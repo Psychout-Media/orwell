@@ -78,6 +78,8 @@ export interface SeasonRecord {
   stalledAt?: string;
   divergedAt?: number;
   eventTypes: Record<string, number>;
+  /** ORW-1611 review: the events the season recorded (the total; `eventTypes` also carries marker rows such as feud-recur, which are not extra events). Absent in an older record. */
+  eventCount?: number;
   houseLifeActions: Record<string, number>;
   eventFields: Record<string, number>;
   /** state keys (live.<key> / top-level <key>) that were non-empty at any sample */
@@ -491,8 +493,10 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   await opts.after?.({ sess: sess(), engine: rt.registry.sandboxFor(user).engine, call });
   rec.finished = finished; rec.messages = msg; rec.week = week;
   const evs = events();
+  rec.eventCount = evs.length;
   for (const e of evs) {
     rec.eventTypes[e.type] = (rec.eventTypes[e.type] ?? 0) + 1;
+    if (e.feud) rec.eventTypes[`feud-${e.feud}`] = (rec.eventTypes[`feud-${e.feud}`] ?? 0) + 1; // ORW-1611 (ORW-48): a chore feud back on its sore point, and its boiling-over
     for (const f of Object.keys(e)) rec.eventFields[f] = (rec.eventFields[f] ?? 0) + 1;
     if (e.houseLife) {
       const a = String(e.houseLife.action);
