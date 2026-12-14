@@ -53,3 +53,18 @@ def test_the_page_sends_the_flag_only_for_the_players_re_narrate_and_the_server_
     assert "chatState._playerRewrite = false" in chat and chat.count("rewrite: _playerRewriteSend") == 2
     routes = (FE / "routes/ws_routes.py").read_text()
     assert 'd.get("rewrite") is True' in routes and '"player-rewrite"' in routes
+
+
+def test_the_report_line_carries_the_stitch_gate_figures():
+    """ORW-1306 (TC-4.7): sentences cut (TC-0.12, target 0) and replies written twice (TC-0.16, under 5%), with a MET or NOT MET."""
+    for _ in range(20):
+        _turn()
+    line = report.format_line("p", "s1", ledger.accuracy_report("p"))
+    assert "stitch gate (ORW-1306): sentences cut 0 (target 0), replies written twice 0% (target under 5%): MET" in line
+    ledger.note_counter("p", "reply-redo", 1)
+    _turn()
+    ledger.note_counter("p", "reply-redo", 1)
+    _turn()
+    ledger.note_counter("p", "reply-redo", 1)
+    _turn()
+    assert "NOT MET" in report.format_line("p", "s1", ledger.accuracy_report("p"))
