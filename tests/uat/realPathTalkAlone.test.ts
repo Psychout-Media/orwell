@@ -195,11 +195,13 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
 
   // ORW-836 (found under ORW-812): the picker chooses an EMPTY private room, and only the two are there the moment they arrive, on every seed (the player's walk persists, and the movement tick that runs
   // inside that persist used to seat others in the room because the hold was written after the walk).
-  it("real path: the private room holds only the two at the moment they arrive, on seeds 2, 4 and 11", async () => {
-    // ORW-1628: seeds 3 and 5 were swapped for 2 and 4. With a tick that never re-enters itself, a houseguest bed-rush claim (show-pacing, which the private room keep-out does not cover; seen in the move log on seed 3) appears to land on the very message that
-    // opens the private word on seeds 3 and 5, so a second houseguest is in the room: a bedtime claim, not a seating by the walk's tick. Seeds 2, 4, 6 and 11 hold the ORW-836 claim exactly.
-    for (const seed of [2, 4, 11]) {
-      const { yes: { at, npc, r } } = await untilYes(seed);
+  // ORW-1599: three DIFFERENT seasons, picked by one scan. The old loop ran a one-seed scan per hint, and CI's seed index (ORW-1013) puts its own seeds before every hint, so in CI all three
+  // iterations played the index's first seed, and seed 5 was never played there. Seed 5 showed two engine faults (both fixed, ORW-1599): the tick inside the player's walk dropped the hold
+  // (the houseguest was placed after the walk), and a nosy houseguest drifted in during the arrival window (the talk began a hair under a quarter-hour mark).
+  it("real path: the private room holds only the two at the moment they arrive, in three different seasons", async () => {
+    const found = await firstSeedsWhere(3, (seed) => playOne(seed), wfScan([3, 5, 11], "a free moment where a houseguest says yes to the ask"));
+    expect(new Set(found.map((f) => f.seed)).size).toBe(3);
+    for (const { seed, at: { yes: { at, npc, r } } } of found) {
       expect(inRoom(at, r.room!), `seed ${seed}: only the two, the moment they arrive`).toEqual([PLAYER, npc].sort());
       expect(roomOf(at, PLAYER)).toBe(r.room);
     }
@@ -246,7 +248,8 @@ async function privacySeason(seed: number, seen: Seen): Promise<Required<Seen>> 
       await at.call("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, npc], content });
       return [...(at.engine.events.queryAll().find((e) => e.content === content)?.witnessSet ?? [])];
     };
-    for (let i = 0; i < 16; i++) {
+    // ORW-1599: the loop stops at the 30-message cap, or sooner when a walker is found (each message renews the hold, so it does not lapse inside the loop): a houseguest the arrival window kept out comes in about 1.5 hours after the two arrive.
+    for (let i = 0; i < 30; i++) {
       await say();
       await at.call("noteMessage", { messageId: `privacy-${++n}` });
       if (!at.sess.live.talkHold || at.sess.getGameState().pending) return false;
