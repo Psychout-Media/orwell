@@ -145,6 +145,8 @@ class _StubHandler(BaseHTTPRequestHandler):
         emit({"role": "assistant"})
         if entry is not None and entry.get("tool_calls"):
             # A40: a scripted NATIVE tool call (the fake narrator "decides" to call an engine lever), e.g. {"tool_calls": [{"name": "advanceGame", "args": {}}]}.
+            for piece in entry.get("deltas") or []:  # ORW-1573 (slice 2): optional reply text streamed BEFORE the call, in the same round (the narrator writes, then calls)
+                emit({"content": piece})
             for i, tc in enumerate(entry["tool_calls"]):
                 emit({"tool_calls": [{"index": i, "id": f"call_stub_{i}", "type": "function",
                                       "function": {"name": tc["name"], "arguments": json.dumps(tc.get("args") or {})}}]})
