@@ -222,7 +222,7 @@ def test_confide_belt_is_wired_into_the_finishing_block():
     # touched a houseguest — reuses `_touched_deal`, computed over the whole turn).
     # Phase 4 (0093/0099) inserted the expose/trade secret belts right after confide in this same
     # fetch-guard chain (same rationale: they need the fetched `_house` roster too).
-    assert "if _want_confide or _want_expose or _want_trade or _want_advance or _want_record or _want_npc_move" in js
+    assert "if _want_confide or _want_expose or _want_trade or _want_advance or _want_record or _want_approach" in js
     assert "if _want_confide and _touched_deal:" in js
     assert "await _auto_confide(_turn_narration, _last_user_for_confide" in js
     # per-turn counter is initialized once per turn

@@ -37,29 +37,6 @@ def _drops(key):
     return al._VALIDATOR_DROPS.get(key, 0)
 
 
-def test_an_unnamed_destination_is_refused_and_counted(monkeypatch):
-    calls = []
-    _wire_moves(monkeypatch, '{"moves":[{"id":"npc:1","room":"bedroom-a"}]}', calls)
-    before = _drops("npc-move:destination-not-named")
-    out = _run(al._auto_move_npc("Houseguest One storms off without a word.", "I watch", _HOUSE, "url", "m", {}, "owner"))
-    assert out == 0 and calls == [], "a room the narration never named is never invented"
-    assert _drops("npc-move:destination-not-named") == before + 1
-
-
-def test_a_named_destination_still_moves_them(monkeypatch):
-    calls = []
-    _wire_moves(monkeypatch, '{"moves":[{"id":"npc:1","room":"kitchen"}]}', calls)
-    assert _run(al._auto_move_npc("Houseguest One heads to the kitchen for coffee.", "x", _HOUSE, "url", "m", {}, "owner")) == 1
-    assert calls == [("npc:1", "kitchen")]
-
-
-def test_a_room_said_aloud_names_it(monkeypatch):
-    calls = []
-    _wire_moves(monkeypatch, '{"moves":[{"id":"npc:2","room":"backyard"}]}', calls)
-    out = _run(al._auto_move_npc('"I need air, I\'ll be in the backyard," Houseguest Two says, and goes.', "x", _HOUSE, "url", "m", {}, "owner"))
-    assert out == 1 and calls == [("npc:2", "backyard")]
-
-
 def _wire_scene(monkeypatch, extraction_json, recorded):
     async def fake_llm(*a, **k):
         return extraction_json

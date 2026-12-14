@@ -232,7 +232,7 @@ def test_every_extraction_prompt_carries_the_fence():
                 f"{name} interpolates raw player text but its system prompt has no untrusted-data "
                 "fence (P2-15)")
             checked += 1
-    assert checked >= 8, f"expected the 8 known extraction belts, found {checked}"
+    assert checked >= 7, f"expected the 7 known extraction belts, found {checked}"  # ORW-1288 removed the move extractions (player and NPC); ORW-1306 removed the deal and talk-alone belts
 
 
 def test_auto_record_scene_request_leads_with_the_fence(monkeypatch):
