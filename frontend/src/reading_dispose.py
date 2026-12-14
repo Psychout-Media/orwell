@@ -714,6 +714,9 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         offer2 = state.get("openDealOffer") if isinstance(state, dict) else None
         if ans2 is not None and isinstance(offer2, dict) and not state.get("openVotePitch") and not (isinstance(pend, dict) and (pend.get("kind") or "").strip() and pend.get("kind") != "deal-offer"):
             await _dispose_offer_answer(ans2, offer2, text=text, user=user, client_msg_id=client_msg_id, engine=engine, merge=True)
+        pitch2 = pitch_from(res.get("proposals") or [], roster=roster) if ans2 is None else None  # ORW-1629: "I head to the kitchen. Deal: ..." is a walk AND a new pitch: the pitch is put to the engine too, not swallowed by the move
+        if pitch2 is not None and not (isinstance(pend, dict) and (pend.get("kind") or "").strip()):
+            await _dispose_pitch(pitch2, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
         await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
         await _accuse(accuse_later)
         pm._DECIDED.add(user or "")  # the post-reply move belt never writes a second, different move over this verdict
