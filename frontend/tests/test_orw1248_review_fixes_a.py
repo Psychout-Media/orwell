@@ -32,3 +32,16 @@ def test_an_accept_the_engine_did_not_bind_is_declined_to_the_narrator(monkeypat
     asyncio.run(rd._dispose_offer_answer({"vote": "accept"}, {"from": {"name": "A"}}, text="yes", user="u3", client_msg_id="c1", engine=E()))
     st = af.take_stash("u3")
     assert "DECLINED" in st["notes"][0] and st["done"] == []
+
+
+def test_coverage_needs_the_same_houseguest(monkeypatch):
+    import src.reading_turn as rt
+    monkeypatch.setattr(rt, "turn_was_read", lambda o: True)
+    monkeypatch.setattr(rt, "take", lambda o: {"proposals": [{"kind": "confide", "targets": {"ids": ["a"]}}]})
+    assert sx.note("u9", "auto-confide", "confide", {"a"}) is False
+    assert sx.note("u9", "auto-confide", "confide", {"b"}) is True
+
+
+def test_the_shadow_setting_is_listed_so_the_admin_route_can_save_it():
+    from src.settings import DEFAULT_SETTINGS
+    assert "game_shadow_extractors" in DEFAULT_SETTINGS and DEFAULT_SETTINGS["game_shadow_extractors"] is None
