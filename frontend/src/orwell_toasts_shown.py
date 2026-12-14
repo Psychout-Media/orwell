@@ -65,7 +65,7 @@ async def _read(text: str, names: list, endpoint, call, timeout: float = TIMEOUT
 
 
 _DRAFT: dict = {}  # ORW-1616: runway key -> {"text": the draft read}; present while the engine holds houseguests back from a draft reading
-_RETRY: dict = {}  # ORW-1617: runway key -> {"text", "phase", "tries"}: a reading that could not run (no model, a timeout, any error), kept to be read again at the start of the next message
+_RETRY: dict = {}  # ORW-1617: runway key -> up to two owed readings [{"text", "phase", "tries"}], oldest first (a newer reply no longer discards an older one's owed reading): a reading that could not run (no model, a timeout, any error), kept to be read again at the start of the next message
 MAX_RETRIES = 2  # a reading that keeps failing is tried again this many times (at the start of the next messages), then given up with a log line: no loop
 
 
@@ -88,18 +88,31 @@ async def _settle(owner, shown: list, key) -> int:
 async def _defer(key, owner, text: str, phase: str, why: str, retry: bool = False) -> None:
     """ORW-1617: the reading could not run. Keep the shown text and read it again at the start of the next message (before the engine's own release), up to MAX_RETRIES; then give up. A draft hold that is
     given up on is let go (nothing was ever told), so the houseguest toasts at their own release."""
-    prev = _RETRY.get(key)
-    if prev is not None and prev.get("text") == text and not retry:
+    q = _RETRY.setdefault(key, [])
+    prev = next((e for e in q if e["text"] == text), None)
+    if prev is not None and not retry:
         return  # the same reply failed again in the same turn (the two end-of-turn hooks read it once each): one owed reading, one try
-    tries = (prev["tries"] + 1) if prev and prev.get("text") == text else 1  # a different reply starts its own count
+    tries = (prev["tries"] + 1) if prev else 1  # a different reply starts its own count
     if tries > MAX_RETRIES:
-        _RETRY.pop(key, None)
+        _drop_owed(key, text)
         logger.info("[orwell] champagne circle: the toast reading could not run (%s) after %d tries; given up for user=%s", why, MAX_RETRIES, owner)
         if key in _DRAFT:
             await _settle(owner, [], key)
         return
-    _RETRY[key] = {"text": text, "phase": phase, "tries": tries}
+    if prev is not None:
+        prev.update(phase=phase, tries=tries)
+    else:
+        q.append({"text": text, "phase": phase, "tries": tries})
+        del q[:-2]  # the two newest replies stay owed
     logger.info("[orwell] champagne circle: the toast reading could not run (%s); the shown reply is read again at the next message (try %d of %d) for user=%s", why, tries, MAX_RETRIES, owner)
+
+
+def _drop_owed(key, text: str) -> None:
+    q = [e for e in _RETRY.get(key) or [] if e["text"] != text]
+    if q:
+        _RETRY[key] = q
+    else:
+        _RETRY.pop(key, None)
 
 
 async def retry_pending(owner) -> int:
@@ -107,7 +120,7 @@ async def retry_pending(owner) -> int:
     try:
         from routes import chat_helpers as ch
         key = ch._runway_key(owner)
-        entry = _RETRY.get(key)
+        entry = (_RETRY.get(key) or [None])[0]
         if not entry:
             return 0
         return await after_turn(entry["text"], owner, phase=entry["phase"], force=True, timeout=RETRY_TIMEOUT_S)
@@ -132,9 +145,8 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: 
         from routes import chat_helpers as ch
         key = ch._runway_key(owner)
         n = await _read_and_record(ch, key, text, owner, call=call, endpoint=endpoint, phase=phase, force=force, timeout=timeout)
-        owed = _RETRY.get(key)
-        if owed is not None and (force or owed.get("text") == text):
-            _RETRY.pop(key, None)  # THIS reply ran (or had nothing to read): nothing is owed for it (another reply's owed reading stays)
+        if any(e["text"] == text for e in _RETRY.get(key) or []):
+            _drop_owed(key, text)  # THIS reply ran (or had nothing to read): nothing is owed for it (another reply's owed reading stays)
         return n
     except _CouldNotRead as e:
         if key is not None and phase == "final":  # a draft that could not be read is not retried: the final reading of the same reply follows it
@@ -149,11 +161,11 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: 
             log_rings.record_soft_failure("toasts-shown:failed", e, corrected="nothing recorded; the circle runs as before", user=owner)
         except Exception:  # failsoft-ok: recorder-self
             pass
-        if force and key is not None and key in _RETRY:  # a retry that failed any way (the engine read, say) still spends its try: the bound holds
+        if force and key is not None and any(e["text"] == text for e in _RETRY.get(key) or []):  # a retry that failed any way (the engine read, say) still spends its try: the bound holds
             try:
                 await _defer(key, owner, text, phase, type(e).__name__, retry=True)
             except Exception:  # failsoft-ok: recorder-self
-                _RETRY.pop(key, None)
+                _drop_owed(key, text)
         return 0
 
 
