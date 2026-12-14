@@ -149,6 +149,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     sh_turns = _sum("shadow-turns")
     sh_names = sorted({k[len("shadow-would:"):] for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("shadow-would:")})
     shadow_miss = {n: {"turns": _sum("shadow-would:" + n), "rate": round(_sum("shadow-would:" + n) / sh_turns, 4) if sh_turns else None} for n in sh_names}
+    ov_would = {k[len("overseer-would:"):]: _sum(k) for k in sorted({k for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("overseer-would:")})}  # ORW-1310
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
     # ORW-1270 (TC-0.11): replies the one check read, and of those the ones shown with a closed-fact contradiction
     checked, shown_wrong = _sum("one-check-ran"), _sum("contradiction-shown")
@@ -195,7 +196,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "offersOpened": ofo, "offersVoiced": ofv, "offersUnvoiced": ofu, "offersUnvoicedByKind": ofk, "offersVoicedRate": round(ofv / (ofv + ofu), 3) if (ofv + ofu) else None,
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
-            "shadowTurns": sh_turns, "shadowMiss": shadow_miss,
+            "shadowTurns": sh_turns, "shadowMiss": shadow_miss, "overseerWouldPull": ov_would,
             "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
             "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
             "ttfwMedianMs": med,
@@ -303,6 +304,9 @@ def missed_targets(r: dict) -> list[str]:
     for name, v in sorted((r.get("shadowMiss") or {}).items()):  # ORW-1299: an extractor the reading left a miss rate of 1% or more is not yet safe to remove
         if isinstance(v.get("rate"), float) and v["rate"] >= SHADOW_MAX_RATE:
             out.append("shadow extractor %s missed by the reading on %s of read turns (target under %d%%)" % (name, _pct(v["rate"]), round(SHADOW_MAX_RATE * 100)))
+    for lever, n in sorted((r.get("overseerWouldPull") or {}).items()):  # ORW-1310: the removal gate reads zero
+        if n:
+            out.append("overseer would have pulled %s on %d turns the turn itself did not handle (gate: 0)" % (lever, n))
     tw = r.get("ttfwSeasonP50Ms")
     if isinstance(tw, (int, float)) and not isinstance(tw, bool) and tw > TTFW_MAX_MS:
         out.append("time to first word: %.1fs median over %d turns (target %ds or less)" % (tw / 1000.0, int(r.get("ttfwSeasonN") or 0), TTFW_MAX_MS // 1000))
@@ -348,11 +352,17 @@ def _shadow_line(r: dict) -> str:
     return ", shadow extractors over %d read turns: %s" % (n, "; ".join(parts) if parts else "no misses")
 
 
+def _overseer_line(r: dict) -> str:
+    """ORW-1310: levers the shadowed overseer would have pulled (empty when none)."""
+    w = {k: v for k, v in (r.get("overseerWouldPull") or {}).items() if v}
+    return ", overseer would-pull: " + "; ".join("%s %d" % kv for kv in sorted(w.items())) if w else ""
+
+
 def format_line(user: str, season: str, r: dict) -> str:
     """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
     whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
-    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r)
+    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r)  + _overseer_line(r)
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:
