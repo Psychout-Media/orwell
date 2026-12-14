@@ -4190,7 +4190,9 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
     from routes import chat_helpers as _ch
     # Opportunistically flush any earlier fold this owner deferred after a double stale-409 (CON-11) —
     # bounded, best-effort; a failure here never blocks the NEW call below.
-    await _ch._drain_deferred_folds(owner)
+    from src import shadow_extract as _sx_drain
+    with _sx_drain.scope(False):  # ORW-1299: a fold queued on an earlier turn is a real write: it is retried for real even while this turn's extractors are shadowed
+        await _ch._drain_deferred_folds(owner)
     try:
         result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
     except Exception as _e:
@@ -6310,6 +6312,9 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
             f"lever '{verdict.lever}' [{_tag}]: {verdict.rationale}",
             lever=verdict.lever, beat_before=beat_before, ok=False, user=owner)
         if mode != "active":
+            if mode == "shadow":
+                from src import judge_shadow as _js  # ORW-1309: counted, and counted again when the one check found nothing of that family on this turn
+                _js.note_slip(owner, verdict.dimension)
             return
 
         # 2) ACTIVE — dispatch the diegetic correction (trigger-only). Each lever performs a
@@ -15589,6 +15594,8 @@ async def _stream_agent_loop_impl(
                                              strip_ungrounded_closed_set as _strip_cs)
             from src.one_check_rules import overclaim as _oc_belt
             if _oc_on and all(_oc_defers(r) for r in _oc_belt.BELT_RULES):  # ORW-1249 S9: every family the belt covers is judged by the check before display
+                raise _OcBeltDeferred()
+            if _no_stitch_now():  # ORW-1306: a held reply is judged whole (no excision), so its saved text must not be excised either: shown and saved stay the same text
                 raise _OcBeltDeferred()
             _s2a = await _enforce_grounded(owner, _turn_narration_full, _desync_tool_names)
             if _s2a.action == "replaced" and _s2a.text and _s2a.text.strip():

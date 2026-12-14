@@ -146,9 +146,13 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
     # ORW-1299 (TC-3.11): the shadow miss rate per extractor: turns the reading read where an extractor would have committed what the reading did not, over the shadowed turns that
     # the reading read. The card's removal gate is under 1% each, every one reviewed.
-    sh_turns = _sum("shadow-turns")
+    sh_turns = max(0, _sum("shadow-turns") - _sum("shadow-read-failed"))  # a read that failed does not count as a clean turn
     sh_names = sorted({k[len("shadow-would:"):] for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("shadow-would:")})
-    shadow_miss = {n: {"turns": _sum("shadow-would:" + n), "rate": round(_sum("shadow-would:" + n) / sh_turns, 4) if sh_turns else None} for n in sh_names}
+    def _turns_with(name: str) -> int:  # turns, not commits: a reply with two missed deals is one missed turn
+        return sum(1 for e in rows if isinstance(e.get("counters"), dict) and strict_count(e["counters"].get(name)))
+    shadow_miss = {n: {"turns": _turns_with("shadow-would:" + n), "rate": round(_turns_with("shadow-would:" + n) / sh_turns, 4) if sh_turns else None} for n in sh_names}
+    judge_slips = {k[len("judge-slip:"):]: _sum(k) for k in sorted({k for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("judge-slip:")})}  # ORW-1309
+    judge_unc = {k[len("judge-uncaught:"):]: _sum(k) for k in sorted({k for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("judge-uncaught:")})}
     ov_would = {k[len("overseer-would:"):]: _sum(k) for k in sorted({k for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("overseer-would:")})}  # ORW-1310
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
     # ORW-1270 (TC-0.11): replies the one check read, and of those the ones shown with a closed-fact contradiction
@@ -196,7 +200,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "offersOpened": ofo, "offersVoiced": ofv, "offersUnvoiced": ofu, "offersUnvoicedByKind": ofk, "offersVoicedRate": round(ofv / (ofv + ofu), 3) if (ofv + ofu) else None,
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
-            "shadowTurns": sh_turns, "shadowMiss": shadow_miss, "overseerWouldPull": ov_would,
+            "shadowTurns": sh_turns, "shadowMiss": shadow_miss, "overseerWouldPull": ov_would, "judgeSlips": judge_slips, "judgeUncaught": judge_unc,
             "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
             "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
             "ttfwMedianMs": med,
@@ -307,6 +311,9 @@ def missed_targets(r: dict) -> list[str]:
     for lever, n in sorted((r.get("overseerWouldPull") or {}).items()):  # ORW-1310: the removal gate reads zero
         if n:
             out.append("overseer would have pulled %s on %d turns the turn itself did not handle (gate: 0)" % (lever, n))
+    for dim, n in sorted((r.get("judgeUncaught") or {}).items()):  # ORW-1309: the judge's gate reads zero (after hand review of each)
+        if n:
+            out.append("the faithfulness judge (shadow) reported %s on %d turns the one check did not also find (gate: 0 correct ones)" % (dim, n))
     tw = r.get("ttfwSeasonP50Ms")
     if isinstance(tw, (int, float)) and not isinstance(tw, bool) and tw > TTFW_MAX_MS:
         out.append("time to first word: %.1fs median over %d turns (target %ds or less)" % (tw / 1000.0, int(r.get("ttfwSeasonN") or 0), TTFW_MAX_MS // 1000))
@@ -352,6 +359,15 @@ def _shadow_line(r: dict) -> str:
     return ", shadow extractors over %d read turns: %s" % (n, "; ".join(parts) if parts else "no misses")
 
 
+def _judge_line(r: dict) -> str:
+    """ORW-1309: the shadowed faithfulness judge's slips, and how many the one check did not also find (empty when it reported none)."""
+    sl = {k: v for k, v in (r.get("judgeSlips") or {}).items() if v}
+    if not sl:
+        return ""
+    unc = r.get("judgeUncaught") or {}
+    return ", judge slips (not found by the one check): " + "; ".join("%s %d (%d)" % (k, v, unc.get(k, 0)) for k, v in sorted(sl.items()))
+
+
 def _overseer_line(r: dict) -> str:
     """ORW-1310: levers the shadowed overseer would have pulled (empty when none)."""
     w = {k: v for k, v in (r.get("overseerWouldPull") or {}).items() if v}
@@ -362,16 +378,19 @@ def _stitch_gate_line(r: dict) -> str:
     """ORW-1306 (TC-4.7): the two figures of the stitch-removal gate in one place: sentences deleted from a shown reply (TC-0.12, target 0) and replies written twice (TC-0.16, target under 5%)."""
     rr = r.get("redoRate")
     cut, ok_cut = r.get("sentencesCut", 0), r.get("sentencesCut", 0) == 0
-    ok_redo = isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr < REDO_MAX_RATE
+    n, rt = r.get("turns"), r.get("redoTurns")
+    exact = (rt / n) if isinstance(n, int) and not isinstance(n, bool) and n > 0 and isinstance(rt, int) and not isinstance(rt, bool) else rr  # the gate reads the unrounded share: 5 in 101 is 4.95%, under 5%
+    measured = isinstance(exact, (int, float)) and not isinstance(exact, bool)
+    ok_redo = measured and exact < REDO_MAX_RATE
     return ", stitch gate (ORW-1306): sentences cut %d (target 0), replies written twice %s (target under %d%%): %s" % (
-        cut, _pct(rr), round(REDO_MAX_RATE * 100), "MET" if ok_cut and ok_redo else "NOT MET")
+        cut, _pct(rr), round(REDO_MAX_RATE * 100), "NOT MEASURED" if not measured else "MET" if ok_cut and ok_redo else "NOT MET")
 
 
 def format_line(user: str, season: str, r: dict) -> str:
     """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
     whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
-    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r)
+    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r) + _judge_line(r)
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:
