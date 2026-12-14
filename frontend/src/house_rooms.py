@@ -144,3 +144,30 @@ def room_id_of(value, room_names=None) -> str | None:
         if low == form:
             return rid
     return None
+
+
+_LEAD_RE = re.compile(r"^(?:the|a|an|my|our|your|to|into|go-to|head-to|over-to)-")
+_BEDROOMY = frozenset({"bedroom", "bedrooms", "bed", "room", "beds"})
+
+
+def engine_loose_room(value) -> str | None:
+    """ORW-854 review: the room the engine's resolver would take `value` for by its LOOSE match (src/domain/house.ts `resolveRoom` step 3: the flat-form prefix and substring, and
+    each typed word prefixing a room word in order), when exactly one room matches; None when none or several do (the engine then refuses or asks), or for the bedroom family
+    (step 2, which the engine settles from where the player stands). Exact names and themed names are `room_id_of`'s job; this mirrors only what it does not cover."""
+    if not isinstance(value, str):
+        return None
+    key = _LEAD_RE.sub("", re.sub(r"[\s_-]+", "-", value.strip().lower()).strip("-"))
+    if not key or key in _BEDROOMY:
+        return None
+    flat_key = key.replace("-", "")
+    key_tokens = [t for t in key.split("-") if t]
+
+    def token_prefix(room_tokens) -> bool:
+        return len(key_tokens) <= len(room_tokens) and all(rt.startswith(kt) or kt.startswith(rt) for kt, rt in zip(key_tokens, room_tokens))
+
+    hits = []
+    for r in HOUSE_ROOMS:
+        flat_c = r.replace("-", "")
+        if r.startswith(key) or key.startswith(r) or flat_c.startswith(flat_key) or flat_key in flat_c or token_prefix([t for t in r.split("-") if t]):
+            hits.append(r)
+    return hits[0] if len(set(hits)) == 1 else None
