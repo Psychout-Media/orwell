@@ -51,11 +51,11 @@ def test_the_real_loop_writes_back_the_toast_the_shown_reply_ran_ahead_with(monk
     assert ANA not in asked[0].split("Passage:")[0], "the released speaker is not asked about"
 
 
-def test_nothing_is_read_outside_the_toast_and_a_failed_reading_records_nothing(monkeypatch, circle):
+def test_nothing_is_read_once_the_circle_is_done_and_a_failed_reading_records_nothing(monkeypatch, circle):
     written, asked, oe, ts = circle
 
     async def board(user=None, timeout=None):
-        return dict(BOARD, premiere={"entrance": dict(ENTRANCE, stage="entrances")})
+        return dict(BOARD, premiere={"entrance": dict(ENTRANCE, stage="done")})
 
     monkeypatch.setattr(oe, "get_game_state", board)
     assert asyncio.run(ts.after_turn(REPLY, "o1573u")) == 0 and asked == []
@@ -68,6 +68,19 @@ def test_nothing_is_read_outside_the_toast_and_a_failed_reading_records_nothing(
 
     monkeypatch.setattr(oe, "get_game_state", toast)
     assert asyncio.run(ts.after_turn(REPLY, "o1573u", call=down)) == 0 and written == []
+
+
+def test_slice_3_a_reply_during_the_entrances_is_read_too(monkeypatch, circle):
+    """ORW-1573 slice 3: before the circle is called (no speakers yet) the shown reply is read the same way; the engine decides who counts (only those who have walked in)."""
+    written, asked, oe, ts = circle
+
+    async def board(user=None, timeout=None):
+        return dict(BOARD, premiere={"entrance": {"stage": "entrances", "index": 6, "total": 16, "arrivedNames": [ANA, BO, CY]}})
+
+    monkeypatch.setattr(oe, "get_game_state", board)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u")) == 1
+    assert written == [[BO]] and len(asked) == 1
+    assert ANA in asked[0].split("Passage:")[0], "no speaker is released yet, so every voiced arrival is asked about"
 
 
 def test_a_reading_cut_short_by_stop_does_not_block_the_stop_path_reading_the_same_reply(monkeypatch, circle):
