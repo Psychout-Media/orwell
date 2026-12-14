@@ -11721,6 +11721,11 @@ async def note_player_message(client_msg_id, user, session_id=None, tether_ids=N
             _tether_ids = list(tether_ids) if tether_ids else (_fl_tether.pending_fold_with_ids(user, session_id) if session_id else [])
         except Exception as _fs_exc:
             _failsoft_note("chat_helpers:note_player_message:tether", _fs_exc)
+        try:  # ORW-1617: a shown reply whose toast reading could not run is read again BEFORE this message steps the engine, so a toast the player saw is recorded before anyone is released
+            from src import orwell_toasts_shown as _ts_retry
+            await _ts_retry.retry_pending(user)
+        except Exception as _ts_re:  # failsoft-ok: toasts-shown-retry (retry_pending records its own failures; this guards the import)
+            _failsoft_note("chat_helpers:note_player_message:toasts-shown-retry", _ts_re)  # counted, so a broken import shows on the admin status, not only at DEBUG
         from src.settings import world_first_enabled as _wf_enabled
         from src.settings import zone_follows_player_enabled as _zone_on
         if _zone_on():
