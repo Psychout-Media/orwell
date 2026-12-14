@@ -47,3 +47,34 @@ def test_control_an_arrival_the_engine_handed_over_is_shown_as_written(monkeypat
     shown, _stored, _extra = _run(monkeypatch, [{"deltas": [CLEAN_A, ARRIVALS[0], TAIL]}], state=board)
     assert calls == [] and "Bo Lane walks in" in shown
     assert _no_fe_moves == []
+
+
+DEPARTURES = [
+    'Ana Reed stands, says nothing, and walks out of the room. ',
+    'Ana Reed leaves the room without a word. ',
+    'Ana Reed storms off toward the bedrooms. ',
+]
+
+
+@pytest.mark.parametrize("departure", DEPARTURES)
+def test_a_narrated_departure_nobody_called_for_is_rewritten_and_nobody_is_moved(monkeypatch, _no_fe_moves, departure):
+    """ORW-1288: the same rule the other way: a houseguest the engine has in the room is written leaving it, and the world block did not hand the exit over."""
+    _on(monkeypatch)
+    calls = _rw(monkeypatch, _REDO)
+    shown, _stored, extra = _run(monkeypatch, [{"deltas": [CLEAN_A, departure, TAIL]}])
+    assert shown.strip() == _REDO and len(calls) == 1, (shown, len(calls))
+    assert _no_fe_moves == []
+
+
+def test_control_a_departure_the_engine_handed_over_is_shown_as_written(monkeypatch, _no_fe_moves):
+    board = {**BOARD, "whereabouts": {**BOARD["whereabouts"], "sinceSend": {"arrived": [], "departed": ["Ana Reed"]}}}
+    _on(monkeypatch)
+    calls = _rw(monkeypatch, _REDO)
+    shown, _stored, _extra = _run(monkeypatch, [{"deltas": [CLEAN_A, DEPARTURES[1], TAIL]}], state=board)
+    assert calls == [] and "leaves the room" in shown
+
+
+def test_control_leaving_an_object_is_not_a_departure():
+    from routes import chat_helpers as ch
+    for s in ("Ana Reed leaves the cup on the counter.", "Ana Reed says she left her notes upstairs.", "Ana Reed walks over to the sink."):
+        assert not ch._departure_staged(s, "Ana Reed"), s

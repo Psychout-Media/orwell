@@ -26,9 +26,9 @@ def _run(monkeypatch, rounds, owner="oc3", **kw):
 
 
 DEAL = "Ana Reed shakes your hand on a deal to keep each other safe this week. "
-WALK = "Ana Reed walks out to the backyard and sits in the sun. "
+WALK = "Ana Reed nods toward the backyard and sits in the sun. "
 DRAFT = DEAL + WALK + _PHANTOM
-REWRITE_WITH = "Ana Reed shakes your hand on a deal to keep each other safe this week. She walks out to the backyard."
+REWRITE_WITH = "Ana Reed shakes your hand on a deal to keep each other safe this week. She nods toward the backyard."
 BELTS = ("_auto_record_deal", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret", "_auto_alliance", "_auto_record_scene", "_auto_answer_deal_offer",
          "_auto_talk_alone", "_auto_promise", "_auto_mark_premiere_intros")
 SIDE = (("src.orwell_room_canon", "after_turn"), ("src.orwell_comp_repeat", "after_turn"), ("src.orwell_narration_use", "after_turn"), ("src.orwell_open_ledger", "after_turn"))
