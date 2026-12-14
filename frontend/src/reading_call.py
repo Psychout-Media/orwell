@@ -95,6 +95,7 @@ def tool_schema() -> dict:
                 "topic": {"type": "string", "enum": list(ASK_TOPICS), "description": "whereabouts: where another houseguest is or went. secret: what the one asked knows about another houseguest that is not openly known (what they are hiding, planning or up to). vote: how the one asked is voting or leaning at this week's eviction. feeling: where the one asked stands in the game with a houseguest or with the player (trust, liking, whether they are good). said: what another houseguest has said or told the one asked."},
                 "subject": {"type": "string", "description": "The id of who the question is about, never the one being asked: the houseguest looked for, asked about or quoted; for feeling it may be the player's own id. Leave it out for vote."}}, "required": ["topic"]},
             "secretAbout": {"type": "string", "description": "Only for kind trade: the id of the houseguest the offered information is about, when the player says."},
+            "bluff": {"type": "boolean", "description": "Only for kind expose or trade: true when the player states the claim about the houseguest as fact but nothing in what they have learned says it (it may be invented). Leave it out when the player is passing on something they were told or saw."},
             "allianceName": {"type": "string", "description": "Only for a form-alliance pitch: the name the player gives the group, copied from the message. Leave it out when they give none."},
             "awaitsYes": {"type": "boolean", "description": "For a pitch only: true when it still needs the other's answer, a yes with a new term of the player's own included. false when it is nothing but a yes to, or sealing, what was already offered. A bare word of agreement, or a gesture that seals it, is that yes even when the offer itself is not in view."},
             "offerAnswer": {"type": "string", "enum": ["accept", "decline"], "description": "Set on ANY proposal when the message answers a deal a houseguest has just put to the player (see the previous reply): accept when the player agrees to it, decline when they turn it down. Leave it out when it answers nothing, is a counter-proposal or a question, or is unclear."},
@@ -225,6 +226,8 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                     item["allianceName"] = name.strip()[:60]  # ORW-1541
             if p["kind"] == "trade" and isinstance(p.get("secretAbout"), str) and p["secretAbout"] in roster:
                 item["secretAbout"] = p["secretAbout"]  # ORW-1541
+            if p["kind"] in ("expose", "trade") and p.get("bluff") is True:
+                item["bluff"] = True  # ORW-1248: the engine, not the narrator, adjudicates whether it was true
             if p["kind"] == "pitch" and p.get("dealKind") in DEAL_KINDS:
                 item["dealKind"] = p["dealKind"]  # ORW-1291: kept only when it is one of the closed kinds
                 w = p.get("weeks")

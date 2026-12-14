@@ -2362,6 +2362,7 @@ function withoutConfrontMisfire(base: string): string {
 export const READING_OWNED_LEVERS = [
   "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
   "runCompetition", "submitDecision", // ORW-1248 (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
+  "exposeSecret", "tradeSecret", // ORW-1248 (step 3, slice 7): the reading puts an outing or a trade (a bluff when it flags one and nothing learned fits) to the game; the answer arrives as a note
   "recordInteraction", // ORW-1248 (step 3, slice 6): the reading records the player's words with who was there, and the after-reply scene belt covers the rest
   "makeDeal", "callInFavor", "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",
 ] as const;
