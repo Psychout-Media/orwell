@@ -1,6 +1,6 @@
-"""ORW-1145 / ORW-1173: the updater and the doctor call the standalone scripts (deploy/orwell-deploy-hold.sh, deploy/ensure-internal-token.sh).
+"""ORW-1145: the updater calls the standalone deploy-hold script (deploy/orwell-deploy-hold.sh); its hold gate is cut out of the script and run in bash.
 
-The updater's hold gate and the doctor function are cut out of the scripts and run in bash; the token step is pinned to sit inside the updater before the model prefetch."""
+ORW-179 retired the ORW-1173 internal token: nothing mints it, checks it or honours it any more (the ops scripts log in as an admin)."""
 import os
 import re
 import subprocess
@@ -45,28 +45,9 @@ def test_the_hold_check_runs_before_the_update_lock_and_rollback_skips_it():
     assert "--ignore-hold" in UPDATE and "orwell-deploy-hold.sh" in UPDATE
 
 
-def test_the_updater_ensures_the_token_before_the_model_prefetch():
-    assert UPDATE.index("ensure-internal-token.sh") < UPDATE.index("# Resolve the embedding-model cache dir")
-
-
-def test_the_updater_step_mints_once_against_a_real_env_file(tmp_path):
-    env = tmp_path / ".env"
-    env.write_text("A=1\n")
-    for _ in range(2):
-        subprocess.run(["bash", str(ROOT / "deploy" / "ensure-internal-token.sh"), str(env)], check=True, capture_output=True, timeout=30)
-    assert len([l for l in env.read_text().splitlines() if l.startswith("ORWELL_INTERNAL_TOKEN=")]) == 1
-
-
-def test_the_doctor_warns_when_unset_and_passes_quietly_when_set(tmp_path):
-    fn = re.search(r"^internal_token_check\(\) \{.*?^\}\n", DOCTOR, re.S | re.M)
-    assert fn and "internal_token_check\n  token_security_check" in DOCTOR
-    env = tmp_path / ".env"
-
-    def run(text):
-        env.write_text(text)
-        script = f'APP_DIR="{ROOT}"; ENV_FILE="{env}"\n' + fn.group(0) + "\ninternal_token_check\n"
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30).stdout
-
-    assert run("A=1\n").strip().startswith("warn")
-    out = run("ORWELL_INTERNAL_TOKEN=sekrit123\n")
-    assert out.strip().startswith("ok") and "sekrit123" not in out
+def test_orw179_no_deploy_script_mints_or_checks_the_internal_token():
+    install = (ROOT / "deploy" / "orwell-install.sh").read_text()
+    assert not (ROOT / "deploy" / "ensure-internal-token.sh").exists()
+    for src in (UPDATE, DOCTOR, install):
+        assert "ensure-internal-token" not in src and "internal_token_check" not in src
+    assert 'echo "ORWELL_INTERNAL_TOKEN=' not in install
