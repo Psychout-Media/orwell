@@ -880,6 +880,15 @@ def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
         pass
 
 
+def peek_counters(user: str | None) -> dict[str, int]:
+    """ORW-1309: a copy of the counters noted for the user's turn so far (the next row's `counters`), read without draining. Never raises."""
+    try:
+        with _LOCK:
+            return dict(_PENDING_COUNTERS.get(_key(user)) or {})
+    except Exception:  # pragma: no cover
+        return {}
+
+
 #: ORW-1299: the after-the-reply extractors of closed facts that the card retires, by the name each counts under when it commits (`claim-commit:<tool>` besides).
 POST_REPLY_EXTRACTORS = frozenset({"auto-move-player", "auto-record-deal", "auto-record-deal-renewal", "auto-answer-deal-offer", "auto-alliance", "auto-talk-alone",
                                    "auto-confide", "auto-expose-secret", "auto-trade-secret", "auto-record-promise"})
