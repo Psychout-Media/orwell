@@ -15,6 +15,7 @@ import type { SessionSnapshot } from "../../src/engine/sessionSnapshot";
 import type { LiveSeasonState } from "../../src/engine/liveSeason";
 import type { EdgeRecord } from "../../src/domain/saveState";
 import { PLAYER, npc } from "../../src/domain/ids";
+import { surfaceOverheard } from "../../src/engine/presence";
 import type { EntityId } from "../../src/domain/ids";
 
 /**
@@ -161,5 +162,21 @@ describe("0099 — the WHOLE seeded pipeline is byte-identical (SHA256) OFF vs O
       const on = shaWholeSnapshot(seed, true);
       expect(on, `seed ${seed}: the barter self-gates to a no-op ⇒ byte-identical pipeline`).toBe(off);
     }
+  });
+});
+
+describe("ORW-756 — the barter never reads an overheard fragment's `heardAbout` (a muffled fragment is a hunch, not a held secret)", () => {
+  it("a giver who both holds a real secret and overheard something about the subject trades the real one and never the fragment", () => {
+    const { sb } = barterGame("overheard-no-barter", 11);
+    const k = sb.engine.knowledge;
+    // the SAME giver also overheard a fragment about the subject (engine-side `heardAbout`), so the barter is live for it and could trade it
+    sb.engine.events.record({ id: "ev-ovh", ts: 1, type: "scheme", initiator: SUBJECT, witnessSet: [SUBJECT, GIVER], hidden: true, content: "an overheard hushed line about the subject" } as never);
+    surfaceOverheard(GIVER, { eventId: "ev-ovh", content: "an overheard hushed line about the subject", heardAbout: SUBJECT, knowledge: k });
+    const fragment = k.knownTo(GIVER).find((f) => f.content.includes("an overheard hushed line"))!;
+    expect(fragment, "the giver holds the fragment").toBeDefined();
+    sb.session.setSecretBarterEnabled(true);
+    for (let t = 0; t < 60; t++) sb.session.secretBarterTick(sb.engine.events, k);
+    expect(holds(sb, WANTER), "non-vacuous: the barter fired and the real secret changed hands").toBe(true);
+    expect(k.knownTo(WANTER).some((f) => f.id === fragment.id || (fragment.factId !== undefined && f.factId === fragment.factId) || f.content.includes("an overheard hushed line")), "the fragment itself was not bartered").toBe(false);
   });
 });

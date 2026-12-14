@@ -4450,6 +4450,12 @@ def _visible_move_narration(text: str) -> str:
     return _MOVE_THINK_RE.sub("", text or "").strip()
 
 
+def _toasts_shown_text(checked: bool, round_texts, full_response) -> str:
+    """ORW-1573/1616: the ONE string both end-of-turn toast hooks read as 'the reply the player was shown': the one check's final text when it has run, else the visible reply. A single source, so
+    one hook can never record a toast the other (reading the check's rewrite) does not see."""
+    return _oc_narration(round_texts) if checked else _visible_move_narration(full_response)
+
+
 def _oc_narration(round_texts) -> str:
     """ORW-1249 S3: the narration every consumer reads once the one check has run: the rounds as the player and a reload see them (reasoning markup removed, blank rounds dropped, joined by a blank line).
     After a rewrite or the plain line the rounds hold exactly that text, so a replaced draft is never read; a draft that passed is read without the reasoning the player never saw."""
@@ -5383,10 +5389,13 @@ _SCENE_EXTRACT_INSTRUCTIONS = (
     "emotional/strategic direction; ORW-863: a flirt or a romantic or physical-affection gesture (a touch, a kiss, a cuddle, a held hand) the player makes toward a houseguest as more than a friend is showmance, not bonding; "
     "pick alliance ONLY when THE PLAYER'S MOVE itself says yes to joining or forming the group, never for a houseguest's offer, houseguests agreeing among themselves, or a player who argues against it (those are strategy). Add `consequence` ONLY when "
     "the scene moves different houseguests DIFFERENTLY (e.g. it warms one and threatens "
-    "another); otherwise omit it. Use `aboutEdges` SPECIFICALLY when the player pitched one "
+    "another), or when it carries an `aboutEdges` pitch (a third-party read is reason enough on its own); otherwise omit it. Use `aboutEdges` SPECIFICALLY when the player pitched one "
     "houseguest's opinion of a THIRD houseguest — 'I told holder that about is the real "
     "threat/an ally/lying to them' — never for the player's own standing (use `edges` for "
-    "that). Propose only direction and relative emphasis — NEVER any number or magnitude "
+    "that). ORW-1611: the same holds when two houseguests keep quarreling and the player, speaking to "
+    "one of them, talks them down from it with the other (holder is the one spoken to, about is the "
+    "other, direction warmer, more-trust, less-threatened or more-aligned) or eggs them on or takes their side in it (direction cooler, "
+    "less-trust, more-threatened or less-aligned); read it from the player's own words, and leave it out when the player only listened. Propose only direction and relative emphasis — NEVER any number or magnitude "
     "(the engine decides how far, and whether it lands at all). If no houseguest was "
     'genuinely engaged (a solo/internal beat), reply {"withIds":[]}. ORW-1167 - `withIds` holds only the houseguests the player actually spoke with or acted toward in the exchange; never a houseguest the narration puts at a distance, out of earshot or doing something else nearby, and never every name in the room. #1729 — if THE '
     "PLAYER'S MOVE reads as private out-of-character reflection/venting about the scene "
@@ -6454,7 +6463,7 @@ def _faith_event_applied(ev: dict) -> bool:
             data = json.loads(out)
         except ValueError:
             return True
-        if isinstance(data, dict) and (data.get("held") or data.get("error")):
+        if isinstance(data, dict) and (data.get("held") or data.get("error") or data.get("moveRefused")):  # ORW-854 review: a refused moveTo moved nobody
             return False
     return True
 
@@ -9675,9 +9684,25 @@ def _landed_tool_events(tool_events):
     — otherwise the loop injects the "call advanceGame NOW" deliver nudge and can advance past a card
     the player has not confirmed (PR #1951 review)."""
     # ORW-706: a REFUSED scene record (recordInteraction/makeDeal/surfaceInformationTo, `exit_code != 0`) wrote nothing either - counting it as "recorded" suppressed the 0055 belt and lost the promise.
+    # ORW-854 review: a moveTo the tool layer refused (the Diary Room the player did not ask for) moved nobody, though it answers exit code 0: it is not the model's move.
     return [ev for ev in tool_events
             if not (isinstance(ev, dict) and ev.get("tool") in ("submitDecision", *_RECORD_TOOLS)
-                    and ev.get("exit_code") not in (None, 0))]
+                    and ev.get("exit_code") not in (None, 0))
+            and not _move_refused(ev)]
+
+
+def _move_refused(ev) -> bool:
+    """ORW-854 review: a moveTo event whose result is the tool layer's refusal (`moveRefused`, nothing moved)."""
+    if not isinstance(ev, dict) or ev.get("tool") != "moveTo":
+        return False
+    out = ev.get("output")
+    if not (isinstance(out, str) and '"moveRefused"' in out):
+        return False
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool(data.get("moveRefused"))
 
 
 def _scene_touched_houseguest(narration: str, messages, house_names) -> bool:
@@ -14177,7 +14202,7 @@ async def _stream_agent_loop_impl(
                             logger.debug(f"[comp-repeat] skipped: {_cr_e}")
                         try:  # ORW-1573: banked BEFORE any end-of-turn silent advance, so a toast this reply showed early is never released after it
                             from src import orwell_toasts_shown as _ts_shown
-                            await _ts_shown.after_turn(_turn_narration_visible, owner)
+                            await _ts_shown.after_turn(_toasts_shown_text(_oc_on and _oc_done, round_texts, full_response), owner, phase=("draft" if (_hold_prose and not (_oc_on and _oc_done)) else "final"))  # ORW-1616: a reply the player has not been shown yet (held until checked, and the one check has not run) may still be rewritten or stopped: held, not told
                         except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
                             logger.debug(f"[toasts-shown] skipped: {_ts_e}")
                         try:
@@ -15661,6 +15686,15 @@ async def _stream_agent_loop_impl(
                 result = {"error": "The player did not say they are going anywhere: they stay where they are. Do not move them; narrate this room.", "exit_code": 1, "blocked": True}
                 logger.info("[orwell] ORW-1578 moveTo refused: the player did not ask to go user=%s", owner)
             else:
+                if _is_live_game and block.tool_type == "advanceGame":
+                    # ORW-1573 (slice 2): the narrator's OWN advanceGame, mid-turn. Its reply so far may already voice toasts ahead of the circle's release; read them before the engine releases
+                    # the next speaker, or that houseguest is released after their toast was shown and toasts twice. after_turn reads nothing unless the circle is live and the reply names a
+                    # houseguest outside the current batch (bounded by its own timeout); the end-of-turn reading still reads whatever the reply adds after the call.
+                    try:
+                        from src import orwell_toasts_shown as _ts_pre_adv
+                        await _ts_pre_adv.after_turn(_visible_move_narration(full_response), owner, phase=("draft" if (_hold_prose and not (_oc_on and _oc_done)) else "final"))  # ORW-1616: before the one check has run (or before a Stop) the reply is a draft: held back from the release, told only when the shown reply confirms it; once the check has run it is the shown text
+                    except Exception as _ts_pa_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
+                        logger.debug(f"[toasts-shown] pre-advance skipped: {_ts_pa_e}")
                 yield (
                     f'data: {json.dumps({"type": "tool_start", "tool": block.tool_type, "command": cmd_display, "round": round_num})}\n\n'
                 )
@@ -16161,7 +16195,7 @@ async def _stream_agent_loop_impl(
     if _is_live_game:
         try:  # ORW-1573: every live turn's SHOWN reply (the banking above does not run on every path; the same reply is read once)
             from src import orwell_toasts_shown as _ts_shown_end
-            await _ts_shown_end.after_turn(_visible_move_narration(full_response), owner)
+            await _ts_shown_end.after_turn(_toasts_shown_text(_oc_on and _oc_done, round_texts, full_response), owner)  # ORW-1616: the reply as the player was shown it (the one check's final text), so a toast the check cut is let go
         except Exception as _ts_e:  # failsoft-ok: toasts-shown-hook (after_turn records its own failures; this guards the import)
             logger.debug(f"[toasts-shown] skipped: {_ts_e}")
         _turn_narration_full = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)  # ORW-1249 S3: the post-turn checks read the checked final text too
