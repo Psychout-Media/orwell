@@ -37,3 +37,13 @@ def test_a_narrated_arrival_nobody_called_for_is_rewritten_and_the_engine_moves_
     assert "Bo Lane" not in shown
     assert len(_delta_frames(extra["chunks"])) == 1, "exactly one text event: the rewrite"
     assert _no_fe_moves == [], "the front end moved nobody for the narrated arrival"
+
+
+def test_control_an_arrival_the_engine_handed_over_is_shown_as_written(monkeypatch, _no_fe_moves):
+    """The same sentence is fine when the engine's own snapshot says the houseguest arrived since the player's last message: nothing is rewritten, and still nobody is moved from the prose."""
+    board = {**BOARD, "whereabouts": {**BOARD["whereabouts"], "sinceSend": {"arrived": ["Bo Lane"], "departed": []}}}
+    _on(monkeypatch)
+    calls = _rw(monkeypatch, _REDO)
+    shown, _stored, _extra = _run(monkeypatch, [{"deltas": [CLEAN_A, ARRIVALS[0], TAIL]}], state=board)
+    assert calls == [] and "Bo Lane walks in" in shown
+    assert _no_fe_moves == []
