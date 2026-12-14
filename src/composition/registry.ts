@@ -444,7 +444,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // the same reader `confront` also validates a cited `factId` against.
   session.setPlayerKnowledgeReader(() =>
     engine.knowledge.knownTo(PLAYER).map((f) => ({
-      id: f.id, content: f.content, subject: f.subject, factId: f.factId, pathway: f.pathway,
+      id: f.id, content: f.content, ...(f.pathway.startsWith("overheard:") ? {} : { subject: f.subject }), factId: f.factId, pathway: f.pathway, // ORW-756: an overheard fragment's subject is engine-side only
+     
       distortion: f.distortion, confidence: f.confidence, hops: f.hops, ...(f.sounded !== undefined ? { sounded: f.sounded } : {}), ...(f.gist !== undefined ? { gist: f.gist } : {}),
     })),
   );

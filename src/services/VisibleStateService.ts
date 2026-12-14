@@ -70,7 +70,10 @@ export class VisibleStateService {
    */
   private toPlayerKnowledge(fact: KnowledgeFact): KnowledgeFact {
     // Omit the truth-leak + raw-number fields; keep everything else (id, content, pathway, subject, …).
-    const { originalContent, confidence, distortion, hops, ...safe } = fact;
+    const { originalContent, confidence, distortion, hops, ...rest } = fact;
+    // ORW-756: an overheard fragment's subject is engine-side only (the secret-break and leverage consumers read it from the knowledge service); the player's hearing stays nameless (ORW-579/1526).
+    const { subject: _engineSideSubject, ...unnamed } = rest;
+    const safe = fact.pathway.startsWith("overheard:") ? unnamed : rest;
     return {
       ...safe,
       confidenceBand: confidenceWord(confidence ?? 1),
