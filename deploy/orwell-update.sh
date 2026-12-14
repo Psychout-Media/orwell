@@ -1569,8 +1569,7 @@ if [[ -f "$ENV_FILE" && -r "$ENV_DEFAULTS_LIB" ]]; then
   fi
 fi
 
-# ORW-1173: ORWELL_INTERNAL_TOKEN minted once when absent (never overwritten, never printed): see deploy/ensure-internal-token.sh.
-[[ -f "$ENV_FILE" && -r "${APP_DIR}/deploy/ensure-internal-token.sh" ]] && { bash "${APP_DIR}/deploy/ensure-internal-token.sh" "$ENV_FILE" || echo "==> warning: could not ensure ORWELL_INTERNAL_TOKEN"; }
+# ORW-179: no front-end internal token is minted any more (the ops scripts log in as an admin); a box's old ORWELL_INTERNAL_TOKEN line is inert.
 
 # Resolve the embedding-model cache dir the ENGINE will actually read, so the prefetch below warms the
 # SAME dir. A box installed with a custom DATA_DIR pins ORWELL_EMBED_CACHE off it — hardcoding
