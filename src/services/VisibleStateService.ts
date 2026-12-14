@@ -157,7 +157,8 @@ export class VisibleStateService {
    */
   private toPlayerKnowledge(fact: KnowledgeFact, rank: number): KnowledgeFact {
     // Omit the truth-leak + raw-number fields; keep everything else (id, content, pathway, subject, …).
-    const { originalContent, confidence, distortion, hops, ...safe } = fact;
+    // ORW-756: `heardAbout` (who an overheard fragment was about) is engine-side only; the player's hearing stays nameless (ORW-579/1526).
+    const { originalContent, confidence, distortion, hops, heardAbout: _engineSideOnly, ...safe } = fact;
     return {
       ...safe,
       pathway: this.outwardPathway(fact.pathway),
