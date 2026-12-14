@@ -3,6 +3,8 @@ goes out just before the one delivered delta. Additive: the chat route relays th
 counts them as stream activity). With the hold off, neither is sent. Stubbed model, invented names."""
 from pathlib import Path
 
+import pytest
+
 from test_orw1235_whole_reply import _BOARD, _PHANTOM, _REDO, _frames, _hold_off, _run
 from test_orw408_sentence_rewrite import CLEAN_A, TAIL, _drive
 
@@ -25,6 +27,7 @@ def test_held_once_held_end_once_and_in_order(monkeypatch):
     assert seq[2][0] < i_metrics
 
 
+@pytest.mark.usefixtures("presence_wall_count_only")  # ORW-1288: the presence wall is a go-live rule of the one check now; this test scripts the streaming screen's rewrite
 def test_a_rewritten_turn_reports_its_redo(monkeypatch):
     extra = {}
     _run(monkeypatch, [CLEAN_A, _PHANTOM, TAIL], _REDO, extra=extra)
