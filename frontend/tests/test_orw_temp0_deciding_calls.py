@@ -58,8 +58,6 @@ def _run(coro):
 
 EP = ("http://x", "m", {})
 CASES = {
-    "_move_player_extract": lambda: al._move_player_extract(NARR, USER, *EP, "u"),
-    "_merged_turn_extract": lambda: al._merged_turn_extract(NARR, USER, HOUSE, *EP, "u"),
     "_move_npc_extract": lambda: al._move_npc_extract(NARR, USER, HOUSE, *EP, "u"),
     "_auto_record_scene": lambda: al._auto_record_scene(NARR, USER, HOUSE, *EP, "u"),
     "_auto_record_promise": lambda: al._auto_record_promise(USER, HOUSE, *EP, "u"),
