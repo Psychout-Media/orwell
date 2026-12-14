@@ -199,5 +199,20 @@ def test_a_pitch_before_a_search_is_heard_by_who_was_there_when_it_was_said():
         seen.append(1)
         return {"room": "living-room", "present": [{"id": "hg1", "name": "x"}] if len(seen) == 1 else [{"id": "hg2", "name": "y"}]}  # hg1 stays behind
     eng.whereabouts = where
-    go(read(pitch, P("move", room="kitchen")), eng)
-    assert [c for c in eng.calls if c[0] == "makeDeal"], "heard before the walk, so it is struck"
+    go(read(pitch, P("search", ("hg2",))), eng)
+    assert [c for c in eng.calls if c[0] == "makeDeal"], "heard before the search, so it is struck"
+
+
+def test_a_pitch_said_after_a_search_is_heard_by_who_is_there_after_it():
+    """ORW-1629: the order check reads a search as the act that moves the player, not only a move."""
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    seen = []
+
+    async def where(user=None, **k):
+        seen.append(1)
+        return {"room": "living-room", "present": [{"id": "hg2", "name": "x"}] if len(seen) == 1 else [{"id": "hg1", "name": "y"}]}
+    eng.whereabouts = where
+    go(read(P("search", ("hg2",)), pitch), eng)
+    assert [c for c in eng.calls if c[0] == "makeDeal"], "said after the search: heard by who is there then"
