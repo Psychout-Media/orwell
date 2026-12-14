@@ -33,7 +33,7 @@ export interface KnowledgeService {
    */
   surfaceInformationTo(
     entity: EntityId,
-    fact: { content: string; subject?: EntityId; confidence?: number; /** ORW-688: the lineage this surfacing belongs to (so a record with a subject also has a lineage the secret consumers can count). Absent => lineage-less, as before. */ factId?: string; /** ORW-1526: how an overheard scene sounded. */ sounded?: string; /** ORW-1526: what carried from it. */ gist?: string },
+    fact: { content: string; subject?: EntityId; /** ORW-756: engine-only, who an overheard fragment was about (see `KnowledgeFact.heardAbout`). */ heardAbout?: EntityId; confidence?: number; /** ORW-688: the lineage this surfacing belongs to (so a record with a subject also has a lineage the secret consumers can count). Absent => lineage-less, as before. */ factId?: string; /** ORW-1526: how an overheard scene sounded. */ sounded?: string; /** ORW-1526: what carried from it. */ gist?: string },
     pathway: string,
   ): KnowledgeFact | null;
 

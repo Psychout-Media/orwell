@@ -253,3 +253,12 @@ def test_orw481_the_agent_loop_marks_the_finalize_turn_metrics():
     import inspect
     src = inspect.getsource(importlib.import_module("src.agent_loop")._stream_agent_loop_impl)
     assert 'if _casting_finalized_this_turn:\n        metrics["casting_finalized"] = True' in src
+
+
+# ── ORW-279 slice 1: the engine's section 8 (the week's shape) rides the brief verbatim ──────────────────────
+
+def test_the_week_shape_section_reaches_the_narrator_verbatim_as_the_brief_tail():
+    brief = "SHOW BRIEF. header\n\n1. NOW\nYou are in the kitchen.\n\n8. THE WEEK'S SHAPE: building, the week is tightening. You are on the block."
+    sb.stash("S8", {"showBrief": {"text": brief, "seen": {"v": 1, "beatSeq": 7}}})
+    out = sb.pop("S8", "owner-S8")
+    assert out == brief and out.endswith("You are on the block.")
