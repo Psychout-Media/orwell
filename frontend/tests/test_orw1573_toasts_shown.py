@@ -405,3 +405,29 @@ def test_a_stop_while_the_engine_write_waits_lets_the_stop_path_read_the_same_re
         return await ts.after_turn(REPLY, "o1573u")  # the stop path, same reply
 
     assert asyncio.run(stopped_mid_write()) == 1 and written == [[BO]]
+
+
+def test_a_reading_cut_short_by_stop_does_not_block_the_stop_path_reading_the_same_reply(monkeypatch, circle):
+    """ORW-1625 (restored): Stop cancels the end-of-turn reading while the model call is in flight; the stop path then reads the same shown reply. That reading must run and record, not be skipped as 'already read'."""
+    written, _asked, oe, ts = circle
+
+    async def toast(user=None, timeout=None):
+        return dict(BOARD)
+
+    monkeypatch.setattr(oe, "get_game_state", toast)
+
+    async def stopped_mid_reading():
+        started = asyncio.Event()
+
+        async def hang(*a, **k):
+            started.set()
+            await asyncio.sleep(60)
+
+        task = asyncio.ensure_future(ts.after_turn(REPLY, "o1573u", call=hang))
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return await ts.after_turn(REPLY, "o1573u")  # the stop path, same reply
+
+    assert asyncio.run(stopped_mid_reading()) == 1 and written == [[BO]]
