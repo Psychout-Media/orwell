@@ -115,6 +115,8 @@ export interface DiversityLayer {
    * houseguests are absent here (their orientation is the public `outOrientation`).
    */
   privateOrientations: Record<EntityId, Orientation>;
+  /** ORW-906: how many recognized non-straight orientation proposals there were and how many did not stand as proposed. Counts only (never a word or an id), safe to project. */
+  orientationProposals?: { proposed: number; relabelled: number };
 }
 
 /** Internal working record (one per NPC) — assembled, then validated/repaired, then split. */
@@ -518,7 +520,10 @@ export function generateDiversityLayer(
     };
     if (isQueer(d.orientation) && !d.out) privateOrientations[d.id] = d.orientation;
   }
-  return { public: pub, privateOrientations };
+  // ORW-906: a count of the model's recognized non-straight orientation proposals and how many did not stand as proposed (refused by the age-rate roll, or fitted to the gender). Counts only: no word, no id, no value.
+  const proposals = drafts.filter((d) => d.proposedOrientation !== undefined && isQueer(d.proposedOrientation));
+  const orientationProposals = { proposed: proposals.length, relabelled: proposals.filter((d) => d.orientation !== d.proposedOrientation).length };
+  return { public: pub, privateOrientations, orientationProposals };
 }
 
 /**
