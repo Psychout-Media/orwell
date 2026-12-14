@@ -2199,7 +2199,7 @@ def setup_chat_routes(
                             if ctx.game_active:
                                 await refresh_framed_game_stamps(ctx.user)  # ORW-445
                             _stopped_moment2 = current_game_moment(ctx.user) if ctx.game_active else None
-                            save_stopped_partial(
+                            _stopped_msg = save_stopped_partial(
                                 sess, session_manager, full_response,
                                 {
                                     "stopped": True,
@@ -2215,6 +2215,19 @@ def setup_chat_routes(
                                 incognito=incognito,
                                 owner=ctx.user, session_id=session,  # ORW-1259
                             )
+                            if ctx.game_active and _stopped_msg is not None:
+                                # ORW-1573 (slice 1): a stopped reply never reaches the loop's end-of-turn reading, yet the player was shown it (and a reload shows this saved
+                                # text). Read it here, before the run ends, so a toast it showed ahead of the circle's release is never released again. Nothing shown, nothing read.
+                                from src import orwell_toasts_shown as _ts_stopped
+                                await _ts_stopped.after_turn(_stopped_msg.content, ctx.user)
+                            elif ctx.game_active:
+                                # ORW-1616: nothing of the reply was shown (the hold was on and the Stop came first), yet the narrator's own advanceGame may have held houseguests back from a draft: let them go (nothing was told)
+                                from src import orwell_toasts_shown as _ts_stopped_none
+                                await _ts_stopped_none.after_turn("", ctx.user)
+                        elif ctx.game_active and not _final_saved:
+                            # ORW-1616: the Stop came before the first public delta: nothing was shown at all, so a draft hold the narrator's advanceGame left is let go the same way
+                            from src import orwell_toasts_shown as _ts_stopped_early
+                            await _ts_stopped_early.after_turn("", ctx.user)
                     except Exception:
                         logger.exception("Failed to save partial response on disconnect (session %s)", session)
                     raise

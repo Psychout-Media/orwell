@@ -13074,6 +13074,7 @@ export class GameSessionAdapter implements GameSession {
       ...(pe.introduced && pe.stage === "toast" ? { meetTheCast: true as const } : {}), // ORW-653 / 0205
       // ORW-368: `toastRemaining` ("N more after this batch") exists only once a batch has been released; before the first one there is no "this batch" to count from.
       // ORW-368: the player's own slot, from the engine's done list: not yet, in the latest batch, or passed.
+      ...(pe.toastDraft?.length ? { draftHeld: pe.toastDraft.length } : {}),
       ...(pe.stage === "toast" && speakers ? { toastRemaining: Math.max(0, toastSpeakers(pe.order).length - toastDone(pe).length) } : {}),
       ...(pe.stage === "toast" ? { playerToast: !pe.spoke.includes(me) ? "later" as const : (speakers ?? []).some((x) => x.isPlayer) ? "now" as const : "done" as const } : {}),
       // ORW-1129: the latest release comes straight after the player's own slot, so the player's last message was their toast (or their pass): the room answers it before the next speaker.
@@ -13132,7 +13133,10 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-653 / ORW-690 / 0205: arm the introductions when the circle is called, on either path into the toast (the tour's call, or the last arrival with no tour). Idempotent: an armed record is never reset. */
   private armMeetTheCast(): void {
     const pe = this.live?.premiereEntrance;
-    if (this.meetTheCastEnabled && this.live?.playedGame === true && pe && pe.introduced === undefined) pe.introduced = [];
+    if (this.meetTheCastEnabled && this.live?.playedGame === true && pe && pe.introduced === undefined) {
+      pe.introduced = [];
+      for (const id of pe.toastShown ?? []) this.recordIntroduction(id); // ORW-1573 slice 3: a toast shown during the entrances is never released at the circle, so it is introduced here
+    }
   }
 
   /** ORW-1524: is production running this premiere's entrances on the game clock? A played game with the in-game clock running, still in its entrances. Headless drivers keep one release per advance. */
@@ -13265,13 +13269,16 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1364: a houseguest who is asleep or called away is not in the room, so no toast is released to them: their slot passes (recorded as done, never introduced here) and the next speaker in the room is released.
     const absent = new Set<EntityId>([...(this.diaryAwayIds() ?? [])]);
     const awakeSet = this.awakeNow();
-    let batch = nextToastRelease(all, toastDone(pe), me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
+    const heldBack = pe.toastDraft ?? []; // ORW-1616: held by a draft reading: not released, and not done either (they never close the circle)
+    if (heldBack.length > 0 && all.every((x) => toastDone(pe).includes(x) || heldBack.includes(x))) { this.persist(); return { ...this.advanceView(null) }; } // only held-back houseguests remain: the circle waits for the shown reply to confirm or let them go
+    let batch = nextToastRelease(all, [...toastDone(pe), ...heldBack], me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
     for (let guard = 0; guard < all.length; guard++) {
       const gone = batch.filter((x) => x !== "host" && x !== me && (absent.has(x) || (awakeSet !== null && !awakeSet.has(x))));
       if (gone.length === 0) break;
       for (const g of gone) pe.spoke.push(g);
-      batch = nextToastRelease(all, toastDone(pe), me, TOAST_BATCH * batches);
+      batch = nextToastRelease(all, [...toastDone(pe), ...heldBack], me, TOAST_BATCH * batches);
       if (batch.length === 0) { // nobody left in the room to release: the circle closes now
+        if (heldBack.length > 0 && all.every((x) => toastDone(pe).includes(x) || heldBack.includes(x))) { this.persist(); return { ...this.advanceView(null) }; } // ORW-1616: only held-back houseguests remain (the absent ones passed): the circle waits for the shown reply's reading, it does not close on them
         if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS);
         pe.stage = "done";
         s.champagneCircle = "done";
@@ -27332,23 +27339,44 @@ export class GameSessionAdapter implements GameSession {
 
   /**
    * ORW-1573 - see the port doc. A reply the player was shown had these houseguests give their toast before the engine released them: that is a fact of what the player saw, so it is recorded (the same
-   * witnessed event and introduction a release records) and they are never released again. Only while the toast runs; only houseguests of the circle not already released or recorded; never the player
-   * or the host. No rng on the season spine, no clock, no beatSeq bump.
+   * witnessed event and introduction a release records) and they are never released again. While the toast runs, or (slice 3) while the entrances still run: then only a houseguest who has already
+   * walked in counts, witnessed only by those inside at that moment (the player only once they have walked in; the introduction comes when the circle arms, `armMeetTheCast`). Only houseguests of the circle not already released or recorded; never the
+   * player or the host. No rng on the season spine, no clock, no beatSeq bump.
    */
   recordToastsShown(req: RecordToastsShownReq): RecordToastsShownResult {
     const pe = this.live?.premiereEntrance;
-    if (!this.house || !pe || pe.stage !== "toast" || !Array.isArray(req?.names)) return { recorded: 0 };
+    if (!this.house || !pe || !Array.isArray(req?.names)) return { recorded: 0 };
     const me = this.house.player.id;
+    const draft = req.phase === "draft";
     const named = new Set(req.names.map((n) => String(n).trim().toLowerCase()));
-    const done = new Set(toastDone(pe));
-    const ids = pe.order.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
-    for (const id of ids) {
-      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, [...pe.order], "toast-speech");
+    const room = pe.stage === "toast" ? pe.order : pe.order.slice(0, pe.arrived); // ORW-1573 slice 3: before the circle, never someone who has not walked in
+    const witnesses = [...room]; // the knowledge wall: before the player has walked in (`arrived <= playerPos`) they are not in `room`, so they are not a witness and do not know it
+    const tell = (id: EntityId, seen?: readonly string[]): void => {
+      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, seen ? [...seen] : witnesses, "toast-speech");
       (pe.toastShown ?? (pe.toastShown = [])).push(id);
       if (pe.introduced) this.recordIntroduction(id);
+    };
+    // ORW-1616: a houseguest held back by a draft is told only when the shown reply confirms them, and let go again when it does not (the one check rewrote the reply, or a Stop cut it). This settles
+    // even after the circle has moved on (a hold must never outlive its reading); a houseguest who is confirmed then is told as the player was shown.
+    let retracted = 0;
+    let confirmed = 0; // held toasts the shown reply confirmed: told now, and counted as recorded
+    const held = (pe.toastDraft ?? []) as EntityId[];
+    if (!draft && held.length > 0) {
+      const seenThen = pe.toastDraftSeen ?? {};
+      delete pe.toastDraft;
+      delete pe.toastDraftSeen;
+      for (const id of held) {
+        if (named.has(this.nameOf(id).trim().toLowerCase())) { tell(id, seenThen[id]); confirmed++; } else retracted++; // told to who was in the room when it was voiced, not who is by now
+      }
     }
-    if (ids.length) this.backgroundPersist();
-    return { recorded: ids.length };
+    if (pe.stage !== "toast" && pe.stage !== "entrances") { if (held.length) this.backgroundPersist(); return { recorded: confirmed, ...(retracted ? { retracted } : {}) }; }
+    const done = new Set([...toastDone(pe), ...(pe.toastDraft ?? [])]);
+    const ids = room.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
+    for (const id of ids) {
+      if (draft) { (pe.toastDraft ??= []).push(id); (pe.toastDraftSeen ??= {})[id] = witnesses.map(String); } else tell(id);
+    }
+    if (ids.length || retracted || held.length) this.backgroundPersist();
+    return { recorded: ids.length + confirmed, ...(retracted ? { retracted } : {}) };
   }
 
   /** ORW-448: the beat each deal with the player was made at (memory only; used to link an open-ledger entry to a deal made moments before it). */
