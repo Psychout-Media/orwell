@@ -94,6 +94,11 @@ async def guard_stream(stream_factory, *, session: Any, user: Any, live_game: bo
             yield "data: [DONE]\n\n"
             saw_done = True
     finally:
+        try:  # ORW-1629: the turn is over on EVERY exit (done, error, Stop, disconnect): its "the reading read this message" mark must not stand for a loop that runs before the next player turn
+            from src.reading_turn import end_turn as _end_turn
+            _end_turn(user)
+        except Exception:  # failsoft-ok: the next player turn clears it at its own start
+            pass
         if on_finish is not None:
             try:
                 on_finish()
