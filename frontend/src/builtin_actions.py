@@ -2119,7 +2119,7 @@ async def action_cookbook_serve(
     if srv.get("platform"): body["platform"] = srv["platform"]
 
     try:
-        async with in_process_client(timeout=30) as client:
+        async with in_process_client(owner=owner or None, timeout=30) as client:  # ORW-1615: acts for the task's own account
             r = await client.post(f"{internal_api_base()}/api/model/serve",
                                   json=body)
             data = r.json() if r.content else {}
