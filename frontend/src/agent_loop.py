@@ -4190,9 +4190,7 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
     from routes import chat_helpers as _ch
     # Opportunistically flush any earlier fold this owner deferred after a double stale-409 (CON-11) —
     # bounded, best-effort; a failure here never blocks the NEW call below.
-    from src import shadow_extract as _sx_drain
-    with _sx_drain.scope(False):   # ORW-1299: an earlier turn's queued write is owed for real, even while this turn's extractors run in shadow
-        await _ch._drain_deferred_folds(owner)
+    await _ch._drain_deferred_folds(owner)
     try:
         result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
     except Exception as _e:
@@ -13233,6 +13231,7 @@ async def _stream_agent_loop_impl(
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
                         if _sx_on:
+                            _sx.note_turn(owner)
                             await _sx.read_turn(owner, _last_user_for_confide, _turn_narration, _house,
                                                 lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
                                                                        call_class="utility-extraction", user=_meter_user(owner), **kw))
