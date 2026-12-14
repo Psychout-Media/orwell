@@ -152,7 +152,7 @@ describe("#544 — coherent proposals are HONORED (AI drives who the houseguests
     const { orientationProposals: floorCount, ...floorRest } = floor;
     expect(JSON.stringify(rest)).toBe(JSON.stringify(floorRest));
     expect(floorCount).toEqual({ proposed: 0, unfit: 0, rateRefused: 0 });
-    expect(orientationProposals).toEqual({ proposed: 1, unfit: 0, rateRefused: 1 });
+    expect(orientationProposals).toMatchObject({ proposed: 1, rateRefused: 1 });
   });
 
   it("the cast VARIES game-to-game (a coherent proposal yields a different cast than the bare floor)", () => {

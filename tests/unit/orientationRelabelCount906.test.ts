@@ -25,6 +25,17 @@ describe("orientation proposals are counted, never named (ORW-906)", () => {
     expect(Object.values(c).every((v) => typeof v === "number")).toBe(true);
   });
 
+  it("a gay or lesbian word that does not fit the gender presentation is counted unfit, whatever the roll did to it", () => {
+    const npcs = NPCS(11);
+    const gender = generateDiversityLayer(11, npcs, {});
+    const proposed: Record<string, ProposedIdentityFacets> = {};
+    for (const n of npcs) proposed[n.id] = { orientation: gender.public[n.id]!.genderPresentation === "woman" ? "gay" : "lesbian" } as ProposedIdentityFacets; // the wrong word for a woman / for everyone else
+    const c = generateDiversityLayer(11, npcs, proposed).orientationProposals!;
+    expect(c.proposed).toBe(npcs.length);
+    expect(c.unfit).toBeGreaterThan(0);
+    expect(c.unfit).toBeLessThanOrEqual(c.proposed);
+  });
+
   it("a straight proposal is not a queer proposal", () => {
     const npcs = NPCS(9);
     const proposed: Record<string, ProposedIdentityFacets> = {};
