@@ -50,7 +50,7 @@ export function weekShapeLine(view: GameStateView): string | undefined {
   const next = view.daySchedule!.next;
   const afterNoms = next !== "hoh-competition" && next !== "nominations";
   const onBlock = afterNoms && (view.ceremony?.nominees ?? []).some((n) => n.id === me);
-  const holdsPower = afterNoms && view.ceremony?.hoh?.id === me;
+  const holdsPower = next !== "hoh-competition" && view.ceremony?.hoh?.id === me; // the new HOH is crowned once the next event is the nominations; before it the ceremony still names last week's
   const left = (view.house ?? []).filter((h) => h.status === "active").length + 1;
   const clauses = [
     onBlock ? "You are on the block." : holdsPower ? "You hold the power this week." : "",

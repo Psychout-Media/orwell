@@ -1,4 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+const shapeOff = vi.hoisted(() => ({ off: false }));
+vi.mock("../../src/engine/weekShape", async (orig) => {
+  const real = await orig<typeof import("../../src/engine/weekShape")>();
+  return { ...real, weekShapeLine: (v: Parameters<typeof real.weekShapeLine>[0]) => (shapeOff.off ? undefined : real.weekShapeLine(v)) };
+});
 import { weekShapeLine, weekStage, WEEK_SHAPE_MAX_CHARS } from "../../src/engine/weekShape";
 import { buildShowBrief } from "../../src/engine/showBrief";
 import type { GameStateView } from "../../src/ports/GameSession";
@@ -60,6 +65,12 @@ describe("ORW-279: weekShape", () => {
     }
   });
 
+  it("the HOH keeps the cue through the lead-up to nominations, not before the new HOH is crowned", () => {
+    const mine = { ...view("x").ceremony, hoh: { id: ME, name: "The Player" } };
+    expect(weekShapeLine(view("nominations", { ceremony: mine }))).toContain("You hold the power");
+    expect(weekShapeLine(view("hoh-competition", { ceremony: mine }))).not.toContain("You hold the power");
+  });
+
   it("reads only the player-visible view: hidden sentinels on the object never reach the line or the brief", () => {
     const v = view("nominations") as unknown as Record<string, unknown>;
     v["vault"] = { secrets: ["SENTINEL-VAULT"] };
@@ -72,7 +83,11 @@ describe("ORW-279: weekShape", () => {
 
   it("is section 8 of the brief, last, and the other sections are byte-identical with or without it", () => {
     const withShape = briefOf(view("veto-competition"))!;
-    const without = briefOf({ ...view("veto-competition"), daySchedule: undefined } as unknown as GameStateView)!;
+    shapeOff.off = true; // the same view, with only section 8 switched off
+    const without = briefOf(view("veto-competition"))!;
+    shapeOff.off = false;
+    expect(withShape.sections.slice(0, -1)).toEqual(without.sections);
+    expect(withShape.text.startsWith(without.text)).toBe(true);
     expect(withShape.sections[withShape.sections.length - 1]!.id).toBe("shape");
     expect(without.sections.some((s) => s.id === "shape")).toBe(false);
     const shape = weekShapeLine(view("veto-competition"))!;
