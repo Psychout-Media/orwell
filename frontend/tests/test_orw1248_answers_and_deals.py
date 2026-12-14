@@ -142,3 +142,26 @@ def test_a_walk_and_a_new_deal_pitch_in_one_message_records_both():
     pitch["dealKind"] = "safety"
     assert go(read(P("move", room="kitchen"), pitch), eng) is True
     assert ("makeDeal", "hg1", "safety") in eng.calls
+
+
+def test_the_pitch_beside_a_walk_keeps_the_walks_queued_acts_and_notes():
+    """ORW-1629: the pitch's answer used to replace the stash, losing a queued nap, the move result and its notes."""
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    assert go(read(P("move", room="kitchen"), pitch), eng) is True
+    st = af.take_stash("u")
+    assert any(d[0] == "moveTo" for d in st["done"]) and any(d[0] == "makeDeal" for d in st["done"])
+    assert len(st["notes"]) >= 2
+
+
+def test_a_pitch_to_one_who_was_not_in_earshot_before_the_walk_is_not_struck():
+    eng = OfferEng(offer=False)
+
+    async def where(user=None, **k):
+        return {"room": "living-room", "present": [{"id": "hg2", "name": "x"}]}
+    eng.whereabouts = where
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    go(read(P("move", room="kitchen"), pitch), eng)
+    assert not [c for c in eng.calls if c[0] == "makeDeal"]

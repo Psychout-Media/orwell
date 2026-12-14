@@ -427,12 +427,12 @@ def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
     return {"id": ids[0], "name": roster[ids[0]], "kind": p["dealKind"], "terms": terms, **({"weeks": p["weeks"]} if p.get("weeks") else {})}
 
 
-async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any) -> bool:
+async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any, present_before: Any = None) -> bool:
     """Ask the engine the pitch BEFORE the narrator: it decides accept or refuse from the houseguest's own state (the player cannot talk them into what they would refuse) and records an accepted deal with its witnesses.
     The narrator is told the answer as fact to voice. True when the engine answered (the narrator's own makeDeal and the post-reply extraction then stand down for this message); False when it did not."""
     if pitch.get("social") == "form-alliance":
         return await _dispose_alliance(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
-    wa = await engine.whereabouts(user=user)
+    wa = {"present": present_before} if present_before is not None else await engine.whereabouts(user=user)
     present = (wa or {}).get("present") if isinstance(wa, dict) else None
     if isinstance(present, list) and pitch["id"] not in {p.get("id") for p in present if isinstance(p, dict) and not p.get("outOfEarshot")}:
         return _nobody_to_hear(pitch, text=text, user=user, client_msg_id=client_msg_id)
@@ -708,6 +708,9 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
                 return False
         from routes import chat_helpers as _ch
         names = _season_room_names(user) or _ch.room_names_of(wa)
+        from src import act_first as af  # noqa: F811
+        present_before = (wa or {}).get("present") if isinstance(wa, dict) else None
+        here_before = {p.get("id") for p in (present_before or []) if isinstance(p, dict) and not p.get("outOfEarshot")}
         await pm.commit_acts(acts, text=text, user=user, client_msg_id=client_msg_id, engine=engine, here=here, names=names, ctx={"roster": roster},
                              previous_reply=previous_reply, outcome="reading")
         ans2 = answer_from(res.get("proposals"), roster=roster)  # ORW-1248: "Yes, deal. I head to the kitchen." is a walk AND an answer: the answer is recorded too
@@ -716,7 +719,11 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             await _dispose_offer_answer(ans2, offer2, text=text, user=user, client_msg_id=client_msg_id, engine=engine, merge=True)
         pitch2 = pitch_from(res.get("proposals") or [], roster=roster) if ans2 is None else None  # ORW-1629: "I head to the kitchen. Deal: ..." is a walk AND a new pitch: the pitch is put to the engine too, not swallowed by the move
         if pitch2 is not None and not (isinstance(pend, dict) and (pend.get("kind") or "").strip()):
-            await _dispose_pitch(pitch2, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
+            if present_before is None or pitch2["id"] in here_before:  # said where the player WAS: a houseguest who was not in earshot before the walk did not hear it
+                kept = af.peek_stash(user)
+                await _dispose_pitch(pitch2, text=text, user=user, client_msg_id=client_msg_id, engine=engine, present_before=present_before)
+                af.merge_stash_over(user, kept)  # the pitch's answer joins the walk's stash (a queued nap, moves, notes) instead of replacing it
+                af.put_commit_memo(user or "default", client_msg_id, (af.peek_stash(user) or {}).get("notes") or [])
         await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
         await _accuse(accuse_later)
         pm._DECIDED.add(user or "")  # the post-reply move belt never writes a second, different move over this verdict
