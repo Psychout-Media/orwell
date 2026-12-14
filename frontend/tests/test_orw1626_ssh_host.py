@@ -32,11 +32,10 @@ def test_stop_serve_refuses_an_option_host_and_guards_a_good_one(monkeypatch):
         def __init__(self, *a, **k): pass
         async def __aenter__(self): return self
         async def __aexit__(self, *a): return False
-        async def post(self, url, json=None, headers=None):
+        async def post(self, url, json=None, headers=None, **kw):
             sent.append(json["command"]); return R()
 
-    monkeypatch.setattr(c.httpx, "AsyncClient", Client)
-    monkeypatch.setattr(c, "_internal_headers", lambda: {})
+    monkeypatch.setattr(c, "in_process_client", lambda *a, **k: Client())  # ORW-179: the lifecycle loop calls in process
     assert asyncio.run(c._stop_serve("s1", "-oProxyCommand=x", "")) is False and sent == []
     asyncio.run(c._stop_serve("s1", "gpu-box", ""))
     assert sent and " -- gpu-box " in sent[0]
