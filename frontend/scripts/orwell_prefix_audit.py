@@ -240,7 +240,7 @@ def _site_extractions() -> list:
     cap: list = []
     lc.llm_call_async = _capture_llm_call_async(cap)
     try:
-        for name, fn_name in (("scene+moves (merged)", "_merged_turn_extract"), ("npc-move", "_move_npc_extract"), ("player-move", "_move_player_extract")):
+        for name, fn_name in (("npc-move", "_move_npc_extract"),):
             cap.clear()
             for (lu, nar), house in zip(inputs, houses):
                 fn = getattr(al, fn_name)
