@@ -1001,7 +1001,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
         sounded: sandbox.session.overheardSound(s.event), // ORW-1526
         gist: sandbox.session.overheardGist(s.event, room), // ORW-1526
-        subject: s.initiator, // ORW-756: engine-side only (stripped at every outward projection)
+        heardAbout: s.initiator, // ORW-756: engine-side only (stripped at every outward projection; read by the secret-break pass alone)
         occupancy, knowledge: sandbox.engine.knowledge, rng,
       });
     }

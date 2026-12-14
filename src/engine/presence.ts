@@ -445,8 +445,8 @@ export function rollOverhears(deps: {
   sounded?: string;
   /** ORW-1526: what carried from it (`overheardGist`), kept beside `sounded`. Absent = none. Draws nothing. */
   gist?: string;
-  /** ORW-756: who the overheard scene was about (its speaker). ENGINE-SIDE ONLY: kept on the overhearer's fact so the secret-break and leverage consumers can key on it, and stripped at every outward projection (the player's hearing stays nameless, ORW-579/1526). Absent = none. Draws nothing. */
-  subject?: EntityId;
+  /** ORW-756: who the overheard scene was about (its speaker). ENGINE-SIDE ONLY: kept on the overhearer's fact as `heardAbout` for the secret-break pass alone (a hunch, not a held secret: barter, Fury and the expose picks never read it), and stripped at every outward projection (the player's hearing stays nameless, ORW-579/1526). Absent = none. Draws nothing. */
+  heardAbout?: EntityId;
   zoneOf?: (id: EntityId) => Zone | undefined;
 }): EntityId[] {
   const listeners: EntityId[] = [];
@@ -472,11 +472,11 @@ export function rollOverhears(deps: {
  * The one overheard item. Partial by DESIGN and by construction: the overhearer catches a strict fragment (never the whole line), so a hidden scene's full content can never reach anyone verbatim through a wall —
  * the orchestrator's vault-leak checkpoint (a full-content substring sweep) stays strict and green. Draws nothing (ORW-1523: also used for the houseguest who stays by the door of a private talk).
  */
-export function surfaceOverheard(who: EntityId, deps: { eventId: string; content: string; heard?: string; sounded?: string; gist?: string; subject?: EntityId; knowledge: KnowledgeService }): void {
+export function surfaceOverheard(who: EntityId, deps: { eventId: string; content: string; heard?: string; sounded?: string; gist?: string; heardAbout?: EntityId; knowledge: KnowledgeService }): void {
   const caught = deps.heard ?? deps.content.slice(0, Math.max(1, Math.floor(deps.content.length * PRESENCE.overhearFraction)));
   deps.knowledge.surfaceInformationTo(
     who,
-    { content: `(overheard, muffled) ${caught}…`, confidence: PRESENCE.overhearConfidence, ...(deps.subject !== undefined ? { subject: deps.subject } : {}), ...(deps.sounded !== undefined ? { sounded: deps.sounded } : {}), ...(deps.gist !== undefined ? { gist: deps.gist } : {}) },
+    { content: `(overheard, muffled) ${caught}…`, confidence: PRESENCE.overhearConfidence, ...(deps.heardAbout !== undefined ? { heardAbout: deps.heardAbout } : {}), ...(deps.sounded !== undefined ? { sounded: deps.sounded } : {}), ...(deps.gist !== undefined ? { gist: deps.gist } : {}) },
     `overheard:${deps.eventId}`,
   );
 }
