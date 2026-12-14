@@ -41,7 +41,7 @@ async function aloneWith(seed: number, user: string, dir?: string) {
   const a = npcs[0]!;
   for (const id of npcs) put(sess, id, id === a ? "living-room" : "backyard");
   for (const r of sess.live.routines?.[a] ?? []) r.strength = 0.2;
-  sess.noteConversationPartners([a]);
+  sess.noteConversationPartners([a], "strategy");
   expect(sess.live.talkHold).toMatchObject({ npc: a, private: true });
   sess.settleWorld({ messageId: "m1", worldFirst: true });
   return { mcp, sess, me, a, npcs };

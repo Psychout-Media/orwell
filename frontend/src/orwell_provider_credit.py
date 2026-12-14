@@ -145,9 +145,17 @@ def snapshot() -> dict:
     except Exception:
         balances = []
     spend = daily_spend()
+    try:  # ORW-1601: cast authoring paused on an account-wide refusal (401/402), waiting to re-author
+        from src import orwell_provider_breaker
+        paused = orwell_provider_breaker.snapshot()
+    except Exception:
+        paused = []
     parts = []
     if tripped:
         parts.append("out of credit: " + ", ".join(t["host"] for t in tripped))
+    if paused:  # one fragment however many owners are paused
+        parts.append(f"cast authoring paused for {len(paused)} owner(s) (HTTP {sorted({p['status'] for p in paused if p.get('status')})}, "
+                     f"{sum(p['count'] for p in paused)} refusal(s), next probe in {min(p['nextProbeInS'] for p in paused)}s)")
     for b in balances:
         when = time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(b["checkedAt"]))
         if b["status"] == "unknown":
@@ -159,5 +167,6 @@ def snapshot() -> dict:
     if spend:
         d = sorted(spend)[-1]
         parts.append(f"spend {d} ${spend[d]}")
-    return {"tripped": tripped, "degraded": bool(tripped), "dailySpendUsd": spend, "balances": balances,
-            "lowBalance": any(b.get("status") == "low" for b in balances), "summary": " | ".join(parts)}
+    return {"tripped": tripped, "degraded": bool(tripped or paused), "dailySpendUsd": spend, "balances": balances,
+            "lowBalance": any(b.get("status") == "low" for b in balances), "authoringPaused": paused,
+            "summary": " | ".join(parts)}
