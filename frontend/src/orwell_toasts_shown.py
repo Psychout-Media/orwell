@@ -138,6 +138,10 @@ async def after_turn(narration: str, owner, *, call=None, endpoint=None, phase: 
             if not shown and held is None:
                 return 0
             return await _settle(owner, shown, key)
+        except TimeoutError:  # the bounded write ran out of time before it reached the engine: nothing was recorded, so the next try (or the stop path) must be free to read and write this reply again
+            if _LAST.get(key) == mark:
+                _LAST.pop(key, None)
+            raise
         except asyncio.CancelledError:  # a Stop mid-write: whether the write reached the engine is unknown, so the stop path reads this same reply again (the engine's own done-check makes a repeat safe)
             if _LAST.get(key) == mark:
                 _LAST.pop(key, None)
