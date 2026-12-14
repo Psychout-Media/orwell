@@ -99,7 +99,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // House presence (0049): recorded scenes are grounded in the live occupancy — co-present
   // houseguests witness them; occupants of adjacent rooms may overhear (both directions).
   commands.setPresenceProvider(() => session.sendTimeOccupancy());
-  commands.setSceneSink((ids) => session.noteConversationPartners(ids)); // ORW-212: who the player is talking to holds the room (calm presence)
+  commands.setSceneSink((ids, kind, about, eventId) => session.noteConversationPartners(ids, kind, about, eventId)); // ORW-212: who the player is talking to holds the room (calm presence)
+  commands.setFoldedSceneSink((ids, kind, about, eventId, aloneAtScene) => session.noteFoldedSceneKind(ids, kind, about, eventId, aloneAtScene)); // ORW-1604: a display-recorded scene's kind arrives with its fold: that is where it makes the talk private
   commands.setDiaryVisitSink(() => session.noteDiaryVisit(engine.events)); // ORW-668 (0210 C2): the house sees the player go to the Diary Room (no content crosses: the sink takes none)
   // ADR 0006: someone who has turned in for the night neither witnesses nor overhears a player scene.
   commands.setAwakeProvider(() => session.awakeIds());
