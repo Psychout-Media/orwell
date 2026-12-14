@@ -26,6 +26,11 @@ def start_turn(user) -> None:
     _FELL_BACK_THIS_TURN.discard(user or "default")
 
 
+def end_turn(user) -> None:
+    """ORW-1629: the turn is over, however it ended: nothing read for it stands for whatever runs next (the next player turn also clears it at its own start)."""
+    start_turn(user)
+
+
 def turn_reading_failed(user) -> bool:
     """ORW-1578: a reading was made for this turn and did not come back; then nothing may be refused to the storyteller on the strength of "nobody read an act"."""
     return (user or "default") in _FELL_BACK_THIS_TURN
