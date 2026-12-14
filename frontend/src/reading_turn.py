@@ -137,7 +137,7 @@ async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Op
             return None  # a card decision is open: the card owns the turn
         wa = await engine.whereabouts(user=user)
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
-        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
+        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") in ("active", "jury")}  # ORW-1248: a juror is named too (askJuror asks one); the engine decides what any act toward them can do
         from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE, _HOUSE_ROOMS
         kw: dict = {}
         if call is None:
