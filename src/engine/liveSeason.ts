@@ -1097,7 +1097,7 @@ export interface LiveSeasonState {
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-48: chore quarrels by pair (sorted ids joined with "|"): how many, and how many of them the player saw. Engine-only; a played game only. */
-  choreFeuds?: Record<string, { n: number; seen: number; /** what it is about, kept so a repeat is the same sore point */ subject?: string; /** ORW-1611 review: each side's routine behind it (its key; "" for none) and the first clash's room, so the line can use a side's authored words once the player knows that routine (`subject` never carries them) */ picks?: string[]; place?: string; /** the one that was heard through the house has happened */ blown?: true }>;
+  choreFeuds?: Record<string, { n: number; seen: number; /** what it is about, kept so a repeat is the same sore point */ subject?: string; /** ORW-1611 review: each side's routine behind it (its key; "" for none) and the first clash's room, so the line can use a side's authored words once the player knows that routine (`subject` never carries them) */ picks?: string[]; place?: string; /** the one that was heard through the house has happened */ blown?: true; /** ORW-1611 slice 2: the step at the last clash (read from the clashes and the pair's reads; engine-only, never projected) */ step?: number; /** ORW-1611 (12-14 ruling): the subject was written from the pair's own earlier clash, slight or betrayal on record (no routine picks then) */ fromHistory?: true }>;
   /** ORW-47: waking hours each houseguest with a stake in the player has gone without seeing them (`at` = the last hour counted). Engine-only; a played game only. */
   scarce?: { at: number; hours: Record<string, number>; /** the last in-game day somebody said it out loud */ toldDay?: number };
   /** ORW-821: how heavy today has been for each houseguest (0..1); gone at the wake. Engine-only; a played game only. */
@@ -4252,7 +4252,7 @@ function playSecretVeto(s: LiveSeasonState, ctx: SeasonCtx, holder: EntityId, op
 function playedSecretVetoReplacement(s: LiveSeasonState, ctx: SeasonCtx, holder: EntityId, staying: EntityId, options: EntityId[]): EntityId {
   const hoh = s.hoh!;
   // The breakdown is filed as the secret-veto kind; the HOH's stated reason is a replacement's, as for any replacement they name.
-  return npcReplacementPick(s, ctx, holder, options, staying, (w) => { recordWhy(s, hoh, { ...w, kind: "secret-veto-replacement" }); noteStatedReason(s, ctx, hoh, w); });
+  return npcReplacementPick(s, ctx, holder, options, staying, (w) => { recordWhy(s, hoh, { ...w, kind: "secret-veto-replacement" }); noteStatedReason(s, ctx, hoh, w); }, true);
 }
 
 /** The pre-ORW-581 secret-veto read (threat, paranoia, memory), kept for headless sims so their seeded seasons stay byte-identical. */
@@ -4367,14 +4367,15 @@ function npcVetoSave(s: LiveSeasonState, ctx: SeasonCtx): EntityId | undefined {
 
 /** The NPC HOH's replacement read (shared by the one-beat resolution, the staged ceremony and, in a played game, the secret-veto replacement; no rng).
  *  `remaining` is the nominee left on the block (the veto's other nominee unless given); `why` is where the reason is recorded. */
-function npcReplacementPick(s: LiveSeasonState, ctx: SeasonCtx, saved: EntityId, options: EntityId[], remaining: EntityId = otherNominee(s, saved), why: WhySink = reasonSinkFor(s, ctx, s.hoh!)): EntityId {
+function npcReplacementPick(s: LiveSeasonState, ctx: SeasonCtx, saved: EntityId, options: EntityId[], remaining: EntityId = otherNominee(s, saved), why: WhySink = reasonSinkFor(s, ctx, s.hoh!), secretVeto = false): EntityId {
   return replacementPick(s.hoh!, remaining, options, s.active, ctx.rel, {
     blocs: currentBlocs(s, ctx),
     mood: ctx.emotionalOf?.(s.hoh!) ?? 0.5, paranoiaMult: ctx.paranoiaMult,
     style: ctx.nominationStyleOf?.(s.hoh!),
     target: s.nominationTarget,
     ...(ctx.campaignPushFor ? { campaignPush: (t: EntityId) => ctx.campaignPushFor!(t, s.hoh!) } : {}),
-    ...(ctx.memoryTiltFor ? { memoryPush: (t: EntityId) => ctx.memoryTiltFor!(t, s.hoh!) } : {}),
+    // ORW-1631: the secret-veto replacement reads the ledger through the ORWELL_ENDGAME_MEMORY provider (the same tilt, bounded [-1, 1]; switch off => no memory term there); every other replacement keeps the generic memory read.
+    ...((secretVeto ? ctx.endgameMemoryFor : ctx.memoryTiltFor) ? { memoryPush: (t: EntityId) => (secretVeto ? ctx.endgameMemoryFor! : ctx.memoryTiltFor!)(t, s.hoh!) } : {}),
     ...(ctx.moodTiltFor ? { moodPush: (t: EntityId) => ctx.moodTiltFor!(t, s.hoh!) } : {}),
     ...(ctx.drivePushFor ? { drivePush: (t: EntityId) => ctx.drivePushFor!(t, s.hoh!) } : {}),
     ...(ctx.beliefTiltFor ? { beliefPush: (t: EntityId) => ctx.beliefTiltFor!(t, s.hoh!) } : {}),

@@ -2253,6 +2253,11 @@ def setup_admin_health_routes() -> APIRouter:
             from src import belt_state_persist, orwell_retry_policy
             belt_state_persist.save_now()
             orwell_retry_policy.flush()
+        try:
+            from src import turn_outcomes
+            out["modelTurns"] = turn_outcomes.snapshot()   # ORW-1475: the post-takeover watch reads the first real turn's result
+        except Exception:  # failsoft-ok: the watch treats a missing field as "no turn yet"
+            pass
         out["castActivityAgeS"] = None
         try:
             import os as _os

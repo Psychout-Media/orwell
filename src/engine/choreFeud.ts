@@ -1,4 +1,6 @@
 import { cleanRoutineWords, type Routine } from "./routines";
+import { RELATIONSHIP_CONSTANTS, type EdgeSignals } from "./relationshipConstants";
+import { HOUSE_LIFE } from "./houseLifeConstants";
 
 /** ORW-48: what a pair's chore quarrel is about, and when it boils over. Pure data and keyed picks: no rng stream, no I/O, no Vault. */
 export const CHORE_FEUD = {
@@ -8,7 +10,45 @@ export const CHORE_FEUD = {
   hearerShare: 0.25,
   /** ORW-1611: the spark a pair's boiling-over hands the 0091 trigger check, for each of the two (a betrayal scene is 1, a conflict scene 0.8). */
   blowUpSpark: 1,
+  /**
+   * ORW-1611 slice 2: the feud's step is read, not stored: the clashes on the subject plus the pair's own reads of each other. A read is sore below the house-life friction line
+   * (`HOUSE_LIFE.frictionAffinity`) and threatened above the threat a houseguest starts with; `readWeight` is how many clashes a full point of that is worth; the heat is held between
+   * `heatFloor` and `heatCeiling`. The blow-up still never comes before the third clash (`feudBoilsOver`); a pair whose reads recovered can stay under it for good.
+   */
+  readWeight: 4,
+  heatFloor: -2,
+  heatCeiling: 6,
+  /** ORW-1611 slice 2: the player seen taking one side of a feud: the other one's read of the player takes this share of a conflict. */
+  sideShare: 0.5,
 } as const;
+
+/** The reads that make a feud's heat: each of the pair's read of the other. */
+export type FeudRead = Pick<EdgeSignals, "affinity" | "threat">;
+
+/**
+ * ORW-1611 slice 2: a feud's step: the clashes on its subject (`n`) plus the heat of the pair's reads of each other (soreness below the friction line and threat above the calm start,
+ * averaged over both directions). A pair that warms (the player calming it, or the house) has a lower step; one that sours, a higher one. Pure; never shown to anyone.
+ */
+export function feudStep(n: number, reads: readonly FeudRead[]): number {
+  if (!reads.length) return n;
+  const c = CHORE_FEUD;
+  const sore = reads.reduce((acc, r) => acc + (HOUSE_LIFE.frictionAffinity - r.affinity) + (r.threat - RELATIONSHIP_CONSTANTS.baseline.threat), 0) / reads.length;
+  return n + Math.max(c.heatFloor, Math.min(c.heatCeiling, c.readWeight * sore));
+}
+
+/**
+ * ORW-1611 slice 2: the feud boils over at this clash: the third or later on its subject, its step at the top, and the pair's reads still sore (the heat, `step - n`, not below 0).
+ * Review of #4334: with the step alone, the clash count outgrew the heat floor (from the fifth clash the step was at least 3 whatever the reads), so a pair whose reads recovered
+ * boiled over anyway. Now a pair whose reads recovered holds off for good, as the constants promise.
+ */
+export function feudBoilsOver(n: number, step: number): boolean {
+  return n >= CHORE_FEUD.blowUpAt && step >= CHORE_FEUD.blowUpAt && step - n >= 0;
+}
+
+/** ORW-1611 slice 2: the directions that take the holder's side against the other of the pair (stoking it); the rest calm it or leave it. */
+export function takesSide(direction: string): boolean {
+  return direction === "cooler" || direction === "less-trust" || direction === "more-threatened" || direction === "less-aligned";
+}
 
 /** Where and when the clash happened (the first clash's own facts). */
 export interface ChoreClash {
@@ -60,4 +100,19 @@ export function subjectFromWords(parts: readonly string[], place: string): strin
 export function choreSubject(sheets: readonly (readonly Routine[])[], clash: ChoreClash, roll: (key: string) => number, known: (side: number, r: Routine) => boolean = () => false): string {
   const parts = feudPicks(sheets, clash, roll).flatMap((r, i) => (r ? [routineWords(r, known(i, r))] : []));
   return subjectFromWords(parts, clash.place);
+}
+
+/** What the pair's own record holds of an earlier real clash or slight between them: the kind the engine filed it under, and the room if it was in one. */
+export interface PairHistory {
+  kind: string;
+  place?: string;
+}
+
+/**
+ * ORW-1611 (Coordinator ruling 12-14): a pair's quarrel is about what actually happened between the two, not a habit: their last real clash, slight or betrayal on record. The phrase is
+ * written from that event's own facts (the kind the engine filed it under, its room), never a table. Only when the pair has no such history does the subject fall back to the pair's routines.
+ */
+export function historySubject(h: PairHistory): string {
+  const kind = words(h.kind).trim() || "clash";
+  return `the ${kind} they already had${h.place ? ` in the ${words(h.place)}` : ""}`;
 }

@@ -21,6 +21,7 @@ import { fixturesForBrief, roomPhrase } from "../domain/houseFixtures";
 import type { BriefSeenState, GameStateView, ShowBriefReq, ShowBriefView } from "../ports/GameSession";
 import { neutralizeForPrompt } from "./castingIntake";
 import { MILESTONE_LABEL, milestoneLabel } from "./daySchedule";
+import { weekShapeLine } from "./weekShape";
 
 /** The quoted tail of the last scene is capped (about 40 words). */
 export const BRIEF_LAST_SHOWN_MAX_CHARS = 320;
@@ -309,7 +310,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
     "SHOW BRIEF. Built by the engine for this turn from what the player can see; it is the truth about the show right now.",
     "If it disagrees with the chat above, THE BRIEF WINS. The headings below always come in this order.",
   ].join("\n");
-  const sections: Array<{ id: "header" | "now" | "changed" | "established" | "canon" | "threads" | "open" | "used"; text: string }> = [
+  const sections: Array<{ id: "header" | "now" | "changed" | "established" | "canon" | "threads" | "open" | "used" | "shape"; text: string }> = [
     { id: "header" as const, text: header },
     { id: "now" as const, text: now.join("\n") },
     { id: "changed" as const, text: changed.join("\n") },
@@ -327,6 +328,9 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   // 7. ALREADY USED (ORW-510): the narration's own recent openings, closers and per-houseguest habits (those HERE only), so it varies.
   const used = usedSection?.(hereIds);
   if (used) sections.push({ id: "used" as const, text: used });
+  // 8. THE WEEK'S SHAPE (ORW-279 slice 1): one short line from the player-visible schedule and ceremony state; absent without a schedule, so older briefs are byte-identical.
+  const shape = weekShapeLine(view);
+  if (shape) sections.push({ id: "shape" as const, text: shape });
   const text = sections.map((s) => s.text).join("\n\n");
   const nextSeen: BriefSeenState = {
     v: 1,

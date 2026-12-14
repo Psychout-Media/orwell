@@ -74,6 +74,13 @@ def is_internal_tool_request(request: Request) -> bool:
         return False
 
 
+def auth_disabled() -> bool:
+    """True when ``AUTH_ENABLED`` is switched off, read live from the environment each call. The EXACT rule `require_admin` and `require_entitlement` use
+    (`.lower()` with no `.strip()`: a value like "false\n" or " false" does NOT switch auth off). Every place that treats auth as off calls this, so two readers can
+    never disagree about whether it is on (ORW-1615)."""
+    return os.getenv("AUTH_ENABLED", "true").lower() == "false"
+
+
 def require_admin(request: Request):
     """Raise 403 if the current user isn't an admin.
     Allows access when auth is explicitly disabled, or for the tool layer's in-process call
@@ -83,7 +90,7 @@ def require_admin(request: Request):
         return
 
     auth_mgr = getattr(request.app.state, "auth_manager", None)
-    if os.getenv("AUTH_ENABLED", "true").lower() == "false":
+    if auth_disabled():
         return
     if not auth_mgr or not auth_mgr.is_configured:
         raise HTTPException(403, "Admin only")
@@ -130,7 +137,7 @@ def require_entitlement(request: Request, entitlement: str):
     if is_internal_tool_request(request):
         return
 
-    if os.getenv("AUTH_ENABLED", "true").lower() == "false":
+    if auth_disabled():
         return
     auth_mgr = getattr(request.app.state, "auth_manager", None)
     if not auth_mgr or not auth_mgr.is_configured:

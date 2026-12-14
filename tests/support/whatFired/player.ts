@@ -49,6 +49,13 @@ export interface PlayOpts {
   /** ORW-1569: the player walks the house like a real one (seeded, on its own stream): now and then they go to a neighbouring room, so walk-ins, interruptions and room features get a chance. */
   roams?: boolean;
   /**
+   * ORW-1633: measure what the plain script cannot see. The nightly turns it on (every run of a seed: baseline, restart and ablation alike, so they still compare); the real-path tests and the mix guard do not.
+   * (1) the narrator's reads on some talk turns (`getMomentPrompt`, `npcVoice`, `playerReceipts`), as the front end makes them every turn, so a flag that only changes what the narrator is handed is traced;
+   * (2) one traced post-crown read (`seasonRetrospective`, `hallOfFame`), so a flag that only acts after the crown is compared; (3) a few moves a real player makes that the rotation never does:
+   * asking the house where an out-of-view houseguest is, an open-ended hang-out on the Day-1 morning, an assurance said with a second houseguest listening, a houseguest telling the room what they heard about the player.
+   */
+  measureMore?: boolean;
+  /**
    * ORW-1575 (with `survive`): the social player. Before HOSTILE_FROM_WEEK, whatever the survival script leaves free goes to talk, mostly with the same few houseguests: no assurances, confiding, alliances of their own
    * making or deals outside the lobbying the survival script already does. From that week on it plays the usual rotation. Over 12 seeds it lasted longer than plain `survive`; asking for deals and alliances early lasted no longer.
    */
@@ -190,6 +197,11 @@ export const ACTIVE_SEEDS: readonly number[] = [12, 30];
 
 /** ORW-1569: how often (per talk turn) a roaming player goes next door. */
 export const ROAM_CHANCE = 0.15;
+/** ORW-1633 (`measureMore`): every Nth talk turn reads what the narrator is handed; every Mth asks the house where someone out of view is. */
+export const NARRATOR_READ_EVERY = 24;
+export const SEARCH_EVERY = 16;
+/** ORW-1633: the Day-1 morning, played open-ended (no stated wait) for the first this-many messages, so an approach after the toast can come. */
+export const OPEN_MORNING_MESSAGES = 240;
 
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const { seed } = opts;
@@ -377,6 +389,30 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: t % 4 === 1 ? "we plan the week together" : "we talk about home and laugh for a while", kind: t % 4 === 1 ? "strategy" : "bonding" });
   };
 
+  /** ORW-1633: the scene's named witnesses: the player and `npc`, plus `other` on every second such turn when `measureMore` is on and two are here. */
+  const listening = (npc: string, other: string, t: number): string[] => (opts.measureMore === true && other !== npc && (t >> 4) % 2 === 1 ? ["player", npc, other] : ["player", npc]);
+  /** ORW-1633: the reads and moves `measureMore` adds to a talk turn. Reads go through `read` (traced in the narrator view, not counted as tried); moves through `social`. */
+  let toldAboutMe = false;
+  const measureTurn = async (t: number, present: readonly string[]): Promise<void> => {
+    if (t % NARRATOR_READ_EVERY === 3) {
+      await read("getMomentPrompt", {});
+      if (present.length) await read("npcVoice", { id: present[t % present.length]! });
+      await read("playerReceipts", {});
+    }
+    if (t % SEARCH_EVERY === 7) {
+      const out = outNow(), here = new Set(present);
+      const away = ((sess().house?.npcs ?? []) as Array<{ id: string }>).map((x) => x.id).filter((id) => !here.has(id) && !out.has(id));
+      if (away.length) await social("whereabouts", { search: true, lookingFor: away[t % away.length]! });
+    }
+    if (msg < OPEN_MORNING_MESSAGES && (sess().live?.dayNumber ?? 1) === 1 && sess().live?.timeOfDay === "morning" && t % 4 === 1) await social("hangOut", {});
+    // once a season (it turns the listeners on whoever the tale is about, so a repeated one would end the player's game early and cost the late weeks their coverage)
+    if (!toldAboutMe && week >= PROBE_FROM_WEEK && present.length >= 2) {
+      toldAboutMe = true;
+      const [teller, listener] = [present[t % present.length]!, present[(t + 1) % present.length]!];
+      await social("recordInteraction", { initiator: teller, witnessSet: ["player", teller, listener], content: "they tell the room what they heard about me", kind: "gossip", heardAboutMe: { nature: "targeting", from: teller } });
+    }
+  };
+
   const talk = async (t: number): Promise<void> => {
     let wa = await read("whereabouts", {});
     if (opts.roams === true && roam() < ROAM_CHANCE) {
@@ -384,6 +420,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       if (rooms.length) { await social("moveTo", { room: rooms[Math.floor(roam() * rooms.length)]! }); wa = await read("whereabouts", {}); }
     }
     const present: string[] = (wa?.present ?? []).map((x: { id: string }) => x.id).filter((id: string) => id !== "player");
+    if (opts.measureMore === true) await measureTurn(t, present);
     // answer an approach first: a houseguest who came to the player is spoken to (a bonding approach warmly, a probing one carefully)
     const inits = (await read("socialInitiatives", {})) as Array<{ houseguest: { id: string }; motive: string }> | null;
     if (inits?.length) { const a = inits[0]!; await social("recordInteraction", { initiator: a.houseguest.id, witnessSet: ["player", a.houseguest.id], content: a.motive === "bond" ? "they came over to talk and we got along" : "they came over to feel me out and I gave little away", kind: a.motive === "bond" ? "bonding" : "strategy" }); }
@@ -406,8 +443,9 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       case 0: case 5: case 9: case 13: await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we talk about home and laugh for a while", kind: SCENES[t % SCENES.length] }); break;
       case 1: if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we get to know each other over a long talk", kind: "bonding" }); else if (opts.survive === true && await askNextDealKind(npc, other)) break; else { const d = await pitchDeal({ with: npc, kind: DEALS[(t >> 4) % DEALS.length], terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(npc); } break;
       case 2: await social("confide", { npcId: npc }); break;
-      case 3: await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "I tell them they are safe with me this week", kind: "alliance", assurance: { kind: "safe" } }); break;
-      case 4: await social("recordInteraction", { initiator: npc, witnessSet: ["player", npc], content: "they tell me I am safe with them this week", kind: "alliance", assurance: { kind: "vote" } }); break;
+      // ORW-1633 (`measureMore`): now and then the assurance is said with a second houseguest listening (who heard it is part of what is remembered)
+      case 3: await social("recordInteraction", { initiator: "player", witnessSet: listening(npc, other, t), content: "I tell them they are safe with me this week", kind: "alliance", assurance: { kind: "safe" } }); break;
+      case 4: await social("recordInteraction", { initiator: npc, witnessSet: listening(npc, other, t), content: "they tell me I am safe with them this week", kind: "alliance", assurance: { kind: "vote" } }); break;
       case 6: if (present.length >= 2) { const r = await social("formAlliance", { name: `Alliance ${t}`, members: [npc, other] }); allianceId = r?.id ?? r?.allianceId ?? allianceId; } break;
       case 7: if (allianceId) await social("joinAlliance", { allianceId }); break;
       case 8: if (hostile && t % 64 === 8) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we argue about the last vote", kind: "conflict" }); else await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we plan the week together", kind: "strategy" }); break;
@@ -447,6 +485,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   };
 
   rec.stopped = "cap";
+  let roomWas: { me: string; here: Set<string> } | null = null, hourWas: number | null = null, roomChanges = 0, gameHours = 0;
   for (; msg < maxMessages && !finished; msg++) {
     await must("noteMessage", { messageId: `m${msg}` }, msg);
     if (opts.saveDir && msg % 10 === 0) await new Promise<void>((r) => setImmediate(r)); // the durable store syncs in the background: let it, or its files pile up in a loop that never yields
@@ -472,6 +511,15 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const out = !!sess().live?.evictionOrder?.includes(sess().house?.player?.id);
     if (out && rec.playerOutWeek === undefined) rec.playerOutWeek = week;
     while (stampedUpTo < evs.length) stamp[stampedUpTo++] = { msg, week, out };
+    { // ORW-1243 (TC-2.3, acceptance 4): entrances and exits of the player's room, and the game hours they happened over; counts only, read off the presence map whatever path moved people
+      const me = sess().house?.player?.id, pres = sess().presence as Map<string, string> | undefined, h = sess().inGameAbsHour?.() as number | undefined;
+      if (me !== undefined && pres) {
+        const here = new Set<string>([...pres].filter(([id, r]) => id !== me && r === pres.get(me)).map(([id]) => id));
+        if (roomWas !== null && roomWas.me === pres.get(me)) for (const id of new Set([...here, ...roomWas.here])) if (here.has(id) !== roomWas.here.has(id)) roomChanges++;
+        roomWas = { me: pres.get(me) as string, here };
+      }
+      if (h !== undefined) { if (hourWas !== null && h > hourWas && !out) gameHours += h - hourWas; hourWas = h; } // hours count only while the player is in the house: after an eviction their room changes stop, so spectator hours would dilute the rate
+    }
     const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]), ...(trackView ? { nv: narratorView } : {}) };
     if (msg % sampleEvery === 0) row.st = sampleState();
     rec.trace.push(row);
@@ -488,8 +536,19 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       rt = mk(); ({ call, admin } = bind()); // a fresh runtime over the same durable save: the game resumes from disk
     }
   }
+  // ORW-1633 (`measureMore`): one traced read after the crown, so a flag that only changes the post-season views (the edit, the reunion) is compared like any other turn
+  if (finished && opts.measureMore === true && rec.stopped !== "diverged" && rec.stopped !== "watched") {
+    await read("seasonRetrospective", {}); await read("hallOfFame", {});
+    const evs = events();
+    const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]), st: sampleState(), ...(trackView ? { nv: narratorView } : {}) };
+    rec.trace.push(row);
+    const b = opts.against?.[msg];
+    if (opts.against && (!b || b.ev !== row.ev || b.last !== row.last || (b.st !== undefined && b.st !== row.st) || (b.nv !== undefined && b.nv !== row.nv))) { rec.stopped = "diverged"; rec.divergedAt = msg; finished = false; }
+    msg++;
+  }
   if (finished) rec.stopped = "finished";
   rec.milestones = milestonesOf(sess().snapshot()?.live ?? {}, finished ? await read("seasonRetrospective", {}) : null, rt.registry.sandboxFor(user).engine.knowledge.knownTo("player" as never));
+  rec.milestones = { ...rec.milestones, "player-room changes": roomChanges, "game hours played": Math.round(gameHours) };
   await opts.after?.({ sess: sess(), engine: rt.registry.sandboxFor(user).engine, call });
   rec.finished = finished; rec.messages = msg; rec.week = week;
   const evs = events();

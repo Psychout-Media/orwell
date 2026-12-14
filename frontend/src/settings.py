@@ -67,6 +67,11 @@ DEFAULT_SETTINGS = {
     # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
     # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
     "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness"],  # ORW-1253: a reply that speaks for the player is rewritten; ORW-1304: so is one where a houseguest says a secret they do not know
+    # ORW-1253: every save writes the whole merged dict, so a box that saved settings under an older default holds that older go-live list and would never get the rules added since.
+    # A saved file whose version is below this one has its list upgraded once (`_migrate_go_live_rules`): a list equal (as a set) to a list this repo once shipped as the default becomes
+    # the current default; any other list was edited by hand and stands. The version is then written, so a list edited after the upgrade (the rollback) is never touched again.
+    "game_one_check_go_live_rules_version": 2,
+    "game_slow_turn_ms": 30000,  # ORW-1640: a turn whose whole reply takes longer than this (ms) is flagged slow (turn:slow on /admin/status)
 
     # ORW-1306 (TC-4.7, one check S13, DARK): with the one check active, switch OFF the stitching and continuation machinery (orphan-continuation cut, replay guard, announcement tail, the
     # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
@@ -857,6 +862,7 @@ def load_settings() -> dict:
             raise ValueError("settings must be an object")
         saved = _migrate_legacy_hard_max(saved)
         saved = _migrate_one_check_golive(saved)
+        saved = _migrate_go_live_rules(saved)
         merged = {**DEFAULT_SETTINGS, **saved}
     except (FileNotFoundError, PermissionError, json.JSONDecodeError, ValueError):
         merged = dict(DEFAULT_SETTINGS)
@@ -907,6 +913,52 @@ def _migrate_one_check_golive(saved: dict) -> dict:
             logger.warning("settings: the one check is live; dropped the saved pre-go-live values of %s", ", ".join(stale))
     except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
         logger.debug("settings: could not persist the one-check go-live migration: %s", e)
+    return migrated
+
+
+# ORW-1253: the go-live lists this repo shipped as the default before the current one, oldest first (ORW-1249 C.2; then ORW-1253 added player-voice). Append the outgoing default
+# here and bump `game_one_check_go_live_rules_version` whenever the default list changes.
+_PRIOR_GO_LIVE_DEFAULTS = (
+    ("fact-judge", "scene-breaker"),
+    ("fact-judge", "scene-breaker", "player-voice"),
+)
+
+
+def _migrate_go_live_rules(saved: dict) -> dict:
+    """ORW-1253 versioned migration of `game_one_check_go_live_rules`. Runs once per version: a saved list that equals (as a set) a previously shipped default is replaced by the current default,
+    so an install that only ever persisted the default gets the rules added since (player-voice first); a list that matches no shipped default was chosen by hand and is kept. Either way the
+    version is written, so a list edited after this (by hand or by the admin route) is never changed again. Applied in memory always, written back once (best effort)."""
+    key, vkey = "game_one_check_go_live_rules", "game_one_check_go_live_rules_version"
+    want = DEFAULT_SETTINGS[vkey]
+    have = saved.get(vkey)
+    if isinstance(have, int) and not isinstance(have, bool) and have >= want:
+        return saved
+    migrated = dict(saved)
+    cur = saved.get(key)
+    upgraded = isinstance(cur, list) and all(isinstance(r, str) for r in cur) and set(cur) in [set(d) for d in _PRIOR_GO_LIVE_DEFAULTS]
+    if upgraded:
+        migrated[key] = list(DEFAULT_SETTINGS[key])
+    migrated[vkey] = want
+    try:
+        import json
+        from core.atomic_io import atomic_write_json
+        # Write the two fields onto a FRESH read of the file, not the snapshot this load took: a settings save that landed in between is kept.
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
+                fresh = json.load(fh)
+            if not isinstance(fresh, dict):
+                fresh = dict(saved)
+        except Exception:  # noqa: BLE001 - unreadable now: fall back to the snapshot
+            fresh = dict(saved)
+        out = dict(fresh)
+        if upgraded and fresh.get(key) == cur:   # only if nobody changed the list since this load
+            out[key] = list(DEFAULT_SETTINGS[key])
+        out[vkey] = want
+        atomic_write_json(SETTINGS_FILE, out, indent=2)
+        if upgraded:
+            logger.warning("settings: the saved go-live rules were an older default; upgraded to %s", ", ".join(migrated[key]))
+    except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
+        logger.debug("settings: could not persist the go-live rules migration: %s", e)
     return migrated
 
 
