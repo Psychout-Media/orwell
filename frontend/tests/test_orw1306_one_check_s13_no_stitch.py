@@ -43,7 +43,7 @@ def _settings(monkeypatch, one_check=True, no_stitch=True):
 def test_the_setting_is_off_by_default_and_inert_without_the_check(monkeypatch):
     from src import agent_loop as al
     from src import settings as st
-    assert st.DEFAULT_SETTINGS["game_one_check_no_stitch"] is False
+    assert "game_one_check_no_stitch" not in st.DEFAULT_SETTINGS  # ORW-1306: unset, it follows the deployment
     _settings(monkeypatch, one_check=False, no_stitch=True)
     assert not al.one_check_no_stitch("game")
     _settings(monkeypatch, one_check=True, no_stitch=True)
@@ -112,3 +112,22 @@ def test_with_the_flag_the_replay_guard_does_not_cut_a_round_the_check_judges_wh
 def test_without_the_flag_the_replay_guard_cuts_as_today(monkeypatch):
     shown, _ = _replay_turn(monkeypatch, False)
     assert "sits back down" not in shown, shown
+
+
+def test_unset_it_follows_the_deployment(monkeypatch):
+    """ORW-1306: production keeps the paths until the measurement passes; a non-production deployment runs the dev season with them off; an explicit setting wins."""
+    from src import agent_loop as al
+    from src import settings as st
+    monkeypatch.setattr(st, "get_setting", lambda k, d=None: d)
+    monkeypatch.delenv("ORWELL_DEPLOYMENT", raising=False)
+    assert al._no_stitch_setting() is False
+    monkeypatch.setenv("ORWELL_DEPLOYMENT", "dev")
+    assert al._no_stitch_setting() is True
+    monkeypatch.setattr(st, "get_setting", lambda k, d=None: False if k == "game_one_check_no_stitch" else d)
+    assert al._no_stitch_setting() is False
+
+
+def test_the_guards_below_the_turn_loop_stand_down_with_the_paths_off():
+    """ORW-1306: the scene screen, the emptied-chunk cutaway, the round-end excision and the opener refire read the same per-turn switch."""
+    for needle in ("not _no_stitch_now() and not ((oc_report", "and not emptied_by_count and not _no_stitch_now()", "if _no_stitch_now():  # ORW-1306: no excision", "and not _premiere_opener_refire_used and not _oc_no_stitch"):
+        assert needle in SRC, needle
