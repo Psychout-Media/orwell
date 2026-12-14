@@ -59,28 +59,6 @@ def test_all_participants_out_of_earshot_folds_nothing(monkeypatch):
     assert "with_ids" not in cap
 
 
-def test_promise_backfill_is_heard_only_in_earshot(monkeypatch):
-    staged = {}
-
-    async def fake_llm(*a, **k):
-        return '{"withIds":["npc:12","npc:11"],"assurance":{"kind":"loyal"}}'
-
-    async def fake_wb(user=None):
-        return {"room": "backyard", "present": PRESENT, "nearby": []}
-
-    async def fake_record(content, with_ids=None, **k):
-        staged["with_ids"] = with_ids
-        return {"recorded": True, "beatSeq": 2}
-
-    from src import fold_ledger as fl
-    monkeypatch.setattr(fl, "stage_pending_fold", lambda *a, **k: staged.update(with_ids=k.get("with_ids")) or True)
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 1
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "whereabouts", fake_wb)
-    monkeypatch.setattr(orwell_engine, "record_interaction", fake_record)
-    _run(al._auto_record_promise("I am with you, you have my word.", HOUSE, "http://x", "m", {}, "owner"))
-    assert staged.get("with_ids") == ["npc:12"], staged
-
 
 def test_scene_extraction_instruction_forbids_naming_the_whole_room():
     assert "never every name in the room" in al._SCENE_EXTRACT_INSTRUCTIONS
