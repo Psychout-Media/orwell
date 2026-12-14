@@ -3,6 +3,8 @@ import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { renderGameContext } from "../../src/engine/momentPrompts";
+import { roomsBetween, type Room } from "../../src/domain/house";
+import { arrivalSpotFor } from "../../src/engine/houseTour";
 
 /** ORW-1220 / ORW-1221 - the player's own walk-in is told to the narrator from the REAL engine payload, and the tour does not re-roll the house on every player message. Roles only. */
 type Live = { premiereEntrance: { order: string[]; arrived: number; playerPos: number } };
@@ -48,13 +50,19 @@ describe("ORW-1221: the tour does not re-roll the house on a player message", ()
     const snap = (): string => JSON.stringify([...(s as unknown as { presence: Map<string, string> }).presence.entries()].sort());
     const occ = (): Map<string, string> => (s as unknown as { presence: Map<string, string> }).presence;
     s.whereabouts();
-    // messages bring arrivals now (ORW-1524): across every one of them, nobody already placed is moved while the arrivals are still coming
+    // messages bring arrivals now (ORW-1524): across every one of them, nobody already placed is re-rolled while the arrivals are still coming.
+    // ORW-1568: a houseguest still WALKING to their spot (in through the front door, room by room) moves, but only ever nearer to the one spot they end in; a re-roll would take them elsewhere
+    const moved: Array<{ id: string; from: string; to: string; m: number }> = [];
     for (let m = 1; m <= 8 && pe.arrived < pe.order.length - 1; m++) {
       const before = new Map(occ());
       const inside = pe.order.slice(0, pe.arrived);
       s.noteMessage({ messageId: `m${m}` }); s.whereabouts();
-      expect(inside.filter((id) => id !== "player" && before.get(id) !== occ().get(id)), `message ${m}`).toEqual([]);
+      for (const id of inside) if (id !== "player" && before.get(id) !== occ().get(id)) moved.push({ id, from: before.get(id)!, to: occ().get(id)!, m });
     }
+    const hops = (a: string, b: string): number => (a === b ? 0 : roomsBetween(a as Room, b as Room).length + 1);
+    const seed = (s as unknown as { gameSeed: number }).gameSeed;
+    const spot = (id: string): string => arrivalSpotFor(seed, id, pe.order.indexOf(id));
+    for (const x of moved) expect(hops(x.to, spot(x.id)), `message ${x.m}: ${x.id} walks nearer to their one spot`).toBeLessThan(hops(x.from, spot(x.id)));
     expect(snap().length).toBeGreaterThan(2);
   });
   it("ORW-1524 (Ryne 12-06, replaces the 12-01 living-room hold): arrivals stand in the open common area, in pockets as the crowd grows", () => {

@@ -10,7 +10,8 @@ export interface HouseTheme {
   readonly id: string;
   readonly name: string;
   readonly pitch: string;
-  readonly rooms: Readonly<Record<Room, { readonly name: string; readonly look: string }>>;
+  /** ORW-1568: `card` is the room's own written card (an authored house only; the writer's words for stepping into it the first time). Absent ⇒ the look is used alone as the room-description fallback. */
+  readonly rooms: Readonly<Record<Room, { readonly name: string; readonly look: string; readonly card?: string }>>;
 }
 
 export const HOUSE_THEMES: readonly HouseTheme[] = [
