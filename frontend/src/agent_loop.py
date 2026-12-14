@@ -11114,6 +11114,11 @@ async def _stream_agent_loop_impl(
                 _cc_plan = _cc.commit_plan([c for c, _s in relevant], _extract_last_user_message(messages) or "", rooms=_cc_rooms, room_names=_cc_wh.get("roomNames"), here=_cc_wh.get("room"),
                                            claimed_room_id=_cc.claimed_room(relevant[0][1], _cc_wh))
                 _cc_done = []
+                from src import shadow_extract as _sx_cc
+                if _sx_cc.enabled():  # ORW-1299: in shadow the plan is counted, not committed
+                    for _cc_tool, _cc_args in _cc_plan:
+                        _sx_cc.note_claim_commit(owner, _cc_tool)
+                    _cc_plan = []
                 for _cc_tool, _cc_args in _cc_plan:
                     _cc_json = json.dumps(_cc_args)
                     events.append(f'data: {json.dumps({"type": "tool_start", "tool": _cc_tool, "command": _cc_json, "round": round_num})}\n\n')
@@ -12557,6 +12562,11 @@ async def _stream_agent_loop_impl(
                             _pd_rw_pending.conflicts, _extract_last_user_message(messages) or "", rooms=_cc_rooms, room_names=_cc_wh.get("roomNames"), here=_cc_wh.get("room"),
                             claimed_room_id=_cc.claimed_room(_pd_rw_pending.sentence, _cc_wh))
                         _cc_done = []
+                        from src import shadow_extract as _sx_cc
+                        if _sx_cc.enabled():  # ORW-1299: in shadow the plan is counted, not committed
+                            for _cc_tool, _cc_args in _cc_plan:
+                                _sx_cc.note_claim_commit(owner, _cc_tool)
+                            _cc_plan = []
                         for _cc_tool, _cc_args in _cc_plan:
                             _cc_json = json.dumps(_cc_args)
                             yield f'data: {json.dumps({"type": "tool_start", "tool": _cc_tool, "command": _cc_json, "round": round_num})}\n\n'
@@ -13659,6 +13669,13 @@ async def _stream_agent_loop_impl(
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
                         nonlocal _turn_record_nudges, _turn_confide_nudges
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
+                        from src import shadow_extract as _sx
+                        _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
+                        if _sx_on:
+                            _sx.note_turn(owner)
+                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration, _house,
+                                                lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
+                                                                       call_class="utility-extraction", user=_meter_user(owner), **kw))
                         # 0075: the player pressed an ally to open up but the model never called confide, so
                         # the trust-gated disclosure never fired. Back-fill it — the ENGINE adjudicates
                         # (whether they disclose, how much, truth-vs-lie); an unearned motive returns
@@ -13669,9 +13686,11 @@ async def _stream_agent_loop_impl(
                         # (_turn_confide_nudges is set to 1 on its tool call, which makes _want_confide False).
                         if _want_confide and _touched_deal:
                             _turn_confide_nudges += 1  # once per turn
-                            if await _auto_confide(_turn_narration, _last_user_for_confide,
+                            with _sx.scope(_sx_on):  # ORW-1299: in shadow the write is counted, not sent
+                                _confide_ok = await _auto_confide(_turn_narration, _last_user_for_confide,
                                                    _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                   refused=_turn_secret_refused["confide"]):
+                                                   refused=_turn_secret_refused["confide"])
+                            if _confide_ok and not _sx_on:
                                 # gap #3 telemetry — only a confide the belt actually FIRED counts
                                 # (npcId:null / off-roster / failed extraction is a no-op)
                                 _note_belt(owner, "auto-confide")
@@ -13682,9 +13701,11 @@ async def _stream_agent_loop_impl(
                         # invented secret). Model-driven exposeSecret always wins (precedence set on tool use).
                         if _want_expose and _touched_deal:
                             _turn_expose_nudges += 1  # once per turn
-                            if await _auto_expose_secret(_turn_narration, _last_user_for_confide,
+                            with _sx.scope(_sx_on):  # ORW-1299: in shadow the write is counted, not sent
+                                _expose_ok = await _auto_expose_secret(_turn_narration, _last_user_for_confide,
                                                          _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                         refused=_turn_secret_refused["expose"]):
+                                                         refused=_turn_secret_refused["expose"])
+                            if _expose_ok and not _sx_on:
                                 # gap #3 telemetry — only an exposeSecret the belt actually FIRED counts
                                 _note_belt(owner, "auto-expose-secret")
                         # 0099: the player traded a secret they already know to a specific houseguest but the
@@ -13693,9 +13714,11 @@ async def _stream_agent_loop_impl(
                         # roster only. Model-driven tradeSecret always wins.
                         if _want_trade and _touched_deal:
                             _turn_trade_nudges += 1  # once per turn
-                            if await _auto_trade_secret(_turn_narration, _last_user_for_confide,
+                            with _sx.scope(_sx_on):  # ORW-1299: in shadow the write is counted, not sent
+                                _trade_ok = await _auto_trade_secret(_turn_narration, _last_user_for_confide,
                                                         _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                        refused=_turn_secret_refused["trade"]):
+                                                        refused=_turn_secret_refused["trade"])
+                            if _trade_ok and not _sx_on:
                                 # gap #3 telemetry — only a tradeSecret the belt actually FIRED counts
                                 _note_belt(owner, "auto-trade-secret")
                         # ORW-780: the player said yes to an alliance aloud but the model never called joinAlliance /
@@ -13704,10 +13727,12 @@ async def _stream_agent_loop_impl(
                         if _want_alliance:
                             _turn_alliance_nudges += 1  # once per turn
                             _applied_alliances: list = []
-                            if await _auto_alliance(_turn_narration, _last_user_for_confide,
-                                                    _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                    applied_out=_applied_alliances, refused=_turn_alliance_refused,
-                                                    prior=_prior_assistant_text(messages)):
+                            with _sx.scope(_sx_on):  # ORW-1299: in shadow the write is counted, not sent
+                                _alliance_ok = await _auto_alliance(_turn_narration, _last_user_for_confide,
+                                                                    _house, _belt_endpoint, _belt_model, _belt_headers, owner,
+                                                                    applied_out=_applied_alliances, refused=_turn_alliance_refused,
+                                                                    prior=_prior_assistant_text(messages))
+                            if _alliance_ok and not _sx_on:
                                 for _ in (_applied_alliances or [None]):
                                     _note_belt(owner, "auto-alliance")
                         # ORW-750: a voiced promise the model never recorded. Only a promise the ledger actually GAINED counts toward telemetry.
