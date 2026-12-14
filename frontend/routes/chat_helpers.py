@@ -5394,17 +5394,19 @@ def _presence_facts(state: dict, user=None) -> Optional[dict]:
         elif name not in in_view:
             active_offscene.add(name)
     # P3 (2026-11-04): tonight's evictee is legitimately in the room through the whole ceremony (ballots, result, goodbye) until they walk out - not "gone" yet.
+    ceremony_exit: set = set()
     ev = state.get("eviction")
     tonight = ((ev.get("evictee") or {}).get("name") if isinstance(ev, dict) and isinstance(ev.get("evictee"), dict) else None)
     if tonight and tonight in evicted:
         evicted.discard(tonight); in_view.add(tonight); room_present.add(tonight)
+        ceremony_exit.add(tonight)  # ORW-1288: their walk out is the ceremony's, not a presence failure
     # ORW-1077: someone who walks out as their reaction to the player coming in is acting in this scene on this turn, though the board already has them next door
     for _r in ((state.get("walkedIn") or {}).get("reactions") or []) if isinstance(state.get("walkedIn"), dict) else []:
         if isinstance(_r, dict) and _r.get("left") and isinstance(_r.get("name"), str):
             exempt.add(_r["name"].strip())
     return {"room": wa.get("room"), "in_view": in_view, "room_present": room_present,
             "evicted": evicted, "active_offscene": active_offscene,
-            "far_zone": far_zone, "adjacent": adjacent, "adjacent_rooms": adjacent_rooms, "exempt": exempt, "exempt_left": exempt_left, "npc_rooms": npc_rooms, "room_names": room_names,
+            "far_zone": far_zone, "ceremony_exit": ceremony_exit, "adjacent": adjacent, "adjacent_rooms": adjacent_rooms, "exempt": exempt, "exempt_left": exempt_left, "npc_rooms": npc_rooms, "room_names": room_names,
             **({"adjacent_room_ids": adjacent_room_ids} if adjacent_room_ids else {})}
 
 
@@ -5460,6 +5462,33 @@ def _arrival_staged_unique(sentence: str, full_name: str, first_counts: dict) ->
         return True
     parts = full_name.split()
     return len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1 and _arrival_staged(sentence, parts[0])
+
+
+# ORW-1288 (TC-2.11): a narrated DEPARTURE from the player's room. Someone the engine has in the room is written leaving it, and the world block did not hand that exit over: a failure of the one
+# check (written again), no longer a move the front end records from the prose. Read only in the check's report mode (the streaming screen never cuts a departure). A departure is the name,
+# then (within two words) "leaves/left" taking the room or a way out, "exits", or a verb of going with a direction out ("walks out", "storms off", "heads upstairs").
+_DEPART_LEAVE = r"leave|leaves|left|leaving"
+_DEPART_LEAVE_OBJ = r"(?:the\s+(?:\w+\s+)?(?:room|house|kitchen|lounge|yard|backyard|bedroom|hall|hallway|landing|patio|garden)|for\b|early\b|together\b|abruptly\b|without\b)"
+_DEPART_GO = (r"walk|walks|walked|step|steps|stepped|slip|slips|slipped|storm|storms|stormed|stomp|stomps|stomped|stalk|stalks|stalked|head|heads|headed|go|goes|went|sneak|sneaks|sneaked|"
+              r"wander|wanders|wandered|drift|drifts|drifted|stroll|strolls|strolled|retreat|retreats|retreated|excuse|excuses|excused")
+_DEPART_DIR = r"(?:out|off|away|upstairs|downstairs|to\s+bed|to\s+the\s+(?:door|bedroom)|(?:themselves|herself|himself)\b)"
+
+
+def _departure_staged(sentence: str, name: str) -> bool:
+    """True when the narration (quoted speech blanked) has `name` go out of the scene."""
+    narr = _narration_only(sentence or "", False)[0]
+    n = re.escape(name)
+    head = rf"\b{n}(?:['\u2019]s)?\b[,]?\s+(?:(?-i:(?![A-Z]))[\w,'\u2019-]+\s+){{0,6}}?"  # up to six lower-case words (never another name) between the name and the verb
+    return bool(re.search(head + rf"(?:{_DEPART_LEAVE})\s+{_DEPART_LEAVE_OBJ}", narr, re.IGNORECASE)
+                or re.search(head + r"exit(?:s|ed)?\b", narr, re.IGNORECASE)
+                or re.search(head + rf"(?:{_DEPART_GO})\s+{_DEPART_DIR}", narr, re.IGNORECASE))
+
+
+def _departure_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bool:
+    if _departure_staged(sentence, full_name):
+        return True
+    parts = full_name.split()
+    return len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1 and _departure_staged(sentence, parts[0])
 
 
 # ORW-1514 (1): "Bo's at the door" is "Bo is at the door", a placement as much as "Bo Lane at the door". Only the NEARNESS prepositions count (never "in" or "on": "Bo's in the
@@ -5634,6 +5663,10 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
                 if _name_staged_unique(_narr_only, n, first_counts) or _arrival_staged_unique(_narr_only, n, first_counts):  # ORW-1235: next door too, a quoted mention is not a placement
                     return n
             elif _name_staged_unique(_narr, n, first_counts):
+                return n
+    if facts.get("check_departures"):  # ORW-1288: the check's report mode only; someone in the room written leaving it, with no exit handed over
+        for n in sorted(facts.get("room_present") or ()):
+            if n not in _exempt and n not in (facts.get("ceremony_exit") or ()) and _departure_staged_unique(_narr_only, n, first_counts):
                 return n
     return None
 
@@ -5882,7 +5915,9 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             logger.warning("[orwell] presence-wall: game-state read skipped for user=%s: %s", user, _exc_detail(e))
             return text  # engine unreachable this turn — never hold narration on a read hiccup
     facts = _presence_facts(state if isinstance(state, dict) else {}, user)
-    if not facts or (not facts.get("evicted") and not facts.get("active_offscene") and not facts.get("adjacent") and not facts.get("far_zone")):
+    if facts and report is not None:
+        facts = {**facts, "check_departures": True}  # ORW-1288
+    if not facts or (not facts.get("evicted") and not facts.get("active_offscene") and not facts.get("adjacent") and not facts.get("far_zone") and not (facts.get("check_departures") and facts.get("room_present"))):
         if carry.get("drop_quote") or carry.get("quote"):
             pass  # ORW-917: a quote still open (or a drop still running) from an earlier chunk: scan below so the state stays true
         else:
@@ -5925,7 +5960,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             _q_before = None
             if not part.strip():
                 continue
-        if not facts or not (facts.get("evicted") or facts.get("active_offscene") or facts.get("adjacent") or facts.get("far_zone")):
+        if not facts or not (facts.get("evicted") or facts.get("active_offscene") or facts.get("adjacent") or facts.get("far_zone") or (facts.get("check_departures") and facts.get("room_present"))):
             out.append(part)  # ORW-917: only finishing a carried drop this chunk; nothing to screen
             continue
         try:
