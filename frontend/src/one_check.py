@@ -20,7 +20,7 @@ MODE_FINDING, MODE_COUNT = "finding", "count"
 # the plain line (a reply that leaves an arrival out is still better than a bare engine line in its place).
 MODE_ONCE = "once"
 RESULT_PASS, RESULT_FINDINGS, RESULT_UNREADABLE, RESULT_INACTIVE = "pass", "findings", "state_unreadable", "inactive"
-FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon", "speech-clock")
+FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon", "speech-clock", "persona")
 MAX_HITS_PER_RULE = 20  # ORW-1383: the most hits one rule may contribute in one check
 MAX_REWRITE_FINDINGS = 6  # the rewrite note names at most this many sentences (the first ones, in text order)
 _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
@@ -32,6 +32,7 @@ WHITELIST: "dict[str, tuple[str, ...]]" = {
     "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result", "no_promise"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
     "speech-clock": ("part_of_day",),  # ORW-1530: a houseguest's spoken time
+    "persona": (),  # ORW-1309: the correction is the houseguest's own public card line, passed as the subject and checked against the frame's own list
     "canon": (),  # ORW-1315: the correction is an established line the player already heard or can see, passed as the subject and checked against the frame's own list
     "must-voice": ("arrived", "left", "hoh_room_opened", "hoh_letter", "hoh_room_open"),  # ORW-1286 (R2-3): the new HOH whose room opened this turn / whose photos and letter were shown / whose room is open to the house now. ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
 }
@@ -96,12 +97,19 @@ def register_rule(name: str, fact_kind: str, fn: Callable[[str, dict, "CheckCont
         _RULES[name] = Rule(name, fact_kind, fn)
 
 
+def rule_kind(name: str) -> str:
+    """The fact kind a registered rule judges ("" when unknown)."""
+    with _lock:
+        r = _RULES.get(name)
+    return r.fact_kind if r else ""
+
+
 def registered_rules() -> "tuple[str, ...]":
     with _lock:
         return tuple(_RULES)
 
 
-LOOP_RULES = frozenset({"fact-judge", "canon-judge", "speech-clock"})  # rules whose coroutine waits on the network
+LOOP_RULES = frozenset({"fact-judge", "canon-judge", "speech-clock", "persona-judge"})  # rules whose coroutine waits on the network
 ONCE_RULES = frozenset({"must-voice", "speech-clock"})  # ORW-1285 / ORW-1530: promoted, these ask for one rewrite and never by themselves become the plain line
 JUDGE_REDUNDANT = frozenset({"role-claim"})  # ORW-1249 C.2: the judge owns role and outcome claims; a name-plus-role pattern cannot read a quoted joke or a true negation
 
@@ -403,6 +411,8 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         return _content_free(n)
     if fact_kind == "canon" and subject:
         return f"this contradicts what is already established ({subject.rstrip('.')}). Keep to that; new detail that fits it is welcome."
+    if fact_kind == "persona":  # ORW-1309: a houseguest out of voice: the correction is the card line (a public card, already on the roster), never the model's words
+        return (f"this has a houseguest out of voice ({subject.rstrip('.')}). Keep them to how they are; a change in them has to be shown, not announced." if subject else _content_free(n))
     if fact_kind == "must-voice":  # an omission: no sentence of the reply is wrong, something the game says happened is missing
         if subject and subject in (f.get("arrived") or []):
             return f"{subject} came into the room this turn: show them arriving, in a clause, before anything else happens."
@@ -465,7 +475,7 @@ def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, atte
     subj = h.subject.strip()[:_MAX_VALUE_CHARS] if (r.fact_kind == "presence" and h.subject.strip() and h.subject.strip() in h.sentence) else ""
     if r.fact_kind == "must-voice" and h.subject.strip() in sum((fact.get(k) or [] for k in WHITELIST["must-voice"]), []):
         subj = h.subject.strip()  # ORW-1285: the name must be one the block handed over (from the frame's own projection), never free text from the rule
-    if r.fact_kind == "canon" and h.subject in established:
+    if r.fact_kind in ("canon", "persona") and h.subject in established:
         subj = h.subject
     return Finding(r.name, r.fact_kind, h.span, h.sentence_no, h.sentence, fact, tuple(str(x) for x in h.source) + (beat,),
                    build_correction(r.fact_kind, fact, h.sentence_no, subj), mode, int(attempt))
@@ -515,6 +525,11 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
         established = tuple(established_lines(snap, ctx.side.get("canon"), text))
     except Exception:  # failsoft-ok: no list means content-free canon corrections
         established = ()
+    try:
+        from src.one_check_rules.persona_judge import voice_lines
+        established = established + tuple(voice_lines(snap, text))  # ORW-1309: the persona rule's subject must be one of the frame's own card lines
+    except Exception:  # failsoft-ok: no list means content-free persona corrections
+        pass
 
     async def _on_loop(rule):
         got = rule.fn(text, copy.deepcopy(snap), ctx)

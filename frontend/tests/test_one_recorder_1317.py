@@ -89,8 +89,7 @@ def _drive(monkeypatch, *, model=None, env=None, narration=SCENE, said=None):
     async def _noop(*a, **k):
         return False
 
-    for n in ("_auto_record_deal", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret", "_auto_move_player", "_auto_move_npc", "_auto_alliance", "_auto_promise",
-              "_auto_talk_alone", "_auto_record_promise", "_auto_answer_deal_offer"):
+    for n in ("_auto_confide", "_auto_expose_secret", "_auto_trade_secret", "_auto_move_npc", "_auto_alliance", "_auto_promise"):
         monkeypatch.setattr(al, n, _noop)
 
     async def _none_moves(*a, **k):
@@ -99,8 +98,6 @@ def _drive(monkeypatch, *, model=None, env=None, narration=SCENE, said=None):
     async def _no_merged(*a, **k):
         return {"scene": None, "npcMoves": None, "playerRoom": None}
 
-    monkeypatch.setattr(al, "_gather_move_extractions", _none_moves)
-    monkeypatch.setattr(al, "_merged_turn_extract", _no_merged)
     monkeypatch.setattr(al, "_note_belt", lambda *a, **k: None)
 
     async def stream(candidates, messages, **kwargs):
