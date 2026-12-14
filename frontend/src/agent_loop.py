@@ -6308,6 +6308,9 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
             f"lever '{verdict.lever}' [{_tag}]: {verdict.rationale}",
             lever=verdict.lever, beat_before=beat_before, ok=False, user=owner)
         if mode != "active":
+            if mode == "shadow":
+                from src import judge_shadow as _js  # ORW-1309: counted, and counted again when the one check found nothing of that family on this turn
+                _js.note_slip(owner, verdict.dimension)
             return
 
         # 2) ACTIVE — dispatch the diegetic correction (trigger-only). Each lever performs a
