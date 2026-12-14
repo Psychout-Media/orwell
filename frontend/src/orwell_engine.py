@@ -653,11 +653,11 @@ def mutation_count(user: str | None = None) -> int:
     return _MUTATION_COUNT.get(user or "", 0)
 
 
-def _note_ledger_write(user: str | None, name: str, res) -> None:
+def _note_ledger_write(user: str | None, name: str, res, keyed: bool = False) -> None:
     """ORW-435: tell the sync ledger an FE-dispatched write landed (it decides whether it bumped beatSeq and whether it falls between turns)."""
     try:
         from src import orwell_sync_ledger as _led
-        _led.note_engine_write(user, name, res)
+        _led.note_engine_write(user, name, res, keyed=keyed)
     except Exception:  # failsoft-ok: ledger bookkeeping is observability-only; the write itself already succeeded
         pass
 
@@ -713,7 +713,7 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
             if name not in engine_read_cache.PURE_READS:
                 # Deliberate trade-off (review of #2743): a write that TIMED OUT or failed client-side is NOT counted, although the engine may have applied it. Counting it would hide a real
                 # dropped fold behind a write that never landed; not counting errs toward the louder alarm (a false `sync:dropped-fold` that the ORW-439 beatLog explanation then classifies).
-                _note_ledger_write(user, name, res)  # ORW-435: the seam every FE-owned player-channel write passes through (`_admin_call` has its own, for the admin channel)
+                _note_ledger_write(user, name, res, keyed=bool(isinstance(args, dict) and args.get("idempotencyKey")))  # ORW-435: the seam every FE-owned player-channel write passes through (ORW-1608: `keyed` = the call carried an idempotencyKey) (`_admin_call` has its own, for the admin channel)
         finally:
             if name not in engine_read_cache.PURE_READS:
                 # ...and again once it has landed OR FAILED: a write that timed out client-side may still have been applied by the engine
@@ -2049,9 +2049,13 @@ async def record_narration_use(text: str, user: str | None = None) -> dict:
     return await _call("recordNarrationUse", {"text": text}, user=user)
 
 
-async def record_toasts_shown(names: list, user: str | None = None) -> dict:
-    """ORW-1573: the houseguests the shown reply gave a champagne toast to (``recordToastsShown``). The engine decides who counts; answers ``{recorded}``."""
-    return await _call("recordToastsShown", {"names": list(names)}, user=user)
+async def record_toasts_shown(names: list, user: str | None = None, phase: str = "final") -> dict:
+    """ORW-1573: the houseguests the shown reply gave a champagne toast to (``recordToastsShown``). The engine decides who counts; answers ``{recorded}`` (and ``retracted`` when a final reading
+    lets go of houseguests a draft reading held back, ORW-1616). ``phase`` is ``draft`` for a reply that may still change, ``final`` (the default) for the one the player was shown."""
+    args: dict = {"names": list(names)}
+    if phase == "draft":
+        args["phase"] = "draft"
+    return await _call("recordToastsShown", args, user=user)
 
 
 async def record_held_assurance(from_id: str, kind: str, with_ids: list | None = None, user: str | None = None) -> dict:

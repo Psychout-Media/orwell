@@ -1,0 +1,7 @@
+Third-party data notices for the orwell repository (data that asks for attribution).
+
+ORW-1517: given names of foreign-born houseguests by birth decade (src/engine/data/world/birth-country-names-by-decade.json), derived by scripts/orw1517-build-birth-decade-names.py from official statistics:
+- Statistics Norway (SSB), table 10467 "Born persons, by girls' or boys' name, contents and year", https://data.ssb.no/api/v0/en/table/10467. Licence: CC BY 4.0 (https://www.ssb.no/en/diverse/lisens). Modified: the most common names per birth decade were selected from the yearly counts.
+- Central Statistics Office, Ireland, tables VSA10 and VSA11 "Boys / Girls Names Registered in Ireland" (1998 to 2019), https://data.cso.ie. Licence: CC BY 4.0. Modified: the most common names per decade were selected from the yearly counts.
+- Statistics Iceland (Hagstofa), tables MAN11105 and MAN11115 "Ranks of male / female names by age group, 1st January 2023", https://px.hagstofa.is. Licence: CC BY 4.0 (https://statice.is/publications/open-data-access/). Based on data from Statistics Iceland, altered: the age groups were mapped to birth decades and the highest-ranked names selected.
+- Statistics Sweden (SCB), table BE0001T05AR "Newborns, the 10 and 100 most common first names normally used, by year" (1998 to 2022), https://api.scb.se. Licence: CC0 (no attribution required; credited here anyway). Modified: the most common names per decade were selected from the yearly counts.
