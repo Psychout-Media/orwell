@@ -355,3 +355,18 @@ def test_a_time_word_after_the_particle_is_not_the_object_of_the_vote():
 
 def test_another_houseguests_vote_does_not_change_what_the_player_stated():  # the player's own act is the support; restating it passes
     assert not _found("You vote with Alpha.", "I vote with Alpha, and Bravo votes out Alpha.", _CAST)
+
+
+def test_a_later_use_of_the_feeling_does_not_excuse_a_reversed_one():
+    assert _found("You can't trust Bravo.", "I don't trust Alpha but I trust Bravo.", _CAST)
+    assert not _found("You can't trust Alpha.", "I don't trust Alpha but I trust Bravo.", _CAST)
+
+
+def test_each_joined_target_is_judged_on_its_own_act():
+    assert _found("You vote out Alpha and Bravo.", "I vote with Alpha and against Bravo.", _CAST)
+    assert not _found("You vote with Alpha and out Bravo.", "I vote with Alpha and against Bravo.", _CAST)
+
+
+def test_a_compound_time_phrase_does_not_hide_an_added_target():
+    assert _found("You vote out Alpha and Bravo before the eviction ceremony.", "I vote out Alpha.", _CAST)
+    assert not _found("You vote out Alpha and Bravo before the eviction ceremony.", "I vote out Alpha and Bravo.", _CAST)

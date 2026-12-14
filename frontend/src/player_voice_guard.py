@@ -340,6 +340,9 @@ _GENERIC_CAPS = {"house", "houseguest", "houseguests", "nominee", "nominees", "j
 _OBJ_MODIFIER = {"before", "after", "during", "until", "for", "at", "in", "on", "with", "by", "from", "without", "this", "tonight", "today"}
 
 
+_COMPOUND_MODIFIERS = {"eviction", "veto", "nomination", "nominations", "hoh", "house", "jury", "finale", "premiere", "diary", "live", "power", "weekly", "final"}
+
+
 _PHRASE_DETERMINERS = {"the", "a", "an", "my", "your", "his", "her", "their", "our", "this", "that", "next", "last", "whole", "entire", "same", "every", "each", "one", "two", "three", "few", "rest"}
 
 
@@ -352,6 +355,8 @@ def _modifier_phrase_closes(rest: List[str], j: int) -> bool:
     for _ in range(2):
         while p < len(rest) and rest[p].lower() in _PHRASE_DETERMINERS:
             p += 1
+        while p < len(rest) - 1 and rest[p].lower() in _COMPOUND_MODIFIERS:
+            p += 1   # "the next eviction ceremony": the house's own words that modify the head noun
         if p >= len(rest):
             return False   # a modifier with no noun
         p += 1   # the head noun
@@ -615,13 +620,19 @@ def _player_said_negative_feeling(verb: str, after: List[str], player_msg: Any) 
     pm = str(player_msg or "").replace("\u2019", "'")
     for clause in re.split(r"[.!?;\n]", pm):
         prev = 0
-        for m in re.finditer(r"\b" + re.escape(verb) + r"\b", clause, re.IGNORECASE):
+        uses = list(re.finditer(r"\b" + re.escape(verb) + r"\b", clause, re.IGNORECASE))
+        for n, m in enumerate(uses):
             # ORW-1618 review rounds 3-4: each use of the feeling is read on its own. Its negative sits before it, after the previous use and in its own comma-clause ("I trust A, not B"
             # holds no negative feeling about A); its target is what follows it up to the next comma ("I don't trust A, but I trust B" is negative about A only)
             head = re.split(r",", clause[prev:m.start()])[-1]
             prev = m.end()
-            end = clause.find(",", m.start())
-            piece = clause[m.start():(m.start() + _NEG_PIECE_MAX if end < 0 else min(end, m.start() + _NEG_PIECE_MAX))]   # bounded: a long run of the verb with no comma re-read the whole tail for every use (quadratic)
+            stop = m.start() + _NEG_PIECE_MAX
+            end = clause.find(",", m.start(), stop)   # the search itself is bounded: commas beyond the limit cannot affect the piece (a comma-free run was quadratic)
+            if end >= 0:
+                stop = end
+            if n + 1 < len(uses):
+                stop = min(stop, uses[n + 1].start())   # a later use of the feeling reads its own target ("I don't trust A but I trust B" is negative about A only)
+            piece = clause[m.start():stop]
             if _PM_NEG_RE.search(head) and not _names_new_target(after, _norm_words(piece), piece):
                 return True
     return False
@@ -717,6 +728,21 @@ def _act_changed(verb: str, after: List[str], player_msg: Any) -> bool:
     not judged, its object is not one the player named with the other act, or the player's verb took no judged particle."""
     mine = _ACT_PARTICLES.get(after[0].lower()) if after else None
     if mine is not None:
+        # each joined target is judged on its own ("I vote with A and against B" then "You vote out A and B": B was given evict, A was not)
+        groups: List[List[str]] = [[]]
+        for w in _particle_object(after[1:]):
+            if w.lower() == "and":
+                groups.append([])
+            else:
+                groups[-1].append(w)
+        keys = [k for k in (_obj_key(g) for g in groups if g) if k]
+        if len(keys) > 1:
+            acts = _player_acts(verb, player_msg)
+            for k in keys:
+                same = {act for act, theirs in acts if _same_target(k, theirs)}
+                if same and mine not in same:
+                    return True
+            return False
         key = _obj_key(_particle_object(after[1:]))
     else:   # "You vote A out": the particle after a named object (capitalised words only, so "vote for A out of loyalty" is not an eviction)
         j = next((k for k, w in enumerate(after[:6]) if w.lower() in _ACT_PARTICLES), None)

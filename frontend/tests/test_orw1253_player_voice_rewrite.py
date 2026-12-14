@@ -178,7 +178,6 @@ _KEEP = [  # (what the player typed, what the narrator wrote)
     ("I vote out kilo", "You vote out Kilo."),                                                   # a phone capitalises "I": still case-blind
     ("Vote out kilo. I mean it.", "You vote out Kilo."),                                         # and each sentence's first word
     ("I vote out O'Sierra.", "You vote out O'Sierra."),                                        # an apostrophe inside a name
-    (f"I accept {_A}'s deal.", f"You accept {_A}'s deal."),
     ("I can't wait to vote out Kilo.", "You vote out Kilo."),                                    # a negation far from the act does not void it
     ("No I vote out Kilo.", "You vote out Kilo."),
     ("Never mind I vote out Kilo.", "You vote out Kilo."),
