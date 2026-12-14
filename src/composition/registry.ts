@@ -49,6 +49,8 @@ import type { SessionSnapshot } from "../engine/sessionSnapshot";
  * the outward HTTP transport never imports this — it receives a Vault-free resolver.
  */
 export interface UserSandbox {
+  /** The physical-world user this sandbox belongs to (ORW-853: keys the season's player-action stream on restore). */
+  user: string;
   engine: EngineCore;
   player: PlayerSurface;
   admin: AdminPort;
@@ -60,6 +62,9 @@ export interface UserSandbox {
   syncAdmin: () => void;
 }
 
+/** ORW-853: the season-keyed player-action stream's seed (`commands:${seed}:${user}`). */
+export const commandsSeasonSeed = (seed: number, user: string): number => hashSeed(`commands:${seed}:${user}`);
+
 function buildUserSandbox(user = "default"): UserSandbox {
   const engine = buildEngineCore();
   const adminState = new InMemoryGameStateRepository({ week: 1, phase: "setup", houseguests: [] });
@@ -67,11 +72,14 @@ function buildUserSandbox(user = "default"): UserSandbox {
     player: PLAYER, events: engine.events, knowledge: engine.knowledge, adminState,
   });
   // A PER-USER rng (B60/audit E12): the command seam's folds/overhears were identical across every
-  // sandbox (a shared SeededRandom(1)) — now each user's stream is their own.
+  // sandbox (a shared SeededRandom(1)) — now each user's stream is their own. Until a season has a seed it is `commands:${user}`;
+  // ORW-853 re-keys it to `commands:${seed}:${user}` the moment the seed is fixed (below), and a save from before that resumes on this one.
   const commands = new EngineCommandsAdapter(
     engine.events, engine.knowledge, engine.relationships, new SeededRandom(hashSeed(`commands:${user}`)),
   );
   const session = new GameSessionAdapter(engine.relationships);
+  // ORW-853: once a season has a seed, the player-action stream is keyed on that seed and the user, so a returning player's next season does not replay the last one's rolls.
+  session.setSeasonSeedSink((seed) => commands.rekeyForSeason(commandsSeasonSeed(seed, user)));
   // Wire the engine-only soul store (0024) into the live session so consequential beats + off-screen
   // scenes deepen each NPC's arc and ground their later voice (the 0041 linchpin).
   session.setSoul(engine.soul);
@@ -88,6 +96,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // content also interpolates raw ids + pathway slugs — wire the live public roster so the narrator
   // receives names ("Ada and Bo are getting close"), never `npc:8 and npc:14 are … · more or less#7`.
   outward.visible.setRoster(() => session.publicRoster());
+  outward.visible.setIdSalt(() => session.eventIdSalt()); // ORW-1624: outward event ids are opaque digests
   // Validated references (B39): a recorded interaction may only name LIVING houseguests — the session
   // knows who's still in the house (player + non-evicted NPCs).
   commands.setLivingProvider(() => session.livingIds());
@@ -485,7 +494,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
     });
     return id;
   });
-  const deps = { player: outward.player, admin: outward.admin, summary: outward.summary, commands, session, beatSeqNow: (): number => session.beatSeqNow() };
+  const deps = { player: outward.player, admin: outward.admin, summary: outward.summary, commands, session, beatSeqNow: (): number => session.beatSeqNow(), resolveFactId: (id: string): string => outward.visible.resolveOpaqueId(id, PLAYER) };
   // B58/audit E5: the admin's inspectable state mirrors the LIVE session's public facts (week,
   // phase, roles-only roster) — refreshed on every persisted mutation, never a never-updated stub.
   const syncAdmin = (): void => {
@@ -505,6 +514,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
     });
   };
   return {
+    user,
     engine,
     player: outward.player,
     admin: outward.admin,
@@ -534,7 +544,7 @@ function exportSnapshot(sb: UserSandbox, tick?: TickResume): SessionSnapshot {
     vault: sb.engine.vault.readHidden(),
     ...(sb.commands.foldMeterState() ? { foldMeter: sb.commands.foldMeterState() } : {}),
     // ORW-730: where the two stateful seeded streams are, so a restart does not reroll the season (engine-only, never projected).
-    ...(tick?.draws || commandsPosition ? { streamPos: { ...(tick?.draws ? { tick: tick.draws } : {}), ...(commandsPosition ? { commands: commandsPosition } : {}) } } : {}),
+    ...(tick?.draws || commandsPosition || sb.commands.seasonKeyed() ? { streamPos: { ...(tick?.draws ? { tick: tick.draws } : {}), ...(commandsPosition ? { commands: commandsPosition } : {}), ...(sb.commands.seasonKeyed() ? { commandsSeason: true as const } : {}) } } : {}),
     // ORW-730: the off-screen tick's cadence anchors (the in-game hour and absolute hour of the last society tick), so a restart does not re-fire or skip a tick.
     // The play-clock reading too: tick seeds and recency windows are keyed on it, so a restart that restarted the clock at its epoch re-keyed every later draw.
     ...(tick?.hour !== undefined || tick?.abs !== undefined || tick?.clock !== undefined ? { tickAnchors: { ...(tick.hour !== undefined ? { hour: tick.hour } : {}), ...(tick.abs !== undefined ? { abs: tick.abs } : {}), ...(tick.clock !== undefined ? { clock: tick.clock } : {}) } } : {}),
@@ -583,6 +593,8 @@ function importSnapshot(sb: UserSandbox, snap: SessionSnapshot): void {
   for (const e of snap.events) sb.engine.events.restoreRecord(e); // ids/ts/hidden preserved exactly
   sb.engine.relationships.load(snap.relationships);
   sb.commands.restoreFoldMeter(snap.foldMeter);
+  // ORW-853: a save made on the season-keyed stream rebuilds that stream before seeking; a save from before the change resumes its per-user stream unchanged.
+  if (snap.streamPos?.commandsSeason && snap.seed !== undefined) sb.commands.rekeyForSeason(commandsSeasonSeed(snap.seed, sb.user));
   sb.commands.restoreRngPosition(snap.streamPos?.commands);
   if (snap.knowledge) sb.engine.knowledge.load(sb.session.rumorSubjectsBackfillEnabled() ? backfillRumorSubjects(snap.knowledge) : snap.knowledge);
   for (const r of snap.vault ?? []) sb.engine.vault.writeHidden(r); // the producer's secrets resume sealed

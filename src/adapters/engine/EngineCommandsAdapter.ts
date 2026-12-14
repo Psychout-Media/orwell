@@ -184,7 +184,7 @@ export class EngineCommandsAdapter implements EngineCommands {
     private readonly events: EventStore,
     private readonly knowledge: KnowledgeService,
     private readonly rel?: RelationshipModel,
-    private readonly rng: RandomnessSource = new SeededRandom(1),
+    private rng: RandomnessSource = new SeededRandom(1),
   ) {}
 
   /** Wire a persistence callback invoked after every state-mutating command (0030). */
@@ -728,6 +728,24 @@ export class EngineCommandsAdapter implements EngineCommands {
     const n = typeof r.position === "function" ? r.position() : 0;
     return n > 0 ? n : undefined;
   }
+
+  /** ORW-853: the stream seed this player-action stream is keyed to once a season has a seed (undefined = the per-user stream of an older save). */
+  private seasonKey: number | undefined;
+  /**
+   * ORW-853 (Coordinator ruling 2026-12-13): the player-action stream is keyed on the season's seed AND the user (`commands:${seed}:${user}`, hashed by the caller), so a returning
+   * player's next season does not replay the last one's rolls, while one season still replays identically. Idempotent for the same key (the cast warm and `createCharacter` report
+   * the same seed). The new stream starts at the old one's position, so the saved position never moves backwards (the integrity checkpoint refuses a rewind).
+   */
+  rekeyForSeason(streamSeed: number): void {
+    if (this.seasonKey === streamSeed) return;
+    const at = this.rngPosition() ?? 0;
+    this.seasonKey = streamSeed;
+    const next = new SeededRandom(streamSeed);
+    if (at > 0) next.seekTo(at);
+    this.rng = next;
+  }
+  /** ORW-853: whether the stream is season-keyed (a save records it, so a save from before the change resumes on its own per-user stream). */
+  seasonKeyed(): boolean { return this.seasonKey !== undefined; }
 
   /** ORW-730: put a freshly built command stream back where the saved season left it (so a restart does not reroll the next folds). */
   restoreRngPosition(position: number | undefined): void {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { EventStore } from "../ports/EventStore";
 import type { KnowledgeService } from "../ports/KnowledgeService";
 import type { EntityId } from "../domain/ids";
@@ -15,6 +16,18 @@ export interface VisibleState {
 
 /** A public houseguest roster entry (id → public display name). Non-Vault: names are public facts. */
 export type RosterEntry = { id: EntityId; name: string };
+
+/**
+ * ORW-1624: the fields of an event that may leave for the player. An ALLOW-LIST, never a strip-list: a field added to `GameEvent` stays inside until it is named here with a reason.
+ * (A strip-list leaked `interactionKind`, `sceneParties`, `compRound`, `baseContent` (raw ids that undo the content scrub), `reveal`, and `feud`/`houseLife`/`seenBy` rode the same road.)
+ * `witnessSet` is the player's own audience and `hidden` is false on everything that reaches here.
+ */
+export const OUTWARD_EVENT_KEYS = ["id", "ts", "type", "initiator", "witnessSet", "hidden", "content"] as const;
+
+/** ORW-1624: ids are minted from `events.count()` (and a hidden event takes a number too), so a raw id lets the player count the events they were not shown. Outward an id is an opaque, stable, salted digest (the salt is random per game and never projected). */
+function digestId(id: string, salt: string): string {
+  return `ev:${createHash("sha256").update(`${salt}|${id}`).digest("hex").slice(0, 16)}`;
+}
 
 /**
  * The ONLY state source for outward channels. It reads the non-Vault
@@ -38,6 +51,61 @@ export class VisibleStateService {
     private readonly events: EventStore,
     private readonly knowledge: KnowledgeService,
   ) {}
+
+  private idSalt: () => string = () => "";
+  /** raw id -> digest (so a sweep over the whole log hashes each id once), and digest -> raw (so a tool that is handed a projected fact id can find the real one). Reset when the salt changes. */
+  private digests = new Map<string, string>();
+  private raws = new Map<string, string>();
+  private digestSalt = "";
+  /** the visible-event rank cursor: how many visible events precede log index `rankAt` (see `visibleRankBefore`). */
+  private rankAt = 0;
+  private rankCount = 0;
+  private rankFor: EntityId | null = null;
+  /** ORW-1624: the per-game salt of the opaque outward event ids (so a digest cannot be rebuilt from a guessed id). */
+  setIdSalt(fn: () => string): void {
+    this.idSalt = fn;
+  }
+
+  /** The opaque outward form of an engine id (cached). */
+  private opaque(id: string): string {
+    const salt = this.idSalt();
+    if (salt !== this.digestSalt) { this.digests.clear(); this.raws.clear(); this.digestSalt = salt; }
+    let d = this.digests.get(id);
+    if (d === undefined) { d = digestId(id, salt); this.digests.set(id, d); this.raws.set(d, id); }
+    return d;
+  }
+
+  /**
+   * ORW-1624: the engine id behind a projected (opaque) id, for a tool that was handed one (confront, exposeSecret, tradeSecret). An id that is not a projected one comes back unchanged. If the
+   * map has not seen it yet (a restart since the player read it) the player's knowledge is projected once to rebuild it.
+   */
+  resolveOpaqueId(id: string, entity: EntityId): string {
+    if (!id.startsWith("ev:")) return id;
+    if (!this.raws.has(id) || this.digestSalt !== this.idSalt()) this.getVisibleStateFor(entity);
+    return this.raws.get(id) ?? id;
+  }
+
+  /**
+   * ORW-1624: the outward `ts` of an event is its place among the events THIS entity witnessed (0, 1, 2 ...), never the engine's own `ts`: that is `events.count()` on several records, and two
+   * of them at 212 and 230 would tell the player that 17 events happened out of their sight. The visible order is append-only, so a rank is stable; a cursor keeps the delta tail O(delta).
+   */
+  private visibleRankBefore(entity: EntityId, index: number): number {
+    if (this.rankFor !== entity || index < this.rankAt || this.events.count() < this.rankAt) { this.rankFor = entity; this.rankAt = 0; this.rankCount = 0; }
+    if (index > this.rankAt) {
+      for (const e of this.events.eventsSince(this.rankAt).slice(0, index - this.rankAt)) if (classify(e, entity) === "VISIBLE") this.rankCount++;
+      this.rankAt = index;
+    }
+    return this.rankCount;
+  }
+
+  private outward(e: GameEvent, scrub: (s: string) => string, rank: number): GameEvent {
+    const out: Record<string, unknown> = {};
+    for (const k of OUTWARD_EVENT_KEYS) out[k] = (e as unknown as Record<string, unknown>)[k];
+    out.id = this.opaque(e.id);
+    out.ts = rank;
+    out.content = scrub(e.content);
+    return out as unknown as GameEvent;
+  }
 
   /** Wire the public roster so player-facing content names houseguests instead of echoing ids. */
   setRoster(fn: () => readonly RosterEntry[]): void {
@@ -68,11 +136,26 @@ export class VisibleStateService {
    * `content` is already scrubbed by the caller. Byte-identical for a plain witnessed fact (no belief
    * metadata ⇒ no numbers to strip; `confidenceBand`="clearly" from the default certainty, `distorted`=false).
    */
-  private toPlayerKnowledge(fact: KnowledgeFact): KnowledgeFact {
+  /**
+   * ORW-1624: the pathway as the player may hold it. An overheard fact's pathway carries the hidden scene's own id (`overheard:offscreen:<type>:<event count>:...`), which names the scene's kind
+   * and counts the events: only the kind crosses ("overheard"). Who told them ("told-by:<houseguest>") is a person the player met, so it stays; "witnessed", "diary-room" and the like are kinds already.
+   */
+  private outwardPathway(pathway: string): string {
+    if (pathway.startsWith("told-by:")) return pathway;
+    const colon = pathway.indexOf(":");
+    return colon < 0 ? pathway : pathway.slice(0, colon);
+  }
+
+  private toPlayerKnowledge(fact: KnowledgeFact, rank: number): KnowledgeFact {
     // Omit the truth-leak + raw-number fields; keep everything else (id, content, pathway, subject, …).
     const { originalContent, confidence, distortion, hops, ...safe } = fact;
     return {
       ...safe,
+      pathway: this.outwardPathway(fact.pathway),
+      ts: rank, // ORW-1624: the place among the facts this player holds, never the knowledge store's global tick (a gap would count the gossip they never heard)
+      id: this.opaque(fact.id), // ORW-1624: ids are minted from the event count; the player holds only the digest
+      ...(fact.factId !== undefined ? { factId: this.opaque(fact.factId) } : {}),
+      ...(fact.sourceEventId !== undefined ? { sourceEventId: this.opaque(fact.sourceEventId) } : {}),
       confidenceBand: confidenceWord(confidence ?? 1),
       distorted: isMateriallyDistorted({ confidence, distortion }),
     };
@@ -88,10 +171,10 @@ export class VisibleStateService {
       forEntity: entity,
       visibleEvents: this.events
         .query({ witnessedBy: entity })
-        .map((e) => ({ ...e, content: scrub(e.content) })),
+        .map((e, i) => this.outward(e, scrub, i)),
       knowledge: this.knowledge
         .knownTo(entity)
-        .map((k) => this.toPlayerKnowledge({ ...k, content: scrub(k.content), ...(k.gist !== undefined ? { gist: scrub(k.gist) } : {}) })),
+        .map((k, i) => this.toPlayerKnowledge({ ...k, content: scrub(k.content), ...(k.gist !== undefined ? { gist: scrub(k.gist) } : {}) }, i)),
     };
   }
 
@@ -105,10 +188,12 @@ export class VisibleStateService {
    */
   visibleEventsSince(entity: EntityId, fromIndex: number): GameEvent[] {
     const scrub = makeForPlayerScrub(this.roster());
+    const from = Math.max(0, Math.min(fromIndex, this.events.count()));
+    let rank = this.visibleRankBefore(entity, from);
     return this.events
-      .eventsSince(Math.max(0, fromIndex))
+      .eventsSince(from)
       .filter((e) => classify(e, entity) === "VISIBLE")
-      .map((e) => ({ ...e, content: scrub(e.content) }));
+      .map((e) => this.outward(e, scrub, rank++));
   }
 
   /**
@@ -117,6 +202,9 @@ export class VisibleStateService {
    * (0012) may hint at these without naming any off-screen event.
    */
   suspicionsFor(entity: EntityId): Suspicion[] {
-    return this.knowledge.suspicionsOf(entity).map((s) => ({ ...s, content: this.clean(s.content) }));
+    return this.knowledge.suspicionsOf(entity).map((s, i) => {
+      const { confidence, ...rest } = s; // ORW-1624: the raw number never crosses; a word does
+      return { ...rest, ts: i, id: this.opaque(s.id), content: this.clean(s.content), confidenceBand: confidenceWord(confidence ?? 0.3) } as Suspicion // a hunch the model gave no certainty for is a faint one, never "clearly";
+    });
   }
 }
