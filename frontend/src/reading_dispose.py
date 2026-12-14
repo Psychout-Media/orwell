@@ -719,11 +719,18 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             await _dispose_offer_answer(ans2, offer2, text=text, user=user, client_msg_id=client_msg_id, engine=engine, merge=True)
         pitch2 = pitch_from(res.get("proposals") or [], roster=roster) if ans2 is None else None  # ORW-1629: "I head to the kitchen. Deal: ..." is a walk AND a new pitch: the pitch is put to the engine too, not swallowed by the move
         if pitch2 is not None and not (isinstance(pend, dict) and (pend.get("kind") or "").strip()):
-            if present_before is None or pitch2["id"] in here_before:  # said where the player WAS: a houseguest who was not in earshot before the walk did not hear it
+            props = [x for x in (res.get("proposals") or []) if isinstance(x, dict)]
+            i_move = next((i for i, x in enumerate(props) if x.get("kind") == "move"), -1)
+            i_pitch = next((i for i, x in enumerate(props) if x.get("kind") == "pitch"), -1)
+            said_before = i_pitch < i_move  # said before the walk: heard by who was there; said after it: by who is there now (the engine's own whereabouts)
+            who = [pitch2["id"]] if pitch2.get("id") else list(pitch2.get("ids") or [])
+            if said_before and present_before is not None and not all(w in here_before for w in who):
+                pass  # not in earshot when it was said: nothing is struck with someone who did not hear it
+            else:
                 kept = af.peek_stash(user)
-                await _dispose_pitch(pitch2, text=text, user=user, client_msg_id=client_msg_id, engine=engine, present_before=present_before)
-                af.merge_stash_over(user, kept)  # the pitch's answer joins the walk's stash (a queued nap, moves, notes) instead of replacing it
-                af.put_commit_memo(user or "default", client_msg_id, (af.peek_stash(user) or {}).get("notes") or [])
+                if await _dispose_pitch(pitch2, text=text, user=user, client_msg_id=client_msg_id, engine=engine, present_before=present_before if said_before else None):
+                    af.merge_stash_over(user, kept)  # the pitch's answer joins the walk's stash (a queued nap, moves, notes) instead of replacing it
+                    af.put_commit_memo(user or "default", client_msg_id, (af.peek_stash(user) or {}).get("notes") or [])
         await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
         await _accuse(accuse_later)
         pm._DECIDED.add(user or "")  # the post-reply move belt never writes a second, different move over this verdict

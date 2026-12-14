@@ -165,3 +165,25 @@ def test_a_pitch_to_one_who_was_not_in_earshot_before_the_walk_is_not_struck():
     pitch["dealKind"] = "safety"
     go(read(P("move", room="kitchen"), pitch), eng)
     assert not [c for c in eng.calls if c[0] == "makeDeal"]
+
+
+def test_a_pitch_said_after_the_walk_is_heard_by_who_is_there_now():
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1",), None, "a safety deal")
+    pitch["dealKind"] = "safety"
+    seen = []
+
+    async def where(user=None, **k):
+        seen.append(1)
+        who = [{"id": "hg2", "name": "x"}] if len(seen) == 1 else [{"id": "hg1", "name": "y"}]  # the old room first; after the walk, hg1 is the one there
+        return {"room": "living-room", "present": who}
+    eng.whereabouts = where
+    go(read(P("move", room="kitchen"), pitch), eng)
+    assert [c for c in eng.calls if c[0] == "makeDeal"], "the pitch after the walk reaches the engine"
+
+
+def test_an_alliance_pitch_beside_a_walk_does_not_raise():
+    eng = OfferEng(offer=False)
+    pitch = P("pitch", ("hg1", "hg2"), None, "an alliance of us three")
+    pitch["socialKind"] = "form-alliance"
+    assert go(read(P("move", room="kitchen"), pitch), eng) is True
