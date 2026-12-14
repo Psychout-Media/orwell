@@ -87,7 +87,7 @@ def test_the_removed_extractors_are_measured_by_one_read_only_question():
         return '{"commits":[{"kind":"move","who":null},{"kind":"promise","who":"npc:2"},{"kind":"offer-answer","who":"npc:2"},{"kind":"nonsense","who":null}]}'
     out = asyncio.run(sx.read_turn(U, "I go to the kitchen and say yes", "They walk.", [{"id": "npc:2", "name": "Ana"}], call))
     assert sorted(out) == ["move", "offer-answer"] and len(calls) == 1  # the promise was proposed by the reading too
-    assert _counters() == {"shadow-covered:auto-record-promise": 1, "shadow-would:auto-move-player": 1, "shadow-would:auto-answer-deal-offer": 1}
+    assert _counters() == {"shadow-turns": 1, "shadow-covered:auto-record-promise": 1, "shadow-would:auto-move-player": 1, "shadow-would:auto-answer-deal-offer": 1}
 
 
 def test_an_offer_answer_the_reading_carried_is_covered():
@@ -115,3 +115,12 @@ def test_the_season_report_gives_the_rate_per_extractor():
 def test_a_report_with_no_shadowed_turns_says_nothing_about_it():
     ledger.record_turn(U, session="s1")
     assert "shadow extractors" not in report.format_line(U, "s1", ledger.accuracy_report(U))
+
+
+def test_a_failed_shadow_question_is_counted_apart_and_not_a_clean_turn():
+    async def bad(**kw):
+        return "not json"
+    _read("talk")
+    asyncio.run(sx.read_turn(U, "I go", "story", [{"id": "h1", "name": "H"}], bad))
+    c = _counters()
+    assert c.get("shadow-failed") == 1 and "shadow-turns" not in c
