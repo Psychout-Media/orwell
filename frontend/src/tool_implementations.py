@@ -2503,11 +2503,18 @@ async def do_manage_calendar(content: str, owner: Optional[str] = None) -> Dict:
 _INTERNAL_BASE = internal_api_base()
 
 
-def in_process_client(owner: Optional[str] = None, timeout: float = 30.0):
+def in_process_client(owner: Optional[str] = None, timeout: float = 30.0, *, system: bool = False):
     """ORW-179: the agent tools reach Orwell's own API IN PROCESS (no HTTP loopback, no token, no
-    owner header). Refused in the game build, where none of these verticals exist."""
+    owner header). Refused in the game build, where none of these verticals exist.
+
+    ORW-1615: a call acts for `owner`. With no owner it is refused, except on a single-user build that has no accounts
+    (auth not configured: the one local user is the admin), where it is system-level by construction. `system=True` is for
+    a server background job with no account."""
     from core.internal_call import in_process_client as _client
-    return _client(owner=owner, timeout=timeout)
+    if not system and not (owner or "").strip():
+        from src.tool_security import owner_is_admin_or_single_user
+        system = bool(owner_is_admin_or_single_user(None))  # True only when auth is genuinely not configured; a load failure or a configured store stays refused
+    return _client(owner=owner, timeout=timeout, system=system)
 
 
 async def _cookbook_servers(owner: Optional[str] = None) -> Dict[str, Any]:

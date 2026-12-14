@@ -52,7 +52,7 @@ async def _delete_endpoint_for_task(task: dict) -> None:
         port = 8080
     base_url = f"http://{host}:{port}/v1"
     try:
-        async with in_process_client(timeout=8) as client:  # ORW-1615: system-level on purpose (no owner): the lifecycle loop is a server background task with no account; it only reconciles endpoints for tasks the system itself tracks
+        async with in_process_client(system=True, timeout=8) as client:  # ORW-1615: system-level on purpose (no owner): the lifecycle loop is a server background task with no account; it only reconciles endpoints for tasks the system itself tracks
             r = await client.get(
                 f"{internal_api_base()}/api/model-endpoints",
             )
@@ -100,7 +100,7 @@ async def _stop_serve(session_id: str, remote_host: str = "", ssh_port: str = ""
     else:
         cmd = f"tmux kill-session -t {shlex.quote(session_id)}"
     try:
-        async with in_process_client(timeout=15) as client:  # ORW-1615: system-level on purpose (no owner): the lifecycle loop stops expired serves for the system, not for a user's request
+        async with in_process_client(system=True, timeout=15) as client:  # ORW-1615: system-level on purpose (no owner): the lifecycle loop stops expired serves for the system, not for a user's request
             r = await client.post(
                 f"{internal_api_base()}/api/shell/exec",
                 json={"command": cmd},
