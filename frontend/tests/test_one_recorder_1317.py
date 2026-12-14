@@ -90,7 +90,7 @@ def _drive(monkeypatch, *, model=None, env=None, narration=SCENE, said=None):
         return False
 
     for n in ("_auto_record_deal", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret", "_auto_move_npc", "_auto_alliance", "_auto_promise",
-              "_auto_talk_alone", "_auto_record_promise", "_auto_answer_deal_offer"):
+              "_auto_record_promise", "_auto_answer_deal_offer"):
         monkeypatch.setattr(al, n, _noop)
 
     async def _none_moves(*a, **k):
