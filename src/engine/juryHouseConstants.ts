@@ -141,3 +141,22 @@ export const JURY_HOUSE_PACING = {
   /** Most public ceremony lines in one catch-up. */
   digestLines: 8,
 } as const;
+
+/**
+ * ORW-1609 (0129 jury gossip) - a new juror walks in with the house's news, like the show. Each juror already seated is told the PUBLIC ceremony results they missed (the broadcast
+ * record, between their own seat and the newcomer's), and the newcomer's own freshest house reads spread through the jury by retelling (0038: less sure and drifting with each hop).
+ * Played games only, under `ORWELL_JURY_HOUSE`. Every number lives here.
+ */
+export const JURY_GOSSIP = {
+  /** Most public ceremony lines one newcomer passes to one juror (the most recent). */
+  newsLines: 8,
+  /** How sure a juror is of a public result a newcomer told them (an eyewitness telling, nothing drifts). */
+  newsConfidence: 0.9,
+  /** Most of the newcomer's own house reads that start spreading through the jury on their arrival (the freshest). */
+  readsPerArrival: 2,
+  /** Retelling rounds for those reads through the jury-house graph: a week of sequester, the same as the grievance retelling (each hop is less sure, `JURY_HOUSE.decay`). */
+  rounds: JURY_HOUSE.roundsPerArrival,
+} as const;
+
+/** ORW-1609: the lineage prefix of a public result a newcomer told a juror (`jury-news:<event id>`), so a juror holds each one once and `askJuror` never spends a talk on the broadcast. */
+export const JURY_NEWS_PREFIX = "jury-news:";
