@@ -204,7 +204,7 @@ export class VisibleStateService {
   suspicionsFor(entity: EntityId): Suspicion[] {
     return this.knowledge.suspicionsOf(entity).map((s, i) => {
       const { confidence, ...rest } = s; // ORW-1624: the raw number never crosses; a word does
-      return { ...rest, ts: i, id: this.opaque(s.id), content: this.clean(s.content), confidenceBand: confidenceWord(confidence ?? 1) } as Suspicion;
+      return { ...rest, ts: i, id: this.opaque(s.id), content: this.clean(s.content), confidenceBand: confidenceWord(confidence ?? 0.3) } as Suspicion // a hunch the model gave no certainty for is a faint one, never "clearly";
     });
   }
 }
