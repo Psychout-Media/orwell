@@ -18,7 +18,8 @@ async function secretLearned(seed: number): Promise<{ at: Stop; subject: string;
   const at = await playUntil(seed, (s) => about(s) !== undefined, { user: `wf-${seed}` });
   const fact = about(at)!;
   const view = await at.call("getVisibleStateFor", { entity: "player" });
-  const seen = (view.knowledge as Array<{ id: string }>).find((k) => k.id === fact.id);
+  const place = at.engine.knowledge.knownTo(PLAYER).findIndex((f) => f.id === fact.id); // ORW-1624: the projection keeps the store's order and its ids are opaque, so the fact is found by its place
+  const seen = (view.knowledge as Array<{ id: string }>)[place];
   expect(seen, "the learned fact is on the player's own view").toBeDefined();
   return { at, subject: fact.subject!, factId: seen!.id };
 }
