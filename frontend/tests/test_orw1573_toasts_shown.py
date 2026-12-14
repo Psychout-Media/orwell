@@ -431,3 +431,17 @@ def test_a_reading_cut_short_by_stop_does_not_block_the_stop_path_reading_the_sa
         return await ts.after_turn(REPLY, "o1573u")  # the stop path, same reply
 
     assert asyncio.run(stopped_mid_reading()) == 1 and written == [[BO]]
+
+
+def test_a_first_reading_that_fails_on_the_engine_state_read_is_owed_a_retry(monkeypatch, circle):
+    """ORW-1629: an outage on the board read at the end of the first attempt used to lose the reply: only a forced retry was kept for the next message."""
+    _written, _asked, oe, ts = circle
+
+    async def down(user=None, timeout=None):
+        raise ConnectionError("engine down")
+
+    monkeypatch.setattr(oe, "get_game_state", down)
+    assert asyncio.run(ts.after_turn(REPLY, "o1573u")) == 0
+    from routes import chat_helpers as ch
+    owed = ts._RETRY.get(ch._runway_key("o1573u")) or []
+    assert [e["text"] for e in owed] == [REPLY], "the shown reply is read again at the next message"

@@ -27218,23 +27218,24 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1616: a houseguest held back by a draft is told only when the shown reply confirms them, and let go again when it does not (the one check rewrote the reply, or a Stop cut it). This settles
     // even after the circle has moved on (a hold must never outlive its reading); a houseguest who is confirmed then is told as the player was shown.
     let retracted = 0;
+    let confirmed = 0; // held toasts the shown reply confirmed: told now, and counted as recorded
     const held = (pe.toastDraft ?? []) as EntityId[];
     if (!draft && held.length > 0) {
       const seenThen = pe.toastDraftSeen ?? {};
       delete pe.toastDraft;
       delete pe.toastDraftSeen;
       for (const id of held) {
-        if (named.has(this.nameOf(id).trim().toLowerCase())) tell(id, seenThen[id]); else retracted++; // told to who was in the room when it was voiced, not who is by now
+        if (named.has(this.nameOf(id).trim().toLowerCase())) { tell(id, seenThen[id]); confirmed++; } else retracted++; // told to who was in the room when it was voiced, not who is by now
       }
     }
-    if (pe.stage !== "toast" && pe.stage !== "entrances") { if (held.length) this.backgroundPersist(); return { recorded: 0, ...(retracted ? { retracted } : {}) }; }
+    if (pe.stage !== "toast" && pe.stage !== "entrances") { if (held.length) this.backgroundPersist(); return { recorded: confirmed, ...(retracted ? { retracted } : {}) }; }
     const done = new Set([...toastDone(pe), ...(pe.toastDraft ?? [])]);
     const ids = room.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
     for (const id of ids) {
       if (draft) { (pe.toastDraft ??= []).push(id); (pe.toastDraftSeen ??= {})[id] = witnesses.map(String); } else tell(id);
     }
     if (ids.length || retracted || held.length) this.backgroundPersist();
-    return { recorded: ids.length, ...(retracted ? { retracted } : {}) };
+    return { recorded: ids.length + confirmed, ...(retracted ? { retracted } : {}) };
   }
 
   /** ORW-448: the beat each deal with the player was made at (memory only; used to link an open-ledger entry to a deal made moments before it). */
