@@ -130,3 +130,11 @@ export const JURY_GRUDGE_PERSONALITY = {
  * the residual share (0.15 = about a seventh of the original sting stays).
  */
 export const MEND_TRACE = { residual: 0.15 } as const;
+
+/**
+ * ORW-1609 (0129 roundtable, `ORWELL_JURY_ROUNDTABLE`): before the finale vote the NPC jurors talk it out, like the show's jury roundtable, and each juror's read leans a little toward
+ * how the jurors they actually talk to see the two finalists. `pull` = the share of those jurors' mean margin (their lean for one finalist minus the other, before any talk) a juror
+ * takes on; `cap` = the most it can move one juror's margin. Sized under a single grievance manner (`JURY_WEIGHTS.manner * |MANNER_LEAN.disrespected|` = 0.32), so the room
+ * sharpens a read and never overrides how the game went for that juror. Chosen from that bound, not fitted to any band.
+ */
+export const JURY_ROUNDTABLE = { pull: 0.25, cap: 0.15 } as const;
