@@ -377,13 +377,13 @@ export class Orchestrator {
    * tick finishes, inside the same `advance` call: deferred, never dropped. It takes a fresh baseline (the one it was asked with is mid-tick) and keeps its own rng.
    */
   private readonly ticking = new Set<string>();
-  private readonly deferredTicks = new Map<string, Array<{ trigger: Trigger; opts: { supplementary?: boolean; rng?: SeededRandom; settleOnly?: boolean } }>>();
+  private readonly deferredTicks = new Map<string, { trigger: Trigger; opts: { supplementary?: boolean; rng?: SeededRandom; settleOnly?: boolean } }>();
+  /** Users whose one pending tick is running now: a request made inside it IS that tick, not a new one (the queue holds at most one tick, so it always drains). */
+  private readonly drainingTicks = new Set<string>();
   advance(user: string, trigger: Trigger, opts: { baseline?: SessionSnapshot; supplementary?: boolean; rng?: SeededRandom; settleOnly?: boolean } = {}): AdvanceResult {
     if (trigger === "offscreen-tick" && this.ticking.has(user)) {
       const { baseline: _mid, ...rest } = opts; // eslint-disable-line @typescript-eslint/no-unused-vars
-      const q = this.deferredTicks.get(user) ?? [];
-      q.push({ trigger, opts: rest });
-      this.deferredTicks.set(user, q);
+      if (!this.drainingTicks.has(user) && !this.deferredTicks.has(user)) this.deferredTicks.set(user, { trigger, opts: rest });
       return { events: 0, integrity: "ok", faults: [] };
     }
     if (trigger !== "offscreen-tick") return this.advanceOnce(user, trigger, opts);
@@ -391,12 +391,15 @@ export class Orchestrator {
     let result: AdvanceResult;
     try {
       result = this.advanceOnce(user, trigger, opts);
-      for (let q = this.deferredTicks.get(user); q && q.length > 0; q = this.deferredTicks.get(user)) {
-        const next = q.shift()!;
-        const r = this.advanceOnce(user, next.trigger, next.opts); // may queue more; the loop drains them
+      const next = this.deferredTicks.get(user);
+      if (next) {
+        this.deferredTicks.delete(user);
+        this.drainingTicks.add(user); // a request made inside this tick coalesces into it: no chain
+        const r = this.advanceOnce(user, next.trigger, next.opts);
         if (r.integrity === "fault") result = r;
       }
     } finally {
+      this.drainingTicks.delete(user);
       this.ticking.delete(user);
       this.deferredTicks.delete(user);
     }
