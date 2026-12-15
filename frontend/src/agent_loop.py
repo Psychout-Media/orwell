@@ -1741,6 +1741,19 @@ def _fallback_required_lever_for_phase(phase):
     return "advanceGame" if str(phase or "").lower() in _CLOSED_SET_ADVANCE_PHASES else None
 
 
+def _turn_scene_already_recorded(tool_events, belt_recorded: bool = False) -> bool:
+    """ORW-1295 (TC-3.7): one scene record per client message. True when ANY writer already recorded this turn's scene: the narrator's own recordInteraction/makeDeal, the plan-commit
+    and the reading's disposal (both join `tool_events` as a recordInteraction), or the after-reply scene belt (`belt_recorded`). The late correctors (the faithfulness judge's adopt, the
+    overseer's propose-record) check it before they write a second one."""
+    try:
+        if belt_recorded:
+            return True
+        return any(isinstance(ev, dict) and ev.get("tool") in ("recordInteraction", "makeDeal") and not ev.get("error") and _faith_event_applied(ev)  # a scene write that landed: not a knowledge-only call, not a refused or held one
+                   for ev in (tool_events or []))
+    except Exception:  # failsoft-ok: unknown reads as not recorded (the correction then stands as before)
+        return False
+
+
 def _other_recorded(owner) -> bool:
     try:
         from src.reading_dispose import other_recorded
@@ -5809,7 +5822,7 @@ def _faith_event_applied(ev: dict) -> bool:
 
 async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_before=None,
                        endpoint_url=None, model=None, headers=None, last_user=None,
-                       projection=None, context="in-game", time_advanced=False, start_snapshot=None, committed_changes=None) -> None:
+                       projection=None, context="in-game", time_advanced=False, start_snapshot=None, committed_changes=None, already_recorded=False) -> None:
     """Feature 0081 — the live faithfulness check (P2 shadow detection + P3 active 'adopt').
 
     On a claim-bearing or engaged turn, judge the finalized narration against the player's Vault-free
@@ -5962,7 +5975,8 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         #    never a board outcome); 'reframe'/'reground' only QUEUE a next-turn prose re-ground.
         #    NONE of them ever mutates a closed-set outcome — the engine's result always stands.
         _adopt_ok = {"v": False}
-        if verdict.lever == "adopt":
+        _adopt_skipped = verdict.lever == "adopt" and bool(already_recorded)  # ORW-1295: this message already has its one scene record; adopting would write a second
+        if verdict.lever == "adopt" and not _adopt_skipped:
             try:
                 _roster = _proj.get("roster") or []
                 _adopt_ok["v"] = bool(await _auto_record_scene(
@@ -5994,7 +6008,9 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         # Log the correction taken — adopt gets its O3 marker; reframe/reground note the queued
         # next-turn directive. The board is NEVER mutated by any of these (the mandate gate).
         _applied = bool(_disp.get("applied"))
-        if verdict.lever == "adopt":
+        if _adopt_skipped:
+            _msg = "left an open-set slip alone: this message already has its one scene record (ORW-1295)"
+        elif verdict.lever == "adopt":
             _msg = ("adopted an open-set slip as canon via recordInteraction (O3) — "
                     f"{'recorded' if _applied else 'nothing recordable'}")
         else:
@@ -10976,6 +10992,7 @@ async def _stream_agent_loop_impl(
         _scrub_active = _is_live_game
     _turn_advance_nudges = 0
     _guardrail_reprompts = 0  # ORW-1433: soft re-prompts actually sent this turn (success-gated: a skipped nudge is not counted)
+    _turn_belt_recorded = False  # ORW-1295: the after-reply scene belt's record LANDED this turn (a refused or empty one leaves the late correctors free to record)
     _turn_record_nudges = 0
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
     # post-loop overseer/faithfulness hooks then died on UnboundLocalError (live E-1 soft-fails `overseer:hook-error` / `faith:gate-error`) — skipping both gates that turn.
@@ -13287,7 +13304,7 @@ async def _stream_agent_loop_impl(
 
                     async def _bank_belt_chain_ordered(_touched, _touched_deal) -> None:
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _turn_belt_recorded
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
@@ -13378,6 +13395,7 @@ async def _stream_agent_loop_impl(
                                                         session_id=session_id, raw=_scene_raw):
                                 # gap #3 telemetry — only a recordInteraction the belt actually FIRED
                                 # counts (a withIds:[] extraction / failed call is a no-op)
+                                _turn_belt_recorded = True
                                 _note_belt(owner, "auto-record-scene")
                                 _note_counter(owner, "scene-record:recorded")
 
@@ -13893,6 +13911,9 @@ async def _stream_agent_loop_impl(
                                             return _ok
 
                                         async def _ov_do_propose_record() -> bool:
+                                            nonlocal _turn_belt_recorded
+                                            if _turn_scene_already_recorded(tool_events, _turn_belt_recorded):  # ORW-1295: one scene record per message; a skipped lever is not an applied one
+                                                return False
                                             # propose-record ⇒ the existing 0055 record-backfill
                                             # (_auto_record_scene). The ENGINE owns the magnitude; the
                                             # descriptor is shape-only. The beat does not advance — the
@@ -13902,6 +13923,7 @@ async def _stream_agent_loop_impl(
                                                 _house, _belt_endpoint, _belt_model, _belt_headers, owner,
                                                 session_id=session_id)
                                             if _ok:
+                                                _turn_belt_recorded = True  # ORW-1295: the post-turn judge must see this message's record
                                                 _ov_flow["act"] = "break"
                                             return bool(_ok)
 
@@ -15356,6 +15378,13 @@ async def _stream_agent_loop_impl(
         except Exception as _wr_err:
             logger.warning(f"[orwell] post-turn wrong-room check failed: {_wr_err}")
 
+        # ORW-873 - a wait turn whose reply names a span that is not the engine's: log what the wait steer said (telemetry only, never edits prose).
+        try:
+            from routes.chat_helpers import record_post_turn_wait_span_check
+            record_post_turn_wait_span_check(owner, _visible_move_narration(_turn_narration_full))  # the reply the player saw: never a span that lived only in the reasoning
+        except Exception as _ws_err:
+            logger.warning(f"[orwell] post-turn wait span check failed: {_ws_err}")
+
         # ORW-1009 - a houseguest's report of where someone else was seen must come from a recorded sighting: next-turn re-ground, closed-set, never edits prose.
         try:
             from routes.chat_helpers import record_post_turn_sighting_check
@@ -15544,7 +15573,8 @@ async def _stream_agent_loop_impl(
                 endpoint_url=_belt_endpoint, model=_belt_model, headers=_belt_headers,
                 last_user=_extract_last_user_message(messages),
                 time_advanced=_faith_turn_advanced_time(tool_events), start_snapshot=_faith_start_snap,
-                committed_changes=_faith_committed_changes(tool_events))
+                committed_changes=_faith_committed_changes(tool_events),
+                already_recorded=_turn_scene_already_recorded(tool_events, _turn_belt_recorded))
         except Exception as _faith_err:  # fail-soft: the faithfulness gate must never hurt a turn
             # #1599: the in-game faithfulness gate raising BEFORE its own record is a guard-down —
             # RED + WARN, not a bare debug. (_faith_check's own internal failures already record.)

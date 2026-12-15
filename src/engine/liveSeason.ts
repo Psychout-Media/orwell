@@ -1148,6 +1148,8 @@ export interface LiveSeasonState {
   hangOutCount?: number;
   hangOutPulledDay?: number;
   hangOutLog?: Array<{ n: number; day: number; hour: number; beats: number; minutes: number; stopReason: string; detail?: Record<string, unknown> }>;
+  /** ORW-873: one entry per night the player turned in: the clock hour they went to bed and the hour they woke (wake = min(8am, bed + 8h), so an evening bed wakes early); `day` is the day number when the bed is stamped (the live turnIn has already rolled it to the day they wake to). Telemetry for a wake that looks wrong in play. */
+  turnInLog?: Array<{ day: number; bedHour: number; wakeHour: number }>;
   /**
    * #1320 night-gate one-shot: set once the pre-nominations day-break has fired for the CURRENT HOH reign,
    * so the "a new day dawns" beat is inserted exactly once between the HOH crown and the nominations
@@ -3127,6 +3129,7 @@ export function crossToNextDay(s: LiveSeasonState): void {
  */
 export function playerTurnIn(s: LiveSeasonState, player: EntityId): void {
   if (s.finished || playerHasLeft(s, player)) return;
+  const clocked = s.nightDepth !== undefined; // ORW-873 (review of #4321): a turn-in before the clock runs is no night to log
   const hour = s.nightDepth ?? WAKE_HOUR;
   s.lastSleepDepth = chosenBedHour(s, hour); // ORW-696: the hours a long night forced awake are not counted against the player (nor, through the shared stamp, any NPC)
   s.lastSleepPhase = s.lastSleepDepth; // legacy field name; now the clock-hour the player was last awake to
@@ -3143,6 +3146,7 @@ export function playerTurnIn(s: LiveSeasonState, player: EntityId): void {
   s.wakeHour = wake === WAKE_HOUR ? undefined : wake;
   s.nightDepth = wake;
   s.timeOfDay = DAY_START;
+  if (clocked) (s.turnInLog ??= []).push({ day: s.dayNumber ?? 1, bedHour: hour, wakeHour: wake }); // ORW-873: bed and wake hour, so a wake that looks wrong in play can be read back
 }
 
 /** 0148: the nap factor (0 < f <= 1) on today's deficit: every NAP.halvingHours of nap halves what is left, never to zero. 1 with no nap (byte-identical). Pure. */
