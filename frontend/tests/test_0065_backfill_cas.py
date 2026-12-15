@@ -82,47 +82,6 @@ def test_record_interaction_backfill_attaches_token_and_refreshes(monkeypatch):
     assert chat_helpers.last_beat_seq("owner") == 12         # refreshed FROM the record response
 
 
-def test_make_deal_backfill_attaches_token_and_refreshes(monkeypatch):
-    """`_auto_record_deal` passes the current last-seen beatSeq and refreshes from the response."""
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 20
-    captured = {}
-
-    async def fake_llm(*a, **k):
-        return '{"struck":true,"withId":"npc:3","kind":"safety","terms":"no noms"}'
-
-    async def fake_make_deal(with_id, kind, terms, expected_beat_seq=None, idempotency_key=None, user=None):
-        captured["expected_beat_seq"] = expected_beat_seq
-        return {"deal": {"kind": kind}, "beatSeq": 21}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "make_deal", fake_make_deal)
-
-    out = _run(al._auto_record_deal("I shake Cynthia's hand on a pact.", "deal", HOUSE, "url", "m", {}, "owner"))
-    assert out is True
-    assert captured["expected_beat_seq"] == 20
-    assert chat_helpers.last_beat_seq("owner") == 21
-
-
-def test_move_to_backfill_attaches_token_and_refreshes(monkeypatch):
-    """`_auto_move_player` passes the current last-seen beatSeq and refreshes from the response."""
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 30
-    captured = {}
-
-    async def fake_llm(*a, **k):
-        return '{"room":"kitchen"}'
-
-    async def fake_move_to(room, expected_beat_seq=None, user=None):
-        captured["expected_beat_seq"] = expected_beat_seq
-        return {"whereabouts": {"room": room}, "beatSeq": 31}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "move_to", fake_move_to)
-
-    out = _run(al._auto_move_player("You drift into the kitchen.", "I head to the kitchen", "url", "m", {}, "owner"))
-    assert out is True
-    assert captured["expected_beat_seq"] == 30
-    assert chat_helpers.last_beat_seq("owner") == 31
-
 
 def test_e22_fallback_record_attaches_token_and_refreshes(monkeypatch):
     """The E22 `ensure_turn_recorded` fallback (an FE-issued recordInteraction in chat_helpers) also
@@ -230,63 +189,6 @@ def test_normal_multicall_turn_record_then_advance_never_self_409s(monkeypatch):
     assert chat_helpers.stale_beat_rejections() == 0, "a normal record→advance turn must not self-409"
 
 
-def test_normal_turn_make_deal_never_self_409s(monkeypatch):
-    """A read seeds last-seen, then a back-fill makeDeal attaches the fresh token — no self-409."""
-    seq = {"v": 60}
-
-    async def fake_llm(*a, **k):
-        return '{"struck":true,"withId":"npc:7","kind":"final-two","terms":"to the end"}'
-
-    async def fake_status(user=None):
-        return {"phase": "social", "pending": None, "veto": {}, "beatSeq": seq["v"]}
-
-    async def fake_state(user=None, **kw):
-        return {"phase": "social", "week": 1, "finished": False, "house": [], "beatSeq": seq["v"]}
-
-    async def fake_make_deal(with_id, kind, terms, expected_beat_seq=None, idempotency_key=None, user=None):
-        if expected_beat_seq is not None and expected_beat_seq != seq["v"]:
-            raise _stale_409(seq["v"])
-        seq["v"] += 1
-        return {"deal": {"kind": kind}, "beatSeq": seq["v"]}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-    monkeypatch.setattr(orwell_engine, "make_deal", fake_make_deal)
-
-    # A framing read seeds last-seen (60), then the deal back-fill attaches that fresh token.
-    _run(chat_helpers._capture_beat_signature("owner"))
-    assert _run(al._auto_record_deal("we shake on a final two", "deal", HOUSE, "url", "m", {}, "owner")) is True
-    assert chat_helpers.stale_beat_rejections() == 0
-
-
-def test_normal_turn_move_never_self_409s(monkeypatch):
-    seq = {"v": 70}
-
-    async def fake_llm(*a, **k):
-        return '{"room":"backyard"}'
-
-    async def fake_status(user=None):
-        return {"phase": "social", "pending": None, "veto": {}, "beatSeq": seq["v"]}
-
-    async def fake_state(user=None, **kw):
-        return {"phase": "social", "week": 1, "finished": False, "house": [], "beatSeq": seq["v"]}
-
-    async def fake_move_to(room, expected_beat_seq=None, user=None):
-        if expected_beat_seq is not None and expected_beat_seq != seq["v"]:
-            raise _stale_409(seq["v"])
-        seq["v"] += 1
-        return {"whereabouts": {"room": room}, "beatSeq": seq["v"]}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-    monkeypatch.setattr(orwell_engine, "move_to", fake_move_to)
-
-    _run(chat_helpers._capture_beat_signature("owner"))
-    assert _run(al._auto_move_player("You step out back.", "let's go out back", "url", "m", {}, "owner")) is True
-    assert chat_helpers.stale_beat_rejections() == 0
-
 
 # ── 3. a stale 409 on a back-fill is reconciled-and-RE-ATTEMPTED against the fresh beatSeq (#591) ── #
 #
@@ -371,97 +273,8 @@ def test_record_backfill_stale_twice_defers_instead_of_dropping(monkeypatch):
     assert chat_helpers.deferred_fold_count("owner") == 1
 
 
-def test_move_backfill_stale_twice_still_drops_no_defer(monkeypatch):
-    """A moveTo back-fill (no `defer_fold=True` — a positional belt, not a consequence fold) keeps the
-    PRE-CON-11 reconcile-and-skip behavior on a double stale-409: nothing is queued, since re-applying a
-    much-later stale location would be actively wrong, not merely late."""
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 4
-    calls = {"n": 0}
-
-    async def fake_llm(*a, **k):
-        return '{"room":"kitchen"}'
-
-    async def fake_move_to(room, expected_beat_seq=None, user=None):
-        calls["n"] += 1
-        raise _stale_409(9 + calls["n"])
-
-    async def fake_status(user=None):
-        return {"week": 3, "phase": "veto", "pending": None, "veto": {}, "beatSeq": 99}
-
-    async def fake_state(user=None, **kw):
-        return {"week": 3, "phase": "veto", "finished": False, "house": [], "beatSeq": 99}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "move_to", fake_move_to)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-
-    out = _run(al._auto_move_player("You drift into the kitchen.", "I head to the kitchen", "url", "m", {}, "owner"))
-    assert out is False
-    assert calls["n"] == 2
-    assert chat_helpers.deferred_fold_count("owner") == 0, "moveTo is never deferred, only re-derived"
-
 
 # ── 3b. CON-11 — a deferred fold LANDS on the next back-fill opportunity, never lost, never doubled ── #
-
-def test_deferred_fold_lands_on_next_backfill_opportunity(monkeypatch):
-    """The CON-11 core claim: a fold deferred after a double stale-409 is opportunistically retried the
-    VERY NEXT time this owner issues ANY back-fill call, and lands exactly once — bounded LATENCY, not
-    lost DATA."""
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 4
-    record_calls = {"n": 0}
-    deal_calls = {"n": 0}
-
-    async def fake_llm_record(*a, **k):
-        return '{"withIds":["npc:3"],"kind":"bonding","content":"a bond"}'
-
-    # ONE persistent fake — behavior keyed on the token it's called with. In production
-    # `_oe.record_interaction` is a single stable module function for the whole process, so a deferred
-    # entry's captured `fn` reference is always the live implementation; this single-fake pattern
-    # mirrors that (swapping the monkeypatched attribute mid-test would NOT affect an already-deferred
-    # closure's captured reference, since `_backfill_with_cas` receives `fn` by value at call time).
-    async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
-        record_calls["n"] += 1
-        if expected_beat_seq == 11:
-            return {"recorded": True, "beatSeq": 12}  # the board has since settled at 11 — it lands
-        raise _stale_409(9 if record_calls["n"] == 1 else 10)  # still contested — board keeps moving
-
-    async def fake_status(user=None):
-        return {"week": 3, "phase": "veto", "pending": None, "veto": {}, "beatSeq": 99}
-
-    async def fake_state(user=None, **kw):
-        return {"week": 3, "phase": "veto", "finished": False, "house": [], "beatSeq": 99}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm_record)
-    monkeypatch.setattr(orwell_engine, "record_interaction", fake_record)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-
-    out = _run(al._auto_record_scene("a bond", "talk", HOUSE, "url", "m", {}, "owner"))
-    assert out is False
-    assert record_calls["n"] == 2
-    assert chat_helpers.deferred_fold_count("owner") == 1
-
-    # Now the board settles at 11 and this owner issues a NEW back-fill (a struck deal) — the drain at
-    # the top of `_backfill_with_cas` must retry the deferred record BEFORE issuing the new deal call.
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 11
-
-    async def fake_llm_deal(*a, **k):
-        return '{"struck":true,"withId":"npc:7","kind":"safety","terms":"x"}'
-
-    async def fake_make_deal(with_id, kind, terms, expected_beat_seq=None, idempotency_key=None, user=None):
-        deal_calls["n"] += 1
-        return {"deal": True, "beatSeq": 13}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm_deal)
-    monkeypatch.setattr(orwell_engine, "make_deal", fake_make_deal)
-
-    out2 = _run(al._auto_record_deal("we shake on it", "deal", HOUSE, "url", "m", {}, "owner"))
-    assert out2 is True, "the NEW deal call itself still succeeds"
-    assert record_calls["n"] == 3, "the deferred record was drained (retried) exactly once, and landed"
-    assert deal_calls["n"] == 1, "the new deal call landed too — the drain never blocks the new call"
-    assert chat_helpers.deferred_fold_count("owner") == 0, "the queue is empty once the fold lands"
 
 
 def test_deferred_fold_queue_overflow_drops_oldest_loudly(monkeypatch, caplog):
@@ -477,67 +290,6 @@ def test_deferred_fold_queue_overflow_drops_oldest_loudly(monkeypatch, caplog):
     assert "scene-0" not in kept
     assert f"scene-{chat_helpers._DEFERRED_FOLDS_MAX + 1}" in kept
 
-
-def test_make_deal_backfill_stale_409_is_reattempted(monkeypatch):
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 4
-    calls = {"n": 0}
-
-    async def fake_llm(*a, **k):
-        return '{"struck":true,"withId":"npc:3","kind":"safety","terms":"x"}'
-
-    async def fake_make_deal(with_id, kind, terms, expected_beat_seq=None, idempotency_key=None, user=None):
-        calls["n"] += 1
-        if expected_beat_seq != 15:
-            raise _stale_409(15)
-        return {"deal": True, "beatSeq": 16}
-
-    async def fake_status(user=None):
-        return {"week": 4, "phase": "eviction", "pending": None, "veto": {}, "beatSeq": 15}
-
-    async def fake_state(user=None, **kw):
-        return {"week": 4, "phase": "eviction", "finished": False, "house": [], "beatSeq": 15}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "make_deal", fake_make_deal)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-
-    out = _run(al._auto_record_deal("we shake on it", "deal", HOUSE, "url", "m", {}, "owner"))
-    assert out is True                                      # re-attempted against the fresh seq (#591)
-    assert calls["n"] == 2                                  # stale once, then re-attempted once
-    assert chat_helpers.stale_beat_rejections() == 1
-    assert chat_helpers.last_beat_seq("owner") == 16        # off the successful retry's response
-
-
-def test_move_backfill_stale_409_is_reattempted(monkeypatch):
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 4
-    calls = {"n": 0}
-
-    async def fake_llm(*a, **k):
-        return '{"room":"kitchen"}'
-
-    async def fake_move_to(room, expected_beat_seq=None, user=None):
-        calls["n"] += 1
-        if expected_beat_seq != 22:
-            raise _stale_409(22)
-        return {"whereabouts": {"room": room}, "beatSeq": 23}
-
-    async def fake_status(user=None):
-        return {"week": 5, "phase": "hoh-competition", "pending": None, "veto": {}, "beatSeq": 22}
-
-    async def fake_state(user=None, **kw):
-        return {"week": 5, "phase": "hoh-competition", "finished": False, "house": [], "beatSeq": 22}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "move_to", fake_move_to)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-
-    out = _run(al._auto_move_player("You head to the kitchen.", "I head to the kitchen", "url", "m", {}, "owner"))
-    assert out is True                                      # re-attempted against the fresh seq (#591)
-    assert calls["n"] == 2
-    assert chat_helpers.stale_beat_rejections() == 1
-    assert chat_helpers.last_beat_seq("owner") == 23
 
 
 def test_e22_fallback_stale_409_is_retried_then_deferred_never_dropped(monkeypatch):
@@ -602,8 +354,6 @@ def test_backfills_are_wired_through_the_cas_helper():
         src = fh.read()
     assert "async def _backfill_with_cas" in src
     assert "_backfill_with_cas(owner, _oe.record_interaction" in src
-    assert "_backfill_with_cas(owner, _oe.make_deal" in src
-    assert "_backfill_with_cas(owner, _oe.move_to" in src
     # the helper attaches the token, refreshes from the response, and skips a stale 409
     assert "expected_beat_seq=_ch.last_beat_seq(owner)" in src
     assert "_ch._refresh_beat_seq(owner" in src

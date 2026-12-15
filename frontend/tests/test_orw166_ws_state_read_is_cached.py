@@ -11,19 +11,27 @@ def _run(coro):
 
 
 def test_a_burst_of_edges_shares_one_engine_read(monkeypatch):
-    monkeypatch.setenv("ORWELL_STATE_CACHE_TTL_MS", "400")
+    # ORW-1642: no wall clock. The engine call waits until all eight readers have reached the cache, retries are off and the TTL is wide, so a slow runner can neither
+    # time the first read out into a retried second one nor age the entry out before a late reader; the test still fails if the single-flight is removed.
+    monkeypatch.setenv("ORWELL_STATE_CACHE_TTL_MS", "60000")
+    monkeypatch.setattr(orwell_engine, "_RETRY_ATTEMPTS", 0)
     calls = []
 
-    async def fake_call(name, args=None, user=None, timeout=None):
-        calls.append(name)
-        await asyncio.sleep(0.02)
-        return {"started": True, "beatSeq": 7}
-
-    monkeypatch.setattr(orwell_engine, "_call_inner", fake_call)
-    engine_read_cache.invalidate("ws-user")
-
     async def burst():
-        return await asyncio.gather(*[ws_routes._engine_state("ws-user") for _ in range(8)])
+        gate = asyncio.Event()
+
+        async def fake_call(name, args=None, user=None, timeout=None):
+            calls.append(name)
+            await gate.wait()
+            return {"started": True, "beatSeq": 7}
+
+        monkeypatch.setattr(orwell_engine, "_call_inner", fake_call)
+        engine_read_cache.invalidate("ws-user")
+        tasks = [asyncio.ensure_future(ws_routes._engine_state("ws-user")) for _ in range(8)]
+        for _ in range(20):  # let every reader reach the cache and join (or start) the one engine call
+            await asyncio.sleep(0)
+        gate.set()
+        return await asyncio.gather(*tasks)
 
     out = _run(burst())
     assert all(o.get("beatSeq") == 7 for o in out)

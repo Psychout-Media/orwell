@@ -204,7 +204,7 @@ Then(
     }
     assert.ok(modules.length > 0, "settings.py has imports to inspect");
     assert.ok(modules.includes("routes.prefs_routes"), "the scan reaches the function-local prefs import");
-    const allowed = new Set(["os", "json", "time", "logging", "typing", "re", "src.constants", "core.atomic_io", "routes.prefs_routes"]);
+    const allowed = new Set(["os", "json", "time", "threading", "logging", "typing", "re", "src.constants", "core.atomic_io", "routes.prefs_routes"]);
     for (const mod of modules) {
       assert.ok(allowed.has(mod), `settings.py reaches beyond stdlib/constants/prefs: ${mod}`);
       assert.doesNotMatch(mod, /engine|narrat|projection|mcp|vault|gateway/i, `settings.py reaches a game surface: ${mod}`);

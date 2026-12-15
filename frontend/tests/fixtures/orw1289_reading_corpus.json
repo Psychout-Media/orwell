@@ -1650,9 +1650,6 @@
    ],
    "acts": [
     {
-     "kind": "talk"
-    },
-    {
      "kind": "ask"
     }
    ]
