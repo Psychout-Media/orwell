@@ -135,6 +135,131 @@
    "id": "ORW-1328",
    "rule": "ONLY at the START of a line, ONLY for a genuine spoken line",
    "test": "tests/unit/orw1328House.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "never narrate your OWN process",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "STAY IN CHARACTER: the feeds cut to the next live moment",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "quiet producer aside that NEVER enters the fiction",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "No first-person OPERATOR asides",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "The GAME itself decides every outcome",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "play the houseguest who may suspect but cannot know",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "unless a recorded pathway delivered it",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "never announce an unrevealed outcome as settled",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "present it and WAIT — never narrate past it",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "until the player has authored the goodbye and you have advanced",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "A DIRECT QUESTION TO THE PLAYER IS A HARD STOP",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "NEVER answer for the player, let another houseguest jump in first",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "not YOUR OWN scene-closing prompt as host",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "While one runs it is the ONLY thing happening",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "there IS no outgoing HOH — never name or invent one",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "a decision card popping into an ongoing moment is NORMAL",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "do NOT resume the prior scene as if nothing happened",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "must come from a fact the game handed you",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "You may not state, imply, or foreshadow-as-settled any such result",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "if it changes the board (power, safety, who is left), it is an outcome",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "NEVER RETRACT OUT OF CHARACTER",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "runCompetition only PREVIEWS the winner",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "A ceremony you narrated but never advanceGame'd is NOT real",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "Do NOT chain advanceGame through several beats in one turn",
+   "test": "tests/unit/orw1328Authority.test.ts"
+  },
+  {
+   "id": "ORW-1328",
+   "rule": "If you catch yourself typing \"you are the new HOH\", STOP",
+   "test": "tests/unit/orw1328Authority.test.ts"
   }
  ]
 }
