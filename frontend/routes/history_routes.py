@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Request, HTTPException
 
-from core.models import ChatMessage, public_metadata, client_metadata_update
+from core.models import ChatMessage, public_metadata, client_metadata_update, viewer_metadata, viewer_sees_operator_details
 from core.database import SessionLocal, ChatMessage as DbChatMessage, Session as DbSession
 from src.topic_analyzer import analyze_topics
 from routes.session_routes import (
@@ -21,13 +21,13 @@ from routes.session_routes import (
     _verify_session_owner,
 )
 
-def _without_admin_engine_results(entries):
+def _without_admin_engine_results(entries, admin=True):
     """ORW-187 - return copies of the history entries whose `metadata` went through `core.models.public_metadata` (admin-only tool-event fields removed; storage untouched)."""
     out = []
     for e in entries:
         md = e.get("metadata") if isinstance(e, dict) else None
         if isinstance(md, dict):  # ORW-482: also a turn with an admin-only key but no tool_events (the forced casting finalize)
-            e = {**e, "metadata": public_metadata(md)}
+            e = {**e, "metadata": viewer_metadata(md, admin=admin)}  # ORW-1654: a non-admin also loses the per-message model tags
         out.append(e)
     return out
 
@@ -180,14 +180,13 @@ def setup_history_routes(session_manager) -> APIRouter:
 
         # R-VLT-2 (ORW-230): a game or casting session's reload never carries the narrator's reasoning.
         from routes.chat_helpers import player_visible_history
-        rows = _without_admin_engine_results(player_visible_history(session, history_dict))
+        see_operator = viewer_sees_operator_details(request)
+        rows = _without_admin_engine_results(player_visible_history(session, history_dict), admin=see_operator)
         # ORW-172: optional paging (no params => exactly the unpaged response, no extra key).
         rows, page = page_history(rows, after_seq, before_seq, limit)
         out = {"history": rows, "name": session.name}
         # ORW-1653: infrastructure details (the model and the endpoint it is served from) are an operator's, not a player's: in the game build only an admin (or the sole local user of an unconfigured single-user install) gets them. The non-game build keeps them.
-        from src.settings import game_build_enabled
-        from src.tool_security import owner_is_admin_or_single_user
-        if not game_build_enabled() or owner_is_admin_or_single_user(getattr(request.state, "current_user", None)):
+        if see_operator:
             out["model"] = session.model
             out["endpoint_url"] = session.endpoint_url
         if page is not None:
