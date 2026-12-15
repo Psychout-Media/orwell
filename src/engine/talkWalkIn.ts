@@ -184,6 +184,8 @@ export const TALK_PULL_AWAY = {
   bondFull: 0.75,
   /** The weight of a private talk already under way, for the partner staying. */
   talkWeight: 0.08,
+  /** ORW-1603 slice 3: what the player's own words asking the partner to stay weigh (a bounded add to the partner's read of the player; the engine, never the words, sets it). */
+  askedToStay: 0.2,
   jitter: 0.08,
 } as const;
 
@@ -210,9 +212,11 @@ export interface PartnerChoiceSheet {
   toPuller: number;
   /** The partner's own read of the player, 0..1. */
   toPlayer: number;
+  /** The player asked them, in words, to stay. */
+  askedToStay?: boolean;
 }
 
 /** Does the partner go with them? The stronger bond decides; the talk under way weighs a little for staying. */
 export function partnerGoesWith(s: PartnerChoiceSheet, jitter = 0): boolean {
-  return clamp01(s.toPuller) + jitter > clamp01(s.toPlayer) + TALK_PULL_AWAY.talkWeight;
+  return clamp01(s.toPuller) + jitter > clamp01(s.toPlayer) + TALK_PULL_AWAY.talkWeight + (s.askedToStay ? TALK_PULL_AWAY.askedToStay : 0);
 }
