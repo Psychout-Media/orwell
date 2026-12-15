@@ -166,7 +166,13 @@ def test_a_search_for_someone_not_on_the_roster_is_dropped(env):
 
 
 # ── (4) the floor: no reading, or one that did not come back, keeps today's forced round ─────────────────────────────────────────
-@pytest.mark.parametrize("outcome", ["fallback:error", "fallback:timeout", "fallback:empty", "fallback:unsupported"])
+def test_a_reading_that_timed_out_is_never_followed_by_the_forced_round(env):
+    spy = Spy([{"name": "moveTo", "arguments": {"rooms": ["kitchen"]}}])
+    owned, eng, spy = _turn("I go to the kitchen", [P("talk")], outcome="fallback:timeout", spy=spy)
+    assert spy.seen == [] and owned is False and env == []  # False: the caller's engine text parser reads the message, with no second 6 s round
+
+
+@pytest.mark.parametrize("outcome", ["fallback:error", "fallback:empty", "fallback:unsupported"])
 def test_a_reading_that_did_not_come_back_keeps_the_forced_round(env, outcome):
     spy = Spy([{"name": "moveTo", "arguments": {"rooms": ["kitchen"]}}])
     owned, _eng, spy = _turn("I go to the kitchen", [P("talk")], outcome=outcome, spy=spy)
@@ -244,3 +250,74 @@ def test_calls_from_reading_follows_a_standing_invitation():
     assert af.calls_from_reading([P("move", ids=["hg1"])], ctx=ctx, roster=ROSTER) == [{"name": "followInvite", "arguments": {}}]
     d = af.decide_from_reading("I trail Kai out the door", ["backyard", "living-room"], ctx={**ctx, "here": "living-room"}, proposals=[P("move", ids=["hg1"])], roster=ROSTER)
     assert d["acts"] == [("followInvite", {"id": "hg1", "room": "backyard", "source": "ask"})]
+
+
+# ── the reading's OWN commits (reading_dispose) go through the same validators: one rule on both paths ─────────────────────────────
+rd = importlib.import_module("src.reading_dispose")
+
+
+def _both(text, props, *, tod="night"):
+    """(dispose_owned, act_first_owned, moved rooms, engine calls, the turn's stash) for one read message: the dispose path first, then (only when it did not own it) act-first's slot, as the turn runs them."""
+    eng = Eng(tod)
+    spy = Spy()
+    reading = {"proposals": props, "outcome": "read", "latencyMs": 1.0}
+    rt.put(U, "m1", reading)
+    owned = asyncio.run(rd.dispose_before_narrator(text, U, "m1", engine=eng, reading=reading))
+    af_owned = None
+    if not owned:
+        af_owned = asyncio.run(pm.act_first_before_narrator(text, U, "m1", sess=Sess(), engine=eng, call=spy))
+    assert spy.seen == []
+    return owned, af_owned, eng, af.take_stash(U)
+
+
+@pytest.mark.parametrize("text,props", [
+    ("I slept badly", [P("bed")]),                          # row 118: how they slept is no bed
+    ("I'm not going anywhere", [P("move", room="kitchen")]),
+])
+def test_near_misses_commit_nothing_on_either_path(env, text, props):
+    owned, af_owned, eng, st = _both(text, props)
+    assert owned is False and af_owned is False and env == []
+    assert not (st and (st.get("done") or st.get("pending")))
+
+
+def test_checked_acts_drops_a_bed_the_words_do_not_say_and_a_room_they_do_not_name():
+    kw = dict(here="living-room", names=None, roster=ROSTER)
+    assert rd.checked_acts([("turnIn", {})], text="I slept badly", sleep_ok=False, **kw) is False
+    assert rd.checked_acts([("moveTo", {"room": "kitchen"})], text="I'm not going anywhere", **kw) is False
+    assert rd.checked_acts([("moveTo", {"room": "kitchen"})], text="I head to the kitchen", **kw) is True
+    assert rd.checked_acts([("moveTo", {"room": "kitchen"}), ("turnIn", {})], text="kitchen, then bed", sleep_ok=True, **kw) is True
+    assert rd.checked_acts([("turnIn", {}), ("moveTo", {"room": "kitchen"})], text="bed, then the kitchen", sleep_ok=True, **kw) is False  # sleep is last
+    assert rd.checked_acts([("moveTo", {"room": "backyard"})], text="I'll go find some company", company="backyard", **kw) is True  # the engine's choice of room
+    assert rd.checked_acts([("nap", {"hours": 2.0})], text="I take a nap for a couple of hours", nap_ok=True, **kw) is True
+
+
+@pytest.mark.parametrize("text,props,check", [
+    ("I head to the kitchen", [P("move", room="kitchen")], "move"),
+    ("ok, I'm going to sleep now", [P("bed")], "bed"),
+    ("I'm off looking for Kai", [P("search", ids=["hg1"])], "search"),
+])
+def test_plain_controls_still_commit_on_the_dispose_path(env, text, props, check):
+    owned, af_owned, eng, st = _both(text, props)
+    assert owned is True and af_owned is None
+    if check == "move":
+        assert env == ["kitchen"]
+    elif check == "bed":
+        assert st["pending"] == [("turnIn", {})]
+    else:
+        assert any(c[0] == "I look for Kai Lorn." for c in eng.calls)
+
+
+@pytest.mark.parametrize("text,props,check", [
+    ("I head to the kitchen and then the backyard", [P("move", room="kitchen"), P("move", room="backyard")], "moves"),  # two moves: dispose leaves it, act-first commits
+    ("ok, I'm going to sleep now", [P("bed"), P("call-over", ids=["hg1"], room="backyard")], "bed"),
+    ("I go to the kitchen. I'm looking for Kai", [P("move", room="kitchen"), P("search", ids=["hg1"])], "search"),
+])
+def test_plain_controls_still_commit_on_the_act_first_path(env, text, props, check):
+    owned, af_owned, eng, st = _both(text, props)
+    assert owned is False and af_owned is True
+    if check == "moves":
+        assert env == ["kitchen", "backyard"]
+    elif check == "bed":
+        assert st["pending"] == [("turnIn", {})]
+    else:
+        assert env == ["kitchen"] and any(c[0] == "I look for Kai Lorn." for c in eng.calls)

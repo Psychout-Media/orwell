@@ -839,7 +839,10 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
         model = getattr(sess, "model", "") or ""
         # ORW-1649: a turn the reading call read takes act-first's answer from that reading (no second model round); only a turn with no reading, or one that did not come back, pays the forced round.
         from src import reading_turn as _rt
-        reading = _rt.take(user, client_msg_id) if _rt.turn_was_read(user) else None
+        reading = _rt.take(user, client_msg_id) if (_rt.turn_was_read(user) or _rt.turn_reading_failed(user)) else None
+        if isinstance(reading, dict) and reading.get("outcome") == "fallback:timeout":
+            logger.info("[orwell] act-first skipped: the reading timed out, the engine's text parser reads the message user=%s", user)  # no content
+            return False  # ORW-1649: a reading that timed out is never followed by a second forced round (another 6 s); the text parser runs
         reading = reading if isinstance(reading, dict) and reading.get("outcome") == "read" else None
         if reading is None and call is None and not _model_honors_forced_tool_choice(model, route=url, site="actfirst"):
             return False
