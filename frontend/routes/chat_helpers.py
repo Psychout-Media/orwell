@@ -10676,6 +10676,11 @@ def _interruption_steer(game_state) -> str:
         return ""
     why = _DESIRE_LINES.get(str(i.get("desire") or ""), _DESIRE_LINES["check-in"])
     tells = str(i.get("tells") or "").strip()
+    on = str(i.get("breaksInOn") or "").strip()
+    if on:  # ORW-1535: the engine decided this houseguest's want would not wait, so they break in on the player's private word; the player and the partner react as themselves
+        return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the player's private word with {on} - they {why}, and it would not wait. "
+                f"Voice the entrance in a line or two and let {i['npc']} speak first; {on} reacts in character. Do not speak or decide for the player, "
+                "and invent no outcome, vote or secret beyond that." + (f" In the moment they also choose to confide something of their own: {tells}" if tells else ""))
     if tells:  # ORW-261: the houseguest chose, unprompted, to tell the player something private; the engine authored and recorded the sentence - the narrator only voices it
         return (f"AN INTERRUPTION (engine-decided): {i['npc']} steps into the player's conversation - they {why}, and in the moment they choose to confide something of their own. "
                 f"Voice the entrance and let them say it in their own words, gently and in character: {tells} Add no outcome, vote or other secret beyond that.")
@@ -13562,7 +13567,6 @@ async def build_chat_context(
             # ORW-1290 (TC-3.2, world first + the reading call only): the ONE reading of this message comes first; when it holds a plain move / search / bed the engine commits it here and the old move slots below stand down (one path).
             _reading_ran = False
             _reading_owned = False
-            from src.reading_turn import reading_decides_acts
             if _wf_on():
                 from src.reading_dispose import dispose_before_narrator
                 from src import reading_call as _rc_own
@@ -13582,11 +13586,7 @@ async def build_chat_context(
             # ORW-1201: a plain request for a private talk ("start my one on one with Kai") commits askToTalkAlone (private) before the narrator; the houseguest may decline.
             elif _escort is None and await private_talk_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user):
                 pass
-            # ORW-1300 (TC-3.12): a turn the reading read decides its own act; the pattern gates that guess intent (act-first's prefilter, cue and vetoes, the move-words parse) stand down. A fallback or no reading keeps them.
-            elif _reading_ran and reading_decides_acts(user):
-                # The reading answered, so act-first's guessing checks (prefilter, cue, vetoes) stand down: its model round decides, with the plain-words floor under it. Sleep, advance and step answers still ride that round; a plainly stated move never goes unmade.
-                if not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply, gates=False):
-                    await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
+            # ORW-1300 (TC-3.12): no pattern gate stands between the player's words and the model's read (act-first's prefilter, cue and vetoes are gone); this round asks the model and the engine disposes.
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)

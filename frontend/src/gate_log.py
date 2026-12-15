@@ -16,18 +16,11 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 GATES = (
-    "bed-intent",  # agent_loop._player_means_going_to_bed: the player's own sleep act
-    "act-first-prefilter",  # act_first.prefilter: empty / out-of-character, the model is not asked
-    "act-first-no-cue",  # act_first.decide: no cue and no plain act in the words, the model is not asked
-    "act-first-ungrounded",  # act_first.can_commit_nothing: every call would be rejected, so noAction by construction
-    "act-first-accept",  # act_first.accept_intent: a plain yes to a standing invitation (ORW-1174)
-    "act-first-plain-acts",  # act_first.plain_acts: the plain words commit an act without the model
-    "search-cue",  # act_first.search_cue: a houseguest named in the words with search offered
-    "move-veto",  # act_first.room_vetoed: a precision veto on a move
-    "bed-veto",  # act_first.bed_vetoed
-    "step-veto",  # act_first.step_vetoed
+    "bed-intent",  # agent_loop._player_means_going_to_bed: the player's own sleep act (ORW-1300: left in place, see the card)
+    "act-first-accept",  # act_first.accept_intent: a plain yes to a standing invitation (ORW-1174; ORW-1300: left in place)
     "belt-want-record", "belt-want-advance", "belt-want-approach",  # agent_gates.want_*: the fold / record / move belts
 )
+# ORW-1300 (TC-3.12): the pattern gates that guessed intent in act_first (prefilter, no-cue, ungrounded, plain-acts, search-cue, move-veto, bed-veto, step-veto) are removed; the reading call and the model round decide.
 _LOCK = threading.Lock()
 _COUNTS: "dict[str, dict[str, int]]" = {g: {"fired": 0, "skipped": 0} for g in GATES}
 _SEEN: "OrderedDict[tuple, bool]" = OrderedDict()
