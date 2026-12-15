@@ -349,6 +349,8 @@ export interface PlannedAction {
   routine?: string;
   /** ORW-620: this step is a late-night talk among the awake few (the caller stamps it on the event; engine-only). */
   nightOwl?: boolean;
+  /** ORW-821 slice 4: this step is a spent houseguest's night wind-down (the caller stamps it on the event; engine-only). */
+  windDown?: boolean;
   /** 0207 A1: this step is a houseguest seeking out someone they are drawn to (engine-only; when that someone is the player it is an approach through the desire clock's own path). */
   drawn?: boolean;
 }
@@ -579,7 +581,7 @@ function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): Pla
   // ORW-821: a heavy day makes the night easy company: a weight on this hour, not a rule.
   if (v.spent && (v.timeOfDay === "night" || v.timeOfDay === "late-night") && roll("wind-down") < v.spent * DAY_LOAD.windDownPull) {
     const mate = byScore(here.length ? here : pool.filter((p) => !avoid.has(p)), (p) => v.affinity.get(p) ?? 0.4)[0];
-    if (mate !== undefined) return finish({ kind: (["bed-talk", "tell-stories", "game-of-cards", "comfort"] as const)[Math.floor(roll("wind-down-how") * 4)]!, with: [mate] });
+    if (mate !== undefined) return { ...finish({ kind: (["bed-talk", "tell-stories", "game-of-cards", "comfort"] as const)[Math.floor(roll("wind-down-how") * 4)]!, with: [mate] }), windDown: true };
   }
 
   // ORW-350: ordinary life keeps its share however pressing the goals get. Each goal beats ordinary life this hour with chance drive / lifePull (capped at 1), so SOME goal does with 1 minus the product of the misses: it
