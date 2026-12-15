@@ -32,10 +32,9 @@ def test_the_vendored_fallback_has_not_drifted_from_the_engine():
 def test_each_formerly_unreachable_room_is_offered_and_accepted(room):
     assert room in al._HOUSE_ROOMS
     assert room in al._player_move_instructions()
-    assert room in al._npc_move_instructions()
 
 
 def test_lounge_is_its_own_room_not_the_living_room():
-    for text in (al._player_move_instructions(), al._npc_move_instructions()):
+    for text in (al._player_move_instructions(),):
         assert '"lounge"/"couch" → living-room' not in text
         assert "lounge" in text

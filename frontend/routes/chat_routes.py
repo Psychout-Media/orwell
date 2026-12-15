@@ -1806,7 +1806,8 @@ def setup_chat_routes(
                                 if ctx.game_active:
                                     await refresh_framed_game_stamps(ctx.user)  # ORW-445: post-tool state
                                 _game_moment = current_game_moment(ctx.user) if ctx.game_active else None
-                                _saved_id = save_assistant_response(
+                                # ORW-1594: the DB write runs off the event loop (dev 12-10: a 277 s write on the loop froze the front end)
+                                _saved_id = await asyncio.to_thread(save_assistant_response,
                                     sess, session_manager, session, full_response, last_metrics,
                                     character_name=ctx.preset.character_name,
                                     web_sources=web_sources,
@@ -2123,7 +2124,8 @@ def setup_chat_routes(
                                 _game_moment = current_game_moment(ctx.user) if ctx.game_active else None
                                 if _owed_anns:
                                     last_metrics = {**(last_metrics or {}), "announcements": _owed_anns}
-                                _saved_id = save_assistant_response(
+                                # ORW-1594: the DB write runs off the event loop (dev 12-10: a 277 s write on the loop froze the front end)
+                                _saved_id = await asyncio.to_thread(save_assistant_response,
                                     sess, session_manager, session, full_response, last_metrics,
                                     character_name=ctx.preset.character_name,
                                     web_sources=web_sources,

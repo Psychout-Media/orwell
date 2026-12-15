@@ -310,7 +310,9 @@ import { startNewGame, resolveStrategyStyle, repairPlayerStrategyStyle, hashSeed
 import type { Disposition } from "../../engine/characterFactory";
 import type { GameHouse, StrategyStyle, Soul, HiddenElement, Character } from "../../engine/characterFactory";
 import { evolveEmotion, arcNote, offscreenEmotion, composedEmotion, effectiveDisposition, settleScaleOf } from "../../engine/emotionalArc";
-import { strategicDriveWeight } from "../../engine/offscreen";
+import { strategicDriveWeight, STRATEGIC_CADENCE, SOCIETY, schemeTargetOf, npcTargetClause } from "../../engine/offscreen";
+/** ORW-1630: the most a scheming scene of the least strategic houseguest is thinned in house life (slight: 0120 is "slight variance, not wildly skewed"). */
+const HOUSE_LIFE_CADENCE_THIN = 0.5;
 import type { EmotionalEvent } from "../../engine/emotionalArc";
 import type { SoulProvider } from "../../ports/SoulProvider";
 import type { InteractionType } from "../../engine/relationships";
@@ -16747,6 +16749,26 @@ export class GameSessionAdapter implements GameSession {
   /** 0120 — how often this houseguest INITIATES off-screen scheming, weighted by strategic intelligence
    *  (Mental stat) + personality (strategyStyle). Engine-internal (the off-screen society is hidden) —
    *  never a player-facing number. A bounded, slight variance (see `strategicDriveWeight`). */
+  /**
+   * ORW-1630: the house-life stretch gives every awake houseguest one step, so the 0120 cadence (sharper players initiate scheming more often) acts here by THINNING: a scheming scene
+   * (strategy / alliance) of a below-peak strategic mind is occasionally not held this hour, on a keyed side roll (never the shared rng). The sharpest mind is never thinned; the thinning is slight.
+   * False when the flag is off (byte-identical) or for any other scene type.
+   */
+  private thinnedByCadence(actor: EntityId, type: InteractionType, key: string): boolean {
+    if (!this.strategicCadenceEnabled || this.live?.playedGame !== true || (type !== "strategy" && type !== "alliance")) return false;
+    const peak = STRATEGIC_CADENCE.floor + STRATEGIC_CADENCE.mentalSlope + STRATEGIC_CADENCE.styleBonus;
+    const skip = HOUSE_LIFE_CADENCE_THIN * Math.max(0, 1 - this.initiatorDrive(actor) / peak);
+    return new SeededRandom(hashSeed(key)).next() < skip;
+  }
+  /** ORW-1630: the Wave-2 scheme-target clause for a hidden house-life scheming scene (` - plotting to take X out`), grounded in the initiator's own threat read, on the scene's own side stream. "" when off, or the scene already names its subject. */
+  private houseLifeSchemeClause(evId: string, actor: EntityId, partner: EntityId, type: InteractionType, about: EntityId | undefined, pool: readonly EntityId[]): string {
+    if (!this.schemeTargetsEnabled || this.live?.playedGame !== true || about || !(type === "strategy" || type === "conflict" || type === "alliance")) return "";
+    if (new SeededRandom(hashSeed(`${evId}:scheme-target`)).next() >= SOCIETY.schemeTargetProb) return "";
+    const me = this.house!.player.id;
+    const target = schemeTargetOf((a, b) => this.rel.edge(a, b), actor, [partner, me], pool);
+    return target ? npcTargetClause(actor, target, type) : "";
+  }
+
   initiatorDrive(id: EntityId): number {
     const npc = this.house?.npcs.find((n) => n.id === id);
     return strategicDriveWeight(this.statsOf(id).mental, npc?.character.strategyStyle);
@@ -20022,10 +20044,11 @@ export class GameSessionAdapter implements GameSession {
         if (boil) this.feudSparks.push(p.actor, partner); // ORW-1611: the boiling-over is a full spark for the 0091 trigger check this tick
         if (boil) this.recordChoreBlowUp(events, p.actor, partner, this.choreFeudSubject([p.actor, partner].sort().join("|"), p.place, tod, seed), stretchIndex, `${seed}:chore-blowup:${day}:${hour}`, knowledge);
         if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge, again, over, feud, sharper); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
-        else {
-        const content = actionLine(p) + over;
+        else if (!this.thinnedByCadence(p.actor, type, `${seed}:cadence:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}:${p.kind}`)) {
+        const evId = `offscreen:${type}:${events.count()}:${hashSeed(`${seed}:life:${day}:${hour}:${p.actor}:${p.kind}`) % 1_000_000_000}`;
+        const content = actionLine(p) + over + this.houseLifeSchemeClause(evId, p.actor, partner, type, p.about, awakeIds);
         const event: GameEvent = {
-          id: `offscreen:${type}:${events.count()}:${hashSeed(`${seed}:life:${day}:${hour}:${p.actor}:${p.kind}`) % 1_000_000_000}`,
+          id: evId,
           ts: stretchIndex, type, initiator: p.actor, witnessSet: people, hidden: true, content, baseContent: content, ...(feud ? { feud } : {}),
           houseLife: { ...(p.nightOwl ? { nightOwl: true } : {}), ...(dodge ? { dodge } : {}), action: p.kind, place: p.place, manner: p.manner, truthful: p.truthful, ...(p.about ? { about: p.about } : {}), ...(p.ritual ? { ritual: p.ritual } : {}), ...(p.habit ? { habit: p.habit } : {}), stretch: stretchIndex, ...(this.inGameAbsHour() !== undefined ? { at: this.inGameAbsHour() } : {}),
             ...(() => { const seen = this.onlookers([...presence.entries()].filter(([id, room]) => room === p.place && !people.includes(id) && id !== house.player.id).map(([id]) => id).sort(), type, people, `${seed}:hide-catch:${day}:${hour}:${p.actor}:${p.kind}`); return seen.length ? { seenBy: seen } : {}; })() }, // ORW-539: who could see it; 0184 part 2b: a hiding pair's time together is caught only on a roll

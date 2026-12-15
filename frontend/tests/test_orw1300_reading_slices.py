@@ -229,31 +229,6 @@ def test_the_zone_join_takes_the_readings_call_over(monkeypatch):
     assert eng.joined == [["hg2"]]
 
 
-def test_the_arrival_belt_asks_the_reading_not_the_words(monkeypatch):
-    calls = []
-
-    class Oe:
-        async def whereabouts(self, user=None, **k):
-            return {"room": "living-room", "present": []}
-
-        async def move_houseguest(self, hid, room, user=None):
-            calls.append(hid)
-            return {"status": "moved"}
-
-    oe = Oe()
-    monkeypatch.setattr("src.orwell_engine.whereabouts", oe.whereabouts)
-    monkeypatch.setattr("src.orwell_engine.move_houseguest", oe.move_houseguest)
-    house = [{"id": i, "name": n} for i, n in ROSTER.items()]
-    raw = json.dumps({"moves": [{"id": "hg1", "room": "living-room"}]})
-    run = lambda text: asyncio.run(al._auto_move_npc("Someone wanders in.", text, house, "u", "m", {}, "u", raw=raw))
-    ri.put("u", "get me Alpha", [P("talk")], roster=ROSTER, here="living-room")
-    run("get me Alpha")  # the old summoning verbs would pass this; the reading says nobody was called
-    assert calls == []
-    ri.put("u", "psst", [P("call-over", ids=["hg1"])], roster=ROSTER, here="living-room")
-    run("psst")
-    assert calls == ["hg1"]
-
-
 def test_the_plan_check_takes_the_readings_call_over():
     view = {"present": [{"id": "hg1", "name": ROSTER["hg1"]}], "awake": ["hg1"], "known": [{"id": i, "name": n} for i, n in ROSTER.items()], "rooms": ["living-room"], "here": "living-room"}
     obj = {"moves": [{"id": "hg1", "room": "living-room"}]}

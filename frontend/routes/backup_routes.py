@@ -178,14 +178,19 @@ def setup_backup_routes(memory_manager, preset_manager, skills_manager) -> APIRo
 
         # ── Settings ──
         if "settings" in body and isinstance(body["settings"], dict):
-            current = load_settings()
+            current = dict(load_settings())   # a copy: the loader's cached dict is shared with every other reader for its 2 s, and a failed save must not leave it edited
             current.update(body["settings"])
             # ORW-1253: a backup from before a one-time migration carries no version marker. The merged defaults would give it the CURRENT one and skip the migration, so the restored
-            # old values would stay; drop the marker the backup does not hold so the next load migrates them.
-            # Only when the backup carries a value the migration would touch: a backup of unrelated settings must not clear the marker, or the next load would drop a rollback saved since (`game_one_check` false).
-            for _marker, _migrated in (("game_one_check_golive", ("game_one_check", "game_one_check_judge")), ("game_one_check_go_live_rules_version", ("game_one_check_go_live_rules",))):
-                if _marker not in body["settings"] and any(_k in body["settings"] for _k in _migrated):
-                    current.pop(_marker, None)
+            # old values would stay; drop the marker the backup does not hold so the next load migrates them. ORW-1618: only when the backup supplies a value that migration
+            # controls: an import of anything else keeps the box's marker, so its own rollback (a saved `false`, a chosen rules list) is never undone by the next load.
+            # The go-live migration controls two switches: a backup without its marker has the migration applied to the switches it restores only (a pre-go-live `false` is dropped,
+            # so the default applies), and the marker stays, so the switch the backup did not supply keeps this box's rollback.
+            if "game_one_check_golive" not in body["settings"]:
+                for _k in ("game_one_check", "game_one_check_judge"):
+                    if body["settings"].get(_k) is False:
+                        current.pop(_k, None)
+            if "game_one_check_go_live_rules_version" not in body["settings"] and "game_one_check_go_live_rules" in body["settings"]:
+                current.pop("game_one_check_go_live_rules_version", None)
             save_settings(current)
             imported.append("settings")
 
