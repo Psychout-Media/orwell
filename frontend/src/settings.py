@@ -78,9 +78,9 @@ DEFAULT_SETTINGS = {
     # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
     # `one_check_active` is true. The removal gate: one dev season with it on shows no stitched reply (TC-0.12 = 0) and rewrites under 5% (TC-0.16), then the paths are deleted.
     # ships-off: ORW-1306 one dev season with it on shows no stitched reply and rewrites under 5%.
-    # `game_one_check_no_stitch` is NOT listed here on purpose (ORW-1306): unset, it follows the deployment (ON when not production, OFF in production; `agent_loop._no_stitch_setting`); an explicit true/false wins.
-    # ORW-1299 (TC-3.11): `game_shadow_extractors` is NOT listed here on purpose: unset, it follows the deployment (ON on a non-prod deployment, OFF in production: `shadow_extract.enabled`),
-    # so a dev season needs no settings change; an explicit true/false here wins.
+    "game_one_check_persona_judge": None,  # ORW-1309: listed so the admin route can save it; None = follow the deployment (on when not production, off in production); an explicit true/false wins
+    "game_one_check_no_stitch": None,  # ORW-1306: listed so the admin settings route can save it (an unlisted key is silently ignored). None = follow the deployment (ON when not production, OFF in production: `agent_loop._no_stitch_setting`); an explicit true/false wins.
+    "game_shadow_extractors": None,  # ORW-1299: listed so the admin route can save it (an unlisted key is silently ignored). None = follow the deployment (ON when not production, OFF in production: `shadow_extract.enabled`); an explicit true/false wins.
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,
@@ -652,6 +652,26 @@ def world_first_startup_line() -> str:
     ORWELL_FLAGS_OFF is set in the environment (either can decide it); ``default`` means neither is, so the shipped default (on) stands."""
     from_env = os.getenv("ORWELL_WORLD_FIRST") is not None or str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on")
     return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
+
+
+def settle_at_display_delay_s():
+    """ORW-1240 (TC-5.7): seconds after a game reply is saved (shown) before its staged scene fold settles, without waiting for the next message. A "Try again"
+    inside the window discards the fold as before; a reply that has stood for the window is final, and a later "Try again" re-words it without changing what
+    happened: the shown take's fold stands and the new take folds nothing (`fold_ledger`). The window ends early when the player leaves (the socket closes, the
+    chat is deleted: `agent_loop.settle_at_display_now`) and at the next message. ON by default, 60 s; ``ORWELL_SETTLE_AT_DISPLAY=0|false|no|off`` turns it off
+    (the next message settles, as before), ``ORWELL_SETTLE_AT_DISPLAY_DELAY_S`` sets the window (0..600); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it
+    off. Returns None when off. A front-end timer only: the engine never reads a clock for it."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return None
+    if str(os.getenv("ORWELL_SETTLE_AT_DISPLAY", "")).strip().lower() in ("0", "false", "no", "off"):
+        return None
+    try:
+        delay = float(os.getenv("ORWELL_SETTLE_AT_DISPLAY_DELAY_S", "60"))
+    except ValueError:
+        delay = 60.0
+    if delay != delay:  # NaN
+        delay = 60.0
+    return min(max(delay, 0.0), 600.0)
 
 
 def scene_roster_claims_enabled() -> bool:

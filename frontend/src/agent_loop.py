@@ -228,6 +228,21 @@ production note that says the game already recorded the scene is the record); le
 engine decide everything it owns.
 """
 
+#: ORW-1328 (TC-7.4): with the reading call deciding the player's acts, the narrator holds no advanceGame and the reading records the scene, so these two bullets of the preamble tell it to call what
+#: it no longer calls. The text is not rewritten: the two bullets are taken out of the same constant, so no rule line is added (the failure and decision bullets stay).
+_PREAMBLE_READING_DEAD = ("- A COMPETITION WINNER is the engine's to decide", "- The player's free text is play, not commands")
+
+
+def game_agent_preamble(reading: bool = False) -> str:
+    """The game turn's tool contract. `reading` (the reading call read this turn and the request holds none of its tools) leaves out the bullets in `_PREAMBLE_READING_DEAD`."""
+    if not reading:
+        return GAME_AGENT_PREAMBLE
+    head, _, rest = GAME_AGENT_PREAMBLE.partition("RULES:\n")
+    bullets = [b for b in re.split(r"(?m)^(?=- )", rest) if b.strip()]  # a bullet starts a line with "- "
+    kept = [b for b in bullets if not b.startswith(_PREAMBLE_READING_DEAD)]
+    return head + "RULES:\n" + "".join(kept)
+
+
 # P3 (ADR-0003, same substitution rule as GAME_AGENT_PREAMBLE): the minimal tool contract for a
 # FRAMED PRE-GAME turn — the producer's casting interview (0050). The engine's interview moment
 # prompt above is the persona authority; this adds only the casting tool rules. Without it the
@@ -874,7 +889,7 @@ def _build_system_prompt(
         # live season, "casting" for the framed pre-game interview (P3 — previously the
         # producer persona stacked on the full generic preamble because substitution keyed
         # on game_active, false pre-game).
-        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else GAME_AGENT_PREAMBLE
+        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else game_agent_preamble(_prose_toolless_this_turn(owner))
         _skill_index_block = ""
         relevant_tools = None  # no skill/RAG block on game turns
     # With RAG tools, cache key includes the selected tools
@@ -1724,6 +1739,19 @@ def _fallback_required_lever_for_phase(phase):
     production, where the signal is always present). NEVER returns submitDecision (the mandate: the
     engine never speaks the player's binding pick)."""
     return "advanceGame" if str(phase or "").lower() in _CLOSED_SET_ADVANCE_PHASES else None
+
+
+def _turn_scene_already_recorded(tool_events, belt_recorded: bool = False) -> bool:
+    """ORW-1295 (TC-3.7): one scene record per client message. True when ANY writer already recorded this turn's scene: the narrator's own recordInteraction/makeDeal, the plan-commit
+    and the reading's disposal (both join `tool_events` as a recordInteraction), or the after-reply scene belt (`belt_recorded`). The late correctors (the faithfulness judge's adopt, the
+    overseer's propose-record) check it before they write a second one."""
+    try:
+        if belt_recorded:
+            return True
+        return any(isinstance(ev, dict) and ev.get("tool") in ("recordInteraction", "makeDeal") and not ev.get("error") and _faith_event_applied(ev)  # a scene write that landed: not a knowledge-only call, not a refused or held one
+                   for ev in (tool_events or []))
+    except Exception:  # failsoft-ok: unknown reads as not recorded (the correction then stands as before)
+        return False
 
 
 def _other_recorded(owner) -> bool:
@@ -4190,7 +4218,9 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
     from routes import chat_helpers as _ch
     # Opportunistically flush any earlier fold this owner deferred after a double stale-409 (CON-11) —
     # bounded, best-effort; a failure here never blocks the NEW call below.
-    await _ch._drain_deferred_folds(owner)
+    from src import shadow_extract as _sx_drain
+    with _sx_drain.scope(False):  # ORW-1299: a fold queued on an earlier turn is a real write: it is retried for real even while this turn's extractors are shadowed
+        await _ch._drain_deferred_folds(owner)
     try:
         result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
     except Exception as _e:
@@ -4244,7 +4274,137 @@ async def _record_scene_event_at_display(owner, content, ids, actor, key) -> Opt
         return None
 
 
-async def _settle_pending_fold(owner, session_id) -> bool:
+# ORW-1240: per-owner settle state, keyed by `_belt_key(owner)` then by chat session, and reset with the season (both are in
+# `_SEASON_PACING_STORES`; `_forget_season_pacing` cancels the owner's pending timers first, see `_cancel_display_settles`).
+# `_SETTLE_LOCKS`: one asyncio.Lock per chat, so a display settle and the next turn's settle never interleave (FIFO order holds).
+# `_SETTLE_TIMERS`: the chat's scheduled display settle, {"task", "settling"}; a newer schedule replaces a timer still waiting.
+_SETTLE_LOCKS: dict = {}
+_SETTLE_TIMERS: dict = {}
+
+
+def _cancel_display_settles(keys) -> int:
+    """Season reset: cancel this owner's display-settle timers (the fold ledger drops the folds they would settle). Never raises."""
+    n = 0
+    for key in keys:
+        for rec in list((_SETTLE_TIMERS.get(key) or {}).values()):
+            task = rec.get("task")
+            if task is not None and not task.done():
+                try:
+                    task.cancel()
+                    n += 1
+                except RuntimeError:  # a task of a closed loop
+                    pass
+    return n
+
+
+# ORW-1240: the window's wait, one name so a test can drive it with a controlled clock (a plain alias of asyncio.sleep in the game).
+_display_settle_sleep = asyncio.sleep
+
+
+def schedule_settle_at_display(owner, session_id, *, delay=None, row_anchor=None):
+    """ORW-1240 (TC-5.7): settle the folds this reply staged once it has stood for the window (`settings.settle_at_display_delay_s`) with no
+    "Try again", instead of waiting for a next message that may not come. A front-end timer calling the same idempotent settle the next turn
+    would; the engine reads no clock. `delay=0` settles at once (the player left: `settle_at_display_now`). Only ANCHORED entries settle (a draft
+    whose row is not saved was never shown). A timer still waiting for this chat is replaced. Returns the task, or None when off or nothing is
+    staged. `row_anchor` binds the timer to the reply it was set for: when it wakes it settles up to that reply's fold and no further, and
+    nothing at all if that reply was truncated meanwhile (a re-told reply gets its own full window). Never raises."""
+    try:
+        from src import fold_ledger as _fl
+        from src.settings import settle_at_display_delay_s
+        window = settle_at_display_delay_s()
+        if window is None or not session_id or not _fl.has_pending_fold(owner, session_id):
+            return None
+        wait = window if delay is None else max(float(delay), 0.0)
+        if row_anchor and not _fl.has_entry_anchored(owner, session_id, row_anchor):
+            # ORW-1240: this reply staged no fold, but an older shown reply's fold is still queued (its settle failed): the timer settles
+            # up to that one instead, so it is not left waiting for a next message.
+            row_anchor = _fl.newest_anchor(owner, session_id)
+        timers = _SETTLE_TIMERS.setdefault(_belt_key(owner), {})
+        old = timers.get(session_id)
+        if old and not old["settling"] and not old["task"].done():
+            old["task"].cancel()  # still waiting: the new timer settles everything anchored, in order
+        rec = {"task": None, "settling": False}
+
+        async def _run():
+            if wait:
+                await _display_settle_sleep(wait)
+            rec["settling"] = True
+            try:
+                if await _settle_pending_fold(owner, session_id, at_display=True, upto_anchor=row_anchor):
+                    from src import belt_state_persist as _bsp
+                    # The "already settled" mark is on disk before anything else can happen, so a restart cannot fold this turn twice.
+                    if not await asyncio.to_thread(_bsp.save_now, _bsp.prepare_save()):
+                        _bsp.retry_save_on_loop()  # the write failed: retry it, snapshotting on the loop
+            except Exception as _e:  # failsoft-ok: the next message's settle still commits what is left
+                logger.warning("[orwell] ORW-1240: settle at display failed: %s", type(_e).__name__)
+            finally:
+                if timers.get(session_id) is rec:
+                    timers.pop(session_id, None)
+
+        rec["task"] = asyncio.get_running_loop().create_task(_run())
+        timers[session_id] = rec
+        return rec["task"]
+    except Exception as _e:  # failsoft-ok: no timer means the next message settles, as before
+        logger.warning("[orwell] ORW-1240: settle at display not scheduled: %s", type(_e).__name__)
+        return None
+
+
+async def settle_before_delete(owner, session_id) -> bool:
+    """ORW-1240: every user-facing chat deletion (single, beacon, bulk, the assistant's manage-session tool) calls this BEFORE removing the rows:
+    the shown reply's staged scene settles while its row still exists (after the delete the settle finds the row gone and drops it). A no-op
+    when nothing is staged. Never raises."""
+    try:
+        from src import fold_ledger as _fl
+        if not session_id or not _fl.has_pending_fold(owner, session_id):
+            return False
+    except Exception:  # failsoft-ok: a deletion never fails on it
+        return False
+    return await settle_at_display_now(owner, session_id)
+
+
+async def settle_at_display_now(owner, session_id) -> bool:
+    """ORW-1240: the player left (the socket closed, the chat is being deleted): settle the shown reply's folds at once rather than at the end of
+    the window. Idempotent: nothing staged is a no-op, and a timer already settling is simply waited for (the per-chat lock). Never raises."""
+    try:
+        task = schedule_settle_at_display(owner, session_id, delay=0)
+        if task is not None:
+            await asyncio.shield(task)
+            return True
+    except Exception as _e:  # failsoft-ok: the next message's settle still commits what is left
+        logger.warning("[orwell] ORW-1240: settle on leave failed: %s", type(_e).__name__)
+    return False
+
+
+def _settle_lock(owner, session_id) -> asyncio.Lock:
+    """ORW-1240: the one per-chat lock the settles and `begin_turn_locked` share."""
+    locks = _SETTLE_LOCKS.setdefault(_belt_key(owner), {})
+    lock = locks.get(session_id)
+    if lock is None:
+        lock = locks[session_id] = asyncio.Lock()
+    return lock
+
+
+async def begin_turn_locked(owner, session_id) -> bool:
+    """ORW-1240: `fold_ledger.begin_turn` under the per-chat settle lock. A display settle still with the engine has marked its reply settled
+    before the call; a message arriving meanwhile (a "Try again" of that reply, or a new one) must read the marks only once that settle has
+    committed or failed (a failed one clears its marks), or a re-tell would stage no fold for a consequence that never landed.
+    Two NEW messages on one game chat never overlap here, so this lock is not (and need not be) a whole-turn lock: in the game build a turn only
+    runs over the socket, and routes/ws_routes.py:919 starts it as `agent_runs.start(canonical, producer, queue=True)`; src/agent_runs.py:206
+    makes a queued run wait for the previous run's task to END before its generator begins, and build_chat_context (which calls this) runs inside
+    that generator (routes/chat_routes.py:811). The HTTP stream is refused in the game build (routes/chat_routes.py:2275, 426 ws-only) and
+    /api/chat refuses a started game before building any context (routes/chat_routes.py:907, 409)."""
+    from src import fold_ledger as _fl
+    async with _settle_lock(owner, session_id):
+        return _fl.begin_turn(owner, session_id)
+
+
+async def _settle_pending_fold(owner, session_id, *, at_display: bool = False, upto_anchor=None) -> bool:
+    """ORW-1240: serialized per chat so a display settle and the next turn's settle never interleave (FIFO order holds)."""
+    async with _settle_lock(owner, session_id):
+        return await _settle_pending_fold_locked(owner, session_id, at_display=at_display, upto_anchor=upto_anchor)
+
+
+async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = False, upto_anchor=None) -> bool:
     """Commit every fold `_auto_record_scene` STAGED (`fold_ledger.stage_pending_fold`) on PRIOR
     turns, now that a NEW turn is beginning for this session — proof those prior takes were
     accepted, not regenerated. A "Try again" discards the SUPERSEDED take's staged fold as part of
@@ -4286,9 +4446,17 @@ async def _settle_pending_fold(owner, session_id) -> bool:
     retryable failure), whose truncate/settle checks are anchor-aware."""
     from src import fold_ledger as _fl
     from src import orwell_engine as _oe
+    if at_display and upto_anchor and not _fl.has_entry_anchored(owner, session_id, upto_anchor):
+        return False  # ORW-1240: the reply this timer was set for is gone (truncated) or already settled; a newer reply has its own timer
     settled_any = False
     while True:
-        entry = _fl.pop_oldest_pending_fold(owner, session_id)
+        # ORW-1240: the display settle takes the oldest ANCHORED entry and leaves every unanchored draft (a reply never saved, never shown)
+        # where it is in the queue: it never holds back a shown reply's fold, and a truncate meanwhile still sees and discards it.
+        at = None
+        if at_display:
+            at, entry = _fl.pop_oldest_anchored_pending_fold(owner, session_id)  # `at`: the drafts that were ahead of it
+        else:
+            entry = _fl.pop_oldest_pending_fold(owner, session_id)
         if entry is None:
             break
         if not _fl.entry_exists_at_settle(session_id, entry.get("row_anchor")):
@@ -4303,6 +4471,8 @@ async def _settle_pending_fold(owner, session_id) -> bool:
             # Its ids now name different people, so it is dropped, never settled and never re-queued.
             _fl_softfail("fold-ledger:earlier-season-fold-dropped", f"kind={entry.get('kind')} with={entry.get('with_ids')}", owner)
             continue
+        if at_display:
+            _fl.note_settled_at_display(owner, session_id, entry)  # ORW-1240: before the engine call, so a truncate during it counts
         try:
             # #1728 (B2, PR #1825 fix #4 — SINGLE CUSTODY): defer_fold=False, DELIBERATELY, unlike
             # every OTHER fold-bearing `_backfill_with_cas` call site in this file. An anchored
@@ -4327,11 +4497,15 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 **({"fold_onto": entry["fold_onto"]} if entry.get("fold_onto") else {}))
         except Exception as _e:
             from src.orwell_roster_guard import UnknownHouseguestError
+            if at_display:
+                _fl.unnote_settled_at_display(owner, session_id, entry.get("row_anchor"))
             if isinstance(_e, UnknownHouseguestError):
                 # ORW-1206: the content names someone not in this season's house. Retrying cannot fix it: drop it (the guard already logged the soft-fail).
                 continue
             logger.warning(f"[orwell] settle deferred fold failed, re-queuing at front for retry: {_e}")
-            _fl.requeue_pending_fold_front(owner, session_id, entry)
+            if at_display:
+                _fl.unnote_settled_at_display(owner, session_id, entry.get("row_anchor"))
+            _fl.requeue_pending_fold_at(owner, session_id, at, entry)
             break  # never settle a newer entry ahead of this one still stuck retrying
         if result is None:
             # A double stale-beat conflict — `_backfill_with_cas` reconciled twice and gave up.
@@ -4341,11 +4515,15 @@ async def _settle_pending_fold(owner, session_id) -> bool:
             logger.warning(
                 f"[orwell] settle deferred fold hit a double stale-beat conflict, re-queuing at "
                 f"front for retry (kind={entry['kind']}) user={owner}")
-            _fl.requeue_pending_fold_front(owner, session_id, entry)
+            if at_display:
+                _fl.unnote_settled_at_display(owner, session_id, entry.get("row_anchor"))
+            _fl.requeue_pending_fold_at(owner, session_id, at, entry)
             break
         logger.info(f"[orwell] settled deferred scene fold (kind={entry['kind']}, "
                     f"with={entry['with_ids']}) user={owner}")
         settled_any = True
+        if at_display and upto_anchor and entry.get("row_anchor") == upto_anchor:
+            break  # ORW-1240: this timer's own reply is settled; anything newer waits for its own window
     return settled_any
 
 
@@ -4510,14 +4688,6 @@ def _resolve_belt_endpoint(owner, fallback_url, fallback_model, fallback_headers
     way (once per turn), and on ANY miss fall back to the narration params so a belt still fires — the
     correction is never dropped, only its extraction moves to the cheap model."""
     try:
-        # ORW-1073: the update health-check turn is a synthetic user with no endpoints and a stub model; it never fires a belt, so its
-        # "unresolved" was a false RED once per restart on dev (prod showed 0 only because it checks nothing there).
-        from src.health_turn import HEALTH_USER
-        if owner == HEALTH_USER:
-            return fallback_url, fallback_model, fallback_headers
-    except Exception:  # failsoft-ok: the guard only silences a synthetic turn; a real owner falls through to the resolver
-        pass
-    try:
         from src.endpoint_resolver import resolve_endpoint
         url, model, headers = resolve_endpoint("utility", owner=owner)
         if url and model:
@@ -4533,7 +4703,16 @@ def _resolve_belt_endpoint(owner, fallback_url, fallback_model, fallback_headers
 
 def _belt_endpoint_soft_fail(owner, err) -> None:
     """ORW-1073: the belts fell back to the narration model. One counted soft failure (the shared #1599 recorder: a WARN line first, then the admin
-    status page), corrected by the fallback itself. Never raises."""
+    status page), corrected by the fallback itself. Never raises.
+    ORW-1073 / ORW-1593: a synthetic owner (the update health turn, the app's internal/system stamps) has no endpoints of its own, so its miss is not counted; it
+    still resolves the utility tier like anyone else, and only this report is skipped."""
+    try:
+        from src.health_turn import is_synthetic_owner
+        if is_synthetic_owner(owner):
+            logger.debug("[orwell] utility belt endpoint unresolved for synthetic owner %s (not counted)", owner)
+            return
+    except Exception:  # failsoft-ok: the guard only silences a synthetic turn; a real owner falls through to the report
+        pass
     try:
         from src import log_rings
         log_rings.record_soft_failure("belts:utility-unresolved", err, corrected="belts ran on the narration model (costlier extraction)", user=owner)
@@ -5792,7 +5971,7 @@ def _faith_event_applied(ev: dict) -> bool:
 
 async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_before=None,
                        endpoint_url=None, model=None, headers=None, last_user=None,
-                       projection=None, context="in-game", time_advanced=False, start_snapshot=None, committed_changes=None) -> None:
+                       projection=None, context="in-game", time_advanced=False, start_snapshot=None, committed_changes=None, already_recorded=False) -> None:
     """Feature 0081 — the live faithfulness check (P2 shadow detection + P3 active 'adopt').
 
     On a claim-bearing or engaged turn, judge the finalized narration against the player's Vault-free
@@ -5935,6 +6114,9 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
             f"lever '{verdict.lever}' [{_tag}]: {verdict.rationale}",
             lever=verdict.lever, beat_before=beat_before, ok=False, user=owner)
         if mode != "active":
+            if mode == "shadow":
+                from src import judge_shadow as _js  # ORW-1309: counted, and counted again when the one check found nothing of that family on this turn
+                _js.note_slip(owner, verdict.dimension)
             return
 
         # 2) ACTIVE — dispatch the diegetic correction (trigger-only). Each lever performs a
@@ -5942,7 +6124,8 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         #    never a board outcome); 'reframe'/'reground' only QUEUE a next-turn prose re-ground.
         #    NONE of them ever mutates a closed-set outcome — the engine's result always stands.
         _adopt_ok = {"v": False}
-        if verdict.lever == "adopt":
+        _adopt_skipped = verdict.lever == "adopt" and bool(already_recorded)  # ORW-1295: this message already has its one scene record; adopting would write a second
+        if verdict.lever == "adopt" and not _adopt_skipped:
             try:
                 _roster = _proj.get("roster") or []
                 _adopt_ok["v"] = bool(await _auto_record_scene(
@@ -5974,7 +6157,9 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         # Log the correction taken — adopt gets its O3 marker; reframe/reground note the queued
         # next-turn directive. The board is NEVER mutated by any of these (the mandate gate).
         _applied = bool(_disp.get("applied"))
-        if verdict.lever == "adopt":
+        if _adopt_skipped:
+            _msg = "left an open-set slip alone: this message already has its one scene record (ORW-1295)"
+        elif verdict.lever == "adopt":
             _msg = ("adopted an open-set slip as canon via recordInteraction (O3) — "
                     f"{'recorded' if _applied else 'nothing recordable'}")
         else:
@@ -6232,7 +6417,7 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         join_id = obj.get("join")
         if isinstance(join_id, str) and join_id in pitches:
             res = await _backfill_with_cas(owner, _oe.join_alliance, join_id, user=owner, defer_fold=True)
-            if isinstance(res, dict) and res.get("id") and not res.get("error"):
+            if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                 logger.info(f"[orwell] auto-joined alliance {join_id} user={owner}")
                 if isinstance(applied_out, list):
                     applied_out.append(join_id)
@@ -6243,10 +6428,10 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         if not _any and isinstance(inviter_id, str) and inviter_id in roster and inviter_id not in refused_join:
             # ORW-1178: the yes answered a houseguest's own invitation. The engine reads the alliance that houseguest is really in (or founds one with them); the narrated roster never decides it.
             res = await _backfill_with_cas(owner, _oe.join_alliance, "", user=owner, defer_fold=True, inviter=inviter_id)
-            if isinstance(res, dict) and res.get("id") and not res.get("error"):
+            if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                 logger.info(f"[orwell] auto-joined the inviter's alliance user={owner}")
                 if isinstance(applied_out, list):
-                    applied_out.append(res.get("id"))
+                    applied_out.append(res.get("id")) if res.get("id") else None
                 _any = True
             else:
                 logger.info(f"[orwell] auto-join inviter alliance: the engine declined - nothing recorded user={owner}")
@@ -6259,10 +6444,10 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
             if len(group_ids) >= 2:
                 group_label = form.get("name") if isinstance(form.get("name"), str) else ""
                 res = await _backfill_with_cas(owner, _oe.form_alliance, group_label.strip()[:60], group_ids, user=owner, defer_fold=True)
-                if isinstance(res, dict) and res.get("id") and not res.get("error"):
+                if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                     logger.info(f"[orwell] auto-formed alliance with {len(group_ids)} houseguests user={owner}")
                     if isinstance(applied_out, list):
-                        applied_out.append(res.get("id"))
+                        applied_out.append(res.get("id")) if res.get("id") else None
                     _any = True
                 else:
                     logger.info(f"[orwell] auto-form alliance: the engine declined - nothing recorded user={owner}")
@@ -9079,6 +9264,7 @@ _SEASON_PACING_STORES = (
     _DEFERRED_FAITH, _ADVANCE_STALL_LEVEL, _ADVANCE_STALL_FLAGS, _TURNS_SINCE_PROGRESS, _ESC_INELIGIBLE_ROUNDS,
     _SILENT_FORCE_ADVANCE_STREAK, _ANTI_STALE_CAP_HOLDS, _LOOP_LAST_FRAMED_KEY, _LOOP_STREAK,
     _LOOP_BREAK_PENDING_NOTE, _POSTSEASON_OFFTOPIC_TURNS, _REAPPROACH_LEVEL, _OUTAGE_ALERTED, _GENDER_HEAL_DONE, _ANN_HELD, _RECAP_VOICED_DAY, _BED_ASKS,
+    _SETTLE_LOCKS, _SETTLE_TIMERS,  # ORW-1240: the owner's timers are cancelled first (`_cancel_display_settles`)
 )
 
 
@@ -9140,6 +9326,10 @@ def _forget_season_pacing(user, _bump: bool = True) -> None:
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_forget_season_pacing:1", _fs_exc)
         pass
+    try:  # ORW-1240: a waiting display settle must not fire into the new season (its lock goes with the store below; a holder keeps its own ref)
+        _cancel_display_settles(keys)
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_forget_season_pacing:settle", _fs_exc)
     for store in _SEASON_PACING_STORES:
         try:
             _forget_owner_entries(store, keys)
@@ -10956,6 +11146,8 @@ async def _stream_agent_loop_impl(
         _scrub_active = _is_live_game
     _turn_advance_nudges = 0
     _guardrail_reprompts = 0  # ORW-1433: soft re-prompts actually sent this turn (success-gated: a skipped nudge is not counted)
+    _scene_belt_repaired = False   # ORW-1310: the after-reply scene extractor recorded this turn's scene (so a 'propose-record' verdict was already handled)
+    _turn_belt_recorded = False  # ORW-1295: the after-reply scene belt's record LANDED this turn (a refused or empty one leaves the late correctors free to record)
     _turn_record_nudges = 0
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
     # post-loop overseer/faithfulness hooks then died on UnboundLocalError (live E-1 soft-fails `overseer:hook-error` / `faith:gate-error`) — skipping both gates that turn.
@@ -13220,7 +13412,7 @@ async def _stream_agent_loop_impl(
                         caps; telemetry is success-gated. Strictly one after another: each belt's engine write
                         carries the beat counter the previous one left, and a later belt reads what an earlier
                         one banked."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _scene_belt_repaired
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         nonlocal _want_confide, _want_expose, _want_trade
                         _touched = _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])
@@ -13267,13 +13459,13 @@ async def _stream_agent_loop_impl(
 
                     async def _bank_belt_chain_ordered(_touched, _touched_deal) -> None:
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _scene_belt_repaired, _turn_belt_recorded
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
-                        if _sx_on:
+                        if _sx_on and _turn_narration_visible:  # ORW-1629: a reply the guards emptied was never shown: nothing to measure (and never the raw rounds)
                             _sx.note_turn(owner)
-                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration, _house,
+                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration_visible, _house,  # ORW-1629: what the player was shown, not the reasoning or the cut sentences
                                                 lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
                                                                        call_class="utility-extraction", user=_meter_user(owner), **kw))
                         # 0075: the player pressed an ally to open up but the model never called confide, so
@@ -13358,8 +13550,10 @@ async def _stream_agent_loop_impl(
                                                         session_id=session_id, raw=_scene_raw):
                                 # gap #3 telemetry — only a recordInteraction the belt actually FIRED
                                 # counts (a withIds:[] extraction / failed call is a no-op)
+                                _turn_belt_recorded = True
                                 _note_belt(owner, "auto-record-scene")
                                 _note_counter(owner, "scene-record:recorded")
+                                _scene_belt_repaired = True
 
                     async def _bank_scene_consequences() -> None:
                         """Everything recorded after a narrated turn: the two side records (room canon, open ledger) and the
@@ -13873,6 +14067,9 @@ async def _stream_agent_loop_impl(
                                             return _ok
 
                                         async def _ov_do_propose_record() -> bool:
+                                            nonlocal _turn_belt_recorded
+                                            if _turn_scene_already_recorded(tool_events, _turn_belt_recorded):  # ORW-1295: one scene record per message; a skipped lever is not an applied one
+                                                return False
                                             # propose-record ⇒ the existing 0055 record-backfill
                                             # (_auto_record_scene). The ENGINE owns the magnitude; the
                                             # descriptor is shape-only. The beat does not advance — the
@@ -13882,6 +14079,7 @@ async def _stream_agent_loop_impl(
                                                 _house, _belt_endpoint, _belt_model, _belt_headers, owner,
                                                 session_id=session_id)
                                             if _ok:
+                                                _turn_belt_recorded = True  # ORW-1295: the post-turn judge must see this message's record
                                                 _ov_flow["act"] = "break"
                                             return bool(_ok)
 
@@ -14474,6 +14672,7 @@ async def _stream_agent_loop_impl(
             # reads as "narrate the whole thing again" — the same guard every sibling re-prompt in this
             # block carries (see `test_source_pin_casting_finalize_force_reprompts_carry_the_same_gate`).
             if (_casting_finalized_this_turn and not _premiere_opener_refire_used and not _oc_no_stitch  # ORW-1306: no second generation; the held reply gets the plain line
+                    and not (_hold_arm and _hold_prose and one_check_no_stitch("game"))  # ORW-1629: the casting hand-off turn is not a game turn until the finalize arms the hold, so `_oc_no_stitch` was read off for it; asked as the game turn it has become
                     and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
                     and not (_visible_chars_at_finalize is not None
                              and len(full_response.strip()) > _visible_chars_at_finalize)):
@@ -15169,6 +15368,8 @@ async def _stream_agent_loop_impl(
             from src.one_check_rules import overclaim as _oc_belt
             if _oc_on and all(_oc_defers(r) for r in _oc_belt.BELT_RULES):  # ORW-1249 S9: every family the belt covers is judged by the check before display
                 raise _OcBeltDeferred()
+            if _no_stitch_now():  # ORW-1306: a held reply is judged whole (no excision), so its saved text must not be excised either: shown and saved stay the same text
+                raise _OcBeltDeferred()
             _s2a = await _enforce_grounded(owner, _turn_narration_full, _desync_tool_names)
             if _s2a.action == "replaced" and _s2a.text and _s2a.text.strip():
                 logger.warning("[orwell] S2a REALIGNED an ungrounded closed-set draft in-turn "
@@ -15334,6 +15535,13 @@ async def _stream_agent_loop_impl(
         except Exception as _wr_err:
             logger.warning(f"[orwell] post-turn wrong-room check failed: {_wr_err}")
 
+        # ORW-873 - a wait turn whose reply names a span that is not the engine's: log what the wait steer said (telemetry only, never edits prose).
+        try:
+            from routes.chat_helpers import record_post_turn_wait_span_check
+            record_post_turn_wait_span_check(owner, _visible_move_narration(_turn_narration_full))  # the reply the player saw: never a span that lived only in the reasoning
+        except Exception as _ws_err:
+            logger.warning(f"[orwell] post-turn wait span check failed: {_ws_err}")
+
         # ORW-1009 - a houseguest's report of where someone else was seen must come from a recorded sighting: next-turn re-ground, closed-set, never edits prose.
         try:
             from routes.chat_helpers import record_post_turn_sighting_check
@@ -15482,6 +15690,14 @@ async def _stream_agent_loop_impl(
                     # ORW-1238: the rule table decides; the model only explains (default off).
                     _ov_verdict = await decide_verdict(_ov_sig, _ov_llm)
                     if _ov_verdict is not None:
+                        try:  # ORW-1310: in shadow the lever it WOULD pull is counted (never pulled); the season report reads the count as levers the turn itself did not handle
+                            from src.overseer import overseer_mode as _ov_m2
+                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold" and not (_ov_verdict.lever == "propose-record" and _scene_belt_repaired):
+                                from src import orwell_sync_ledger as _ov_led
+                                _ov_led.note_counter(owner, "overseer-would:" + str(_ov_verdict.lever))
+                                _ov_led.note_counter(owner, "overseer-would")
+                        except Exception as _fs_exc:
+                            _failsoft_note("agent_loop:_stream_agent_loop_impl:ov-shadow", _fs_exc)
                         from src import log_rings as _lr
                         _lr.record_overseer(
                             _ov_verdict.level, _ov_verdict.kind, _ov_verdict.diagnosis,
@@ -15514,7 +15730,8 @@ async def _stream_agent_loop_impl(
                 endpoint_url=_belt_endpoint, model=_belt_model, headers=_belt_headers,
                 last_user=_extract_last_user_message(messages),
                 time_advanced=_faith_turn_advanced_time(tool_events), start_snapshot=_faith_start_snap,
-                committed_changes=_faith_committed_changes(tool_events))
+                committed_changes=_faith_committed_changes(tool_events),
+                already_recorded=_turn_scene_already_recorded(tool_events, _turn_belt_recorded))
         except Exception as _faith_err:  # fail-soft: the faithfulness gate must never hurt a turn
             # #1599: the in-game faithfulness gate raising BEFORE its own record is a guard-down —
             # RED + WARN, not a bare debug. (_faith_check's own internal failures already record.)

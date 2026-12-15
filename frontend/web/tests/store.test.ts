@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { initialState, useStore } from '../src/store/gameStore';
-import { isSkippableUserPrompt, mergeHistory, rowsFromHistory } from '../src/store/merge';
+import { isSkippableUserPrompt, mergeDelta, mergeHistory, rowsFromHistory } from '../src/store/merge';
 import { loadOutbox, pendingFor, releaseSend, trackSend, type KV } from '../src/store/outbox';
 import { buildPayload } from '../src/components/DecisionCard';
 import { statusView } from '../src/components/format';
+import type { ChatRow } from '../src/store/types';
 
 function memKv(): KV {
   const m = new Map<string, string>();
@@ -50,6 +51,31 @@ describe('mergeHistory (no lost or doubled messages)', () => {
     const merged = mergeHistory([sending], server);
     expect(merged).toHaveLength(1);
     expect(merged[0]?.id).toBe('a');
+  });
+});
+
+describe('mergeDelta (a line read before the server stamped its id is never doubled)', () => {
+  const held = (over: Partial<ChatRow>): ChatRow => ({ key: 'k', id: null, seq: null, role: 'user', text: 'hi', reasoning: '', clientMsgId: null, moment: null, state: 'sent', ...over });
+
+  it('replaces a sent user row that has no id once the server row with the same clientMsgId arrives with its id', () => {
+    // The server appended the line and a history read caught it before the id and seq were stamped: the row is held `sent`, id-less.
+    const mine = held({ key: 'c-9', clientMsgId: 'c-9' });
+    const old = held({ key: 'a', id: 'a', seq: 0, text: 'old' });
+    // The next read carries the same line with its id (the history route ignores `after_seq` for the game build, so it is the whole transcript).
+    const fresh = rowsFromHistory([
+      { role: 'user', content: 'old', metadata: { _db_id: 'a', _seq: 0 } },
+      { role: 'user', content: 'hi', metadata: { _db_id: 'b', _seq: 1, client_msg_id: 'c-9' } },
+    ]);
+    const merged = mergeDelta([old, mine], fresh);
+    expect(merged.map((r) => r.text)).toEqual(['old', 'hi']);
+    expect(merged.filter((r) => r.clientMsgId === 'c-9')).toHaveLength(1);
+    expect(merged[1]?.id).toBe('b');
+  });
+
+  it('still keeps a line the server does not have yet, last', () => {
+    const waiting = held({ key: 'c-8', clientMsgId: 'c-8', state: 'sending' });
+    const fresh = rowsFromHistory([{ role: 'assistant', content: 'reply', metadata: { _db_id: 'r', _seq: 2 } }]);
+    expect(mergeDelta([waiting], fresh).map((r) => r.text)).toEqual(['reply', 'hi']);
   });
 });
 

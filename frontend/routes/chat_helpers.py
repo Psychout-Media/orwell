@@ -600,6 +600,8 @@ def clear_social_runway(user) -> None:
     _SCHEDULE_STEER.pop(key, None)
     _SCHEDULE_ARM.pop(key, None)
     _TURN_SCHEDULE_ARM.pop(key, None)
+    _HANGOUT_MINUTES.pop(key, None)  # ORW-873 (review of #4321): a reset forgets an interrupted wait's span-check state
+    _TURN_WAIT_TOLD.pop(key, None)
     _VOICE_LOG.pop(key, None)  # ORW-1133: a reset forgets who introduced themselves and what they said
     _VOICE_INTRODUCED.pop(key, None)
     _VOICE_CUT_CLAUSES.pop(key, None)
@@ -650,6 +652,9 @@ _PRODUCTION_HOLD_CAP = 150
 # "Hang out until X" (PO 2026-11-04): the player's safe fast-forward. A wait/chill-until intent is recognised HERE (FE-driven, not a model lever); the ENGINE runs the
 # short timed beats and decides the stop reason, and this one-turn steer hands the narrator that stop to voice. Same stash/pop shape as `_SCHEDULE_STEER`.
 _HANGOUT_STEER: dict = {}
+# ORW-873: the engine's minutes for the wait whose steer is armed (runway key -> minutes), and, once that steer frames a turn, (minutes, steer) for the post-turn span check.
+_HANGOUT_MINUTES: dict = {}
+_TURN_WAIT_TOLD: dict = {}
 # ORW-445: a wait length the player STATED in their own words ("a couple of hours", "an hour", "half an hour", "45 minutes"). Parsed FE-side into a hangOut target (minutes);
 # the engine stops at the EARLIER of it and its usual stop reasons and hard-caps at 3 h. No stated duration => no target => the hang-out runs exactly as before.
 _WAIT_NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty-five": 45, "sixty": 60, "ninety": 90}
@@ -927,11 +932,81 @@ def _hang_out_steer(res: dict, asked_minutes=None) -> str:
     cut = ""
     if isinstance(asked_minutes, (int, float)) and asked_minutes > 0 and reason != "max-beats" and mins < asked_minutes:
         cut = ("The wait was CUT SHORT: the player asked to wait about %d minutes but only about %d passed. Say plainly that the wait was interrupted; do NOT claim the full time went by. " % (asked_minutes, mins))
-    span = ""
-    if mins >= 60:  # ORW-734a: the elapsed time as the engine's own fact, in hours too, so the narration cannot shrink or stretch it
-        span = " (%d hour%s%s)" % (mins // 60, "" if mins // 60 == 1 else "s", " %d minutes" % (mins % 60) if mins % 60 else "")
-    return ("HANG OUT (engine-decided, not yours to change): the player chose to pass time socializing in the house. About %d in-game minutes passed%s. " % (mins, span)
+    # ORW-873: the elapsed time in the engine's own words (`spanWords`, the one shared helper: "two and a half hours", "45 minutes"), told FIRST, so the narration cannot shrink or stretch it
+    # (a reply said "half an hour" for a 150-minute wait told as "150 in-game minutes").
+    words = str(res.get("spanWords") or "").strip()
+    told = ("About %s passed (%d in-game minutes); if the reply names how long it was, it says %s, never a shorter or longer span. " % (words, mins, words) if words
+            else "About %d in-game minutes passed. " % mins)
+    return ("HANG OUT (engine-decided, not yours to change): the player chose to pass time socializing in the house. " + told
             + cut + "STOP: %s Voice the passage of time in a brief paragraph, then open the scene on that stop. Invent no ceremony, vote, or outcome beyond it." % line)
+
+
+def _frame_hang_out_wait(user, game_state, briefing=None) -> str:
+    """The hang-out steer this turn frames (consumed: it is one turn's), reconciled with the board; "" when none is armed. ORW-873: the engine's minutes and the framed steer are kept
+    for this turn's post-turn span check."""
+    key = _runway_key(user)
+    steer = _HANGOUT_STEER.pop(key, None)
+    mins = _HANGOUT_MINUTES.pop(key, None)
+    _TURN_WAIT_TOLD.pop(key, None)
+    if not steer:
+        return ""
+    framed = _reconcile_hang_out_steer(steer, game_state, briefing=briefing)
+    if mins:
+        _TURN_WAIT_TOLD[key] = (mins, framed)
+    return framed
+
+
+# ORW-873 (review of #4321): the engine's compound span ("two hours and 45 minutes", "an hour and 25 minutes") is ONE span, and only a sentence that says time went by counts
+# ("an hour before dinner" is not the wait).
+_COMPOUND_SPAN_RE = re.compile(r"\b(an?|" + _WAIT_NUM_PAT + r")\s+hours?\s+and\s+(" + _WAIT_NUM_PAT + r")\s+(?:minutes?|mins?)\b", re.IGNORECASE)
+_TIME_PASSED_CUE_RE = re.compile(
+    r"\b(?:pass(?:es|ed|ing)?|slip(?:s|ped|ping)?|drift(?:s|ed|ing)?|(?:go(?:es)?|went|gone|going)\s+by|crawl(?:s|ed|ing)?|tick(?:s|ed|ing)?|stretch(?:es|ed|ing)?|elaps(?:e|es|ed|ing)|"
+    r"spen[dt]|spending|wait(?:s|ed|ing)?|later|for)\b", re.IGNORECASE)
+
+
+def _span_num(w: str) -> int:
+    w = w.lower()
+    if w in ("a", "an"):
+        return 1
+    return int(float(w)) if re.match(r"^\d", w) else _WAIT_NUM_WORDS.get(w, 0)
+
+
+def _wait_span_mismatch(narration: str, minutes: int) -> Optional[int]:
+    """ORW-873: the first span the reply names as time going by (in the stated-duration words the wait parser reads: "half an hour", "two and a half hours", "45 minutes", or the engine's
+    compound "two hours and 45 minutes") that is clearly not the engine's `minutes` (off by more than a quarter and by more than 15 minutes), in minutes; None when every such span fits
+    or none is named. Only sentences with a time-passing cue are read. Pure."""
+    for sent in re.split(r"(?<=[.!?])\s+|\n+", str(narration or "")):
+        if not _TIME_PASSED_CUE_RE.search(sent):
+            continue
+        spans = []
+        taken = []
+        for c in _COMPOUND_SPAN_RE.finditer(sent):
+            spans.append((c.start(), _span_num(c.group(1)) * 60 + _span_num(c.group(2))))
+            taken.append((c.start(), c.end()))
+        for m in _STATED_DURATION_RE.finditer(sent):
+            if not any(a <= m.start() < b for a, b in taken):
+                spans.append((m.start(), _stated_minutes(m.group(0))))
+        for _, named in sorted(spans):
+            if named > 0 and abs(named - minutes) > max(15, minutes * 0.25):
+                return named
+    return None
+
+
+def record_post_turn_wait_span_check(user, narration: str) -> None:
+    """ORW-873: after a wait turn, when the reply names a span that is not the time the engine passed, log what the wait steer told the narrator (the playtest turn that said "half an hour"
+    for 150 minutes had no record of it). Telemetry only: a log line and a season counter; the reply is never edited. Never raises."""
+    try:
+        told = _TURN_WAIT_TOLD.pop(_runway_key(user), None)
+        if not told or not narration:
+            return
+        minutes, steer = told
+        named = _wait_span_mismatch(narration, minutes)
+        if named is None:
+            return
+        _note_counter(user, "wait-span-mismatch", 1)
+        logger.warning("[orwell] ORW-873 wait span mismatch user=%s engine_minutes=%d reply_named_minutes=%d steer=%r", user, minutes, named, steer)
+    except Exception as e:
+        logger.warning("[orwell] post-turn wait span check skipped for user=%s: %s", user, e)
 
 
 # ORW-1054: the open-ended wait whose end is the next scheduled event ("hang out until production calls the next ceremony"). No stated length, band or clock time; the sentence names production, a call, the next
@@ -1025,6 +1100,7 @@ async def maybe_hang_out(user, game_state: dict, player_msg) -> bool:
             _steer += _wait_stopped_short_line(player_msg, (game_state or {}).get("daySchedule"),
                                                None if seen is None else ((seen["wait"] or {}).get("event") or ""))
         _HANGOUT_STEER[_runway_key(user)] = _steer
+        _HANGOUT_MINUTES[_runway_key(user)] = int(res.get("minutes") or 0)
         return True
     except Exception as e:  # never blocks a turn
         logger.warning("[orwell] hang-out skipped for user=%s: %s", user, e)
@@ -6508,6 +6584,8 @@ def _forget_season_pacing(user) -> None:
         _PREMIERE_ENTRANCE_STAGE.pop(rkey, None)
         _PREMIERE_RELEASED_THIS_TURN.discard(rkey)
         _HANGOUT_STEER.pop(rkey, None)  # review of #2287: an unconsumed hang-out steer belongs to the old season
+        _HANGOUT_MINUTES.pop(rkey, None)
+        _TURN_WAIT_TOLD.pop(rkey, None)
     except Exception:
         logger.debug("[orwell] season-pacing reset skipped for user=%s", user)
     try:  # ORW-202: the persisted copy follows the reset (a restart must not resurrect last season's queued re-ground)
@@ -10598,11 +10676,37 @@ def _interruption_steer(game_state) -> str:
         return ""
     why = _DESIRE_LINES.get(str(i.get("desire") or ""), _DESIRE_LINES["check-in"])
     tells = str(i.get("tells") or "").strip()
+    on = str(i.get("breaksInOn") or "").strip()
+    if on:  # ORW-1535: the engine decided this houseguest's want would not wait, so they break in on the player's private word; the player and the partner react as themselves
+        return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the player's private word with {on} - they {why}, and it would not wait. "
+                f"Voice the entrance in a line or two and let {i['npc']} speak first; {on} reacts in character. Do not speak or decide for the player, "
+                "and invent no outcome, vote or secret beyond that." + (f" In the moment they also choose to confide something of their own: {tells}" if tells else ""))
     if tells:  # ORW-261: the houseguest chose, unprompted, to tell the player something private; the engine authored and recorded the sentence - the narrator only voices it
         return (f"AN INTERRUPTION (engine-decided): {i['npc']} steps into the player's conversation - they {why}, and in the moment they choose to confide something of their own. "
                 f"Voice the entrance and let them say it in their own words, gently and in character: {tells} Add no outcome, vote or other secret beyond that.")
     return (f"AN INTERRUPTION (engine-decided): {i['npc']} steps into the player's conversation - they {why}. Voice the entrance in a line or two and let them speak first; "
             "invent no outcome, vote or secret beyond that.")
+
+
+@_counted_steer
+def _take_away_steer(game_state) -> str:
+    """ORW-1603: the one who broke in on the player's private word asked the partner to go with them. The ENGINE holds the partner's answer: `asked` = not yet answered (the partner stays put this beat), `went` / `stayed` = decided.
+    The narrator voices what the engine decided and never the player's side."""
+    t = game_state.get("takeAway") if isinstance(game_state, dict) else None
+    if not isinstance(t, dict) or not t.get("by") or not t.get("partner"):
+        return ""
+    by, partner, state = str(t["by"]), str(t["partner"]), str(t.get("state") or "")
+    tail = "Do not speak or decide for the player, and invent no outcome, vote or secret beyond that."
+    if state == "asked":
+        return (f"A REQUEST (engine-decided): {by} has asked to borrow {partner} for a minute, away from the player. {partner} has NOT answered yet and stays right here this beat: voice the asking, "
+                f"let {partner} look to the player or hesitate in character, but do not have {partner} agree, refuse or leave. {tail}")
+    if state == "went":
+        return (f"THE ENGINE HAS DECIDED: {partner} goes with {by}, and the two leave the room together; the private talk is over. Voice {partner} going in their own manner "
+                f"(if the player asked them to stay, they weighed it and went anyway). Do not have {partner} stay on. {tail}")
+    if state == "stayed":
+        return (f"THE ENGINE HAS DECIDED: {partner} stays with the player and does not go with {by}. Voice {partner} staying in their own manner "
+                f"(if the player asked them to stay, that counted). {by} is left standing there. {tail}")
+    return ""
 
 
 @_counted_steer
@@ -12195,15 +12299,21 @@ async def apply_game_framing(
         except Exception as e:
             logger.warning("[orwell] interruption steer framing skipped for user=%s: %s", _gkey, e)
         try:
+            _ta_steer = _take_away_steer(game_state)
+            if _ta_steer:
+                gm_prompt = gm_prompt + "\n\n" + _ta_steer
+        except Exception as e:
+            logger.warning("[orwell] take-away steer framing skipped for user=%s: %s", _gkey, e)
+        try:
             _ah_steer = _approach_held_steer(game_state)
             if _ah_steer:
                 gm_prompt = gm_prompt + "\n\n" + _ah_steer
         except Exception as e:
             logger.warning("[orwell] approach-held steer framing skipped for user=%s: %s", _gkey, e)
         try:
-            _ho_steer = _HANGOUT_STEER.pop(_runway_key(user), None)
-            if _ho_steer:
-                gm_prompt = gm_prompt + "\n\n" + _reconcile_hang_out_steer(_ho_steer, game_state, briefing=_b409)
+            _ho_framed = _frame_hang_out_wait(user, game_state, _b409)
+            if _ho_framed:
+                gm_prompt = gm_prompt + "\n\n" + _ho_framed
         except Exception as e:
             logger.warning("[orwell] hang-out steer framing skipped for user=%s: %s", _gkey, e)
         try:
@@ -13465,6 +13575,12 @@ async def build_chat_context(
             _wf_mid = await announce_message_settling_fold_first(client_msg_id, user, session_id)  # ORW-1247
         else:
             await note_player_message(client_msg_id, user, session_id)
+        if session_id:
+            try:  # ORW-1240: once per player message, after its tether was read: a re-tell of a settled turn, or a new turn that ends the last one's settled state (under the per-chat settle lock)
+                from src.agent_loop import begin_turn_locked as _begin_turn_locked
+                await _begin_turn_locked(user, session_id)
+            except Exception as _fs_exc:
+                _failsoft_note("chat_helpers:begin_turn", _fs_exc)
         # ORW-419 (intent-first moves): the engine resolves the player's OWN move from their words BEFORE the narrator's moment
         # prompt is built below, so the briefing already shows the new room + `playerMove`. Fail-soft; unsure parses move nothing.
         from src.settings import game_build_enabled as _gbe_pm
@@ -13478,7 +13594,6 @@ async def build_chat_context(
             # ORW-1290 (TC-3.2, world first + the reading call only): the ONE reading of this message comes first; when it holds a plain move / search / bed the engine commits it here and the old move slots below stand down (one path).
             _reading_ran = False
             _reading_owned = False
-            from src.reading_turn import reading_decides_acts
             if _wf_on():
                 from src.reading_dispose import dispose_before_narrator
                 from src import reading_call as _rc_own
@@ -13498,11 +13613,8 @@ async def build_chat_context(
             # ORW-1201: a plain request for a private talk ("start my one on one with Kai") commits askToTalkAlone (private) before the narrator; the houseguest may decline.
             elif _escort is None and await private_talk_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user):
                 pass
-            # ORW-1300 (TC-3.12): a turn the reading read decides its own act; the pattern gates that guess intent (act-first's prefilter, cue and vetoes, the move-words parse) stand down. A fallback or no reading keeps them.
-            elif _reading_ran and reading_decides_acts(user):
-                # The reading answered, so act-first's guessing checks (prefilter, cue, vetoes) stand down: its model round decides, with the plain-words floor under it. Sleep, advance and step answers still ride that round; a plainly stated move never goes unmade.
-                if not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply, gates=False):
-                    await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
+            # ORW-1300 (TC-3.12): no pattern gate stands between the player's words and the model's read (act-first's prefilter, cue and vetoes are gone). ORW-1649: on a turn the reading read, act-first takes its acts
+            # from that reading's proposals (the same validators, no second model round); only a turn with no reading, or one whose reading did not come back, pays act-first's own forced round.
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
