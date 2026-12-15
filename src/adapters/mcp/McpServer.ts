@@ -379,6 +379,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["room"] !== undefined && typeof args["room"] !== "string") refuse("room", "a room name (string) when present");
       if (args["private"] !== undefined && typeof args["private"] !== "boolean") refuse("private", "a boolean when present");
       if (args["invited"] !== undefined && typeof args["invited"] !== "boolean") refuse("invited", "a boolean when present"); // ORW-1174
+      if (args["about"] !== undefined && !(Array.isArray(args["about"]) && (args["about"] as unknown[]).every(isStr))) refuse("about", "an array of houseguest ids when present"); // ORW-1604
       return;
     case "askForPrivacy": // ORW-1523
       guardSyncFields(true); // CAS + at-most-once: it can move people
