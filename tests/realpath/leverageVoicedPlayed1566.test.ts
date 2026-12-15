@@ -14,6 +14,9 @@ import { firstSeedWhere } from "../support/firstSeedWhere";
 interface Play { id: string; holder: string; target: string; manner: string; status: string; voicedDay?: number }
 const openOnPlayer = (sess: any): Play | undefined => (sess.live?.leveragePlays as Play[] | undefined)?.find((p) => p.target === PLAYER && p.holder !== PLAYER && p.manner === "blunt" && p.status === "open" && p.voicedDay === undefined);
 
+/** ORW-1568: together means the same room AND the same earshot (ORW-1167: in a zoned room the corner counts), so a refusal is one the holder heard. */
+const together = (sess: any, holder: string): boolean => sess.presence.get(holder) === sess.presence.get(PLAYER) && sess.currentZone(holder) === sess.currentZone(PLAYER);
+
 describe("ORW-959 REAL PATH: a demand is voiced, then answered", () => {
   it("a demand the narrator was handed and the reply named is voiced; the player's refusal on a later message closes it as answered", async () => {
     const tried: string[] = [];
@@ -29,7 +32,7 @@ describe("ORW-959 REAL PATH: a demand is voiced, then answered", () => {
             if (sess.gameStatus().phase === "premiere") return false; // ORW-1645: the player takes it up once the arrivals are over (the premiere's own prompt carries no per-houseguest knowledge block); the demand is open for days
             await call("searchForHouseguest", { name: p.holder, follow: true }); // the player goes to them, as a player would
             await call("noteMessage", { messageId: `orw1566-a${msg}` });
-            if (sess.presence.get(p.holder) !== sess.presence.get(PLAYER)) return false; // not together: try again on a later message (the demand is open for days)
+            if (!together(sess, p.holder)) return false; // not together: try again on a later message (the demand is open for days)
             const built = JSON.stringify(await call("getMomentPrompt", {}));
             if (!built.includes("leansOnYou (blunt)")) return false; // ORW-1646: the holder is asleep or out of earshot, so the narrator is not handed the demand: try again on a later message
             play = p;
@@ -41,6 +44,7 @@ describe("ORW-959 REAL PATH: a demand is voiced, then answered", () => {
           }
           // a later message: the player's own words to the holder
           await call("noteMessage", { messageId: `orw1566-b${msg}` });
+          if (!together(sess, play!.holder)) return false; // ORW-1568: a walking or drifting holder may be out of earshot (the same room, another corner); words they could not hear are no answer, so try on a later message
           await call("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, play!.holder], content: "No. I will not do that.", kind: "conflict" });
           stage = "end";
           return true;
