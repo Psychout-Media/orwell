@@ -191,6 +191,13 @@ describe("what the report may print", () => {
 describe("the nightly wiring", () => {
   const wf = readFileSync(join(ROOT, ".github/workflows/what-fired-nightly.yml"), "utf8");
   const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  it("the diff baseline is the last SCHEDULED run: a hand dispatch on main (e.g. an ablate_max run) can never become the next night's previous report (ORW-1602 review)", () => {
+    const step = /- name: fetch the previous report\n([\s\S]*?)\n      - name:/.exec(wf)![1]!;
+    const lookup = step.split("\n").find((l) => /gh run list/.test(l))!;
+    expect(lookup).toMatch(/--event schedule\b/);
+    expect(lookup).toMatch(/--status completed\b/);
+  });
+
   it("runs only on a schedule or by hand: never on a pull request or a push (it must not double PR CI)", () => {
     const on = /\non:\n([\s\S]*?)\npermissions:/.exec(wf)![1]!;
     expect(on).toMatch(/schedule:/);
