@@ -46,7 +46,7 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
     STUB.script.clear()
     say1, reply1 = f"Slow handshake one {label}: look around.", f"First reply, handshake-one {label}."
     say2, reply2 = f"Slow handshake two {label}: queued.", f"Second reply, handshake-two {label}."
-    out = {"say2": say2, "states_during_hold": []}
+    out = {"say2": say2, "states_during_hold": [], "outbox_during_hold": []}
     tl = {"t0": None, "turn_up": [], "turn_ack": [], "sending_at": None, "narrator_at": None, "late_narrator_at": None}  # timings, seconds after the reload
     with sync_playwright() as pw:
         browser = _launch(pw)
@@ -112,6 +112,8 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
                     seen = page.evaluate(_BUBBLE_STATE, say2)  # the whole hold, not only its end (review of #4318); an unrendered bubble is skipped
                     if seen:
                         out["states_during_hold"].append((round(slow["until"] - time.time(), 2), seen))
+                    held = page.evaluate("(t) => Object.keys(sessionStorage).filter(k => k.startsWith('orwell-send-outbox')).map(k => sessionStorage.getItem(k)).filter(v => (v||'').includes(t)).length", say2)
+                    out["outbox_during_hold"].append(held)  # how many durable-outbox entries carry the line, sampled through the whole hold
             if tl["sending_at"] is None and ["sending"] in [st[:1] for st in page.evaluate(_BUBBLE_STATE, say2)]:
                 tl["sending_at"] = round(time.time() - tl["t0"], 2)  # the outbox handed the line to the send
             page.wait_for_timeout(50)  # also runs the route handlers
@@ -144,8 +146,11 @@ def test_a_queued_line_refused_before_it_left_stays_queued_and_never_reaches_the
     out = _queued_line_through_a_slow_answer(_stack, 14.0, "refused")  # past the send's 8 s wait: the flushed send is refused before it leaves
     assert out["answered"], "the new page's socket never got an answer to hold"
     assert not any(out["say2"] in v for v in out["box"]), f"the queued line bounced into the message box: {out['box'][-3:]}"
-    kept = [o for o in out["page"]["outbox"] if out["say2"] in o]
-    assert len(kept) == 1, f"the refused line is not held once in the durable outbox: {out['page']['outbox']}"
+    # The promise is the HOLD: through the whole wait for the answer the refused line sits once in the durable outbox (sampled above). Once the connection answers it goes out, and the outbox may clear on the
+    # acknowledgement, so the snapshot after delivery is not the thing to read (main clears it earlier than this test first assumed).
+    assert out["outbox_during_hold"], "the hold was never sampled"
+    assert set(out["outbox_during_hold"]) == {1}, f"the refused line was not held once in the durable outbox all through the hold: {out['outbox_during_hold']}"
+    assert out["consumed"], "the line never went out once the connection answered"
     bubbles = [u for u in out["page"]["users"] if out["say2"] in u]
     assert len(bubbles) == 1, f"the line's bubble was removed or doubled: {out['page']['users']}"
     assert out["timeline"]["narrator_requests_with_line"] <= 1, "the line reached the narrator more than once"
