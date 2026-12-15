@@ -9605,9 +9605,11 @@ export class GameSessionAdapter implements GameSession {
         entered = true;
         hold.deferredAt = now; // ORW-1535: this stretch's entrance is spent: no break-in in the same stretch
         if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) out.push({ id, from, to: h.room });
-        else if (!this.deferredRoomMoves.some((d) => d.id === id)) keep.push(id); // ORW-1629: refused outright (a summons, a closed door), not queued: the visitor waits for the next stretch instead of being forgotten
+        if (out.some((m) => m.id === id) || this.deferredRoomMoves.some((d) => d.id === id)) this.raiseDeferredApproach(id); // ORW-1629: in, or queued to arrive at the next settle
+        else keep.push(id); // ORW-1629: refused outright (a summons, a closed door), not queued: the visitor waits for the next stretch instead of being forgotten
       }
       hold.deferred = keep;
+      if (hold.deferredApproach) for (const k of Object.keys(hold.deferredApproach)) if (!keep.includes(k)) delete hold.deferredApproach[k];
     }
     if (!entered && !arriving && slot > Math.floor((hold.since ?? 0) / TALK_WALK_IN.slotHours) && !others.some((id) => this.presence!.get(id) === h.room)) {
       const tethered = this.tetheredIds();
@@ -10537,11 +10539,26 @@ export class GameSessionAdapter implements GameSession {
   }
   /** ORW-1523: the private talk's two are still arriving (TALK_WALK_IN.arriveHours from when they got there). */
   /** ORW-1599: remember a houseguest the arrival window kept out, to come in by a normal entrance at a later stretch (talkWalkInSweep). */
-  private deferTalkEntrant(id: EntityId): void {
+  private deferTalkEntrant(id: EntityId, approach?: { plan: PlannedAction; hostile: boolean; day: number; salt: string }): void {
     const hold = this.live?.talkHold;
     if (!hold) return;
     const list = (hold.deferred ??= []);
     if (!list.includes(id)) list.push(id);
+    if (approach) (hold.deferredApproach ??= {})[id] = approach; // ORW-1629: the plan is spliced out of the stretch, so the approach it carried (goal, aimed step, what they meant to say) is kept with the id
+  }
+  /** ORW-1629: a deferred houseguest has come in: raise the approach their held-back plan carried, as the stretch would have (goal approach, aimed step, the saved line), now that they stand in the room. */
+  private raiseDeferredApproach(id: EntityId): void {
+    const hold = this.live?.talkHold, s = this.live;
+    const a = hold?.deferredApproach?.[id];
+    if (!hold || !s || !a) return;
+    delete hold.deferredApproach![id];
+    const p = a.plan;
+    const desire = a.hostile ? "probe" : desireForAction(p.kind);
+    const goalId = p.goalId ? p.goalId : p.nightOwl ? "night-owl" : p.drawn ? "attraction" : undefined;
+    if (!goalId) return;
+    const g: NonNullable<NonNullable<typeof s.goalApproaches>[string]> = { desire, goalId, hour: this.absHour() }; (s.goalApproaches ??= {})[p.actor] = g;
+    if (p.goalId) this.noteAimedStep(p, a.hostile, a.day);
+    if (p.with[0] === this.house?.player.id && speechActionOf(p.kind) && this.claimsToPlayerOn()) g.say = { kind: p.kind, truthful: p.truthful, ...(p.about ? { about: p.about } : {}), salt: a.salt };
   }
   private talkArriving(): boolean {
     const since = this.live?.talkHold?.since;
@@ -20019,7 +20036,7 @@ export class GameSessionAdapter implements GameSession {
     if (talkHeld) for (let i = plans.length - 1; i >= 0; i--) {
       const q = plans[i]!;
       if (q.actor === talkHeld.npc ? q.place !== talkHeld.room : this.roomKeptFrom(q.actor, q.place)) plans.splice(i, 1);
-      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { if (!((q.goalId || q.nightOwl || q.drawn) && q.with.includes(house.player.id)) || approachAllowed(q)) this.deferTalkEntrant(q.actor); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
+      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { const aimed = (q.goalId || q.nightOwl || q.drawn) && q.with.includes(house.player.id); if (!aimed || approachAllowed(q)) this.deferTalkEntrant(q.actor, aimed ? { plan: q, hostile: hostileAtPlayer(q), day, salt: `${seed}:speech:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}` } : undefined); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
     }
     const partnersNow: ReadonlySet<EntityId> = this.minuteMapOn() && playerRoom !== undefined ? this.partnerIdsHere(playerRoom) : new Set<EntityId>(); // S5
     for (const p of plans) {
