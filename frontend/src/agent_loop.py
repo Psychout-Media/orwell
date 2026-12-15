@@ -7356,6 +7356,31 @@ def _opens_unclosed_quote(text: str) -> bool:
     return (text.count('"') % 2 == 1) or (text.count("\u201c") > text.count("\u201d"))
 
 
+def _carry_quote_debt(clean: str, debt: str):
+    """ORW-735 (W2-7): the previous chunk dropped a sentence that OPENED a double quote (`debt`), so the speech's closing quote arrives in THIS chunk with nothing to close ("That's arithmetic.\"" after
+    "A beat."). Returns (clean_without_that_closer, (raw_slice, edited_slice) | None). Only a closer with no opener before it in this chunk's own text is taken, so a quote the chunk opens and closes itself is untouched."""
+    if not debt or not clean:
+        return clean, None
+    for m in re.finditer(r'(?<=[.!?,;:\w])"(?=\s|$)|\u201d', clean):
+        before = clean[:m.start()]
+        if m.group(0) == '"':
+            if before.count('"') % 2 == 1 or "\u201c" in before:
+                return clean, None  # the chunk's own quote is open: this closer belongs to it
+        elif "\u201c" in before:
+            return clean, None
+        lo = max(0, m.start() - 30)
+        return clean[:m.start()] + clean[m.end():], (clean[lo:m.end()], clean[lo:m.start()])
+    return clean, None
+
+
+def _chunk_leaves_quote_debt(raw: str, shown: str) -> bool:
+    """ORW-735: the chunk ended in a dropped sentence that opened a double quote its own text never closed."""
+    if not _chunk_ended_in_drop(raw, shown):
+        return False
+    parts = [p for p in _split_sentences_keep_dotted_times(raw or "") if p.strip()]
+    return bool(parts) and _opens_unclosed_quote(parts[-1])
+
+
 def _lead_closer_stripped(before_part: str, after_part: str) -> bool:
     """True when `after_part` is `before_part` with only edge edits applied: a leading closing quote/bracket removed (the ORW-455 edit) and/or leading blanks trimmed (ORW-479: the blank a
     dropped sentence leaves at a line start). The stored-text mirror reads the same edits."""
@@ -11150,6 +11175,7 @@ async def _stream_agent_loop_impl(
         _full_response_len_at_round_start = len(full_response)
         _game_buf = ""  # live-game operator-aside scrub buffer (holds the unjudged sentence tail)
         _prev_chunk_dropped = False  # ORW-437: the last sentence of the previous chunk was dropped (a "; and ..." fragment that opens the next chunk goes with it)
+        _quote_debt = ""  # ORW-735: a dropped sentence at the end of an earlier chunk opened a quote; its closer in a later chunk goes with it
         # Once a tool-call OPENER appears in the visible text (e.g. deepseek's DSML pipe markup
         # `<｜DSML｜tool_calls>` emitted as text), stop streaming visible deltas for the rest of
         # this round — the raw markup must never reach the client. The actual tool call is still
@@ -11919,6 +11945,11 @@ async def _stream_agent_loop_impl(
                                 if _orphan:
                                     _guard_cuts.record_cut("orphan-continuation", _orphan, owner)  # ORW-1259
                                     round_response = _apply_mirror_ops(round_response, ((_orphan, ""),))  # stored text agrees with what the player is shown
+                                _clean, _qd_edit = _carry_quote_debt(_clean, _quote_debt)  # ORW-735
+                                if _qd_edit:
+                                    _quote_debt = ""
+                                    _guard_cuts.record_cut("orphan-continuation", _qd_edit[0], owner)
+                                    round_response = _apply_mirror_ops(round_response, ((_qd_edit[0], _qd_edit[1], "exact"),))
                                 _shown_piece = ""
                                 if (_clean and not _scene_broken and not _round_visible_emitted and not _oc_no_stitch  # ORW-1306 S13 (dark): no replay guard
                                         and _replays_shown(_clean, full_response)):
@@ -12031,6 +12062,7 @@ async def _stream_agent_loop_impl(
                                         # A2: the scene is cut — halt the rest of the round's visible
                                         # stream (reuse the tool-opener halt), and drop the buffered tail.
                                         _visible_halted = True
+                                _quote_debt = _quote_debt or ("x" if _chunk_leaves_quote_debt(_complete, _shown_piece) else "")  # ORW-735
                                 _prev_chunk_dropped = _chunk_ended_in_drop(_complete, _shown_piece) and _ts_seam.pending is None  # ORW-437 (ORW-1366: text the seam holds is not a drop)
                             if _visible_halted:
                                 if _opener_halt and _game_buf:
@@ -12245,7 +12277,7 @@ async def _stream_agent_loop_impl(
                     # review of #3573: the redo starts from FRESH state, never the abandoned draft's (its speaker-turn seam could eat a good redo whole)
                     _ts_seam = _speaker_turns.TurnSeam()
                     _cs_carry.clear()  # ORW-1558
-                    _prev_chunk_dropped, _ooc_open, _round_visible_emitted = False, "", False
+                    _prev_chunk_dropped, _ooc_open, _round_visible_emitted, _quote_debt = False, "", False, ""
                 if _redo:
                     round_response += _redo
                     _game_buf = _redo
@@ -12283,6 +12315,11 @@ async def _stream_agent_loop_impl(
             if _orphan_f:
                 _guard_cuts.record_cut("orphan-continuation", _orphan_f, owner)  # ORW-1259
                 round_response = _apply_mirror_ops(round_response, ((_orphan_f, ""),))
+            _clean, _qd_edit_f = _carry_quote_debt(_clean, _quote_debt)  # ORW-735: same rule for the round's trailing fragment
+            if _qd_edit_f:
+                _quote_debt = ""
+                _guard_cuts.record_cut("orphan-continuation", _qd_edit_f[0], owner)
+                round_response = _apply_mirror_ops(round_response, ((_qd_edit_f[0], _qd_edit_f[1], "exact"),))
             if (_clean and not _scene_broken and not _round_visible_emitted and not _oc_no_stitch and _replays_shown(_clean, full_response)):  # ORW-1306 S13 (dark): no replay guard
                 _record_replay_drop(owner, _clean)  # ORW-1360
                 logger.info(f"[orwell] replay guard (flush): round {round_num} re-told the shown scene — dropped user={owner}")
