@@ -783,7 +783,7 @@ _BROWSER_ADVANCE_SHAPE = {
 #     mutating tool (the G15 dispatcher), `started` / `createRefused` off createCharacter, and the beat chip's outcome line (`finished`, `winner.name`, `event.beat` / `content`, and the anonymized ballot
 #     count `eviction.votesRevealed[].votedFor`) for the beat tools. Nothing else of a tool's result is read, so nothing else is kept (the expandable raw-output block a non-beat tool used to show is now empty).
 _BROWSER_GAME_TOOL_SHAPE = {
-    "beatSeq": _T, "correction": _T, "started": _T, "createRefused": _T, "finished": _T, "winner": _NAMED,
+    "beatSeq": _T, "correction": _T, "started": _T, "createRefused": _T, "moveRefused": _T, "finished": _T, "winner": _NAMED,
     "event": {"beat": _T, "content": _T, "participants": [_NAMED]},
     "eviction": {"votesRevealed": [{"votedFor": _NAMED}]},
 }

@@ -801,8 +801,9 @@ def _parse_serve_phase(snapshot: str, task_type: str = "serve") -> dict:
 
 def _ssh(host, cmd, port=None):
     """Build SSH command string with optional port."""
+    from src.ssh_host import ssh_host_arg  # ORW-1626: raises ValueError for a host that is not a plain host
     pf = f"-p {port} " if port and port != "22" else ""
-    return f"ssh {pf}{host} '{cmd}'"
+    return f"ssh {pf}{ssh_host_arg(host)} '{cmd}'"
 
 
 def _safe_env_prefix(ep: str | None) -> str | None:
@@ -860,8 +861,9 @@ def _safe_env_prefix(ep: str | None) -> str | None:
 
 def _ssh_ps(host, script_path, port=None):
     """Build SSH command to run a PowerShell script on a Windows remote."""
+    from src.ssh_host import ssh_host_arg  # ORW-1626
     pf = f"-p {port} " if port and port != "22" else ""
-    return f'ssh {pf}{host} "powershell -ExecutionPolicy Bypass -File {script_path}"'
+    return f'ssh {pf}{ssh_host_arg(host)} "powershell -ExecutionPolicy Bypass -File {script_path}"'
 
 
 # Windows session dir — stored in user's temp on the remote

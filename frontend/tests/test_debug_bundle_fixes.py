@@ -160,18 +160,29 @@ orwell_engine = importlib.import_module("src.orwell_engine")
 # A recognizable off-screen secret — the kind of content that lives ONLY in the Vault.
 _VAULT_SENTINEL = "OFFSCREEN-VAULT-SENTINEL-do-not-leak"
 
-# SEC-4: the Vault-reveal path now requires a GENUINE admin channel, not the AUTH_ENABLED=false
-# bypass. In these unit apps (no auth middleware / no admin session) the loopback internal-tool
-# token is the legitimate authenticated-admin stand-in, so the tests below exercise the REAL
-# reveal path through it. Any request WITHOUT it under auth-off must be refused (the closed hole).
-from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
-_ADMIN_HDRS = {INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN}
+# SEC-4: the Vault-reveal path requires a GENUINE admin channel, not the AUTH_ENABLED=false
+# bypass. ORW-179: every unit app below carries a REAL admin fixture (a real AuthManager and the
+# app's cookie-session step, tests/_admin_session.py), and _ADMIN_HDRS is that admin's session
+# cookie, so the tests exercise the real reveal path through a real admin. Any request WITHOUT it
+# under auth-off must be refused (the closed hole). The retired loopback token opens nothing.
+import tempfile
+from pathlib import Path
+
+from _admin_session import SESSION_COOKIE, install_session_auth
+
+_ADMIN_HDRS: dict = {}     # refreshed by every _vault_app(): {"Cookie": "<the admin's session>"}
+_PLAYER_HDRS: dict = {}    # the same app's logged-in NON-admin session
 
 
 def _vault_app():
     app = FastAPI()
     app.include_router(ahr.setup_admin_health_routes())
     app.include_router(ahr.setup_admin_status_page())
+    admin, player = install_session_auth(app, Path(tempfile.mkdtemp(prefix="orw179-auth-")))
+    _ADMIN_HDRS.clear()
+    _ADMIN_HDRS["Cookie"] = f"{SESSION_COOKIE}={admin[SESSION_COOKIE]}"
+    _PLAYER_HDRS.clear()
+    _PLAYER_HDRS["Cookie"] = f"{SESSION_COOKIE}={player[SESSION_COOKIE]}"
     return app
 
 
@@ -267,10 +278,22 @@ def test_ops_producer_vault_zero_auth_refused_under_auth_off(monkeypatch, quiet_
     r = client.post("/api/admin/ops/producer-vault")  # unauthenticated
     assert r.status_code == 403
     assert _VAULT_SENTINEL not in r.text
-    # With the loopback admin credential the legitimate reveal still works.
+    # With a real admin session the legitimate reveal still works.
     r2 = client.post("/api/admin/ops/producer-vault", headers=_ADMIN_HDRS)
     assert r2.status_code == 200
     assert _VAULT_SENTINEL in r2.text
+
+
+@pytest.mark.parametrize("auth", ["true", "false"])
+def test_orw179_vault_unseal_refuses_a_player_session_and_the_retired_token_header(monkeypatch, quiet_bundle, auth):
+    # ORW-179: a logged-in non-admin, and the retired loopback headers sent from loopback, unseal nothing.
+    monkeypatch.setenv("AUTH_ENABLED", auth)
+    client = TestClient(_vault_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
+    forged = {"X-Orwell-Internal-Token": "anything", "X-Orwell-Owner": "probe-admin"}
+    for hdrs in (_PLAYER_HDRS, forged):
+        for r in (client.get("/api/admin/debug-bundle?vault=1", headers=hdrs),
+                  client.post("/api/admin/ops/producer-vault", headers=hdrs)):
+            assert r.status_code == 403 and _VAULT_SENTINEL not in r.text
 
 
 def test_debug_bundle_vault_optin_fail_soft(monkeypatch):

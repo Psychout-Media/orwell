@@ -6,13 +6,17 @@ import { passiveAnswer, solidAnswer, recklessAnswer, type Arm } from "./calibrat
  * REPORT, NOT A GATE (ORW-1596, child of ORW-1340). The three PO play styles (passive / solid / reckless: their decisions are the ones `calibrationArms.ts` makes) played through the PLAYED driver
  * (`playSeason`: the scripted talking player announces messages, so `live.playedGame` is true and the 0212 bloc pact forms), with the bloc pact ON against OFF, each seed played from the same sandbox user
  * for both pact settings (the user keys the off-screen and relationship draws, so the two settings differ only by the flag). The autoplay arms are pact-blind (no played game); this is the measure of the
- * player's Final 2 reach and wins with pacts, per style. Prints one line per style and pact setting: `[1596 played] survive=0|1 arm=<style> pact=on|off seeds=[F,T) {json}`.
+* player's Final 2 reach and wins with pacts, per style. Prints one line per style and pact setting: `[1596 played] survive=0|1 arm=<style> pact=on|off seeds=[F,T) {json}`.
+ * ORW-1596: ORWELL_PO_PLAYED_SOCIAL=solid plays every style with the solid social player (`survive` + `solid`: steady bonding, one lasting alliance, no hostile moves unless
+ * provoked, deals only when on the block); unset keeps the plain talking rotation (hostile from week 1), as before.
  * Skipped unless ORWELL_PO_PLAYED_REPORT=1. ORWELL_PO_PLAYED_FROM (default 1) / ORWELL_PO_PLAYED_TO (default 4, exclusive) / ORWELL_PO_PLAYED_ARMS (default passive,solid,reckless) / ORWELL_PO_PLAYED_SURVIVE=1 (the played driver's survival script: the plain scripted player is voted out before the Final 2 in every season measured, 0 of 1200).
  */
 const RUN = process.env.ORWELL_PO_PLAYED_REPORT === "1";
 const FROM = Number.parseInt(process.env.ORWELL_PO_PLAYED_FROM ?? "1", 10);
 const SURVIVE = process.env.ORWELL_PO_PLAYED_SURVIVE === "1";
 const TO = Number.parseInt(process.env.ORWELL_PO_PLAYED_TO ?? "4", 10);
+const SOCIAL = process.env.ORWELL_PO_PLAYED_SOCIAL;
+if (SOCIAL !== undefined && SOCIAL !== "solid") throw new Error(`ORWELL_PO_PLAYED_SOCIAL: unknown social script "${SOCIAL}" (use solid, or leave it unset)`);
 type Style = Exclude<Arm, "managed">;
 const STYLES: readonly Style[] = ["passive", "solid", "reckless"];
 // a typo must not run another style's decisions under the wrong label: unknown names stop the run before any season is played
@@ -32,7 +36,8 @@ describe.skipIf(!RUN)("ORW-1596 PO play styles through the played driver (pact o
           let allies: Set<string> | undefined;
           const rk = { friend: undefined as string | undefined };
           await playSeason({
-            seed, user: `po-${seed}`, survive: SURVIVE,
+            seed, user: `po-${seed}`,
+            ...(SOCIAL === "solid" ? { survive: true, solid: true } : SURVIVE ? { survive: true } : {}),
             setup: (s) => { s.setBlocPactEnabled(on); },
             decide: (p: Pending, sess) => {
               const gs = sess.getGameState() as { week?: number; house?: Array<{ id: string; status: string }> };
@@ -51,7 +56,7 @@ describe.skipIf(!RUN)("ORW-1596 PO play styles through the played driver (pact o
             },
           });
         }
-        console.log(`[1596 played] survive=${SURVIVE ? 1 : 0} arm=${arm} pact=${on ? "on" : "off"} seeds=[${FROM},${TO}) ${JSON.stringify(t)}`);
+        console.log(`[1596 played] survive=${SURVIVE ? 1 : 0} arm=${arm} pact=${on ? "on" : "off"}${SOCIAL ? ` social=${SOCIAL}` : ""} seeds=[${FROM},${TO}) ${JSON.stringify(t)}`);
       }
     });
   }

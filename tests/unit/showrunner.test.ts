@@ -171,6 +171,30 @@ describe("0101/#1401 — an EMPHASIZED surfaced storyline reaches the player (th
     expect(reachedPlayer, "an un-emphasized storyline is not routed to the player").toBe(false);
   });
 
+  it("ORW-1632: with the reweight on (the default) and the SHOWRUNNER switch off, a hot thread is NOT routed to the player even though a note exists", () => {
+    const sb = freshGame(7, "sr-reach-switch-off");
+    const internals = peek(sb);
+    let reachedPlayer = false;
+    sb.session.setOnThreadGossip(() => undefined);
+    sb.session.setOnThreadSurfaceToPlayer(() => { reachedPlayer = true; return true; });
+    const hotSource = internals.storyThreads[0]!.sourceId;
+    const week = sb.session.snapshot().week;
+    for (const t of internals.storyThreads) {
+      const hot = t.sourceId === hotSource;
+      for (const [a, b] of [[PLAYER, t.sourceId], [t.sourceId, PLAYER]] as const) {
+        const e = internals.rel.edge(a, b); e.threat = hot ? 1 : 0; e.affinity = 0; e.trust = 0;
+      }
+      t.status = "active"; t.lifecycleWeek = week;
+    }
+    const hotThreads = internals.storyThreads.filter((t) => t.sourceId === hotSource);
+    sb.session.setShowrunnerEnabled(true);
+    sb.session.showrunnerTick(); // a note now exists
+    expect(sb.session.showrunnerReweightEnabledNow(), "the reweight is on by default").toBe(true);
+    sb.session.setShowrunnerEnabled(false); // the switch the card is about
+    for (const t of hotThreads) internals.surfaceThread({ ...t, status: "active" }, internals.seasonPosition(), gossipRng());
+    expect(reachedPlayer, "the switch off means no to-player routing, whatever the reweight composes").toBe(false);
+  });
+
   it("OFF (no note): surfacing is exactly the baseline 0060 behavior — no additive player reach", () => {
     const sb = freshGame(9, "sr-reach-off");
     const internals = peek(sb);
