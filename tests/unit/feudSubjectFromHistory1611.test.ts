@@ -38,6 +38,7 @@ describe("the feud subject comes from the pair's own history first (ORW-1611)", 
         }
       }
     }
+    console.log(`[feud1611] seasons played ${played}: ${fromHistory} history feuds, ${fromRoutines} routine feuds`);
     expect(fromHistory, `some feud is about an earlier clash the player saw (never reached in ${played} seasons)`).toBeGreaterThan(0);
     expect(fromRoutines, `a pair with no history still gets a routine subject (never reached in ${played} seasons)`).toBeGreaterThan(0);
   }, 1_800_000);
