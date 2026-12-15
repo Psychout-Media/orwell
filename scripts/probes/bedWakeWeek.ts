@@ -9,6 +9,7 @@ import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { answerPending } from "../../features/support/answerPending";
 import { wakeHourAfterBed, sleepDeficitForBedHour } from "../../src/engine/timeOfDay";
+import { sameBedView } from "./bedReplayView";
 
 const MESSAGES = Number(process.argv[2] ?? 1300), SEEDS = Number(process.argv[3] ?? 12), FIRST = Number(process.argv[4] ?? 1); // argv[4]: the first seed (to split a sweep over processes)
 const BED_HOURS = [21, 22.5, 24, 25.5, 26.5]; // 9pm, 10:30pm, midnight, 1:30am, 2:30am (clock hours past midnight run 24..32)
@@ -186,7 +187,10 @@ async function main() {
         const dayA = (await call<State>("getGameState")).clockLabel;
         const ti2 = await call<{ held?: unknown }>("turnIn", { idempotencyKey: key });
         const dayB = (await call<State>("getGameState")).clockLabel;
-        rec("N3 a repeated bed (same key) replays and never rolls a second day", JSON.stringify(ti2) === JSON.stringify(ti) && dayA === dayB, `seed ${seed} night ${nights}: clock ${dayA} -> ${dayB}, same view ${JSON.stringify(ti2) === JSON.stringify(ti)}`);
+        // ORW-1607: the view is compared without `beatsCommitted` (ORW-1017), the ledger's count of beats THIS call committed: the first bed
+        // carries it, the replay commits nothing and carries none. Every other field must match (scripts/probes/bedReplayView.ts).
+        const same = sameBedView(ti, ti2);
+        rec("N3 a repeated bed (same key) replays and never rolls a second day", same && dayA === dayB, `seed ${seed} night ${nights}: clock ${dayA} -> ${dayB}, same view ${same}`);
       }
       if (process.env.BWW_DEBUG) console.log(`   turnIn at ${before.clockLabel} (${before.timeOfDay}) -> ${ti.held ? "HELD " + JSON.stringify(ti.held) : "slept"}`);
       if (ti.held) { await note(); continue; } // not bedtime yet (the gate): the next held advance tries again
