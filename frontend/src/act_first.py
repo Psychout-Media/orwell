@@ -491,7 +491,7 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict, words: bool = True) ->
         elif name == "claimBed":
             room = str(args.get("room") or "").strip().lower()
             kind = args.get("kind") if args.get("kind") in ("single", "double") else "any"
-            if not o["claimBed"] or room not in BEDROOMS or room not in present or not (grounded_strict(room, text, ctx.get("room_names")) or grounded_ctx(room, text, ctx) and room == ctx.get("here")):
+            if not o["claimBed"] or room not in BEDROOMS or room not in present or (words and not (grounded_strict(room, text, ctx.get("room_names")) or grounded_ctx(room, text, ctx) and room == ctx.get("here"))):  # ORW-1651: from the reading, facts only (a real bedroom)
                 return []
             out.append(("claimBed", {"room": room, "kind": kind}))
         elif name == "followInvite":
@@ -865,7 +865,7 @@ _READING_NO_TOOL = frozenset({"talk", "ask", "pitch", "promise", "confront", "ac
 def calls_from_reading(proposals: Any, *, ctx: dict, roster: dict) -> list:
     """The act-first tool calls ({name, arguments}, the shape the forced round returns) that the reading's proposals amount to, in the order read. Pure; never raises.
     move with a room -> moveTo; move after the houseguest whose invitation stands -> followInvite; move after another named houseguest, or search for ONE named houseguest -> search (the search-order check decides);
-    bed -> turnIn; advance -> the lever the game is waiting on; an offerAnswer while a deal offer is the open step -> submitDecision. Everything else is no act here. The validators (`validate_calls`) then decide."""
+    bed -> turnIn; claim-bed with a room -> claimBed; advance -> the lever the game is waiting on; an offerAnswer while a deal offer is the open step -> submitDecision. Everything else is no act here. The validators (`validate_calls`) then decide."""
     o = offered(ctx)
     inv = ctx.get("invite") if isinstance(ctx.get("invite"), dict) else None
     out: list = []
@@ -891,6 +891,9 @@ def calls_from_reading(proposals: Any, *, ctx: dict, roster: dict) -> list:
                 out.append({"name": "search", "arguments": {"who": roster[ids[0]]}})
         elif kind == "bed":
             out.append({"name": "turnIn", "arguments": {}})
+        elif kind == "claim-bed":  # ORW-1651: the player takes a bed in a bedroom the reading named by meaning; the room must be a real bedroom (`validate_calls`), the engine decides whether a bed is free
+            if room:
+                out.append({"name": "claimBed", "arguments": {"room": room, "kind": "any"}})
         elif kind == "advance":
             if o["advance"]:
                 out.append({"name": "advance", "arguments": {"lever": o["advance"][0]}})

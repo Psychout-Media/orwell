@@ -110,8 +110,8 @@ def test_talking_only_premiere_to_day_two_under_a_misbehaving_narrator(house):
     assert themed, "this season has no themed bedroom name"
     _turn(house, f"Let's check out {themed}.", "You set off.", reading=[{"kind": "move", "targets": {"ids": [], "room": "bedroom-c"}, "words": f"check out {themed}", "pressed": []}])
     assert _read(house, "whereabouts")["room"] == "bedroom-c", "the player said where they were going and stayed put"
-    # ORW-1651 (known gap): the reading has no claim-bed kind, so act-first no longer claims a bed from a read turn; a bed claim commits only when the reading FAILS and act-first falls back to its own forced round, so that is what is scripted here.
-    _turn(house, "I'll grab a bed in here.", "You drop your bag.", reading=False, act=[{"name": "claimBed", "args": {"room": "bedroom-c", "kind": "any"}}])
+    # ORW-1651: the reading has a claim-bed kind, so a read turn claims the bed: the reading names the bedroom the player is in
+    _turn(house, "I'll grab a bed in here.", "You drop your bag.", reading=[{"kind": "claim-bed", "targets": {"ids": [], "room": "bedroom-c"}, "words": "grab a bed in here", "pressed": []}])
     assert _read(house, "whereabouts").get("playerBedRoom") == "bedroom-c", "the player's bed claim did not land"
 
     # The first night ends because the player says so.
