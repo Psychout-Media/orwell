@@ -67,7 +67,7 @@ DEFAULT_SETTINGS = {
     # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
     # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
     # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
-    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness"],  # ORW-1253: a reply that speaks for the player is rewritten; ORW-1304: so is one where a houseguest says a secret they do not know
+    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness", "presence-wall"],  # ORW-1253: a reply that speaks for the player is rewritten; ORW-1304: so is one where a houseguest says a secret they do not know
     # ORW-1253: every save writes the whole merged dict, so a box that saved settings under an older default holds that older go-live list and would never get the rules added since.
     # A saved file whose version is below this one has its list upgraded once (`_migrate_go_live_rules`): a list equal (as a set) to a list this repo once shipped as the default becomes
     # the current default; any other list was edited by hand and stands. The version is then written, so a list edited after the upgrade (the rollback) is never touched again.
