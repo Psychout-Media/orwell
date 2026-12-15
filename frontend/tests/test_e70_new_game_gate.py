@@ -7,7 +7,8 @@ soul-shallow character one curl away — so it survives only as a debug/ops door
 
   * default auth posture (AUTH_ENABLED unset/true, no admin session) -> 403, engine NEVER called;
   * AUTH_ENABLED=false (the deploy-smoke / responsive-matrix configuration) -> the route runs;
-  * the in-process internal-tool token (loopback agent tools) -> the route runs.
+  * a real admin session (ORW-179: a real admin fixture, not the retired loopback token) -> the route runs;
+  * a logged-in NON-admin session, or the retired token header from loopback -> 403, engine never called.
 
 Name-agnostic; the engine is monkeypatched (no running engine needed).
 """
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 
 orwell_engine = importlib.import_module("src.orwell_engine")
 orwell_routes = importlib.import_module("routes.orwell_routes")
-core_middleware = importlib.import_module("core.middleware")
+from _admin_session import ADMIN, install_session_auth
 
 
 def _app():
@@ -63,19 +64,32 @@ def test_new_game_allowed_under_smoke_config(monkeypatch):
     assert calls  # the route ran through to the engine
 
 
-def test_new_game_allowed_with_internal_tool_token(monkeypatch):
-    """The loopback agent-tool bypass (same contract as every require_admin route)."""
+def test_new_game_allowed_for_a_real_admin_session(monkeypatch, tmp_path):
+    """ORW-179: an authenticated admin session (the way the app really checks admin) runs the route."""
     monkeypatch.setenv("AUTH_ENABLED", "true")
     calls = []
     _stub_engine(monkeypatch, calls)
-    client = TestClient(_app(), raise_server_exceptions=False, client=("127.0.0.1", 50000))
-    r = client.post(
-        "/api/orwell/new-game",
-        json={"playerName": "P"},
-        headers={core_middleware.INTERNAL_TOOL_HEADER: core_middleware.INTERNAL_TOOL_TOKEN},
-    )
+    app = _app()
+    admin, _player = install_session_auth(app, tmp_path)
+    r = TestClient(app, raise_server_exceptions=False, cookies=admin).post("/api/orwell/new-game", json={"playerName": "P"})
     assert r.status_code == 200
     assert calls
+
+
+def test_new_game_403_for_a_non_admin_session_and_for_the_retired_token_header(monkeypatch, tmp_path):
+    """A logged-in player is not an admin; the retired loopback headers open nothing, even from loopback."""
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    calls = []
+    _stub_engine(monkeypatch, calls)
+    app = _app()
+    _admin, player = install_session_auth(app, tmp_path)
+    assert TestClient(app, raise_server_exceptions=False, cookies=player).post(
+        "/api/orwell/new-game", json={"playerName": "P"}).status_code == 403
+    r = TestClient(app, raise_server_exceptions=False, client=("127.0.0.1", 50000)).post(
+        "/api/orwell/new-game", json={"playerName": "P"},
+        headers={"X-Orwell-Internal-Token": "anything", "X-Orwell-Owner": ADMIN})
+    assert r.status_code == 403
+    assert calls == []
 
 
 def test_other_orwell_routes_stay_player_reachable(monkeypatch):

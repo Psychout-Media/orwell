@@ -71,6 +71,10 @@ logger = logging.getLogger(__name__)
 LEDGER_PATH = Path(DATA_DIR) / "orwell_sync_ledger.json"
 
 _LOCK = threading.Lock()
+#: ORW-1594: the ledger FILE has its own lock. `_LOCK` guards only the in-memory maps and is taken on the event loop (`turn_open` from the background
+#: portrait / card-repair ticks); a read or atomic rewrite of the file under `_LOCK` made one slow disk freeze the whole front end (dev 12-10: 10 to 135 s
+#: loop stalls held by `turn_open`). File I/O happens under `_FILE_LOCK` only, and never while `_LOCK` is held.
+_FILE_LOCK = threading.Lock()
 
 # Bounded retention: keep at most this many turn entries PER USER (drop oldest).
 _MAX_PER_USER = 200
@@ -260,6 +264,9 @@ MAX_BUMPS_PER_DISPATCH = 2
 #: tool in the same window record, under the key `<tool>@beats`, so every reset / restore of `_WINDOW_DISPATCHED` carries them. When a tool
 #: has such a total, `classify_gap` compares exact counts for it; with none (an older engine) it falls back to MAX_BUMPS_PER_DISPATCH.
 _BEATS_KEY = "@beats"
+#: ORW-1608: a KEYED call whose reply carried no `beatsCommitted` is a repeat the engine answered from its cache (a reconnect resend). Its first reply may never have reached this FE, so how many beats
+#: the call committed is unknown: the tool is marked `<tool>@replay` in the same window record, and `classify_gap` lifts the per-call cap for it (a reported count, when one arrived, still wins).
+_REPLAY_KEY = "@replay"
 _OUTSIDE_A_TOOL_CALL = "outside-a-tool-call"  # the engine's cause label for a commit made with no tool call running
 _MAX_GAP_BUMPS = 16
 
@@ -610,10 +617,20 @@ def _note_window_dispatch(user_key: str, name: str) -> None:
             bucket[nm[0]] = bucket.get(nm[0], 0) + 1
 
 
-def _note_window_beats(user_key: str, name: str, result: Any) -> None:
-    """ORW-1017: add the beats the engine says this call committed to the window record (a number only; absent or invalid = not reported)."""
+def _note_window_beats(user_key: str, name: str, result: Any, keyed: bool = False) -> None:
+    """ORW-1017: add the beats the engine says this call committed to the window record (a number only; absent or invalid = not reported).
+    ORW-1608: a keyed call with no count is marked a replay (see `_REPLAY_KEY`)."""
     n = result.get("beatsCommitted") if isinstance(result, dict) else None
     nm = _clean_names([name])
+    if nm and keyed and isinstance(result, dict) and (isinstance(n, bool) or not isinstance(n, int) or n <= 0):
+        if result.get("applied") is False or result.get("error") or str(result.get("outcome") or "") in ("nobody", "refused", "declined", "noop"):
+            return   # a fresh call that changed nothing (nobody to ask, a refusal) is a no-op, not a repeat answered from the cache
+        with _LOCK:
+            bucket = _WINDOW_DISPATCHED.setdefault(user_key, {})
+            key = nm[0] + _REPLAY_KEY
+            if key in bucket or len(bucket) < 2 * _MAX_NAMES:
+                bucket[key] = bucket.get(key, 0) + 1
+        return
     if not nm or isinstance(n, bool) or not isinstance(n, int) or n <= 0:
         return
     with _LOCK:
@@ -623,7 +640,7 @@ def _note_window_beats(user_key: str, name: str, result: Any) -> None:
             bucket[key] = bucket.get(key, 0) + n
 
 
-def note_engine_write(user: str | None, name: str, result: Any = None) -> None:
+def note_engine_write(user: str | None, name: str, result: Any = None, keyed: bool = False) -> None:
     """ORW-435 - called from the ONE engine dispatch seam after a non-read engine call LANDED. Counts it as an FE-owned beatSeq
     write unless it is known not to bump (NON_BUMPING_WRITES), the engine reported it a no-op/refusal, or it ran inside a
     ledgered turn. Vault-free: only the tool NAME is looked at. Never raises."""
@@ -634,7 +651,7 @@ def note_engine_write(user: str | None, name: str, result: Any = None) -> None:
                 return
         _note_unclassified(str(name))
         _note_window_dispatch(k, str(name))
-        _note_window_beats(k, str(name), result)
+        _note_window_beats(k, str(name), result, keyed)
         if _wrote(str(name), result):
             note_fe_write(user)
     except Exception:  # pragma: no cover - defence in depth
@@ -723,6 +740,7 @@ def record_unledgered_turn(user: str | None, *, session: Any = None, reason: str
             entry["drivenBy"] = "error"  # ORW-1143: a turn that died is its own driver, never read as narrator / belt / none
         with _LOCK:
             _UNLEDGERED[k] = _UNLEDGERED.get(k, 0) + 1
+        with _FILE_LOCK:
             data = _load()
             bucket = data.get(k)
             bucket = bucket if isinstance(bucket, list) else []
@@ -792,8 +810,9 @@ def get_forced_choice_totals(user: str | None) -> dict[str, dict[str, int]]:
             e["honored"] += counts["honored"]
             e["ignored"] += counts["ignored"]
 
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(k)
+    with _LOCK:
         pending = {t: dict(c) for t, c in (_PENDING_FORCED.get(k) or {}).items()}
         parked_f = {t: dict(c) for t, c in (_PARKED_FORCED.get(k) or {}).items()}
     if isinstance(bucket, list):
@@ -878,6 +897,30 @@ def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
                 b[s] = b.get(s, 0) + c
     except Exception:  # pragma: no cover
         pass
+
+
+_LAST_DRAINED_COUNTERS: dict[str, dict[str, int]] = {}
+
+
+def this_turn_counters(user: str | None) -> dict[str, int]:
+    """ORW-1309: the counters of the turn being finished: those already saved to its row (`record_turn` keeps a copy) plus any noted since. Never raises."""
+    try:
+        with _LOCK:
+            out = dict(_LAST_DRAINED_COUNTERS.get(_key(user)) or {})
+            for n, v in (_PENDING_COUNTERS.get(_key(user)) or {}).items():
+                out[n] = out.get(n, 0) + v
+            return out
+    except Exception:  # pragma: no cover
+        return {}
+
+
+def peek_counters(user: str | None) -> dict[str, int]:
+    """ORW-1309: a copy of the counters noted for the user's turn so far (the next row's `counters`), read without draining. Never raises."""
+    try:
+        with _LOCK:
+            return dict(_PENDING_COUNTERS.get(_key(user)) or {})
+    except Exception:  # pragma: no cover
+        return {}
 
 
 #: ORW-1299: the after-the-reply extractors of closed facts that the card retires, by the name each counts under when it commits (`claim-commit:<tool>` besides).
@@ -972,7 +1015,7 @@ def get_driver_totals(user: str | None) -> dict[str, Any]:
     ``beltDrivenTurns`` (a belt committed a change this turn), the split ``narratorOnly`` / ``beltOnly`` / ``both`` / ``none``, and the two rates
     (0..1, None with no turns). Recomputed from each row's tools and belts, so rows written before the field existed count too."""
     k = _key(user)
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(k)
     split = {"narrator": 0, "belt": 0, "both": 0, "none": 0, "plan": 0}
     n = af = flow = unl = pt = err = 0
@@ -1024,14 +1067,14 @@ def accuracy_report(user: str | None, session: str | None = None) -> dict:
     ``unvoicedEngineEventTurns`` (the existing 'not voiced' re-ground belts; the share voiced the same turn is NOT measured, because the number of engine events in the
     player's room is not recorded, so ``voicedRate`` says so); ``ttfwMedianMs`` from the timing file (all users: it is not recorded per user); ``unreadableRows``.
     Rows written before a field existed count as zero for it."""
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(_key(user))
     return _report_from_rows(bucket if isinstance(bucket, list) else [], session)
 
 
 def accuracy_reports_all() -> list[tuple[str, str, dict]]:
     """ORW-1252: ``(user, season session, report)`` for every user and season in the retained ledger, oldest user key first."""
-    with _LOCK:
+    with _FILE_LOCK:
         data = _load()
     return _acc.reports_all(data, _ttfw_path())
 
@@ -1048,8 +1091,9 @@ def get_belt_totals(user: str | None) -> dict[str, int]:
     was this session" read. Per-user scoped; a missing/corrupt store answers {}."""
     k = _key(user)
     totals: dict[str, int] = {}
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(k)
+    with _LOCK:
         pending = dict(_PENDING_BELTS.get(k) or {})
         parked_b = dict(_PARKED_BELTS.get(k) or {})
     if isinstance(bucket, list):
@@ -1121,7 +1165,8 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
     dispatched = info.get("dispatched") if isinstance(info.get("dispatched"), dict) else {}
     # ORW-1017: per tool, how many beats the engine said its calls committed (absent = not reported: the per-call cap applies).
     reported = {t[:-len(_BEATS_KEY)]: _clean_int(v) for t, v in dispatched.items() if str(t).endswith(_BEATS_KEY)}
-    dispatched = {t: v for t, v in dispatched.items() if not str(t).endswith(_BEATS_KEY)}
+    replayed = {t[:-len(_REPLAY_KEY)] for t in dispatched if str(t).endswith(_REPLAY_KEY)}  # ORW-1608: keyed repeats that came back with no count
+    dispatched = {t: v for t, v in dispatched.items() if not str(t).endswith(_BEATS_KEY) and not str(t).endswith(_REPLAY_KEY)}
     complete = beat_log.get("truncated") is False and len(bumps) == before - since
     # The rule (deliberately conservative). Every tool T in the gap must be (a) NOT one the ledger already counts, (b) dispatched by
     # this FE in the window at least once, (c) within MAX_BUMPS_PER_DISPATCH bumps per dispatch. Bumps of counted tools are only
@@ -1141,6 +1186,8 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
             if t in reported:
                 if n > reported[t] or calls <= 0:
                     problems.append(f"{t} x{n}, the engine reported {reported[t]} committed by this FE's {calls} call(s) in the window")
+            elif t in replayed and calls > 0 and n <= _MAX_GAP_BUMPS:
+                pass  # ORW-1608: a keyed repeat answered from the engine's cache; the first reply (and its count) never reached this FE
             elif n > calls * MAX_BUMPS_PER_DISPATCH:
                 problems.append(f"{t} x{n}, this FE called it {calls} time(s) in the window (more than {MAX_BUMPS_PER_DISPATCH} per call)")
         elif t == _OUTSIDE_A_TOOL_CALL or calls <= 0:
@@ -1150,6 +1197,8 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
                 problems.append(f"{t} x{n}, the engine reported {reported[t]} committed by this FE's {calls} call(s) in the window")
             else:
                 explained += n
+        elif t in replayed and n <= _MAX_GAP_BUMPS:
+            explained += n  # ORW-1608: as above
         elif n > calls * MAX_BUMPS_PER_DISPATCH:
             problems.append(f"{t} x{n} from {calls} call(s) (more than {MAX_BUMPS_PER_DISPATCH} per call)")
         else:
@@ -1162,6 +1211,8 @@ def classify_gap(info: dict, beat_log: Any) -> dict | None:
     extra_cap = _clean_int(info.get("counted_writes")) * (MAX_BUMPS_PER_DISPATCH - 1)
     if counted_in_gap and all(t in reported for t in counted_in_gap):
         extra_cap = max(0, sum(reported[t] for t in counted_in_gap) - _clean_int(info.get("counted_writes")))
+    elif counted_in_gap and all(t in reported or t in replayed for t in counted_in_gap):
+        extra_cap = _MAX_GAP_BUMPS  # ORW-1608: a counted tool's keyed repeat carried no count: how many beats it committed is unknown, so the reported cap cannot apply
     if same_call_extra > extra_cap or (same_call_extra and _clean_int(info.get("counted")) + same_call_extra > before - since):
         problems.append(f"counted tool(s) bumped {counted_bumps}, the ledger counted {_clean_int(info.get('counted_writes'))}")
     else:
@@ -1246,6 +1297,7 @@ def record_turn(
         with _LOCK:
             drained_cuts = _PENDING_CUTS.pop(k, None) or {}
             drained_counters = _PENDING_COUNTERS.pop(k, None) or {}
+            _LAST_DRAINED_COUNTERS[k] = dict(drained_counters)  # ORW-1309: the after-the-fact judge runs after this row is saved and still reads this turn's counters
         with _LOCK:
             drained_dispatch = _WINDOW_DISPATCHED.pop(k, None)  # ORW-439: the between-turn dispatch record is consumed with the other between-turn buffers
         expl = _clean_gap_explanation(gap_explanation)
@@ -1336,7 +1388,7 @@ def record_turn(
                     reason += f" [engine bump causes: {_describe_causes(expl)}]"
                 _emit_dropped_fold(user, reason, beat_gap=gap, stale=entry["staleRejections"])
         try:
-            with _LOCK:
+            with _FILE_LOCK:
                 data = _load()
                 bucket = data.get(k)
                 if not isinstance(bucket, list):
@@ -1407,7 +1459,7 @@ def amend_cut_ledger(user: str | None, turn_tok: Any, rule: str, chars: int) -> 
         tok = str(turn_tok or "")
         if not tok.startswith("t") or not tok[1:].isdigit():
             return False
-        with _LOCK:
+        with _FILE_LOCK:
             data = _load()
             bucket = data.get(_key(user))
             if not isinstance(bucket, list) or not bucket or not isinstance(bucket[-1], dict):
@@ -1438,7 +1490,7 @@ def get_recent(user: str | None, limit: int = 50) -> list[dict]:
         n = 50
     if n <= 0:
         return []
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(_key(user))
     if not isinstance(bucket, list):
         return []
@@ -1532,6 +1584,7 @@ def clear(user: str | None) -> None:
         _PARKED_BELTS.pop(k, None)
         _PARKED_FORCED.pop(k, None)
         _LAST_BEAT_AFTER.pop(k, None)
+    with _FILE_LOCK:
         data = _load()
         if k in data:
             del data[k]
