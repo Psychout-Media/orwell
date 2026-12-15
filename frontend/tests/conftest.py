@@ -857,3 +857,19 @@ def _orw1627_forget_the_app_account_binding():
     yield
     auth_helpers._LIVE_AUTH_MANAGER = None
     auth_helpers._SHARED_AUTH_MANAGER = None
+
+
+@pytest.fixture(autouse=True)
+def _reset_reading_turn_state():
+    """ORW-1629: the reading's per-user state ("this turn's message was really read", the stashed result) is process-global and keyed by owner, and most tests use the same owner. A
+    test that drove the reading left that owner marked as read; the next test in the SAME xdist worker then ran its prose request without the reading's tools (ORW-1553/1298), and a
+    belt test saw its model's tool call dropped as a 'prose call'. It failed only on the workers that happened to run the two in that order. Cleared before and after every test."""
+    def _clear() -> None:
+        mod = sys.modules.get("src.reading_turn")
+        if mod is not None:
+            with contextlib.suppress(Exception):
+                mod.clear()
+                mod._FELL_BACK_THIS_TURN.clear()
+    _clear()
+    yield
+    _clear()
