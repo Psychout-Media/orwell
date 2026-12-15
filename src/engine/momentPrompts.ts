@@ -2175,7 +2175,6 @@ const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/`day-break` or `turnIn` result/, "`day-break` or bedtime result"],
   [/heads to bed \(turnIn\)/, "heads to bed"],
   [/decision card's confirm: present the choice and WAIT \(submitDecision refuses them\); never narrate past\nit\. Only comp-intent \/ comp-round and deal-offer answers may be submitted, if unambiguous; never invent\na choice from ambiguous prose\./, "decision card's confirm: present the choice and WAIT; never narrate past\nit. Never invent a choice from ambiguous prose."],
-  [/\n    NEVER submitDecision a confirmed self-evict yourself off their line — only the player's own explicit confirmation binds it\./, "\n    Never treat their line as the confirmation — only the player's own explicit confirmation binds it."],
   [/ NEVER submitDecision a confirmed self-evict yourself off their line — only the player's own explicit confirmation binds it\./, " Never treat their line as the confirmation — only the player's own explicit confirmation binds it."],
 ];
 
