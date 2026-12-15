@@ -217,6 +217,24 @@ export const LATE_NIGHTS = 3;
 export const SOURCE_ASKS = 3;
 export const LATE_NIGHT_BEATS = 12;
 
+/**
+ * The marker rows of the event-kind table: kinds the engine marks on an event (or counts in its own state) that are not event types of their own, so they add a row and never an event.
+ * ORW-1611 (ORW-48): `feud-recur` / `feud-blowup`, a chore feud back on its sore point and its boiling-over. ORW-821: `night-wind-down`, a spent houseguest's easy night; `fight-to-bed`
+ * (a night fight moved that houseguest's bedtime an hour) and `fight-to-bed-capped` (they were already pulled tonight, so the one-hour cap held), counted apart from the social-fatigue switch.
+ */
+export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }>, live: unknown): Record<string, number> {
+  const rows: Record<string, number> = {};
+  const add = (k: string, n = 1): void => { if (n > 0) rows[k] = (rows[k] ?? 0) + n; };
+  for (const e of evs) {
+    if (e.feud) add(`feud-${e.feud}`);
+    if (e.windDown) add("night-wind-down");
+  }
+  const ftb = (live as { fightToBed?: { pulled: number; capped: number } } | undefined)?.fightToBed;
+  add("fight-to-bed", ftb?.pulled ?? 0);
+  add("fight-to-bed-capped", ftb?.capped ?? 0);
+  return rows;
+}
+
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const { seed } = opts;
   const maxMessages = opts.maxMessages ?? 40000, advEvery = opts.advanceEvery ?? 6, talkEvery = opts.talkEvery ?? 2, sampleEvery = opts.sampleEvery ?? 25;
@@ -624,7 +642,6 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   rec.eventCount = evs.length;
   for (const e of evs) {
     rec.eventTypes[e.type] = (rec.eventTypes[e.type] ?? 0) + 1;
-    if (e.feud) rec.eventTypes[`feud-${e.feud}`] = (rec.eventTypes[`feud-${e.feud}`] ?? 0) + 1; // ORW-1611 (ORW-48): a chore feud back on its sore point, and its boiling-over
     for (const f of Object.keys(e)) rec.eventFields[f] = (rec.eventFields[f] ?? 0) + 1;
     if (e.houseLife) {
       const a = String(e.houseLife.action);
@@ -632,6 +649,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       for (const f of Object.keys(e.houseLife)) rec.eventFields[`houseLife.${f}`] = (rec.eventFields[`houseLife.${f}`] ?? 0) + 1;
     }
   }
+  Object.assign(rec.eventTypes, markerRows(evs, sess().snapshot()?.live));
   evs.forEach((e, idx) => { if (!e.houseLife) return; const s = stamp[idx] ?? { msg: msg - 1, week, out: false }; rec.scenes.push({ type: e.type, action: String(e.houseLife.action), msg: s.msg, week: s.week, playerOut: s.out }); });
   rec.stateKeysPopulated = [...populated].sort(); rec.stateKeysSeen = [...seen].sort();
   return rec;

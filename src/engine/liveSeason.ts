@@ -1102,6 +1102,9 @@ export interface LiveSeasonState {
   scarce?: { at: number; hours: Record<string, number>; /** the last in-game day somebody said it out loud */ toldDay?: number };
   /** ORW-821: how heavy today has been for each houseguest (0..1); gone at the wake. Engine-only; a played game only. */
   dayLoad?: { day: number; of: Record<string, number> };
+  /** ORW-821 slice 4: the season's count of a night fight sending someone to bed early: `pulled` = the fight moved that houseguest's bedtime (one hour), `capped` = they had already
+   *  been pulled tonight, so the one-hour cap held. Counts only (what-fired reads them); engine-only, never projected; a played game only. */
+  fightToBed?: { pulled: number; capped: number };
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
   pitchSince?: Record<string, number>;
   /** ORW-340 (Vault-class, engine-only): an NPC whose hourly plan, made for one of their own goals, named the player: the approach desire it maps to, the goal behind it, and the in-game hour it was made. Cleared when they approach. */

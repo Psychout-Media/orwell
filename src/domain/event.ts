@@ -34,6 +34,8 @@ export interface GameEvent {
   compRound?: true;
   /** ORW-1611 (ORW-48): a chore feud's step: `recur` = a pair back on its sore point, `blowup` = the time it was heard through the house. ENGINE-ONLY (the what-fired report counts it); never projected. Absent on every other event. */
   feud?: "recur" | "blowup";
+  /** ORW-821 slice 4: a house-life scene a spent houseguest chose as easy company at night (the wind-down). ENGINE-ONLY (the what-fired report counts it as `night-wind-down`); never projected. Absent on every other event. */
+  windDown?: true;
   /** Content before any hidden-element / player-subject / scheme-target enrichment. Nothing player-facing reads it. */
   baseContent?: string;
   /**

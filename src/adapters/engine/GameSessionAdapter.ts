@@ -20006,7 +20006,7 @@ export class GameSessionAdapter implements GameSession {
         const content = actionLine(p) + over + this.houseLifeSchemeClause(evId, p.actor, partner, type, p.about, awakeIds);
         const event: GameEvent = {
           id: evId,
-          ts: stretchIndex, type, initiator: p.actor, witnessSet: people, hidden: true, content, baseContent: content, ...(feud ? { feud } : {}),
+          ts: stretchIndex, type, initiator: p.actor, witnessSet: people, hidden: true, content, baseContent: content, ...(feud ? { feud } : {}), ...(p.windDown ? { windDown: true as const } : {}), // ORW-821 slice 4: what-fired counts it
           houseLife: { ...(p.nightOwl ? { nightOwl: true } : {}), ...(dodge ? { dodge } : {}), action: p.kind, place: p.place, manner: p.manner, truthful: p.truthful, ...(p.about ? { about: p.about } : {}), ...(p.ritual ? { ritual: p.ritual } : {}), ...(p.habit ? { habit: p.habit } : {}), stretch: stretchIndex, ...(this.inGameAbsHour() !== undefined ? { at: this.inGameAbsHour() } : {}),
             ...(() => { const seen = this.onlookers([...presence.entries()].filter(([id, room]) => room === p.place && !people.includes(id) && id !== house.player.id).map(([id]) => id).sort(), type, people, `${seed}:hide-catch:${day}:${hour}:${p.actor}:${p.kind}`); return seen.length ? { seenBy: seen } : {}; })() }, // ORW-539: who could see it; 0184 part 2b: a hiding pair's time together is caught only on a roll
         };
@@ -20077,7 +20077,7 @@ export class GameSessionAdapter implements GameSession {
     const id = `roomlife:${this.roomLifeHourKey(k)}|${p.actor}|${events.count()}`;
     events.record({
       id,
-      ts: k.stretchIndex, type, initiator: p.actor, witnessSet: [...people, me], hidden: false, content, baseContent: content, ...(feud ? { feud } : {}),
+      ts: k.stretchIndex, type, initiator: p.actor, witnessSet: [...people, me], hidden: false, content, baseContent: content, ...(feud ? { feud } : {}), ...(p.windDown ? { windDown: true as const } : {}), // ORW-821 slice 4
     });
     const rng = new SeededRandom(hashSeed(`${seed}:room-life:fold:${this.roomLifeHourKey(k)}:${p.actor}:${partner}`));
     const sway = this.socialFoldValence(p.actor, partner, p.actor);
@@ -21436,6 +21436,10 @@ export class GameSessionAdapter implements GameSession {
     // never populated ⇒ no effect on who's awake or any deficit ⇒ byte-identical.
     if (this.socialFatigueEnabled && this.timeOfDayEnabled && this.live?.timeOfDay && (type === "conflict" || type === "betrayal")) {
       const tally = this.frozen !== null ? this.heldNightConflicts : this.nightConflicts; // ORW-1426: never under a frozen picture
+      if (this.live.playedGame === true) { // ORW-821 slice 4: count it for what-fired, apart from the switch itself: did this fight move a bedtime, or did the one-hour cap hold
+        const c = (this.live.fightToBed ??= { pulled: 0, capped: 0 });
+        for (const id of [initiator, partner]) if ((this.nightConflicts.get(id) ?? 0) + (this.heldNightConflicts.get(id) ?? 0) >= 1) c.capped++; else c.pulled++;
+      }
       tally.set(initiator, (tally.get(initiator) ?? 0) + 1);
       tally.set(partner, (tally.get(partner) ?? 0) + 1);
     }
