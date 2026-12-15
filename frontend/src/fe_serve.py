@@ -18,6 +18,7 @@ import logging
 import os
 import socket
 import sys
+import time
 from typing import List, Optional
 
 logger = logging.getLogger("orwell.serve")
@@ -53,10 +54,11 @@ async def add_listener(server, sock: socket.socket):
 class Handover:
     """The live side: gives the public listener away and retires on request."""
 
-    def __init__(self, server, public: socket.socket, path: str, *, retire_grace_s: float = 1.0) -> None:
-        self.server, self.public, self.path, self.retire_grace_s = server, public, path, retire_grace_s
+    def __init__(self, server, public: socket.socket, path: str, *, retire_grace_s: float = 1.0, settle_max_s: float = 5.0) -> None:
+        self.server, self.public, self.path, self.retire_grace_s, self.settle_max_s = server, public, path, retire_grace_s, settle_max_s
         self._unix: Optional[asyncio.AbstractServer] = None
         self.retired = False
+        self._exit_task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
         try:
@@ -102,8 +104,38 @@ class Handover:
         fe_standby.STATE.retired = True
         for s in list(self.server.servers):
             s.close()          # stops THIS process accepting; the shared listen queue is untouched
-        logger.info("[serve] retired: no longer accepting; exiting after %.1fs", self.retire_grace_s)
-        asyncio.get_running_loop().call_later(self.retire_grace_s, lambda: setattr(self.server, "should_exit", True))
+        logger.info("[serve] retired: no longer accepting; exiting after at least %.1fs (longer while a connection waits to be read, up to %.1fs more)", self.retire_grace_s, self.settle_max_s)
+        self._defer_term()
+        self._exit_task = asyncio.get_running_loop().create_task(self._exit_when_settled())
+
+    def _defer_term(self) -> None:
+        """The switch sends SIGTERM to the retiring process as soon as the successor holds the port; uvicorn would start shutdown on it at once, before `_exit_when_settled` has run. Hold a SIGTERM that arrives during the settle wait: the wait is bounded (grace + settle_max_s), then the exit goes ahead."""
+        import signal
+        loop = asyncio.get_running_loop()
+
+        def on_term() -> None:
+            if self._exit_task is not None and not self._exit_task.done():
+                logger.info("[serve] SIGTERM held until the retiring settle wait ends")
+                return          # _exit_when_settled sets should_exit when the wait is over
+            self.server.handle_exit(signal.SIGTERM, None)
+        try:
+            loop.add_signal_handler(signal.SIGTERM, on_term)
+        except (NotImplementedError, RuntimeError, ValueError):
+            pass                # not the main thread / no signal support: the settle wait still runs, SIGTERM just is not held
+
+    def _unanswered(self) -> int:
+        """HTTP connections this process accepted but has not yet read a request line from (uvicorn leaves `cycle` None until then). Closing one while its request sits unread in the socket buffer resets it."""
+        return sum(1 for c in list(self.server.server_state.connections) if getattr(c, "cycle", 1) is None)
+
+    async def _exit_when_settled(self) -> None:
+        """Exit after the grace moment, but not while a connection accepted just before we stopped accepting still waits to be read: uvicorn's shutdown closes such a connection at once, and the client sees a reset (the ORW-1595 flake on a loaded box)."""
+        started = time.monotonic()
+        await asyncio.sleep(self.retire_grace_s)
+        deadline = time.monotonic() + self.settle_max_s
+        while self._unanswered() and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
+        self.server.should_exit = True
+        logger.info("[serve] exit requested after %.1fs", time.monotonic() - started)
 
 
 async def take_public_socket(handover_path: str, timeout_s: float = 10.0):
