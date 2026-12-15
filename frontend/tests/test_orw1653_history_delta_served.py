@@ -95,3 +95,17 @@ def test_before_seq_and_limit_page_backwards(served):
     tail, raw2 = _get(served, limit=2)
     assert [r["seq"] for r in tail["history"]] == seqs[4:]
     assert _SECRET not in raw and _SECRET not in raw2
+
+
+def test_a_player_gets_neither_model_nor_endpoint_url_but_an_admin_does(served, monkeypatch):
+    """The game build withholds infrastructure details from a non-admin; an admin keeps them."""
+    import src.tool_security as tool_security
+    monkeypatch.setattr(tool_security, "owner_is_admin_or_single_user", lambda owner: False)
+    player, raw = _get(served)
+    assert "model" not in player and "endpoint_url" not in player
+    assert "http://x" not in raw  # per-row metadata still carries the message's own model tag (pre-existing, not the response-level key)
+    paged, raw2 = _get(served, after_seq=0)
+    assert "model" not in paged and "endpoint_url" not in paged and "http://x" not in raw2
+    monkeypatch.setattr(tool_security, "owner_is_admin_or_single_user", lambda owner: True)
+    admin, _ = _get(served)
+    assert admin["model"] == "the-model" and admin["endpoint_url"] == "http://x"

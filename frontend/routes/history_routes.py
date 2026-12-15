@@ -183,12 +183,13 @@ def setup_history_routes(session_manager) -> APIRouter:
         rows = _without_admin_engine_results(player_visible_history(session, history_dict))
         # ORW-172: optional paging (no params => exactly the unpaged response, no extra key).
         rows, page = page_history(rows, after_seq, before_seq, limit)
-        out = {
-            "history": rows,
-            "model": session.model,
-            "endpoint_url": session.endpoint_url,
-            "name": session.name,
-        }
+        out = {"history": rows, "name": session.name}
+        # ORW-1653: infrastructure details (the model and the endpoint it is served from) are an operator's, not a player's: in the game build only an admin (or the sole local user of an unconfigured single-user install) gets them. The non-game build keeps them.
+        from src.settings import game_build_enabled
+        from src.tool_security import owner_is_admin_or_single_user
+        if not game_build_enabled() or owner_is_admin_or_single_user(getattr(request.state, "current_user", None)):
+            out["model"] = session.model
+            out["endpoint_url"] = session.endpoint_url
         if page is not None:
             out["page"] = page
         return out
