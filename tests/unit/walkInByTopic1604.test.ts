@@ -156,6 +156,8 @@ describe("a walk-in by what the talk is (ORW-1604)", () => {
 
   it("(c) an outsider: one in a named alliance neither of the two is in, that the partner knows of, is asked for a minute", async () => {
     const t = await talk(75, "w1604-outsider", "gossip");
+    t.likes[`${t.walker}>${PLAYER}`] = 0.3; // not a friend of the player's (a high-trust bond with the player counts as an ally, ORW-1604 rest): only the alliance is in question
+    t.likes[`${t.partner}>${t.walker}`] = 0.4; // and no close bond with the partner either
     const al = t.sess.alliances.add("other", t.walker, [t.walker, t.third], 0);
     t.sess.alliances.reveal(al.id, t.partner);
     await t.record();
@@ -166,12 +168,14 @@ describe("a walk-in by what the talk is (ORW-1604)", () => {
 
   it("a secret alliance the partner has never learned of makes nobody an outsider, and a player's alliance the partner does not know draws nobody in", async () => {
     const o = await talk(76, "w1604-secret-outsider", "gossip"); // an open partner who would never ask by their own wish
+    o.likes[`${o.walker}>${PLAYER}`] = 0.3; // not a friend of the player's (a high-trust bond with the player counts as an ally, ORW-1604 rest)
     o.sess.alliances.add("other", o.walker, [o.walker, o.third], 0); // known only to its members
     await o.record();
     o.walkIn();
     for (let i = 0; i < 3; i++) o.sess.talkWalkInSweep();
     expect(askedOf(o.sess, o.walker), "not asked for an alliance the partner cannot know").toBeUndefined();
     const p = await talk(77, "w1604-secret-player-ally", "strategy", undefined, CLOSED_PARTNER);
+    p.likes[`${p.walker}>${PLAYER}`] = 0.3;
     p.sess.alliances.add("pact", PLAYER, [PLAYER, p.walker], 0); // the partner is not told
     await p.record();
     p.walkIn();

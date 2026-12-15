@@ -21,12 +21,14 @@ pytestmark = pytest.mark.browser
 NOACTION = [{"name": "noAction", "args": {}}]
 
 
-def _turn(house, text, reply, *, act=None, tool=None):
-    """One player message. `reply` is what the narrator says on every round; `act` scripts the act-first round; `tool` is a lever the narrator calls first."""
+def _turn(house, text, reply, *, act=None, tool=None, reading=None):
+    """One player message. `reply` is what the narrator says on every round; `reading` is the turn's reading (a list of proposals; default plain talk; False = the reading fails). ORW-1649: act-first takes its acts from that reading on a read turn (no model round of its own); `act` scripts the forced round, used only when the reading failed; `tool` is a lever the narrator calls first."""
     STUB.script.clear()
     STUB.forced_script.clear()
     STUB.reading_script.clear()
-    STUB.reading_script.append({"proposals": [{"kind": "talk", "targets": {"ids": []}, "words": text, "pressed": []}]})  # the reading succeeds: plain talk (a FAILED one is ORW-1553: the storyteller's move then stands)
+    proposals = reading if reading is not None else [{"kind": "talk", "targets": {"ids": []}, "words": text, "pressed": []}]
+    if reading is not False:  # reading=False: the reading call fails (no scripted answer), so act-first falls back to its own forced round (`act`)
+        STUB.reading_script.append({"proposals": proposals})  # the reading succeeds: plain talk (a FAILED one is ORW-1553: the storyteller's move then stands)
     if act is not None:
         STUB.forced_script.append({"tool_calls": act})
     if tool is not None:
@@ -103,16 +105,17 @@ def test_talking_only_premiere_to_day_two_under_a_misbehaving_narrator(house):
     _turn(house, "This is a lovely place.", "Heads nod all round.", act=NOACTION)
     assert _read(house, "whereabouts")["room"] == room, "the player moved without asking"
 
-    # A themed room name the act-first round answers noAction to, with a narrator that calls nothing: the player still goes there, and a bed claimed there lands.
+    # A themed room name the turn's reading proposes a move for (ORW-1300: no plain-words floor commits it when the model says noAction; the model, or the reading by meaning, decides), with a narrator that calls nothing: the player goes there, and a bed claimed there lands.
     themed = (_read(house, "whereabouts").get("roomNames") or {}).get("bedroom-c")
     assert themed, "this season has no themed bedroom name"
-    _turn(house, f"Let's check out {themed}.", "You set off.", act=NOACTION)
+    _turn(house, f"Let's check out {themed}.", "You set off.", reading=[{"kind": "move", "targets": {"ids": [], "room": "bedroom-c"}, "words": f"check out {themed}", "pressed": []}])
     assert _read(house, "whereabouts")["room"] == "bedroom-c", "the player said where they were going and stayed put"
-    _turn(house, "I'll grab a bed in here.", "You drop your bag.", act=NOACTION)
+    # ORW-1651: the reading has a claim-bed kind, so a read turn claims the bed: the reading names the bedroom the player is in
+    _turn(house, "I'll grab a bed in here.", "You drop your bag.", reading=[{"kind": "claim-bed", "targets": {"ids": [], "room": "bedroom-c"}, "words": "grab a bed in here", "pressed": []}])
     assert _read(house, "whereabouts").get("playerBedRoom") == "bedroom-c", "the player's bed claim did not land"
 
     # The first night ends because the player says so.
-    _turn(house, "I go to bed.", "The lights go down.", act=[{"name": "turnIn", "args": {}}])
+    _turn(house, "I go to bed.", "The lights go down.", reading=[{"kind": "bed", "targets": {"ids": []}, "words": "go to bed", "pressed": []}])
     assert _read(house, "getGameState").get("dayNumber") == 2, "the game never reached day 2"
 
 

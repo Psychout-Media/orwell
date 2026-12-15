@@ -379,10 +379,12 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["room"] !== undefined && typeof args["room"] !== "string") refuse("room", "a room name (string) when present");
       if (args["private"] !== undefined && typeof args["private"] !== "boolean") refuse("private", "a boolean when present");
       if (args["invited"] !== undefined && typeof args["invited"] !== "boolean") refuse("invited", "a boolean when present"); // ORW-1174
+      if (args["about"] !== undefined && !(Array.isArray(args["about"]) && (args["about"] as unknown[]).every(isStr))) refuse("about", "an array of houseguest ids when present"); // ORW-1604
       return;
     case "askForPrivacy": // ORW-1523
       guardSyncFields(true); // CAS + at-most-once: it can move people
       if (args["npcIds"] !== undefined && !(Array.isArray(args["npcIds"]) && args["npcIds"].every((x) => isStr(x)))) refuse("npcIds", "an array of houseguest ids when present");
+      if (args["stay"] !== undefined && typeof args["stay"] !== "boolean") refuse("stay", "a boolean when present"); // ORW-1603
       return;
     case "exposeSecret":
       // 0093 — out a learned secret. EITHER a real `factId` (a string) OR a `bluff` (a boolean) with a

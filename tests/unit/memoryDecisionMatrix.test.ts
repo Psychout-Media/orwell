@@ -32,7 +32,7 @@ const SLICES: Record<Exclude<StrategicDecision, "approaches">, () => string> = {
   replacementNominee: () => fnBody("function npcReplacementPick(", "/** ORW-281 4c: stage the veto ceremony")  /* ORW-281 4c: the NPC replacement read moved into this shared helper */,
   vetoSave: () => fnBody("function npcVetoSave(", "/** The NPC HOH's replacement read")  /* ORW-281 4c: the NPC veto-save read moved into this shared helper */,
   houseguestsChoice: () => fnBody("function rollVetoDraw(", "\nfunction resolveVetoDraw(")  /* ORW-281 4b: the draw + NPC Houseguest's-Choice reads live in the shared roll */,
-  juryVote: () => fnBody("function precomputeVotes(", "return votes;"),
+  juryVote: () => fnBody("function jurorProfileFor(", "export function roundtableNudges(") + fnBody("function precomputeVotes(", "return votes;"), // ORW-1609: the juror's lean read moved into a shared helper
   final3Eviction: () => fnBody('case "final-eviction": {', "\n    }\n"),
   secretVetoReplacement: () => fnBody("function playSecretVeto(", "/**\n * Resolve the battle-back") + fnBody("function npcReplacementPick(", "/** ORW-281 4c: stage the veto ceremony") /* ORW-581: the played read is the shared replacement read; the legacy read stays for headless sims */,
 };

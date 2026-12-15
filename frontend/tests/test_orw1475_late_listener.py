@@ -65,6 +65,174 @@ def _wait_state(port, pred, secs, procs=()):
     raise AssertionError(f"state never matched; last={last}")
 
 
+@pytest.fixture
+def keep_sigterm_handler():
+    """Retiring a Handover swaps the process's SIGTERM handler (and the closed loop drops it): put back what was there, e.g. the cleanup handler tests/conftest.py installs."""
+    import signal
+    prev = signal.getsignal(signal.SIGTERM)
+    yield
+    signal.signal(signal.SIGTERM, prev)
+
+
+def test_a_retiring_front_end_does_not_reset_a_connection_it_accepted_but_has_not_read_yet(monkeypatch, keep_sigterm_handler):
+    """ORW-1595: on a loaded box a connection accepted just before the live front end stopped accepting could still have its request unread when the grace moment ended. uvicorn's shutdown
+    closes such a connection at once (unread bytes in the buffer => the client sees a reset). The retiring side now waits for it. Here the request is sent only AFTER the grace moment."""
+    import asyncio
+    import uvicorn
+    sys.path.insert(0, FRONTEND)
+    import orwell_serve
+    from src import fe_standby, turn_inflight
+    monkeypatch.setattr(turn_inflight, "_retired", False)       # retire() flips these process-wide; monkeypatch puts them back
+    monkeypatch.setattr(fe_standby.STATE, "retired", False)
+
+    async def app(scope, receive, send):
+        if scope["type"] == "lifespan":
+            while True:
+                msg = await receive()
+                await send({"type": msg["type"] + ".complete"})
+                if msg["type"] == "lifespan.shutdown":
+                    return
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def scenario():
+        pub = socket.socket()
+        pub.bind(("127.0.0.1", 0))
+        pub.listen(16)
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
+        serving = asyncio.create_task(server.serve(sockets=[pub]))
+        while not server.started:
+            await asyncio.sleep(0.01)
+        hdir = tempfile.mkdtemp(prefix="h-")
+        handover = orwell_serve.Handover(server, pub, os.path.join(hdir, "x.sock"), retire_grace_s=0.3)
+        await handover.start()
+        reader, writer = await asyncio.open_connection("127.0.0.1", pub.getsockname()[1])   # accepted by the server, no request sent yet
+        while not server.server_state.connections:
+            await asyncio.sleep(0.01)
+        await handover.retire()
+        await asyncio.sleep(0.6)                         # past the grace moment: the old code has shut the connection by now
+        writer.write(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(-1), 10)
+        writer.close()
+        await asyncio.wait_for(serving, 20)
+        return data
+
+    data = asyncio.run(scenario())
+    assert data.startswith(b"HTTP/1.1 200"), data[:80]
+
+
+def test_a_connection_the_last_accept_batch_took_is_served_when_the_retire_lands_before_its_transport_is_built(monkeypatch, keep_sigterm_handler):
+    """ORW-1595, the cause #4309 did not reach (main CI 12-15, a reset 1.19 s into a request during the hand-over). asyncio's accept handler takes a
+    connection off the kernel queue and only SCHEDULES the task that builds its transport; that task calls Server._attach(), which asserts the
+    server is still open. A retire that closed the servers in between made _attach fail, asyncio swallowed the error, and the accepted socket was
+    dropped unserved: uvicorn never saw it (so the settle wait could not either), and the client got a reset. Here the retire's synchronous part
+    runs right after the accept batch, in the same loop step, which is exactly that window; no timing is involved."""
+    import asyncio
+    import uvicorn
+    sys.path.insert(0, FRONTEND)
+    import orwell_serve
+    from src import fe_standby, turn_inflight
+    monkeypatch.setattr(turn_inflight, "_retired", False)
+    monkeypatch.setattr(fe_standby.STATE, "retired", False)
+
+    async def app(scope, receive, send):
+        if scope["type"] == "lifespan":
+            while True:
+                msg = await receive()
+                await send({"type": msg["type"] + ".complete"})
+                if msg["type"] == "lifespan.shutdown":
+                    return
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        pub = socket.socket()
+        pub.bind(("127.0.0.1", 0))
+        pub.listen(16)
+        holder = {}
+        accept = loop._accept_connection
+
+        def accept_then_retire(protocol_factory, sock, *rest, **kw):
+            accept(protocol_factory, sock, *rest, **kw)      # takes the waiting connection and schedules its transport task
+            if sock.getsockname() == pub.getsockname() and "retire" not in holder and "handover" in holder:
+                holder["retire"] = asyncio.Task(holder["handover"].retire(), loop=loop, eager_start=True)   # the retire lands in this same step
+        loop._accept_connection = accept_then_retire          # looked up when a listener starts, so set before serve()
+
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
+        serving = asyncio.create_task(server.serve(sockets=[pub]))
+        while not server.started:
+            await asyncio.sleep(0.01)
+        hdir = tempfile.mkdtemp(prefix="h-")
+        handover = orwell_serve.Handover(server, pub, os.path.join(hdir, "x.sock"), retire_grace_s=0.3)
+        await handover.start()
+        holder["handover"] = handover
+        reader, writer = await asyncio.open_connection("127.0.0.1", pub.getsockname()[1])
+        writer.write(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        try:
+            data = await asyncio.wait_for(reader.read(-1), 10)
+        except (ConnectionResetError, asyncio.TimeoutError) as exc:
+            data = repr(exc).encode()
+        writer.close()
+        assert "retire" in holder, "the retire never ran in the accept step"
+        await holder["retire"]
+        await asyncio.wait_for(serving, 20)
+        return data
+
+    data = asyncio.run(scenario())
+    assert data.startswith(b"HTTP/1.1 200"), data[:120]
+
+
+def test_a_sigterm_that_arrives_while_a_retiring_front_end_settles_is_held_past_the_grace_while_a_connection_waits_to_be_read(monkeypatch, keep_sigterm_handler):
+    """ORW-1595: the switch sends SIGTERM as soon as the successor holds the port; uvicorn would begin shutdown at once and cut the settle wait short."""
+    import asyncio
+    import signal
+    import uvicorn
+    sys.path.insert(0, FRONTEND)
+    import orwell_serve
+    from src import fe_standby, turn_inflight
+    monkeypatch.setattr(turn_inflight, "_retired", False)
+    monkeypatch.setattr(fe_standby.STATE, "retired", False)
+
+    async def app(scope, receive, send):
+        if scope["type"] == "lifespan":
+            while True:
+                msg = await receive()
+                await send({"type": msg["type"] + ".complete"})
+                if msg["type"] == "lifespan.shutdown":
+                    return
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def scenario():
+        pub = socket.socket()
+        pub.bind(("127.0.0.1", 0))
+        pub.listen(16)
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on"))
+        serving = asyncio.create_task(server.serve(sockets=[pub]))
+        while not server.started:
+            await asyncio.sleep(0.01)
+        handover = orwell_serve.Handover(server, pub, os.path.join(tempfile.mkdtemp(prefix="h-"), "x.sock"), retire_grace_s=0.5)
+        reader, writer = await asyncio.open_connection("127.0.0.1", pub.getsockname()[1])   # accepted, request not sent yet
+        while not server.server_state.connections:
+            await asyncio.sleep(0.01)
+        await handover.retire()
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0.8)                         # past the 0.5s grace: only the unread connection keeps the wait going
+        held = not server.should_exit
+        writer.write(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        data = await asyncio.wait_for(reader.read(-1), 10)
+        writer.close()
+        await asyncio.wait_for(serving, 20)
+        return held, server.should_exit, data
+
+    held, after, data = asyncio.run(scenario())
+    assert held and after and data.startswith(b"HTTP/1.1 200"), data[:80]
+
+
 def test_a_promoted_standby_takes_the_public_port_with_no_failed_request(tmp_path):
     for d in ("data", "run", "infl"):
         (tmp_path / d).mkdir()

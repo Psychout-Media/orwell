@@ -30,6 +30,8 @@ describe("ORW-509 recurrence ratchet (world lists)", () => {
     expect(share("competition themes (worlds) WITH memory")).toBe(0);
     expect(share("alliance names WITH memory")).toBe(0);
     expect(share("house theme WITH memory")).toBe(0);
+    // Competition mechanics are closed-set rules; with memory a season replays only what the pool size forces (27 draws from 50: at most 4 of last season's).
+    expect(share("competition mechanics (live pool) WITH memory")).toBeLessThanOrEqual(0.15);
   });
 
   it("every list the probe measures is either ratcheted or named in `open` with a reason", () => {

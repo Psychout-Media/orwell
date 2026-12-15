@@ -75,14 +75,19 @@ export function highestSeq(rows: ChatRow[]): number | null {
 
 /**
  * Merge rows read with `after_seq` (all newer than the rows held). A held row is replaced when the server now has it
- * (same id, or a waiting row whose clientMsgId the server stored); nothing is doubled, and text already shown is
+ * (same id, or a user row whose clientMsgId the server stored); nothing is doubled, and text already shown is
  * never edited except by its own server row. Waiting rows stay last.
+ *
+ * A user line is matched by clientMsgId in EVERY state, not only while it waits (ORW-1652). A history read can land in
+ * the instant the server has appended the line but not yet stamped its id and seq, and the `user_message` replay can
+ * carry no id either: the held row is then `sent` with no id, and the next read (the same line, now with its id) would
+ * not match it by id, leaving the line twice, the first copy ahead of the whole transcript.
  */
 export function mergeDelta(local: ChatRow[], fresh: ChatRow[]): ChatRow[] {
   if (!fresh.length) return local;
   const ids = new Set(fresh.map((r) => r.id).filter((x): x is string => !!x));
   const cmids = new Set(fresh.map((r) => r.clientMsgId).filter((x): x is string => !!x));
-  const kept = local.filter((r) => !(r.id && ids.has(r.id)) && !(isWaiting(r) && r.clientMsgId && cmids.has(r.clientMsgId)));
+  const kept = local.filter((r) => !(r.id && ids.has(r.id)) && !(r.role === 'user' && r.clientMsgId && cmids.has(r.clientMsgId)));
   const settled = kept.filter((r) => !isWaiting(r));
   const waiting = kept.filter(isWaiting);
   // A user row adopted live (state sent, server id known) whose server copy is in `fresh` was dropped above by id.

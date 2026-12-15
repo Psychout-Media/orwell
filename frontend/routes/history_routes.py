@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Request, HTTPException
 
-from core.models import ChatMessage, public_metadata, client_metadata_update
+from core.models import ChatMessage, public_metadata, client_metadata_update, viewer_metadata, viewer_sees_operator_details
 from core.database import SessionLocal, ChatMessage as DbChatMessage, Session as DbSession
 from src.topic_analyzer import analyze_topics
 from routes.session_routes import (
@@ -21,13 +21,13 @@ from routes.session_routes import (
     _verify_session_owner,
 )
 
-def _without_admin_engine_results(entries):
+def _without_admin_engine_results(entries, admin=True):
     """ORW-187 - return copies of the history entries whose `metadata` went through `core.models.public_metadata` (admin-only tool-event fields removed; storage untouched)."""
     out = []
     for e in entries:
         md = e.get("metadata") if isinstance(e, dict) else None
         if isinstance(md, dict):  # ORW-482: also a turn with an admin-only key but no tool_events (the forced casting finalize)
-            e = {**e, "metadata": public_metadata(md)}
+            e = {**e, "metadata": viewer_metadata(md, admin=admin)}  # ORW-1654: a non-admin also loses the per-message model tags
         out.append(e)
     return out
 
@@ -180,15 +180,15 @@ def setup_history_routes(session_manager) -> APIRouter:
 
         # R-VLT-2 (ORW-230): a game or casting session's reload never carries the narrator's reasoning.
         from routes.chat_helpers import player_visible_history
-        rows = _without_admin_engine_results(player_visible_history(session, history_dict))
+        see_operator = viewer_sees_operator_details(request)
+        rows = _without_admin_engine_results(player_visible_history(session, history_dict), admin=see_operator)
         # ORW-172: optional paging (no params => exactly the unpaged response, no extra key).
         rows, page = page_history(rows, after_seq, before_seq, limit)
-        out = {
-            "history": rows,
-            "model": session.model,
-            "endpoint_url": session.endpoint_url,
-            "name": session.name,
-        }
+        out = {"history": rows, "name": session.name}
+        # ORW-1653: infrastructure details (the model and the endpoint it is served from) are an operator's, not a player's: in the game build only an admin (or the sole local user of an unconfigured single-user install) gets them. The non-game build keeps them.
+        if see_operator:
+            out["model"] = session.model
+            out["endpoint_url"] = session.endpoint_url
         if page is not None:
             out["page"] = page
         return out
@@ -251,9 +251,12 @@ def setup_history_routes(session_manager) -> APIRouter:
                     from src import fold_ledger as _fl
                     _discarded = _fl.discard_pending_fold(effective_user(request), session_id, keep_count)
                     from src import belt_state_persist as _bsp  # ORW-399: the persisted copy follows the discard
-                    if _discarded:  # review of #2671: only when something was discarded, and off the event loop (fsync'd write)
+                    # ORW-1240: also when THIS truncate set the settled mark (a reply whose fold already settled was removed; it must survive a restart)
+                    _marked = _fl.truncate_marked_settled(effective_user(request), session_id)
+                    if _discarded or _marked:  # review of #2671: only when something changed, and off the event loop (fsync'd write)
                         _prepared = _bsp.prepare_save()  # review of #2751: snapshot on the loop (the ledger has no lock); only the write goes to the thread
-                        await asyncio.to_thread(_bsp.save_now, _prepared)
+                        if not await asyncio.to_thread(_bsp.save_now, _prepared):
+                            _bsp.retry_save_on_loop()  # ORW-1240: the write failed; retry it, the snapshot again taken on the loop
                 except Exception as _fold_e:
                     logger.warning(f"Discarding staged fold on truncate failed {session_id}: {_fold_e}")
                     from src import log_rings

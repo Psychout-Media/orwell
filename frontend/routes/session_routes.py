@@ -645,6 +645,20 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         session_manager.save_sessions()
         return {"ok": True, "count": len(messages)}
 
+    def _settle_shown_reply_before_delete(request: Request, sid: str) -> None:
+        """ORW-1240: the chat is closing; a shown reply's staged scene settles now, while its row still exists (after the delete the settle
+        would find the row gone and drop it). Runs on the route's worker thread through the event loop; a no-op when nothing is staged. Never raises."""
+        try:
+            from src import fold_ledger as _fl
+            user = effective_user(request)
+            if not _fl.has_pending_fold(user, sid):
+                return
+            import anyio.from_thread
+            from src.agent_loop import settle_before_delete
+            anyio.from_thread.run(settle_before_delete, user, sid)
+        except Exception:  # failsoft-ok: a delete never fails on it (the fold is dropped with its rows, as before)
+            logger.debug("[orwell] ORW-1240: settle before delete skipped", exc_info=True)
+
     @router.post("/session/{sid}/delete")
     def delete_session_beacon(request: Request, sid: str):
         """Delete session via POST (for navigator.sendBeacon on page close)."""
@@ -673,6 +687,8 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
                 finally:
                     db.close()
 
+                from src.agent_loop import settle_before_delete
+                await settle_before_delete(effective_user(request), sid)  # ORW-1240: while the rows still exist
                 if session_manager.delete_session(sid):
                     deleted_count += 1
             except Exception:
@@ -696,6 +712,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             finally:
                 db.close()
 
+            _settle_shown_reply_before_delete(request, sid)  # ORW-1240
             # Delete the session and all its messages
             if session_manager.delete_session(sid):
                 # GAP-1: if this WAS the user's canonical game session, unbind it — otherwise the
@@ -867,18 +884,9 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         finally:
             db.close()
 
-    @router.get("/history/{sid}")
-    def get_history(request: Request, sid: str):
-        _verify_session_owner(request, sid)
-        try:
-            session = session_manager.get_session(sid)
-        except KeyError:
-            raise HTTPException(404, f"Session {sid} not found")
-        # R-VLT-2 (ORW-230): a game or casting session's reload never carries the narrator's reasoning. This
-        # handler is registered before history_routes' `/api/history/{session_id}`, so it is the one served.
-        from routes.chat_helpers import player_visible_history
-        return {"history": player_visible_history(session, [msg.to_dict() for msg in session.history])}
-    
+    # ORW-1653: `GET /api/history/{sid}` is served ONLY by routes/history_routes.py (paging via page_history + the R-VLT-2 scrub);
+    # a second registration here shadowed it, ignored after_seq/before_seq/limit and re-sent the whole transcript on every delta.
+
     @router.get("/session/{sid}/export")
     def export_session(request: Request, sid: str, fmt: str = "md", filename: str = ""):
         """Export conversation history as a downloadable file.

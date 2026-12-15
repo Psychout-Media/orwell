@@ -30,6 +30,8 @@ let tail: Tail | null = null;
 const doneRuns = new Set<string>();
 /** Turns this tab sent whose run has not ended: clientMsgId -> runId (once acked). */
 const ownTurns = new Map<string, string | null>();
+/** A hidden cue that arrived while a reply was on its way: the latest one waits here and goes out when the house is quiet (ORW-1652). */
+let pendingCue: string | null = null;
 /** The highest seq of the last history read: the `after_seq` cursor. */
 let serverCursor: number | null = null;
 let flushing = false;
@@ -101,12 +103,14 @@ const listener: SocketListener = {
     if (ack.canonicalId && ack.canonicalId !== st.sessionId) {
       // Another window bound the game first (first-writer-wins): follow the canonical id (ADR 0012).
       st.setSession(ack.canonicalId);
+      pendingCue = null; // a cue belongs to the session it was raised in
       serverCursor = null;
       void reconcile(true);
     }
     sock?.subscribeEdges();
     const from = tail && !doneRuns.has(tail.runId) ? tail.applied + 1 : 0;
     sock?.subscribeChat(from);
+    flushCue();
     if (reconnect) {
       void reconcile();
       onEdge();
@@ -210,6 +214,7 @@ async function settle(t: Tail): Promise<void> {
   onEdge();
   // A turn of ours still waits for its run (it queued behind this one): attach to whatever runs now.
   if (ownTurns.size && !tail) sock?.subscribeChat(0);
+  flushCue();
 }
 
 /** After a run vanished while away: a line the server stored is settled by history; anything else is retried. */
@@ -227,6 +232,7 @@ function settleOwnAfterReconcile(): void {
 // ── sending ───────────────────────────────────────────────────────────────────────────────────
 
 async function sendTurn(item: OutboxItem): Promise<void> {
+  pendingCue = null; // the player spoke first: the narrator reads fresh state with their line, a cue is moot
   const st = useStore.getState();
   const cmid = item.clientMsgId;
   if (!sock || !sock.isLive) {
@@ -349,11 +355,21 @@ export async function retryMessage(clientMsgId: string): Promise<void> {
 /**
  * A hidden production cue (ORW-919): a turn with no player bubble, sent after a card is locked in or a ceremony step
  * moves, so the narrator voices the beat from fresh engine state. The server arms each cue and skips it in history
- * (`(Production cue` prefix). Texture only: skipped while a reply is already on its way, and never queued.
+ * (`(Production cue` prefix). Texture only: held (one, the latest) while a reply is on its way or the socket is down, then sent
+ * when that clears; dropped if the player speaks first or the session changes (ORW-1652: a card confirmed while the page's
+ * replay of the last finished run was still showing used to lose its cue).
  */
 export function sendHiddenCue(text: string): void {
+  pendingCue = text; // one at a time, the latest wins
+  flushCue();
+}
+
+/** Send the waiting cue once the socket is live and no reply is on its way (a stream ending, a socket binding, a turn settling). */
+function flushCue(): void {
   const st = useStore.getState();
-  if (!sock?.isLive || st.stream || ownTurns.size) return;
+  if (pendingCue === null || !sock?.isLive || st.stream || ownTurns.size) return;
+  const text = pendingCue;
+  pendingCue = null;
   const cmid = newClientMsgId();
   ownTurns.set(cmid, null);
   st.beginStream(null, cmid);
@@ -437,6 +453,7 @@ export const _test = {
     tail = null;
     doneRuns.clear();
     ownTurns.clear();
+    pendingCue = null;
     serverCursor = null;
     flushing = false;
     for (const t of retryTimers.values()) clearTimeout(t);
@@ -451,3 +468,8 @@ export const _test = {
     sock = s;
   },
 };
+
+// A stream ending is the moment a held cue can go (the other triggers: the socket binding, a turn settling).
+useStore.subscribe((s, p) => {
+  if (p.stream && !s.stream) flushCue();
+});

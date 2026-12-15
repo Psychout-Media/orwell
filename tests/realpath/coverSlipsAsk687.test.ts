@@ -31,7 +31,17 @@ describe("a houseguest asks the player who told them (played)", () => {
     const ask = (at.sess.live.sourceAsks as Array<{ asker: string; source: string; claimId: string }>)[0]!;
     const v = await at.call("npcVoice", { id: ask.asker });
     expect(typeof v?.asksSource, "the narrator is handed the question").toBe("string");
-    expect(JSON.stringify(v)).not.toContain(ask.source);
+    // The teller is never named in the question or the claim: no string in the asker's view carries the teller's id EXCEPT the public list of who is in the room (`whereabouts.present`),
+    // where the teller can legitimately appear as a present houseguest (public, seen by anyone there). Walked by field so a new field that carries it fails here.
+    const carriers: string[] = [];
+    const walk = (o: unknown, path: string): void => {
+      if (typeof o === "string") { if (o.includes(ask.source)) carriers.push(path); }
+      else if (Array.isArray(o)) o.forEach((x, i) => walk(x, `${path}[${i}]`));
+      else if (o && typeof o === "object") for (const [k, x] of Object.entries(o)) walk(x, `${path}.${k}`);
+    };
+    walk(v, "v");
+    expect(carriers.filter((c) => !c.startsWith("v.whereabouts.present[")), "only the public who-is-here list may carry the teller's id").toEqual([]);
+    expect(String(v.asksSource), "the question itself never names the teller").not.toContain(ask.source);
     expect(ask.source, "the engine's own record of who told the player").not.toBe(PLAYER);
   }, 600_000);
 });

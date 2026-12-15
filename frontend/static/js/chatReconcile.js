@@ -412,6 +412,8 @@ export function _setReconcileDeps(deps) {
       if (!bubbles.length) return null;
       if (bubbles.some((el) => _isPendingOptimisticBubble(el) || !el.dataset.dbId || !el.dataset.seq)) return null;
       if (box.querySelector('.msg.msg-ai[data-kept-live], .msg.msg-ai[data-live-holder]')) return null;
+      // ORW-1653: a bubble still in the `streaming` state has the right id and seq but is not yet finalized (class, footer); only the full reconcile's adopt pass finalizes it, so the converged shortcut must not skip it.
+      if (box.querySelector('.msg.streaming')) return null;
       const ids = bubbles.map((el) => el.dataset.dbId).filter((v, i, a) => v !== a[i - 1]);
       const last = bubbles[bubbles.length - 1];
       const res = await fetch(`${_apiBase()}/api/history/${sessionId}?limit=1`);

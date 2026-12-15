@@ -773,9 +773,11 @@ export interface GameStateView {
    * calibration spine / golden replay, which pin that clock off) ⇒ byte-identical (the 0108 golden fixture this once referenced was decommissioned 2026-07-21; nothing to re-record).
    */
   /** A8 (flag `ORWELL_DESIRE_CLOCK`): an NPC whose own desire clock crossed its threshold is cutting into the conversation - public name + coarse desire only. Absent when off / nobody. */
-  interruption?: { npc: string; desire: string; /** ORW-261: what the houseguest chose to tell the player unprompted as they step in (already the player's own told-by knowledge). */ tells?: string };
+  interruption?: { npc: string; desire: string; /** ORW-261: what the houseguest chose to tell the player unprompted as they step in (already the player's own told-by knowledge). */ tells?: string; /** ORW-1535: they broke in on the player's private word with this houseguest (a name the player already knows: they are talking with them). */ breaksInOn?: string };
   /** ORW-443: the approach cap withheld a houseguest this turn (played games only; absent otherwise). Narration-only; carries no count. */
   approachHeld?: true;
+  /** ORW-1603: the one who broke in on the player's private word asked the partner to go with them: `asked` (the partner has not answered; they stay put this beat), or what the partner answered this turn (`went`: both left together; `stayed`). Names only. */
+  takeAway?: { by: string; partner: string; state: "asked" | "went" | "stayed" };
   daySchedule?: { /** ORW-775: the phase the header names (TODAY's event; ORW-258 / ORW-705 rules applied by the engine), read by the status panel and the reply stamp. */ headerPhase: string; next: StructuralMilestone; phase: TimeOfDay; due: boolean; /** A7: whole in-game minutes until it is due (0 once due) - drives the optional 30-minute warning. */ minutesUntil?: number; /** ORW-258: while the next event waits behind its night, the event that belongs to TODAY (the header names it). Absent otherwise. */ todaysEvent?: StructuralMilestone; /** ORW-363: the next event is on a LATER day (behind tonight's night); absent when it is today. The HUD says "tomorrow". */ /** ORW-859: player messages since the engine opened this due event and began holding the player's card (absent at 0): the call was already voiced. */ heldTurns?: number; tomorrow?: true; /** ORW-370: which part (1-3) of the three-part Final HOH the next `hoh-competition` is. Label only - the hold, due-ness and hours are the ordinary HOH milestone's. Absent for an ordinary HOH. */ finalHohPart?: 1 | 2 | 3; /** ORW-740b: the room the engine stages the next event in (ceremonies in the living room, competitions in the backyard), the same read the gather seats the house with. Absent when the event has no staging room or the flag is off. */ stagingRoom?: Room };
   /**
    * A `createCharacter` that was REFUSED rather than honored (audit R4-05): a game already exists
@@ -1183,11 +1185,11 @@ export interface ConfrontResult {
 }
 
 /** ORW-1523: the player's ask for some privacy. `npcIds` names who is asked; absent, everyone here who is not in the talk. */
-export interface AskForPrivacyReq { npcIds?: EntityId[]; expectedBeatSeq?: number; idempotencyKey?: string }
+export interface AskForPrivacyReq { npcIds?: EntityId[]; /** ORW-1603 slice 3: the player asks their private-talk partner to STAY (from the turn reading): weighs into the partner's answer to being asked away by one who broke in. */ stay?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
 /** ORW-1523: `left` is what the player saw (one who only seemed to go looks the same as one who went). */
 export interface AskForPrivacyResult { outcome: "asked" | "nobody" | "gathered"; answers: Array<{ id: EntityId; name: string; left: boolean }>; beatSeq?: number }
 /** ORW-727b: the player's ask for a private word or for a houseguest to come over (see `GameSession.askToTalkAlone`). */
-export interface AskToTalkAloneReq { npcId: EntityId; room?: string; private?: boolean; /** ORW-1167: the player goes off ALONE (no houseguest; `npcId` is not read): the nearest empty private room (or the one named), held closed to everyone else. Set by the front end only. */ alone?: boolean; /** ORW-1174: the houseguest, standing in the player's own room, has just invited the player along: their invitation is their consent (no roll). Set by the front end only. */ invited?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
+export interface AskToTalkAloneReq { npcId: EntityId; room?: string; private?: boolean; /** ORW-1167: the player goes off ALONE (no houseguest; `npcId` is not read): the nearest empty private room (or the one named), held closed to everyone else. Set by the front end only. */ alone?: boolean; /** ORW-1174: the houseguest, standing in the player's own room, has just invited the player along: their invitation is their consent (no roll). Set by the front end only. */ invited?: boolean; /** ORW-1604: whom the private word is about, when the player's ask names someone (engine-only subject: the talk keeps that one out of it when they walk in). */ about?: EntityId[]; expectedBeatSeq?: number; idempotencyKey?: string }
 /**
  * ORW-727b: `accepted` (they are in `room` now: the player too when private), `declined` (they stay put; voice their refusal in character, never a reason), `occupied` (every private room has someone in it: nothing moved),
  * `gathered` (the whole house is gathered for an event; nothing moved). Vault-free: an outcome and a room, never a number or a reason.
@@ -2483,7 +2485,7 @@ export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabout
  * ORW-654 / 0206: the one-time card for a room the player has stepped into for the first time. The season's own name and look for it (the house theme), who is in it and what opens onto it (names only: third person, no number, nothing hidden).
  * The narrator authors the arrival moment live from these; the card is handed over once per room per game and only for the player.
  */
-export interface RoomCardView { room: string; name: string; look?: string; here: string[]; opensOnto: string[] }
+export interface RoomCardView { room: string; name: string; look?: string; /** ORW-1568: the room's own written card (the season's authored house); absent ⇒ the look stands. */ card?: string; here: string[]; opensOnto: string[] }
 
 /** ORW-1357: the answer to `joinConversation`. */
 export interface JoinAnswer { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; who?: string; refused?: "asleep" }
@@ -3371,6 +3373,8 @@ export interface HangOutView {
   beats: number;
   /** In-game minutes spent. */
   minutes: number;
+  /** ORW-873: `minutes` in plain words from the one shared `spanWords` ("two and a half hours", "45 minutes"); absent when no time passed. */
+  spanWords?: string;
   /** ORW-22: the player-facing line for the stop (public facts only), present for every stop kind. */
   stopLine?: string;
   /** Vault-free public detail of the stop (names, never ids/numbers). */

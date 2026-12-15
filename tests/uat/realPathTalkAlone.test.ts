@@ -195,9 +195,13 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
 
   // ORW-836 (found under ORW-812): the picker chooses an EMPTY private room, and only the two are there the moment they arrive, on every seed (the player's walk persists, and the movement tick that runs
   // inside that persist used to seat others in the room because the hold was written after the walk).
-  it("real path: the private room holds only the two at the moment they arrive, on seeds 3, 5 and 11", async () => {
-    for (const seed of [3, 5, 11]) {
-      const { yes: { at, npc, r } } = await untilYes(seed);
+  // ORW-1599: three DIFFERENT seasons, picked by one scan. The old loop ran a one-seed scan per hint, and CI's seed index (ORW-1013) puts its own seeds before every hint, so in CI all three
+  // iterations played the index's first seed, and seed 5 was never played there. Seed 5 showed two engine faults (both fixed, ORW-1599): the tick inside the player's walk dropped the hold
+  // (the houseguest was placed after the walk), and a nosy houseguest drifted in during the arrival window (the talk began a hair under a quarter-hour mark).
+  it("real path: the private room holds only the two at the moment they arrive, in three different seasons", async () => {
+    const found = await firstSeedsWhere(3, (seed) => playOne(seed), wfScan([3, 5, 11], "a free moment where a houseguest says yes to the ask"));
+    expect(new Set(found.map((f) => f.seed)).size).toBe(3);
+    for (const { seed, at: { yes: { at, npc, r } } } of found) {
       expect(inRoom(at, r.room!), `seed ${seed}: only the two, the moment they arrive`).toEqual([PLAYER, npc].sort());
       expect(roomOf(at, PLAYER)).toBe(r.room);
     }
@@ -232,7 +236,7 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
 /**
  * ORW-1523: asking whoever walked in for some privacy. One played season: the player gets a private word, keeps talking (a recorded scene and noteMessage), and when a houseguest
  * walks in asks them for privacy; then walks out and goes on to the next free moment, until the game has given both answers. Whether anyone walks in, and what they answer, is the engine's.
- * Walk-ins are not common, so the two answers may come from different seasons (seed 5, the hint, gave both in about 16 s on the runner).
+ * Walk-ins are not common, so the two answers may come from different seasons (seed 5, the old hint, gave both in about 16 s on the runner; seed 11 since ORW-853).
  */
 type Ask = { walker: string; partner: string; r: AskForPrivacyResult; stillThere: boolean; told: Array<{ content: string; witnesses: string[] }>; heardNext: string[] };
 type Seen = { honoured?: Ask; refused?: Ask };
@@ -244,7 +248,8 @@ async function privacySeason(seed: number, seen: Seen): Promise<Required<Seen>> 
       await at.call("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, npc], content });
       return [...(at.engine.events.queryAll().find((e) => e.content === content)?.witnessSet ?? [])];
     };
-    for (let i = 0; i < 16; i++) {
+    // ORW-1599: the loop stops at the 30-message cap, or sooner when a walker is found (each message renews the hold, so it does not lapse inside the loop): a houseguest the arrival window kept out comes in about 1.5 hours after the two arrive.
+    for (let i = 0; i < 30; i++) {
       await say();
       await at.call("noteMessage", { messageId: `privacy-${++n}` });
       if (!at.sess.live.talkHold || at.sess.getGameState().pending) return false;
@@ -266,7 +271,7 @@ async function privacySeason(seed: number, seen: Seen): Promise<Required<Seen>> 
 }
 let privacyOnce: Promise<Required<Seen>> | undefined;
 const seen: Seen = {};
-const privacy = (): Promise<Required<Seen>> => (privacyOnce ??= firstSeedWhere((seed) => privacySeason(seed, seen), { ...wfScan([5, 6, 2], "walk-ins on a private word asked for privacy, one who leaves and one who stays"), wide: { maxSeasons: 12, budgetMs: 900_000, reason: "ORW-1523: a walk-in during a private word is uncommon in play" } }).then((f) => f.at));
+const privacy = (): Promise<Required<Seen>> => (privacyOnce ??= firstSeedWhere((seed) => privacySeason(seed, seen), { ...wfScan([11, 1, 2] /* ORW-853: was [5, 6, 2]; the season-keyed player-action stream re-rolls the scene folds that decide who walks in on a private word. The answers add up across seasons, and 11, 1, 2 now give both */, "walk-ins on a private word asked for privacy, one who leaves and one who stays"), wide: { maxSeasons: 12, budgetMs: 900_000, reason: "ORW-1523: a walk-in during a private word is uncommon in play" } }).then((f) => f.at));
 
 describe("ORW-1523: asking a walk-in for privacy, in a played season", () => {
   const checkAnswer = (a: Ask, left: boolean) => {

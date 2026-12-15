@@ -1565,6 +1565,12 @@ async def do_manage_settings(content: str, owner: Optional[str] = None) -> Dict:
                 return value if isinstance(value, bool) else str(value).strip().lower() in ("true", "on", "yes", "1", "enable", "enabled")
             if isinstance(default, int):
                 return int(value)
+            if default is None and isinstance(value, str):  # ORW-1629: a nullable switch (None = follow the deployment) saved as "true"/"false"/"on"/"off" is the boolean, or the save reports success and changes nothing
+                word = value.strip().lower()
+                if word in ("true", "on", "yes", "1", "enable", "enabled"):
+                    return True
+                if word in ("false", "off", "no", "0", "disable", "disabled"):
+                    return False
             return value
 
         def _model_slug(value: str) -> str:
@@ -6739,7 +6745,9 @@ async def do_ask_to_talk_alone(content: str, owner: Optional[str] = None) -> Dic
     if not npc_id:
         return {"error": "npcId (the houseguest being asked) is required", "exit_code": 1}
     try:
-        res = await orwell_engine.ask_to_talk_alone(npc_id, room, private, user=owner)
+        about = args.get("about")
+        about = [str(x).strip() for x in about if str(x).strip()] if isinstance(about, list) else None  # ORW-1604: whom the word is about
+        res = await orwell_engine.ask_to_talk_alone(npc_id, room, private, user=owner, **({"about": about} if about else {}))
         if res is None:
             return {"output": json.dumps({"outcome": None, "note": "no such houseguest in the house, or no game is being played"}), "exit_code": 0}
         await _refresh_after_model_progression(owner, res)

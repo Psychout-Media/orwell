@@ -65,11 +65,12 @@ export const upBeforeTheCall = (rs: readonly Routine[]): boolean => rs.some((r) 
 export const knowsRoutine = (daysSeen: number): boolean => daysSeen >= ROUTINES.learnAfterDays;
 
 /**
- * ORW-1611 review: model-authored routine words made safe to show, once, where the routine is validated. Escape sequences (7-bit ESC and 8-bit CSI) and leftover "[31m" fragments
+ * ORW-1611 review: model-authored routine words made safe to show, once, where the routine is validated. Escape sequences (7-bit ESC and 8-bit CSI, and whole OSC strings) and leftover "[31m" fragments
  * go; C0, DEL and C1 controls become spaces; bidi overrides and zero-width characters go; spaces collapse. Capped at 160 characters by code point, so an emoji is never cut in half.
  */
 export function cleanRoutineWords(raw: string): string {
   const s = raw
+    .replace(/(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)/g, " ") // ORW-1629: a whole operating-system command (title, link), payload included; an unterminated one falls to the escape rule below
     .replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, " ") // a whole escape sequence (CSI), 7-bit or 8-bit
     .replace(/\u001b[@-_]?/g, " ") // any other escape
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ") // C0, DEL, C1 (U+0085 included)

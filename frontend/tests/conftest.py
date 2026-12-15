@@ -244,6 +244,22 @@ def _run_fixture() -> Callable[..., Any]:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_shared_stub():
+    """ORW-1619: the scripted-narrator stub (`STUB` in test_m0_3_midgen_join) is one module-global object that every module importing it shares, and a browser worker runs
+    several such modules. Every test starts with its queues empty and no toast reader, so nothing a failed, skipped or partly run test left behind is taken by the next test's
+    turn (ORW-1392 cleared them only inside test_m0_3_midgen_join). A no-op until some module has imported the stub."""
+    for name in ("test_m0_3_midgen_join", "tests.test_m0_3_midgen_join"):
+        stub = getattr(sys.modules.get(name), "STUB", None)
+        if stub is None:
+            continue
+        with stub.lock:
+            for q in (stub.script, stub.reading_script, stub.forced_script):
+                q.clear()
+            stub.toast_reader = None
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _engine_client_no_retry_backoff(request, monkeypatch) -> None:
     """The FE engine client retries a transient failure (refused / 5xx / empty body) twice with an exponential backoff (0.25 s, 0.5 s ...). Tests that drive a game turn have no engine
     behind them, so EVERY engine read in the loop (whereabouts, status, ...) hit a closed port and slept through the whole backoff: ~7 s of pure waiting per turn-driving test
@@ -857,3 +873,19 @@ def _orw1627_forget_the_app_account_binding():
     yield
     auth_helpers._LIVE_AUTH_MANAGER = None
     auth_helpers._SHARED_AUTH_MANAGER = None
+
+
+@pytest.fixture(autouse=True)
+def _reset_reading_turn_state():
+    """ORW-1629: the reading's per-user state ("this turn's message was really read", the stashed result) is process-global and keyed by owner, and most tests use the same owner. A
+    test that drove the reading left that owner marked as read; the next test in the SAME xdist worker then ran its prose request without the reading's tools (ORW-1553/1298), and a
+    belt test saw its model's tool call dropped as a 'prose call'. It failed only on the workers that happened to run the two in that order. Cleared before and after every test."""
+    def _clear() -> None:
+        mod = sys.modules.get("src.reading_turn")
+        if mod is not None:
+            with contextlib.suppress(Exception):
+                mod.clear()
+                mod._FELL_BACK_THIS_TURN.clear()
+    _clear()
+    yield
+    _clear()

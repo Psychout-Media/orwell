@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { PLAYER_TOOLS, PLAYER_AGENT_LEVERS } from "../../src/surfaces/tools/registry";
 import { PLAYER } from "../../src/domain/ids";
+import { playerOutReason } from "../../src/engine/inHouse";
+import { duplicateLiveDeal } from "../../src/engine/dealLegality";
 import type { ExposeResult, TradeResult } from "../../src/ports/GameSession";
-import { playUntil, learned, wfScan, type Stop } from "./playedSeason";
-import { firstSeedWhere } from "../support/firstSeedWhere";
+import { playUntil, firstStop, learned, wfScan, type Stop } from "./playedSeason";
 
 /**
  * Features 0093 + 0099 - the BOUNDARY test (the four-place wiring gate). The static gates MISS a missing McpServer dispatch (#4): a lever wired in the port + adapter + registry but
@@ -12,16 +13,24 @@ import { firstSeedWhere } from "../support/firstSeedWhere";
  * The stop: the first moment the player holds a fact about a living houseguest that reached them through a houseguest (a told / overheard pathway). Roles only.
  */
 
-/** The first moment the player holds a learned fact about a living houseguest; returns the player-channel fact id (the id the front end reads off the player's view). */
-async function secretLearned(seed: number): Promise<{ at: Stop; subject: string; factId: string }> {
-  const about = (s: Stop) => learned(s).find((f) => f.subject !== undefined && f.subject !== PLAYER && s.sess.livingIds().includes(f.subject));
-  const at = await playUntil(seed, (s) => about(s) !== undefined, { user: `wf-${seed}` });
-  const fact = about(at)!;
+/** A fact the player learned through a houseguest about a living houseguest, if the player holds one. */
+const aboutLiving = (s: Stop) => learned(s).find((f) => f.subject !== undefined && f.subject !== PLAYER && s.sess.livingIds().includes(f.subject));
+/** The player-channel fact id of that fact (the id the front end reads off the player's view). */
+async function onView(at: Stop): Promise<{ at: Stop; subject: string; factId: string }> {
+  const fact = aboutLiving(at)!;
   const view = await at.call("getVisibleStateFor", { entity: "player" });
   const place = at.engine.knowledge.knownTo(PLAYER).findIndex((f) => f.id === fact.id); // ORW-1624: the projection keeps the store's order and its ids are opaque, so the fact is found by its place
   const seen = (view.knowledge as Array<{ id: string }>)[place];
   expect(seen, "the learned fact is on the player's own view").toBeDefined();
   return { at, subject: fact.subject!, factId: seen!.id };
+}
+/** The first moment the player holds a learned fact about a living houseguest in `seed`'s season. */
+async function secretLearned(seed: number): Promise<{ at: Stop; subject: string; factId: string }> {
+  return onView(await playUntil(seed, (s) => aboutLiving(s) !== undefined, { user: `wf-${seed}` }));
+}
+/** ORW-1645: the same moment in the first season that reaches it. What the player hears is the houseguests' to tell, so the seasons are scanned with no hint. */
+async function aSecretLearned(): Promise<{ at: Stop; subject: string; factId: string }> {
+  return onView(await firstStop((s) => aboutLiving(s) !== undefined, wfScan([], "the player learned a fact about a living houseguest")));
 }
 
 describe("0093/0099 - exposeSecret + tradeSecret are on the player channel + in the lever manifest", () => {
@@ -39,35 +48,33 @@ describe("0093/0099 - exposeSecret + tradeSecret are on the player channel + in 
 
 describe("0093/0099 - the levers DISPATCH through the player channel on a secret learned in a played season (the missing-#4 gate)", () => {
   it("exposeSecret on a learned secret is resolved by the engine (exposed), not rejected as unavailable or dead", async () => {
-    const { at, factId } = await secretLearned(3);
+    const { at, factId } = await aSecretLearned();
     const res = (await at.call("exposeSecret", { factId })) as ExposeResult;
     expect(res).toBeTruthy();
     expect(res.exposed).toBe(true); // the engine actually resolved it - not a silent no-op (#4 wired)
-  }, 120_000);
+  }, 1_200_000);
 
   it("tradeSecret of a learned secret to another houseguest is resolved (accepted or declined)", async () => {
-    const { at, subject, factId } = await secretLearned(3);
+    const { at, subject, factId } = await aSecretLearned();
     const recipient = at.sess.livingIds().find((id: string) => id !== PLAYER && id !== subject)!;
     const res = (await at.call("tradeSecret", { factId, toNpcId: recipient, askKind: "vote" })) as TradeResult;
     expect(res).toBeTruthy();
     expect(typeof res.accepted).toBe("boolean"); // the engine resolved it (accepted or declined) - dispatched
-  }, 120_000);
+  }, 1_200_000);
 
   it("makeDeal dispatches WITH a leverage descriptor on the learned secret (the optional secret rides the existing tool)", async () => {
-    // ORW-892: whether the partner agrees to the deal is their own read of the player, so the scan picks a season where the deal forms; the claim is that the leverage descriptor rides the tool and the deal still forms
-    const f = await firstSeedWhere(async (seed) => {
-      const { at, subject, factId } = await secretLearned(seed);
-      // Leverage is about the deal PARTNER (the subject of the held secret).
-      const res = (await at.call("makeDeal", { with: subject, kind: "safety", terms: "keep me safe", leverage: { factId } })) as { id?: string } | null;
-      return res && res.id ? res : undefined;
-    }, wfScan([5, 4, 3], "a played season where the learned secret's subject agrees to a safety deal"));
-    expect(f.at.id).toBeTruthy(); // the deal still forms (additive); leverage colored it
+    // ORW-892: whether the partner agrees to the deal is their own read of the player, so the deal is asserted, not scanned for. The precondition (the ORW-1198 way: the old seeds first) is that the player is still in the house, no open safety deal with that houseguest already stands this week (the engine refuses a duplicate, `already-live`; the season's own play can have made one), and that the season reaches a learned secret about a living houseguest while the player is still in the house (an evicted player cannot make deals)
+    const found = await firstStop((s) => { const f = aboutLiving(s); return playerOutReason(s.sess.live) === undefined && f !== undefined && duplicateLiveDeal(s.sess.deals.all, "safety", PLAYER, f.subject!, s.sess.live.week) === undefined; }, wfScan([5, 4, 3], "the player, still in the house, learned a fact about a living houseguest with whom they have no open safety deal this week"));
+    const { at, subject, factId } = await onView(found);
+    // Leverage is about the deal PARTNER (the subject of the held secret).
+    const res = (await at.call("makeDeal", { with: subject, kind: "safety", terms: "keep me safe", leverage: { factId } })) as { id?: string } | null;
+    expect(res?.id).toBeTruthy(); // the deal still forms (additive); leverage colored it
   }, 600_000);
 
   it("the arg-guard refuses a malformed call with a 400-shaped field error, never a 500", async () => {
-    const { at } = await secretLearned(3);
+    const { at } = await aSecretLearned();
     // No factId and no bluff => the requireShape guard refuses (a deliberate field error, not a blind cast).
     await expect(at.call("exposeSecret", {})).rejects.toThrow(/factId/);
     await expect(at.call("tradeSecret", { toNpcId: at.sess.livingIds().find((id: string) => id !== PLAYER) })).rejects.toThrow(/factId/);
-  }, 120_000);
+  }, 1_200_000);
 });
