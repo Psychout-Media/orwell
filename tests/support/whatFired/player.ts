@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { isMateriallyDistorted } from "../../../src/domain/beliefReliability";
 import { WAKE_HOUR } from "../../../src/engine/timeOfDay";
 import { TIE_BEHAVIOR } from "../../../src/engine/tieBehavior";
+import { firstCeremonyBeatResolved } from "../../../src/engine/liveSeason";
 
 /**
  * ORW-729 (Automation 1): the SCRIPTED TALKING PLAYER and the played season it drives. Engine-side developer tooling: it holds the engine's own full access in-process,
@@ -212,7 +213,7 @@ export const ROAM_CHANCE = 0.15;
 /** ORW-1633 (`measureMore`): every Nth talk turn reads what the narrator is handed; every Mth asks the house where someone out of view is. */
 export const NARRATOR_READ_EVERY = 24;
 export const SEARCH_EVERY = 16;
-/** ORW-1633: the Day-1 morning, played open-ended (no stated wait) for the first this-many messages, so an approach after the toast can come. */
+/** ORW-1633: the Day-1 social time after the toast (until the HOH competition), played open-ended (no stated wait) within the first this-many messages, so an approach after the toast can come. */
 export const OPEN_MORNING_MESSAGES = 240;
 /** ORW-1633: how many times a season the measuring player makes each rare move (going back to bed, a misfired confrontation) and walks in on the late house */
 export const MEASURE_TRIES = 1;
@@ -457,7 +458,11 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       const away = ((sess().house?.npcs ?? []) as Array<{ id: string }>).map((x) => x.id).filter((id) => !here.has(id) && !out.has(id));
       if (away.length) { step("whereabouts-search"); await social("whereabouts", { search: true, lookingFor: away[t % away.length]! }); }
     }
-    if (msg < OPEN_MORNING_MESSAGES && (sess().live?.dayNumber ?? 1) === 1 && sess().live?.timeOfDay === "morning" && t % 4 === 1) { step("open-morning"); await social("hangOut", {}); }
+    // the Day-1 social time after the toast (MORNING_APPROACH): the premiere's entrances are over and the champagne circle released, and the first ceremony beat (the HOH competition) has not resolved.
+    // The premiere plays on the Day-1 evening and the window runs into the next morning, so it is read from the engine's own gate, never the time of day (the first cut waited for a "morning" of day 1, which
+    // never comes, so the step never ran)
+    const pre = sess().live;
+    if (msg < OPEN_MORNING_MESSAGES && pre && !firstCeremonyBeatResolved(pre) && (!pre.premiereEntrance || pre.premiereEntrance.stage === "done") && pre.champagneCircle !== "gathered" && t % 4 === 1) { step("open-morning"); await social("hangOut", {}); }
     // once a season (it turns the listeners on whoever the tale is about, so a repeated one would end the player's game early and cost the late weeks their coverage)
     const lv = sess().live;
     // a player up before the house goes back to bed until the wake-up call (DOZE_BACK_TO_BED); the engine refuses a morning bed outside that window.

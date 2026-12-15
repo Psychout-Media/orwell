@@ -38,6 +38,8 @@ export const UNREACHABLE_IN_SCRIPT: Readonly<Record<string, string>> = {
   ORWELL_GEN_COMPETITIONS: "front-end only: acts on the competition fiction the front end writes back (recordCompetitionFiction, a utility-model call); the scripted player writes none",
   ORWELL_NARRATION_USAGE: "front-end only: acts on the narration the front end reports using (recordNarrationUse); the scripted player sends no narration",
   ORWELL_ROOM_CANON: "front-end only: acts on room details the front end writes back (recordRoomCanon / recordTexture); the scripted player writes none",
+  // ORW-1633 slice 3: measured, and the engine never lets it act (reported on the card; the script still takes the step, so a fix shows up as a fire)
+  ORWELL_MORNING_APPROACH: "engine gap: it opens the hang-out approach before the HOH competition, but the desire clock (on by default) refuses every approach until that competition, so none can come",
 };
 /**
  * ORW-1633 slice 3: the flags a measuring step of the scripted player exists for, the step(s) (SeasonRecord.steps) and what the step is. A flag that stays ZERO is then reported as either "the step
@@ -51,7 +53,6 @@ export const SCRIPT_STEPS: Readonly<Record<string, { steps: readonly MeasureStep
   ORWELL_EDIT_MOMENTS: { steps: ["post-crown-read"], what: "a traced read after the crown" },
   ORWELL_REUNION: { steps: ["post-crown-read"], what: "a traced read after the crown" },
   ORWELL_CATCH_MISDIRECTION: { steps: ["whereabouts-search"], what: "a whereabouts search for someone out of view" },
-  ORWELL_MORNING_APPROACH: { steps: ["open-morning"], what: "an open-ended hang-out on the Day-1 morning" },
   ORWELL_MEMORY_PROMISES: { steps: ["assurance-heard"], what: "an assurance with a second houseguest listening" },
   ORWELL_HEARD_ABOUT_ME: { steps: ["heard-about-me"], what: "a houseguest telling the room what they heard about the player" },
   ORWELL_DOZE_BACK_TO_BED: { steps: ["doze"], what: "going back to bed before the wake-up call" },
