@@ -10,8 +10,7 @@ import { firstSeedWhereSync } from "../support/firstSeedWhere";
  * belongs to a romance the house started or a seeded one; its steps move one level at a time,
  * up or down; a step up never comes before the level it leaves has had its minimum days; the noticing step names who caught it;
  * no showmance is public before the earliest public day. With pacing off, the same seed played to the moment the first romance began keeps no pace record.
- * The seed is scanned from 21 (ORW-880; seed 21 plays in its old sandbox "ps21"): the first whose season has a pair climb two levels (of seeds 3, 7, 13, 21 measured
- * once, only 21 did, so the scan is slow if 21 ever stops).
+ * The seed is scanned (ORW-880) over 1..24, trying the hints 7, 9 and 12 first (re-hinted ORW-1620: the ask-around change moved the seasons and the old hints 3 and 21 stopped qualifying, so CI spent about nine minutes finding these in its seed rescue). The first seed whose season has a pair climb two levels wins; seed 21 still plays in its old sandbox "ps21". If the hints stop qualifying the scan is slow, not wrong.
  * HEAVY LANE (tests/uat/realPath*, the `real-path` leg): most of a played season, twice up to the first romance. Roles only.
  */
 type Pace = { level: number; since: number; steps: Array<{ day: number; from: number; to: number; seenBy: string[] }> };
@@ -38,7 +37,7 @@ describe("ORW-736 REAL PATH: a showmance builds slowly in a played season", () =
         for (const sm of p.seededRels.showmances ?? []) if (sm.stage === "visible" && day < SHOWMANCE_PACE.publicNotBeforeDay) early.push({ day, pair: `${sm.a}|${sm.b}` });
       }
       return climbedTwo() ? { p, early, first } : undefined;
-    }, { from: 1, to: 24, hint: [3, 21], sandbox: (s) => (s === 21 ? "ps21" : `ps-${s}`), what: "a pair climbing two levels before the crown" });
+    }, { from: 1, to: 24, hint: [7, 9, 12], sandbox: (s) => (s === 21 ? "ps21" : `ps-${s}`), what: "a pair climbing two levels before the crown" });
     seed = found.seed; user = found.sandbox;
     publicBefore = found.at.early;
     seededPairs = (found.at.p.seededRels.showmances ?? []).map((x) => [x.a, x.b].sort().join("|"));

@@ -899,6 +899,30 @@ def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
         pass
 
 
+_LAST_DRAINED_COUNTERS: dict[str, dict[str, int]] = {}
+
+
+def this_turn_counters(user: str | None) -> dict[str, int]:
+    """ORW-1309: the counters of the turn being finished: those already saved to its row (`record_turn` keeps a copy) plus any noted since. Never raises."""
+    try:
+        with _LOCK:
+            out = dict(_LAST_DRAINED_COUNTERS.get(_key(user)) or {})
+            for n, v in (_PENDING_COUNTERS.get(_key(user)) or {}).items():
+                out[n] = out.get(n, 0) + v
+            return out
+    except Exception:  # pragma: no cover
+        return {}
+
+
+def peek_counters(user: str | None) -> dict[str, int]:
+    """ORW-1309: a copy of the counters noted for the user's turn so far (the next row's `counters`), read without draining. Never raises."""
+    try:
+        with _LOCK:
+            return dict(_PENDING_COUNTERS.get(_key(user)) or {})
+    except Exception:  # pragma: no cover
+        return {}
+
+
 #: ORW-1299: the after-the-reply extractors of closed facts that the card retires, by the name each counts under when it commits (`claim-commit:<tool>` besides).
 POST_REPLY_EXTRACTORS = frozenset({"auto-move-player", "auto-record-deal", "auto-record-deal-renewal", "auto-answer-deal-offer", "auto-alliance", "auto-talk-alone",
                                    "auto-confide", "auto-expose-secret", "auto-trade-secret", "auto-record-promise"})
@@ -1273,6 +1297,7 @@ def record_turn(
         with _LOCK:
             drained_cuts = _PENDING_CUTS.pop(k, None) or {}
             drained_counters = _PENDING_COUNTERS.pop(k, None) or {}
+            _LAST_DRAINED_COUNTERS[k] = dict(drained_counters)  # ORW-1309: the after-the-fact judge runs after this row is saved and still reads this turn's counters
         with _LOCK:
             drained_dispatch = _WINDOW_DISPATCHED.pop(k, None)  # ORW-439: the between-turn dispatch record is consumed with the other between-turn buffers
         expl = _clean_gap_explanation(gap_explanation)

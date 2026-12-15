@@ -4,8 +4,7 @@
 - ``expose``: the player tells the room something about ONE houseguest that the player has learned. It needs listeners (the belts' own rule), and the engine's `exposeSecret` decides what comes of it.
 - ``trade``: the player offers ONE houseguest, within earshot, something learned about somebody ELSE for something back. The engine's `tradeSecret` decides whether they bite.
 
-WHICH learned fact is meant is picked by the model, by meaning, from the player's OWN knowledge. None fits, or two different ones could: nothing is committed. An invented claim (a bluff) is never proposed from
-here. Each act answers ``(tool, args, note, result, keys)``, `keys` being the (tool, ids) under which a repeat of the same act in this message gets this answer, or None when nothing was put to the engine.
+WHICH learned fact is meant is picked by the model, by meaning, from the player's OWN knowledge. None fits, or two different ones could: nothing is committed. An invented claim (a bluff) is put to the engine only when the reading flags it AND no learned fact fits; the engine alone rolls whether it holds and never tells the narrator. Each act answers ``(tool, args, note, result, keys)``, `keys` being the (tool, ids) under which a repeat of the same act in this message gets this answer, or None when nothing was put to the engine.
 """
 from __future__ import annotations
 
@@ -84,7 +83,11 @@ async def act(proposal: dict, ids: list, *, here: set, engine: Any, user: Option
         facts = dict(ra.candidates(await engine.get_visible_state(user=user), npc, roster[npc]))
         fid = await pick(list(facts.items()), "telling the room, to turn people on them")
         if fid is None:
-            return None
+            if proposal.get("bluff") is not True or facts:  # ORW-1629: a bluff only when the player has NO learned fact it could be; an ambiguous or failed pick is not "nothing fits"
+                return None
+            res = await engine.expose_secret(bluff=True, subject=npc, user=user, idempotency_key=idem)
+            note = _expose_note(roster[npc], "something they have been hiding", res) if isinstance(res, dict) and not res.get("error") else None
+            return None if note is None else ("exposeSecret", {"bluff": True, "subject": npc}, note, res, [("exposeSecret", [npc])])
         res = await engine.expose_secret(fact_id=fid, subject=npc, user=user, idempotency_key=idem)
         note = _expose_note(roster[npc], facts[fid], res) if isinstance(res, dict) and not res.get("error") else None
         # another fact about the same houseguest, named by a later call in this message, is the same outing
@@ -95,7 +98,11 @@ async def act(proposal: dict, ids: list, *, here: set, engine: Any, user: Option
     learned = _learned_about(await engine.get_visible_state(user=user), subjects, npc, roster)
     fid = await pick([(f, c) for f, (c, _s) in learned.items()], "offering it to a houseguest for something in return")
     if fid is None:
-        return None
+        if proposal.get("bluff") is not True or learned or about not in roster or about == npc:  # ORW-1629: same: only with no learned fact to pick from
+            return None
+        res = await engine.trade_secret(npc, bluff=True, subject=about, user=user, idempotency_key=idem)
+        note = _trade_note(roster[npc], "something about " + roster[about], res) if isinstance(res, dict) and not res.get("error") else None
+        return None if note is None else ("tradeSecret", {"bluff": True, "subject": about, "toNpcId": npc}, note, res, [("tradeSecret", [npc])])
     content, subject = learned[fid]
     res = await engine.trade_secret(npc, fact_id=fid, subject=subject, user=user, idempotency_key=idem)
     note = _trade_note(roster[npc], content, res) if isinstance(res, dict) and not res.get("error") else None

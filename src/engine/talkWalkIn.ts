@@ -120,3 +120,103 @@ export function walkInTake(r: WalkInRelation): WalkInTake {
   if (r.outsider) return "deflect";
   return "open";
 }
+
+/**
+ * ORW-1535 (Ryne, 11-04: "NPCs are autonomous and can interrupt the player"; 12-06: a private talk is not locked). A houseguest whose own want has crossed the desire clock's threshold may BREAK IN on a private
+ * word the player is having, by who they are: a bold, hot-headed one barges in when the want is pressing; a timid or deferential one waits for the talk to end; anyone is pushed further when they feel threatened
+ * by either of the two talking. Pure: no state, no rng, no I/O; the caller passes a keyed jitter from its own side stream. Nothing here is ever shown to the player.
+ */
+export const TALK_BREAK_IN = {
+  /** Their will to break in must clear this. */
+  bar: 0.55,
+  /** What boldness, how far past the threshold the want is, and feeling threatened by the two each weigh. */
+  bold: 0.6,
+  press: 0.35,
+  stake: 0.3,
+  /** How far past the desire clock's threshold reads as "as pressing as it gets" (urgency units). */
+  pressSpan: 1,
+  /** The width of the keyed jitter that separates near ties. */
+  jitter: 0.08,
+} as const;
+
+/** How readily each archetype cuts into someone else's conversation (0..1). */
+const BOLD_BY_ARCHETYPE: Readonly<Record<string, number>> = {
+  "comp-beast": 0.6, mastermind: 0.55, "social-butterfly": 0.6, floater: 0.3, villain: 0.9, underdog: 0.4,
+  flirt: 0.6, loyalist: 0.3, wildcard: 0.85, analyst: 0.35, hothead: 0.95, peacemaker: 0.15,
+};
+const BOLD_BY_STYLE: Readonly<Record<string, number>> = { aggressive: 0.15, emotional: 0.1, social: 0.05, strategic: 0, loyal: -0.05, "under-the-radar": -0.15 };
+
+export function boldnessOf(archetype: string | undefined, strategyStyle: string | undefined): number {
+  return clamp01((BOLD_BY_ARCHETYPE[archetype ?? ""] ?? 0.45) + (BOLD_BY_STYLE[strategyStyle ?? ""] ?? 0));
+}
+
+export interface BreakInSheet {
+  /** The desire clock's urgency of their want (already over `threshold`). */
+  urgency: number;
+  /** The desire clock's threshold (the urgency at which any want approaches). */
+  threshold: number;
+  boldness: number;
+  /** The larger threat they feel from either of the two talking, 0..1. */
+  threat: number;
+}
+
+/** Does this houseguest break in on the private talk now? */
+export function breaksIn(s: BreakInSheet, jitter = 0): boolean {
+  const press = clamp01((s.urgency - s.threshold) / TALK_BREAK_IN.pressSpan);
+  const stake = Math.max(0, clamp01(s.threat) - 0.5) * 2;
+  const will = TALK_BREAK_IN.bold * clamp01(s.boldness) + TALK_BREAK_IN.press * press + TALK_BREAK_IN.stake * stake + jitter;
+  return will >= TALK_BREAK_IN.bar;
+}
+
+/**
+ * ORW-1603 (ORW-1535 slice 2). A houseguest who has broken in on the player's private word may try to take the partner away ("can I borrow her a minute?"): they must be bonded to the partner AND read the talk as a
+ * threat to that bond (they fear the player, or do not like them). The partner then decides from their own reads of the two: the stronger bond wins, and a private word in progress weighs a little for staying.
+ * Pure: no state, no rng, no I/O; the caller passes keyed jitter from its own side streams. Nothing here is ever shown to the player.
+ */
+export const TALK_PULL_AWAY = {
+  /** Their will to pull must clear this. */
+  bar: 0.5,
+  bold: 0.25,
+  bond: 0.4,
+  fear: 0.4,
+  /** The mean affinity/trust at which a bond begins to count, and at which it is as close as it gets. */
+  bondFloor: 0.25,
+  bondFull: 0.75,
+  /** The weight of a private talk already under way, for the partner staying. */
+  talkWeight: 0.08,
+  /** ORW-1603 slice 3: what the player's own words asking the partner to stay weigh (a bounded add to the partner's read of the player; the engine, never the words, sets it). */
+  askedToStay: 0.2,
+  jitter: 0.08,
+} as const;
+
+export interface PullAwaySheet {
+  /** How close the one who broke in is to the partner (their own read: mean of affinity and trust), 0..1. */
+  bondToPartner: number;
+  /** The threat they feel from the player, 0..1. */
+  threatFromPlayer: number;
+  /** How much they like the player, 0..1. */
+  affinityToPlayer: number;
+  boldness: number;
+}
+
+/** Does the one who broke in try to take the partner away? Needs a bond above the floor AND a worry about the talk; neither alone is enough. */
+export function pullsPartnerAway(s: PullAwaySheet, jitter = 0): boolean {
+  const bond = clamp01((clamp01(s.bondToPartner) - TALK_PULL_AWAY.bondFloor) / (TALK_PULL_AWAY.bondFull - TALK_PULL_AWAY.bondFloor)); // houseguests' reads of each other sit low: a bond starts at the floor and is as close as it gets at the full mark
+  const fear = Math.max(Math.max(0, clamp01(s.threatFromPlayer) - 0.5), Math.max(0, 0.5 - clamp01(s.affinityToPlayer))) * 2;
+  if (bond <= 0 || fear <= 0) return false;
+  return TALK_PULL_AWAY.bold * clamp01(s.boldness) + TALK_PULL_AWAY.bond * bond + TALK_PULL_AWAY.fear * fear + jitter >= TALK_PULL_AWAY.bar;
+}
+
+export interface PartnerChoiceSheet {
+  /** The partner's own read of the one who broke in (mean of affinity and trust), 0..1. */
+  toPuller: number;
+  /** The partner's own read of the player, 0..1. */
+  toPlayer: number;
+  /** The player asked them, in words, to stay. */
+  askedToStay?: boolean;
+}
+
+/** Does the partner go with them? The stronger bond decides; the talk under way weighs a little for staying. */
+export function partnerGoesWith(s: PartnerChoiceSheet, jitter = 0): boolean {
+  return clamp01(s.toPuller) + jitter > clamp01(s.toPlayer) + TALK_PULL_AWAY.talkWeight + (s.askedToStay ? TALK_PULL_AWAY.askedToStay : 0);
+}

@@ -22,6 +22,9 @@ let n = 0;
 function season(w: unknown, aboutPlayerOnly: boolean, plant = true): void {
   const sb = new GameSessionRegistry().sandboxFor(`lev0202-${n++}`);
   sb.session.createCharacter({ playerName: "The Player", seed: 31 });
+  // ORW-1646: no one leans on anyone while the premiere runs, so the season starts after it (advance until the first HOH begins, the way a game does).
+  const ses = sb.session as unknown as { getGameState(): { phase: string }; advanceGame(): unknown };
+  for (let i = 0; i < 60 && ses.getGameState().phase === "premiere"; i++) ses.advanceGame();
   const g = sb.session as unknown as Seam;
   g.live.playedGame = true; g.awakeNow = () => null;
   const npcs = sb.session.livingIds().filter((id) => id !== PLAYER);

@@ -28,6 +28,13 @@ def engine_decided_this_message(user) -> bool:
     return (user or "") in _DECIDED
 
 
+def _synthetic_no_game(user: Optional[str], exc: BaseException) -> bool:
+    """ORW-1593: a synthetic owner (not a player) has no game, so the engine's no-game refusal is not a failure to count. Only that refusal: any other error for
+    a synthetic owner (a timeout, a code error) is still counted, and a named player's missing game always is."""
+    from src.health_turn import is_synthetic_owner
+    return is_synthetic_owner(user) and bool(getattr(exc, "no_game", False))
+
+
 async def resolve_player_move_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None,
                                               *, engine: Any = None, previous_reply: Optional[str] = None) -> Optional[dict]:
     """Resolve the player's own move from ``text`` in the engine. Returns the engine's ``playerMove`` dict ({from,to} or
@@ -62,6 +69,9 @@ async def resolve_player_move_before_narrator(text: Any, user: Optional[str], cl
         return move
     except Exception as exc:
         try:
+            if _synthetic_no_game(user, exc):
+                logger.debug("[orwell] intent-first move: no game for synthetic owner %s (not counted)", user)
+                return None
             from src import log_rings
             log_rings.record_soft_failure("player-move:resolve-failed", exc,
                                           corrected="the post-reply move belt stays the fallback", user=user)
@@ -363,6 +373,9 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         return res
     except Exception as exc:
         try:
+            if _synthetic_no_game(user, exc):
+                logger.debug("[orwell] zone join: no game for synthetic owner %s (not counted)", user)
+                return None
             from src import log_rings
             log_rings.record_soft_failure("zone-join:failed", exc, corrected="the zone stays where it was; the prompt states it as it is", user=user)
         except Exception:  # failsoft-ok: the recorder itself is down
@@ -542,7 +555,7 @@ async def follow_before_narrator(text: Any, user: Optional[str], client_msg_id: 
     try:
         _ON_THE_WAY.pop(user or "", None)  # a new message: last turn's walk is over
         from src import act_first as af
-        if not isinstance(text, str) or not text.strip() or af.prefilter(text):
+        if not isinstance(text, str) or not text.strip() or af.nothing_to_read(text):
             return False
         t = af.strip_quotes(af.clean_text(text))
         if not (af._CUE.search(t) or af._ACC_GO.search(t) or re.search(r"\blead\b|\bafter you\b", t, re.I)):
@@ -823,8 +836,9 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
 
 
 async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None,
-                                    previous_reply: Optional[str] = None, engine: Any = None, call: Any = None, gates: bool = True) -> bool:
-    """Take resolvePlayerMove's slot when the act-first flag is on. ONE owner per message: ONE forced call over a closed toolset decides the player's acts; the engine commits
+                                    previous_reply: Optional[str] = None, engine: Any = None, call: Any = None) -> bool:
+    """Take resolvePlayerMove's slot when the act-first flag is on. ONE owner per message: the turn's reading (ORW-1649: when the reading call read this turn, its proposals, checked by the same validators,
+    and no model call of act-first's own), else ONE forced call over a closed toolset, decides the player's acts; the engine commits
     the move / bed claim / search here (before the briefing is built); the sleep / advance / step-answer acts ride a stash to the agent loop (they go through the tool dispatcher);
     the engine's other text resolvers (who-told-you, meeting call, own-bed walk) still run, with the move and bed text parses switched off. Returns True when act-first owned the
     message; False (nothing committed, the caller runs the ordinary parser, one idempotency key) when it is off, the route cannot force, or the round failed or timed out. Never raises."""
@@ -836,7 +850,14 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
                                     _player_means_bed_now, _bedtime_board_allows)
         url = getattr(sess, "endpoint_url", "") or ""
         model = getattr(sess, "model", "") or ""
-        if call is None and not _model_honors_forced_tool_choice(model, route=url, site="actfirst"):
+        # ORW-1649: a turn the reading call read takes act-first's answer from that reading (no second model round); only a turn with no reading, or one that did not come back, pays the forced round.
+        from src import reading_turn as _rt
+        reading = _rt.take(user, client_msg_id) if (_rt.turn_was_read(user) or _rt.turn_reading_failed(user)) else None
+        if isinstance(reading, dict) and reading.get("outcome") == "fallback:timeout":
+            logger.info("[orwell] act-first skipped: the reading timed out, the engine's text parser reads the message user=%s", user)  # no content
+            return False  # ORW-1649: a reading that timed out is never followed by a second forced round (another 6 s); the text parser runs
+        reading = reading if isinstance(reading, dict) and reading.get("outcome") == "read" else None
+        if reading is None and call is None and not _model_honors_forced_tool_choice(model, route=url, site="actfirst"):
             return False
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]
@@ -872,13 +893,25 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
         if _inv:
             ctx["invite"] = _inv["ctx"]["invite"]
             ctx["roster"] = _inv["ctx"]["roster"]
-        if call is None:
-            from src.llm_core import llm_tool_call_async as call  # type: ignore[no-redef]
-            from src.endpoint_resolver import resolve_session_headers
-            kw = {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
+        if reading is not None:
+            roster = {str(h.get("id")): str(h.get("name")) for h in ((state or {}).get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name")
+                      and str(h.get("status") or "active") == "active"} if isinstance(state, dict) else {}
+            ctx.setdefault("roster", roster)
+            ctx["sleep_ok"] = bool(_bedtime_board_allows(status))  # ORW-1649 option A: the board only; whether the words mean sleep is the reading's read, not a pattern
+            d = af.decide_from_reading(text, _HOUSE_ROOMS, ctx=ctx, proposals=reading.get("proposals"), roster=roster)
+            try:
+                from src import orwell_sync_ledger as _led
+                _led.note_counter(user, "act-first-from-reading", 1)
+            except Exception:  # failsoft-ok: telemetry only
+                pass
         else:
-            kw = {}
-        d = await af.decide(text, _HOUSE_ROOMS, ctx=ctx, fence=_EXTRACTION_UNTRUSTED_FENCE, room_note=_themed_rooms_note(names), call=call, gates=gates, **kw)
+            if call is None:
+                from src.llm_core import llm_tool_call_async as call  # type: ignore[no-redef]
+                from src.endpoint_resolver import resolve_session_headers
+                kw = {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
+            else:
+                kw = {}
+            d = await af.decide(text, _HOUSE_ROOMS, ctx=ctx, fence=_EXTRACTION_UNTRUSTED_FENCE, room_note=_themed_rooms_note(names), call=call, **kw)
         outcome = d["outcome"].split(":")[0]
         if d["outcome"] in ("error", "timeout") or d["outcome"] == "skipped:pending":
             return False  # the forced round failed / a card decision is open: the ordinary parser, once

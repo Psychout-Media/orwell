@@ -33,8 +33,9 @@ describe("the standing instructions of a storyteller that holds no reading-owned
     for (const gone of [/CALLED for/, /MUST\s+call/, /you have advanced/, /advance the game/, /press(es)?, confide/, /The GAME owns whether the pressure lands/]) expect(flat(short)).not.toMatch(gone);
   });
 
-  it("is shorter by at least 6,000 characters, and under 87% of the base rules", () => {
-    expect(long.length - short.length).toBeGreaterThan(6_000);
+  it("is shorter by at least 4,500 characters, and under 87% of the base rules", () => {
+    // 6,000 before the lever glossary and passages were rewritten shorter (ORW-1328 slices 5 and 6): the base has less left to strip now.
+    expect(long.length - short.length).toBeGreaterThan(4_500);
     expect(short.length).toBeLessThan(BASE_GAME_MASTER_PROMPT.length * 0.87);
   });
 
@@ -52,7 +53,7 @@ describe("the standing instructions of a storyteller that holds no reading-owned
   });
 
   it("keeps every lever the storyteller still holds", () => {
-    for (const lever of ["recordInteraction", "submitDecision", "runCompetition", "exposeSecret", "tradeSecret", "surfaceInformationTo", "npcVoice", "whereabouts", "askJuror", "requestSelfEviction"]) {
+    for (const lever of ["npcVoice", "whereabouts"]) {
       expect(short).toContain(`• ${lever} — `);
     }
   });

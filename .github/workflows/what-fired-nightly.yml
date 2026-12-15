@@ -28,9 +28,11 @@ permissions:
   contents: read
   actions: read   # to fetch the last report's artifact for the diff
 
+# ORW-1602: one group per ref, so a branch dispatch never cancels main's night (12-12: a branch check killed the scheduled main run and L1 had no report).
+# A newer run on the same branch still replaces an older one; a run on main is never cancelled.
 concurrency:
-  group: what-fired-nightly
-  cancel-in-progress: true
+  group: what-fired-nightly-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   ONNXRUNTIME_NODE_INSTALL: "skip"
@@ -126,13 +128,14 @@ jobs:
         with:
           pattern: wf-*
           path: tmp/wf-in
-      # the last night's summary, for the diff (a first run, or an expired artifact, simply has no diff)
+      # the last night's summary, for the diff (a first run, or an expired artifact, simply has no diff). Only a SCHEDULED run is a baseline: a hand dispatch
+      # (seeds or ablate_max limited) on main must never become the next night's previous report (ORW-1602 review)
       - name: fetch the previous report
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p tmp/wf-prev
-          id=$(gh run list --workflow what-fired-nightly.yml --branch "${{ github.ref_name }}" --status completed --limit 5 --json databaseId,conclusion -q '.[] | select(.databaseId != ${{ github.run_id }}) | .databaseId' | head -1 || true)
+          id=$(gh run list --workflow what-fired-nightly.yml --branch "${{ github.ref_name }}" --event schedule --status completed --limit 5 --json databaseId,conclusion -q '.[] | select(.databaseId != ${{ github.run_id }}) | .databaseId' | head -1 || true)
           if [ -n "$id" ]; then gh run download "$id" --name what-fired-report --dir tmp/wf-prev || true; fi
       - name: merge, render and diff
         run: |
