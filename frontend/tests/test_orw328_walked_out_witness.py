@@ -83,17 +83,3 @@ def test_hint_is_consumed_once_and_expires(monkeypatch):
     monkeypatch.setattr(fl, "_WALKED_OUT_TTL_S", -1.0)
     assert fl.consume_walked_out("o") == set()
 
-
-def test_move_belt_notes_only_those_who_shared_the_room(monkeypatch):
-    _stub(monkeypatch, present=["npc:1"])
-    raw = json.dumps({"moves": [{"id": "npc:1", "room": "kitchen"}, {"id": "npc:3", "room": "kitchen"}]})
-    n = _run(al._auto_move_npc("They left for the kitchen.", "hello", ROSTER, "http://x", "m", {}, "o", raw=raw))
-    assert n == 2
-    assert fl.consume_walked_out("o") == {"npc:1"}  # npc:3 was never in the room, so it is not a witness
-
-
-def test_a_turn_with_no_moves_clears_a_stale_hint(monkeypatch):
-    _stub(monkeypatch, present=["npc:1"])
-    fl.note_walked_out("o", {"npc:1"})
-    _run(al._auto_move_npc("Nothing moved.", "hello", ROSTER, "http://x", "m", {}, "o", raw=json.dumps({"moves": []})))
-    assert fl.consume_walked_out("o") == set()

@@ -587,7 +587,7 @@ describe("a simulated season: weekly evictions, several new entries a day, no mo
         day = d;
         const wa = r.g.movePlayer(["living-room", "kitchen", "backyard", "bedroom", "bathroom"][rng.int(5)]!);
         const people = (wa?.present ?? []).map((p) => p.id as string).filter((x) => x !== ME);
-        for (let k = 0; k < 18 && people.length; k++) { // ORW-1637: 14 a visit left 189 entries on this seed once strategic groups reseeded the house (the test needs more than the bound); 18 a visit keeps it well past 200
+        for (let k = 0; k < 20 && people.length; k++) { // ORW-1628: 14 a day made 173 over the season once a tick never re-enters itself (more than 200 before); 20 a day keeps the claim: more entries than the bound
           const who = people[rng.int(people.length)]!;
           const out = r.g.recordOpenLedger({ text: `claim ${created} by ${who}`, speaker: who, addressedTo: [ME], kind: "claim" });
           if (out.accepted) created++;

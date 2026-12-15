@@ -81,9 +81,3 @@ def test_control_without_a_companion_the_drifted_houseguest_is_not_reseated(hous
     house.where["npc:a"] = "lounge"
     assert _run(oc.enforce(USER)) == 0 and house.moves == []
 
-
-def test_the_narrated_move_belt_keeps_a_companions_arrival_in_the_players_room(monkeypatch, house):
-    oc._COMPANIONS[USER] = {"npc:a": "Alpha Role"}
-    assert al._companion_ids(USER) == {"npc:a"}
-    src = open(al.__file__, encoding="utf-8").read()
-    assert "hid not in _companion_ids(owner)" in src

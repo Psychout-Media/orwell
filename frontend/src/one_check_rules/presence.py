@@ -11,9 +11,13 @@ async def presence_hits(text: str, snap: dict, ctx):
     seen: list = []
     await chat_helpers.screen_presence_wall(ctx.owner, text, alt_state=getattr(ctx, "alt_state", None), state=snap, report=seen)
     out = []
+    try:   # ORW-1288: a houseguest who IS here written leaving is not "not here": that finding names nobody, so the correction only lists who is in the room
+        here = set(one_check.snapshot_facts(snap).get("present") or ())
+    except Exception:  # failsoft-ok: the subject stays as it was
+        here = set()
     for pos, sent, who, i in seen:
         if sent.strip():
-            out.append(one_check.Hit(i, (pos, pos + len(sent)), sent.strip(), key="present", subject=who or "", source=("whereabouts", "house")))
+            out.append(one_check.Hit(i, (pos, pos + len(sent)), sent.strip(), key="present", subject="" if who in here else (who or ""), source=("whereabouts", "house")))
     return out
 
 

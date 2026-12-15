@@ -62,6 +62,12 @@ export interface PlayOpts {
    * making or deals outside the lobbying the survival script already does. From that week on it plays the usual rotation. Over 12 seeds it lasted longer than plain `survive`; asking for deals and alliances early lasted no longer.
    */
   active?: boolean;
+  /**
+   * ORW-1596 (with `survive`): the SOLID social player, for the whole season. Steady bonding with the same few houseguests (SOLID_CLOSE), one lasting alliance of its own (a second only
+   * when the first has lost members), a little planning talk with allies only, no confrontation, exposure or accusation unless provoked (the sitting HOH put the player on the block:
+   * one confrontation with them, once a season), and deals only when on the block (one vote deal a week, with a friend who votes). Replaces the talk rotation; the decisions stay the caller's.
+   */
+  solid?: boolean;
   /** ORW-810: called once with the live session BEFORE the character is created: the place for a switch read at createCharacter (the premiere entrances). */
   beforeCreate?: (sess: any) => void;
   /** ORW-741: called once when the season ends (finished, capped or watched), with the live session: the place to read a post-season view, or flip a read-only feature and read it again. */
@@ -116,6 +122,8 @@ export interface SeasonRecord {
   playerOutWeek?: number;
   /** ORW-1575: this season was played by the social player (`PlayOpts.active`) */
   active?: boolean;
+  /** ORW-1596: this season was played by the solid social player (`PlayOpts.solid`) */
+  solid?: boolean;
   /** ORW-741: generic footprints of what the season reached (counts), derived from the saved state and the post-season views, not from a list of features: see `milestonesOf`. */
   milestones: Record<string, number>;
   scenes: MixScene[];
@@ -194,6 +202,8 @@ export const ALL_DEAL_KINDS = ["safety", "vote", "final-two", "target-other", "c
 const DEAL_TRIES = 3;
 /** ORW-778: the game week from which the scripted player plays its hostile and risky moves (fights, accusations, exposing, confronting, and making deals: a houseguest may take a deal with a plan to break it, and the first scripted seasons showed a player with many deals flipped on by most of the house). Before it the player is a pleasant floater building a base. */
 export const HOSTILE_FROM_WEEK = 9;
+/** ORW-1596: how many houseguests the solid social player keeps close (the Coordinator's 3-4). */
+export const SOLID_CLOSE = 4;
 /** ORW-1563: the week the probe moves start, and the moves, one per eligible talk turn in this order: deals pitched with a third houseguest in the room, two accusations, two public claims (the second one carries the repetition cost). */
 export const PROBE_FROM_WEEK = 2;
 export const LEVER_PROBES = ["makeDeal", "makeDeal", "makeDeal", "accuseTie", "accuseTie", "exposeSecret", "exposeSecret"] as const;
@@ -213,6 +223,8 @@ export const MEASURE_TRIES = 1;
 export const WALK_TRIES = 4;
 /** ORW-1633: nights a season the measuring player stays up late, and the hang-outs it spends up each time */
 export const LATE_NIGHTS = 3;
+/** ORW-1638: lies told to the player that the measuring player asks the liar about ("who told you that?"), a season */
+export const SOURCE_ASKS = 3;
 export const LATE_NIGHT_BEATS = 12;
 
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
@@ -231,7 +243,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     admin: (n, a) => rt.registry.resolver()("admin", user).callTool(n, a) as Promise<any>,
   });
   let { call, admin } = bind();
-  const rec: SeasonRecord = { seed, finished: false, messages: 0, advances: 0, week: 1, stopped: "cap", eventTypes: {}, houseLifeActions: {}, eventFields: {}, stateKeysPopulated: [], stateKeysSeen: [], pendingKinds: {}, pendingRepeats: {}, faults: [], crashes: [], refused: {}, noEffect: {}, tried: {}, scenes: [], milestones: {}, trace: [], ...(opts.active === true ? { active: true } : {}) };
+  const rec: SeasonRecord = { seed, finished: false, messages: 0, advances: 0, week: 1, stopped: "cap", eventTypes: {}, houseLifeActions: {}, eventFields: {}, stateKeysPopulated: [], stateKeysSeen: [], pendingKinds: {}, pendingRepeats: {}, faults: [], crashes: [], refused: {}, noEffect: {}, tried: {}, scenes: [], milestones: {}, trace: [], ...(opts.active === true ? { active: true } : {}), ...(opts.solid === true ? { solid: true } : {}) };
   const populated = new Set<string>(), seen = new Set<string>();
   const crash = (tool: string, at: number, e: unknown): void => {
     const what = scrub(`${(e as Error)?.name ?? "Error"}: ${(e as Error)?.message ?? String(e)}`);
@@ -357,12 +369,15 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     for (const a of (st.alliances ?? []) as Array<{ members?: Array<{ id: string }> }>) for (const m of a.members ?? []) if (m.id !== "player") mine.add(m.id);
     allies = mine;
     if (st.openDealOffer) await social("submitDecision", { kind: "deal-offer", vote: "accept" });
-    for (const a of (st.alliancePitches ?? []) as Array<{ id: string }>) if (!joinTried.has(a.id)) { joinTried.add(a.id); await social("joinAlliance", { allianceId: a.id }); break; }
+    // ORW-1596: the solid player keeps to one or two lasting alliances, so it stops joining once it holds two
+    const joinOk = opts.solid !== true || ((st.alliances ?? []) as unknown[]).length < 2;
+    for (const a of (st.alliancePitches ?? []) as Array<{ id: string }>) if (joinOk && !joinTried.has(a.id)) { joinTried.add(a.id); await social("joinAlliance", { allianceId: a.id }); break; }
     const hoh: string | undefined = st.hoh?.id, noms: string[] = (st.nominees ?? []).map((n: { id: string }) => n.id), vetoHolder: string | undefined = st.veto?.holder?.id ?? (typeof st.veto?.holder === "string" ? st.veto.holder : undefined);
     const lobby = async (npcId: string, deal: (typeof DEALS)[number] | null): Promise<void> => {
       if (!present.includes(npcId)) await social("askToTalkAlone", { npcId });
       await social("recordInteraction", { initiator: "player", witnessSet: ["player", npcId], content: "I make my case for staying and ask what they need from me", kind: "strategy" });
-      if (deal && week >= HOSTILE_FROM_WEEK) { const d = await pitchDeal({ with: npcId, kind: deal, terms: "keep me off the block" }); if (d && !d.refused) dealtWith.add(npcId); }
+      // ORW-1596: the solid player pitches at most one deal a week (deals only when needed); the others keep pitching on every lobby from the late game
+      if (deal && week >= HOSTILE_FROM_WEEK && !(opts.solid === true && solidDealWeeks.has(week))) { if (opts.solid === true) solidDealWeeks.add(week); const d = await pitchDeal({ with: npcId, kind: deal, terms: "keep me off the block" }); if (d && !d.refused) dealtWith.add(npcId); }
     };
     if (hoh && hoh !== "player" && noms.length === 0) { await lobby(hoh, t % 3 === 0 ? "safety" : null); return true; } // the window before nominations is short: every talk goes to the HOH
     if (noms.includes("player")) {
@@ -405,6 +420,38 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
 
   /** ORW-1575: the houseguests the social player keeps close (the first five met who are still in the house). */
   let close: string[] = [];
+  /** ORW-1596: the solid player's own state: alliances it formed, the weeks it pitched a vote deal, whether its one provoked confrontation is spent. */
+  let solidAlliances = 0, solidAllianceMembers: string[] = [], solidProvoked = false;
+  const solidDealWeeks = new Set<number>();
+  const solidChat = async (t: number, present: readonly string[]): Promise<void> => {
+    const out = outNow();
+    close = close.filter((id) => !out.has(id));
+    for (const id of present) if (close.length < SOLID_CLOSE && !close.includes(id)) close.push(id);
+    const near = close.filter((id) => present.includes(id));
+    const st = sess().live, noms: string[] = (st?.nominees ?? []) as string[], hoh: string | undefined = st?.hoh;
+    // provoked: the sitting HOH put the player on the block. One confrontation with them, once a season, with a fact the player really holds about them
+    if (!solidProvoked && hoh && hoh !== "player" && noms.includes("player") && present.includes(hoh)) {
+      const f = usable().find((x) => x.subject === hoh)?.id;
+      if (f) { solidProvoked = true; await social("confront", { npcId: hoh, factId: f }); return; }
+    }
+    // deals only when needed: on the block, one vote deal a week with a friend who votes
+    if (noms.includes("player") && !solidDealWeeks.has(week)) {
+      const voter = near.find((id) => id !== hoh && !noms.includes(id));
+      if (voter) { solidDealWeeks.add(week); const d = await pitchDeal({ with: voter, kind: "vote", terms: "keep me in this week" }); if (d && !d.refused) dealtWith.add(voter); return; }
+    }
+    // one lasting alliance of its own (a second only when the first has lost members), with two of the houseguests it is close to
+    const lost = solidAllianceMembers.some((id) => out.has(id));
+    if (week >= 2 && near.length >= 2 && (solidAlliances === 0 || (solidAlliances === 1 && lost))) {
+      const members = near.slice(0, 2), r = await social("formAlliance", { name: `Alliance ${t}`, members });
+      if (r && r.refused !== true) { solidAlliances++; solidAllianceMembers = members; allianceId = r?.id ?? r?.allianceId ?? allianceId; return; }
+    }
+    if (t % 16 === 12) { await social("diaryRoom", { entry: "I think I am in a decent spot this week." }); return; }
+    const npc = near.length ? near[t % near.length]! : present[t % present.length]!;
+    const ally = allies.has(npc);
+    if (ally && t % 6 === 1) { await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we plan the week together", kind: "strategy" }); return; }
+    if (ally && t % 12 === 5) { await social("confide", { npcId: npc }); return; }
+    await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: t % 3 === 0 ? "we trade stories about home" : "we talk about home and laugh for a while", kind: "bonding" });
+  };
   const chat = async (t: number, present: readonly string[]): Promise<void> => {
     const out = outNow();
     close = close.filter((id) => !out.has(id));
@@ -431,7 +478,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     if ((sess().walkInDone ?? []).length > before) rec.walkIns = (rec.walkIns ?? 0) + 1;
     return true;
   };
-  const confronted = new Set<string>(), tieSeen = new Set<string>();
+  const confronted = new Set<string>(), tieSeen = new Set<string>(), askedLiars = new Set<string>();
   const measureTurn = async (t: number, present: readonly string[]): Promise<void> => {
     if (t % NARRATOR_READ_EVERY === 3) {
       await read("getMomentPrompt", {});
@@ -455,6 +502,13 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       const out = outNow(), here = new Set(present);
       const f = (rt.registry.sandboxFor(user).engine.knowledge.knownTo("player") as any[]).find((x) => x.pathway !== "witnessed" && x.pathway !== "diary-room" && !confronted.has(x.factId ?? x.id) && isMateriallyDistorted(x) && (x.subject ? here.has(x.subject) && !out.has(x.subject) : true));
       if (f) { const id = f.factId ?? f.id; confronted.add(id); confronts++; await social("confront", { npcId: f.subject ?? present[0]!, factId: id }); return; }
+    }
+    // ORW-1638: a lie a houseguest told the player, and the liar is here: the player asks them "who told you that?" (COVER_SLIPS: the liar's cover may slip)
+    if (askedLiars.size < SOURCE_ASKS && (holdsHoh() || week >= HOSTILE_FROM_WEEK) && present.length) { // the HOH week or the late game, like the other costly moves: a slip rattles the liar against the player
+      const here = new Set(present);
+      const lie = ((lv?.claims?.items ?? []) as any[]).slice().reverse().find((c) => c.listener === "player" && c.intent === "mislead" && c.isTrue === false && here.has(c.speaker) && !askedLiars.has(c.id));
+      const name = lie ? ((sess().house?.npcs ?? []) as Array<{ id: string; name: string }>).find((n) => n.id === lie.speaker)?.name : undefined;
+      if (lie && name) { askedLiars.add(lie.id); await social("resolvePlayerMove", { text: `${name}, who told you that?` }); return; }
     }
     // who the HOH and the voters are tied to before the show, for the `+tie` ablation seed (TIE_BEHAVIOR acts only where a tie meets a nomination)
     const c = lv?.ceremony ?? sess().getGameState().ceremony, noms: string[] = (c?.nominees ?? []).map((n: any) => (typeof n === "string" ? n : n?.id)).filter(Boolean);
@@ -495,6 +549,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       return;
     }
     if (opts.survive === true && await survive(t, present)) return;
+    if (opts.solid === true) { await solidChat(t, present); return; }
     if (opts.active === true && week < HOSTILE_FROM_WEEK) { await chat(t, present); return; }
     const npc = present[t % present.length]!, other = present[(t + 1) % present.length]!;
     // ORW-778: the hostile moves (a fight, an accusation, a secret used against someone, a confrontation) make enemies and raise the player's threat, so a player who means to last keeps them for the late game

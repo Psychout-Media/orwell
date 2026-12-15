@@ -67,7 +67,7 @@ DEFAULT_SETTINGS = {
     # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
     # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
     # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
-    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness"],  # ORW-1253: a reply that speaks for the player is rewritten; ORW-1304: so is one where a houseguest says a secret they do not know
+    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness", "presence-wall"],  # ORW-1253: a reply that speaks for the player is rewritten; ORW-1304: so is one where a houseguest says a secret they do not know
     # ORW-1253: every save writes the whole merged dict, so a box that saved settings under an older default holds that older go-live list and would never get the rules added since.
     # A saved file whose version is below this one has its list upgraded once (`_migrate_go_live_rules`): a list equal (as a set) to a list this repo once shipped as the default becomes
     # the current default; any other list was edited by hand and stands. The version is then written, so a list edited after the upgrade (the rollback) is never touched again.
@@ -78,9 +78,8 @@ DEFAULT_SETTINGS = {
     # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
     # `one_check_active` is true. The removal gate: one dev season with it on shows no stitched reply (TC-0.12 = 0) and rewrites under 5% (TC-0.16), then the paths are deleted.
     # ships-off: ORW-1306 one dev season with it on shows no stitched reply and rewrites under 5%.
-    # `game_one_check_no_stitch` is NOT listed here on purpose (ORW-1306): unset, it follows the deployment (ON when not production, OFF in production; `agent_loop._no_stitch_setting`); an explicit true/false wins.
-    # ORW-1299 (TC-3.11): `game_shadow_extractors` is NOT listed here on purpose: unset, it follows the deployment (ON on a non-prod deployment, OFF in production: `shadow_extract.enabled`),
-    # so a dev season needs no settings change; an explicit true/false here wins.
+    "game_one_check_no_stitch": None,  # ORW-1306: listed so the admin settings route can save it (an unlisted key is silently ignored). None = follow the deployment (ON when not production, OFF in production: `agent_loop._no_stitch_setting`); an explicit true/false wins.
+    "game_shadow_extractors": None,  # ORW-1299: listed so the admin route can save it (an unlisted key is silently ignored). None = follow the deployment (ON when not production, OFF in production: `shadow_extract.enabled`); an explicit true/false wins.
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,
