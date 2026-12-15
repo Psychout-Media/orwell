@@ -30,6 +30,8 @@
 # Per-flag rationale (kept here as SOURCE comments — deliberately NOT emitted into data/.env, so the
 # installer's written .env stays byte-identical to its historical hand-written block, and the updater's
 # add-if-absent loop only ever sees real KEY=VALUE lines — see orwell_optin_env_defaults below):
+#   ORWELL_TALK_PULL_AWAY       ORW-1603: the houseguest who broke in on a private word may take the partner away, if the partner agrees (a played game only; =0 opts out).
+#   ORWELL_TALK_BREAK_IN        ORW-1535: a houseguest with a pressing want may break in on the player's private word, by their own boldness (a played game only; =0 opts out).
 #   ORWELL_BLOC_PACT            0212 / ORW-1340: allies agree an eviction target and vote it together, each keeping or breaking it by their own nature (a played game only; =0 opts out).
 #   ORWELL_EMBEDDINGS / ORWELL_EMBED_CACHE  Semantic recall (ADR 0004 / E86a): the REAL local-ONNX
 #       fastembed provider (version-pinned; model prefetched into <data_dir>/models, offline thereafter).
@@ -51,6 +53,7 @@
 #   ORWELL_SECRET_PACING        Dormant-secret paced drip (0092).
 #   ORWELL_JURY_HOUSE           Jury grudges accumulating (0100).
 #   ORWELL_JURY_HOUSE_PACING    The juror-player's jury house paced like the show: few talks a day, arrival news, ceremony catch-up (ORW-745).
+#   ORWELL_JURY_ROUNDTABLE      The jury roundtable: NPC jurors' finale reads lean a little toward the jurors they talk to (ORW-1609).
 #   ORWELL_TRAITORS_FURY        Jury bearing thresholds (#1790).
 #   ORWELL_PRODUCER_PUSHBACK    0210 / ORW-669 (Theme C slice 3): in the player's own Diary Room the producer may raise a said-vs-did contradiction from the player's own recorded public record (a promise, then an act against the same houseguest); facts to the narrator, no outcome change, nothing reaches any houseguest (a played game only). ON; `=0` is the kill switch.
 #   ORWELL_DEAL_WITNESSES      Formation-witness collateral on deals (#1802).
@@ -261,6 +264,7 @@ ORWELL_JUROR_PROFILES=1
 ORWELL_JURY_HOUSE=1
 ORWELL_JURY_HOUSE_PACING=1
 ORWELL_JURY_MEMORY=1
+ORWELL_JURY_ROUNDTABLE=1
 ORWELL_LEVERAGE_PLAYS=1
 ORWELL_LIES_CAUGHT=1
 ORWELL_LOBBYING=1
@@ -336,6 +340,9 @@ ORWELL_SHOWRUNNER_REWEIGHT=1
 ORWELL_SOCIAL_ROLES=1
 ORWELL_SOUL_DEPTH=1
 ORWELL_STRATEGIC_CADENCE=1
+ORWELL_TALK_BREAK_IN=1
+ORWELL_STRATEGIC_GROUPS=1
+ORWELL_TALK_PULL_AWAY=1
 ORWELL_TELL_REACTIONS=1
 ORWELL_TERRITORY=1
 ORWELL_TIE_BEHAVIOR=1

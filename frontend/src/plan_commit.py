@@ -582,7 +582,7 @@ def _pledge(raw: Any, text: str, view: dict, scene_ids: list, known: set, named:
 def prefilter(text: Any, view: dict) -> Optional[str]:
     """Reason the model is not asked, else None. A turn with nobody awake in the room and nobody named has nothing to plan."""
     from src import act_first as af
-    why = af.prefilter(text)
+    why = af.nothing_to_read(text)  # ORW-1300: only an empty message is skipped; whether it is out of character is the model's read
     if why:
         return why
     if view.get("pending"):

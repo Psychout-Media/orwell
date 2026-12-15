@@ -21,13 +21,13 @@ WRITES = {
     "confide": ("auto-confide", "confide"),
     "exposeSecret": ("auto-expose-secret", "expose"),
     "tradeSecret": ("auto-trade-secret", "trade"),
-    "joinAlliance": ("auto-alliance", None),
-    "formAlliance": ("auto-alliance", None),
+    "joinAlliance": ("auto-alliance", "alliance"),
+    "formAlliance": ("auto-alliance", "alliance"),
 }
 #: what the read-only question may name for the removed extractors -> its counted name, and the reading kind that covers it
 REMOVED = {
     "move": ("auto-move-player", "move"),
-    "talk-alone": ("auto-talk-alone", "talk-alone"),
+    "talk-alone": ("auto-talk-alone", "private-move"),
     "promise": ("auto-record-promise", "promise"),
     "deal": ("auto-record-deal", "pitch"),
     "offer-answer": ("auto-answer-deal-offer", "offer-answer"),
@@ -67,38 +67,66 @@ def active() -> bool:
     return _ACTIVE.get()
 
 
-class _Kinds(dict):
-    """kind -> the roster ids the reading aimed that kind at (an empty set: no target named). `in` asks only whether the kind was proposed."""
+def _target_ids(args: Any) -> set:
+    """The houseguest ids a shadowed write names (a closed handful of argument keys); empty when it names none."""
+    out: set = set()
+    if isinstance(args, dict):
+        for k in ("npc_id", "npcId", "to_npc_id", "toNpcId", "subject", "who", "with", "withId", "inviter"):
+            v = args.get(k)
+            if isinstance(v, str) and v:
+                out.add(v)
+        for k in ("members", "ids"):
+            if isinstance(args.get(k), list):
+                out.update(x for x in args[k] if isinstance(x, str))
+    return out
 
 
-def _reading_kinds(owner) -> Optional[_Kinds]:
-    """The kinds this turn's reading proposed (each with its target ids), or None when the turn was not really read (then nothing is a miss: the reading did not run).
-    A private move or call-over also counts as ``talk-alone``, the way the reading represents a private talk."""
+def _reading_kinds(owner) -> Optional[set]:
+    """The kinds this turn's reading proposed, or None when the turn was not really read (then nothing is a miss: the reading did not run)."""
     try:
         from src import reading_turn as _rt
         if not _rt.turn_was_read(owner):
             return None
         res = _rt.take(owner) or {}
-        kinds = _Kinds()
-
-        def add(kind: str, p: dict) -> None:
-            t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
-            kinds.setdefault(kind, set()).update(x for x in (t.get("ids") or []) if isinstance(x, str))
-
-        for p in res.get("proposals") or []:
-            if not isinstance(p, dict):
-                continue
-            add(str(p.get("kind")), p)
-            if p.get("offerAnswer"):
-                add("offer-answer", p)
-            if p.get("private") and p.get("kind") in ("move", "call-over", "talk"):
-                add("talk-alone", p)
+        kinds = {str(p.get("kind")) for p in res.get("proposals") or [] if isinstance(p, dict)}
+        for p in res.get("proposals") or []:  # ORW-1299: a private talk is a move or call-over with `private`, and an alliance is a pitch of that social kind: distinct from plain talk and plain pitch
+            if isinstance(p, dict):
+                if p.get("kind") in ("move", "call-over") and p.get("private"):
+                    kinds.add("private-move")
+                if p.get("kind") == "pitch" and p.get("socialKind") in ("form-alliance", "join-alliance"):
+                    kinds.add("alliance")
+        if any(isinstance(p, dict) and p.get("offerAnswer") for p in res.get("proposals") or []):
+            kinds.add("offer-answer")
         return kinds
     except Exception:  # failsoft-ok: no reading known, so no miss is counted
         return None
 
 
-def note(owner, name: str, covered_by: Optional[str] = None, who: Optional[str] = None) -> bool:
+def _covered(owner, covered_by: str, who: set) -> bool:
+    """True when a reading proposal of the covering kind also names the same houseguest (or the write or the proposal names none): the same kind aimed at someone else covers nothing."""
+    try:
+        from src import reading_turn as _rt
+        for p in (_rt.take(owner) or {}).get("proposals") or []:
+            if not isinstance(p, dict):
+                continue
+            ks = {str(p.get("kind"))}
+            if p.get("kind") in ("move", "call-over") and p.get("private"):
+                ks.add("private-move")
+            if p.get("kind") == "pitch" and p.get("socialKind") in ("form-alliance", "join-alliance"):
+                ks.add("alliance")
+            if p.get("offerAnswer"):
+                ks.add("offer-answer")
+            if covered_by not in ks:
+                continue
+            ids = {i for i in ((p.get("targets") or {}).get("ids") or []) if isinstance(i, str)} if isinstance(p.get("targets"), dict) else set()
+            if not who or not ids or who & ids:
+                return True
+        return False
+    except Exception:  # failsoft-ok: no reading known; the kind alone decides, as before
+        return True
+
+
+def note(owner, name: str, covered_by: Optional[str] = None, who: Optional[set] = None) -> bool:
     """Count one would-be commit of extractor `name`. A miss only when the reading really read the turn and did not propose the kind that covers it; otherwise it goes in
     ``shadow-unread:`` (the reading did not run) or ``shadow-covered:`` (the reading proposed it too). Returns True for a miss."""
     from src import orwell_sync_ledger as _led
@@ -106,7 +134,7 @@ def note(owner, name: str, covered_by: Optional[str] = None, who: Optional[str] 
     if kinds is None:
         _led.note_counter(owner, "shadow-unread:" + name)
         return False
-    if covered_by and covered_by in kinds and not (who and kinds[covered_by] and who not in kinds[covered_by]):   # the same act aimed at a different houseguest is not covered
+    if covered_by and covered_by in kinds and _covered(owner, covered_by, who or set()):
         _led.note_counter(owner, "shadow-covered:" + name)
         return False
     _led.note_counter(owner, "shadow-would:" + name)
@@ -121,18 +149,12 @@ def note_turn(owner) -> None:
         _led.note_counter(owner, "shadow-turns")
 
 
-def note_failed(owner) -> None:
-    """The shadow question did not complete (timeout, bad reply): counted on its own and left out of the denominator, so a broken route never reads as 'no misses'."""
-    from src import orwell_sync_ledger as _led
-    _led.note_counter(owner, "shadow-failed")
-
-
 def intercept(name: str, args: Any, user: Any) -> Optional[dict]:
     """Called first by ``orwell_engine._call``: inside a shadow scope a write in `WRITES` is counted and answered with a stub, never sent."""
     if not _ACTIVE.get() or name not in WRITES:
         return None
     counted, covered = WRITES[name]
-    note(user, counted, covered)
+    note(user, counted, covered, _target_ids(args))
     return {"shadow": True, "applied": False}
 
 
@@ -148,7 +170,7 @@ _PROMPT = (
     '{"commits":[{"kind":"<one of those>","who":"<the roster id, or null>"}]}. An empty list when none. Never invent: name a kind only when the player\'s own words did it.')
 
 
-async def read_turn(owner, last_user: str, narration: str, house: list, call) -> list:  # noqa: C901
+async def read_turn(owner, last_user: str, narration: str, house: list, call) -> list:
     """The read-only question for the removed extractors; `call` is the loop's own belt model call. Counts a miss for each kind the reading did not propose. Never raises."""
     try:
         if _reading_kinds(owner) is None or not last_user:
@@ -157,23 +179,23 @@ async def read_turn(owner, last_user: str, narration: str, house: list, call) ->
         raw = await call(messages=[{"role": "system", "content": _PROMPT},
                                    {"role": "user", "content": f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S MESSAGE:\n{last_user[:800]}\n\nWHAT HAPPENED:\n{(narration or '')[:1500]}\n\nJSON:"}]) or ""
         import json
-        i, j = raw.rfind('{"commits"'), raw.rfind("}")
-        if not (i >= 0 and j > i):
-            note_failed(owner)
-            return []
-        data = json.loads(raw[i:j + 1])
-        note_turn(owner)   # the sample completed: only now does the turn count in every rate's denominator
+        i, j = raw.find("{"), raw.rfind("}")  # any spacing after the brace is valid JSON
+        data = json.loads(raw[i:j + 1]) if i >= 0 and j > i else None
+        if not isinstance(data, dict):
+            raise ValueError("no JSON object in the reply")
         out = []
         for c in data.get("commits") or []:
             kind = c.get("kind") if isinstance(c, dict) else None
             if kind in REMOVED:
                 counted, covered = REMOVED[kind]
-                who = c.get("who") if isinstance(c.get("who"), str) else None
-                if note(owner, counted, covered, who):
+                if note(owner, counted, covered, {c["who"]} if isinstance(c.get("who"), str) and c.get("who") else None):
                     out.append(kind)
         return out
     except Exception as exc:  # failsoft-ok: a measurement never touches the turn
         logger.debug("[shadow-extract] read_turn skipped: %s", exc)
-        with contextlib.suppress(Exception):
-            note_failed(owner)
+        try:  # the turn was counted but the question did not answer: it leaves the denominator, so a dead shadow model cannot lower the rate
+            from src import orwell_sync_ledger as _led
+            _led.note_counter(owner, "shadow-read-failed")
+        except Exception:  # failsoft-ok: telemetry only
+            pass
         return []

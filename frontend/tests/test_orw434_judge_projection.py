@@ -205,7 +205,7 @@ def test_a_self_contradictory_time_reply_is_not_a_slip(reply):
 def test_casting_context_has_no_time_dimension():
     j = FaithfulnessJudge(lambda p: "")
     p = j.build_prompt("narr", {}, "casting")
-    assert "'time'" not in p.split("Decide three things:")[1].split("classification:")[0]
+    assert "'time'" not in p.split("  dimension: one of")[1].split("\n")[0]
     reply = json.dumps({"dimension": "time", "classification": "closed", "lever": "reground", "rationale": "x"})
     v = j.verdict_from_reply(reply, "narr", {}, "casting")
     assert v is None or not (v.dimension == "time" or v.is_slip)
@@ -322,7 +322,7 @@ def test_a_held_or_failed_time_write_does_not_switch_the_time_dimension_off():
 def test_the_prompt_does_not_offer_the_time_dimension_without_a_time_block():
     """review of #2741: a skipped time-advancing turn or a failed board read leaves the projection without `time`; the judge must not be asked to check time claims against nothing."""
     j = FaithfulnessJudge(lambda p: "")
-    offered = lambda p: p.split("Decide three things:")[1].split("classification:")[0]
+    offered = lambda p: p.split("  dimension: one of")[1].split("\n")[0]
     assert "'time'" not in offered(j.build_prompt("narr", {"board": {"week": 1}}))
     assert "'time'" in offered(j.build_prompt("narr", {"board": {"week": 1}, "time": {"partOfDay": "night"}}))
     assert "'time'" in offered(j.build_prompt("narr"))  # no projection given: the in-game list as before

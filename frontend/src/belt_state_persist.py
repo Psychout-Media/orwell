@@ -29,6 +29,7 @@ _SEQ_LOCK = threading.Lock()
 _SEQ = 0  # snapshot sequence; a write of an older snapshot never lands over a newer one
 _WRITTEN_SEQ = 0
 _TIMER: "threading.Timer | None" = None
+_RETRY_TASKS: "set" = set()  # ORW-1240: strong refs to retry tasks (pruned as they finish)
 
 # The agent_loop int-valued stores, by attribute name.
 _INT_STORES = (
@@ -91,6 +92,42 @@ def _snapshot_folds() -> list:
             for k, q in list(dict(fold_ledger._PENDING).items()) if q]
 
 
+def _snapshot_settled() -> list:
+    """ORW-1240: the folds already settled at display, per chat: the settled reply's row anchor, the "Try again" marks (a truncate removed
+    the settled reply: `superseded`; the turn now running re-tells it: `retelling`; each holds its cause, a row id or ""), and the scene's
+    houseguests for the next message's conversation tether. Kept across a restart so a restart between a settle and a late "Try again"
+    cannot fold the same turn twice. Vault-free: row ids and roster ids only."""
+    from src import fold_ledger as fl
+    keys = set(fl._LAST_SETTLED) | set(fl._SUPERSEDED_SETTLED) | set(fl._RETELLING) | set(fl._SETTLED_TETHER)
+    return [{"owner": k[0], "session_id": k[1], "anchor": fl._LAST_SETTLED.get(k),
+             "superseded": fl._SUPERSEDED_SETTLED.get(k), "retelling": fl._RETELLING.get(k),
+             "tether": list(fl._SETTLED_TETHER.get(k) or ())}
+            for k in sorted(keys, key=lambda k: (str(k[0]), str(k[1])))]
+
+
+def _restore_settled(saved) -> int:
+    from src import fold_ledger as fl
+    if fl._LAST_SETTLED or fl._SUPERSEDED_SETTLED or fl._RETELLING or fl._SETTLED_TETHER or not isinstance(saved, list):
+        return 0
+    n = 0
+    for item in saved:
+        if not isinstance(item, dict):
+            continue
+        owner, sid, anchor, tether = item.get("owner"), item.get("session_id"), item.get("anchor"), item.get("tether")
+        if not (owner is None or isinstance(owner, str)) or not isinstance(sid, str) or not (anchor is None or isinstance(anchor, str)):
+            continue
+        key = (owner, sid)
+        if anchor:
+            fl._LAST_SETTLED[key] = anchor
+        for field, store in (("superseded", fl._SUPERSEDED_SETTLED), ("retelling", fl._RETELLING)):
+            if isinstance(item.get(field), str):
+                store[key] = item[field]
+        if isinstance(tether, list) and tether and all(isinstance(x, str) for x in tether):
+            fl._SETTLED_TETHER[key] = list(tether)
+        n += 1
+    return n
+
+
 def _snapshot_season_boundary() -> list:
     """ORW-1206: the owners whose season was just created or reset and whose next user line opens it
     (`chat_helpers._PENDING_SEASON_BOUNDARY`). Kept across a restart, so a restart between the reset and the next
@@ -120,6 +157,7 @@ def snapshot() -> dict:
         "reground": {str(k): str(v) for k, v in dict(reground).items() if v},
         "pacing": _snapshot_pacing(),
         "folds": _snapshot_folds(),
+        "settled": _snapshot_settled(),  # ORW-1240
         "season_boundary": _snapshot_season_boundary(),
     }
 
@@ -134,19 +172,45 @@ def prepare_save() -> tuple:
         return (_SEQ, snapshot())
 
 
-def save_now(prepared: "tuple | None" = None) -> None:
+def save_now(prepared: "tuple | None" = None) -> bool:
     """Write the current stores to disk (or the snapshot from `prepare_save`, skipped if a newer one was
-    already written). Never raises."""
+    already written). Never raises. Returns False only when the write failed (ORW-1240: a caller that must
+    not lose a change can then retry with `save_soon`)."""
     global _WRITTEN_SEQ
     try:
         with _LOCK:
             seq, snap = prepared if prepared is not None else prepare_save()
             if seq < _WRITTEN_SEQ:
-                return
+                return True
             atomic_write_json(str(BELT_STATE_PATH), snap, indent=2)
             _WRITTEN_SEQ = seq
+        return True
     except Exception:  # failsoft-ok: best-effort durability; a failed save must never break a turn (the in-memory state still stands)
         logger.warning("[orwell] belt-state save failed", exc_info=True)
+        return False
+
+
+def retry_save_on_loop(delay: float = 1.0) -> None:
+    """ORW-1240: retry a failed write. The snapshot is taken ON the event loop (the fold ledger has no lock and its mutators run on the
+    loop, review of #2751); only the fsync'd write goes to a worker thread. Called from the loop; one retry, then the next turn's save.
+    Never raises."""
+    import asyncio
+
+    async def _again() -> None:
+        prepared = prepare_save()
+        if not await asyncio.to_thread(save_now, prepared):
+            logger.warning("[orwell] belt-state save retry failed; the next save writes the full state")
+
+    def _start() -> None:
+        task = loop.create_task(_again())
+        _RETRY_TASKS.add(task)
+        task.add_done_callback(_RETRY_TASKS.discard)
+
+    try:
+        loop = asyncio.get_running_loop()
+        loop.call_later(delay, _start)
+    except Exception:  # failsoft-ok: no running loop; the next save writes the full state
+        logger.debug("ORW-1240: belt-state save retry not scheduled", exc_info=True)
 
 
 def save_soon() -> None:
@@ -199,6 +263,7 @@ def restore() -> int:
                     n += 1
         n += _restore_pacing(data.get("pacing"))
         n += _restore_folds(data.get("folds"))
+        n += _restore_settled(data.get("settled"))
         n += _restore_season_boundary(data.get("season_boundary"))
     except Exception:  # failsoft-ok: restore is best-effort; whatever was applied stands, startup continues
         logger.warning("[orwell] belt-state restore failed part-way", exc_info=True)

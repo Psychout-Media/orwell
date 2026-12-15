@@ -213,6 +213,12 @@ describe("authored routine words are cleaned once, when the routine is validated
     expect(clean("hums\u200e the\u200f tune\u061c softly\ufeff")).toBe("hums the tune softly");
   });
 
+  it("ORW-1629: an operating-system-command string goes whole, payload included, whichever way it ends", () => {
+    expect(cleanRoutineWords("\u001b]0;window title\u0007stargazing")).toBe("stargazing");
+    expect(cleanRoutineWords("\u001b]8;;https://example.invalid\u001b\\reads\u001b]8;;\u001b\\ a book")).toBe("reads a book");
+    expect(cleanRoutineWords("\u009d0;title\u009cstargazing")).toBe("stargazing");
+  });
+
   it("ordinary brackets survive", () => {
     expect(clean("hums [sic] the theme")).toBe("hums [sic] the theme");
   });
