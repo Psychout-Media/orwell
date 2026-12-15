@@ -9496,9 +9496,9 @@ export class GameSessionAdapter implements GameSession {
     live.talkHold = cur ? { ...live.talkHold!, until, private: true } : { npc, room: here, until, private: true, scene: true as const, since: this.absHour() };
     // ORW-1604: what the talk is (the private kind of its latest such scene; a casual scene inside a private talk does not make it casual) and whom its scenes were about, for whoever walks in (engine-only)
     if (topic) live.talkHold.topic = topic;
-    // ORW-1604 (change of subject): a scene that names someone is what the talk is about NOW. The talk follows its latest named subject(s) rather than piling them up, so the one it was about a while ago is no longer
-    // the one kept out, and the new one is. A scene that names no one leaves the subject as it was.
-    if (about?.length) live.talkHold.about = [...new Set(about)].slice(-6);
+    // ORW-1604 (change of subject): a scene that names someone is what the talk is about NOW, so the newest subject leads the list. What was said stays said, though: anyone already named in THIS talk stays unwelcome
+    // until it ends (the hold, and its list, go with the talk; a new talk starts clean). Capped at 6, the oldest names dropping first. A scene that names no one leaves the subject as it was.
+    if (about?.length) live.talkHold.about = [...new Set([...about, ...(live.talkHold.about ?? [])])].slice(0, 6);
   }
   /** ORW-1169: who the player is in a one-to-one talk with now (a view; null when none), with what the partner asked of one who walked in, for this turn's reply. */
   private privateTalkView(): { with: NamedRef; room: string; asked: Array<{ name: string; left: boolean }>; drawnIn: string[] } | null {

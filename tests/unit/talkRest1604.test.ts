@@ -51,16 +51,15 @@ const askedOf = (sess: any, id: string) => sess.talkAsked.find((x: any) => x.id 
 const walkAndSweep = (t: Awaited<ReturnType<typeof talk>>, room: Room = ROOM): void => { expect(t.sess.recordHouseguestMove(t.walker, room).status).toBe("moved"); t.sess.talkWalkInSweep(); };
 
 describe("the rest of ORW-1604", () => {
-  it("(1) change of subject: the talk follows the new subject; the old one is no longer kept out, the new one is", async () => {
+  it("(1) change of subject: the newest subject leads the talk, but anyone already named in this talk stays unwelcome until it ends; a new talk starts clean", async () => {
     const t = await talk(81, "wf-81", "strategy", "walker", CLOSED_PARTNER); // first about the walker
     t.sess.alliances.add("pact", t.partner, [t.partner, t.walker, t.third], 0); // both are the partner's allies: only being the subject keeps one out
     await t.record();
     expect(t.sess.live.talkHold.about).toEqual([t.walker]);
     await t.mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, t.partner], content: "a strategy talk", kind: "strategy", promise: { what: "keep it between us", subject: t.third } });
-    expect(t.sess.live.talkHold.about).toEqual([t.third]);
-    walkAndSweep(t); // the walker was the old subject: now an ally, drawn in
-    expect(askedOf(t.sess, t.walker), "the old subject is not asked to go").toBeUndefined();
-    expect(t.sess.live.talkHold.joined[t.walker]).toMatchObject({ drawnIn: true });
+    expect(t.sess.live.talkHold.about, "the newest leads; what was said stays said").toEqual([t.third, t.walker]);
+    walkAndSweep(t); // the walker was named earlier in THIS talk: still asked to go
+    expect(askedOf(t.sess, t.walker), "the earlier subject is still unwelcome").toBeDefined();
     const u = await talk(81, "wf-81-new", "strategy", "walker", CLOSED_PARTNER);
     u.sess.alliances.add("pact", u.partner, [u.partner, u.walker, u.third], 0);
     await u.record();
@@ -69,6 +68,10 @@ describe("the rest of ORW-1604", () => {
     u.sess.recordHouseguestMove(u.third, ROOM);
     u.sess.talkWalkInSweep();
     expect(askedOf(u.sess, u.third), "the new subject is asked to go").toBeDefined();
+    // the talk ends: the list goes with it, and the next talk starts clean
+    t.sess.live.talkHold = undefined;
+    await t.mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, t.partner], content: "a strategy talk", kind: "strategy" });
+    expect(t.sess.live.talkHold?.about, "a new talk starts with no subject").toBeUndefined();
   }, 120_000);
 
   it("(1) a scene that names no one leaves the subject as it was", async () => {
