@@ -4345,13 +4345,27 @@ async def settle_at_display_now(owner, session_id) -> bool:
     return False
 
 
-async def _settle_pending_fold(owner, session_id, *, at_display: bool = False, upto_anchor=None) -> bool:
-    """ORW-1240: serialized per chat so a display settle and the next turn's settle never interleave (FIFO order holds)."""
+def _settle_lock(owner, session_id) -> asyncio.Lock:
+    """ORW-1240: the one per-chat lock the settles and `begin_turn_locked` share."""
     locks = _SETTLE_LOCKS.setdefault(_belt_key(owner), {})
     lock = locks.get(session_id)
     if lock is None:
         lock = locks[session_id] = asyncio.Lock()
-    async with lock:
+    return lock
+
+
+async def begin_turn_locked(owner, session_id) -> bool:
+    """ORW-1240: `fold_ledger.begin_turn` under the per-chat settle lock. A display settle still with the engine has marked its reply settled
+    before the call; a message arriving meanwhile (a "Try again" of that reply, or a new one) must read the marks only once that settle has
+    committed or failed (a failed one clears its marks), or a re-tell would stage no fold for a consequence that never landed."""
+    from src import fold_ledger as _fl
+    async with _settle_lock(owner, session_id):
+        return _fl.begin_turn(owner, session_id)
+
+
+async def _settle_pending_fold(owner, session_id, *, at_display: bool = False, upto_anchor=None) -> bool:
+    """ORW-1240: serialized per chat so a display settle and the next turn's settle never interleave (FIFO order holds)."""
+    async with _settle_lock(owner, session_id):
         return await _settle_pending_fold_locked(owner, session_id, at_display=at_display, upto_anchor=upto_anchor)
 
 
@@ -4405,7 +4419,7 @@ async def _settle_pending_fold_locked(owner, session_id, *, at_display: bool = F
         # where it is in the queue: it never holds back a shown reply's fold, and a truncate meanwhile still sees and discards it.
         at = None
         if at_display:
-            at, entry = _fl.pop_oldest_anchored_pending_fold(owner, session_id)
+            at, entry = _fl.pop_oldest_anchored_pending_fold(owner, session_id)  # `at`: the drafts that were ahead of it
         else:
             entry = _fl.pop_oldest_pending_fold(owner, session_id)
         if entry is None:

@@ -339,25 +339,35 @@ def pop_oldest_pending_fold(owner: Optional[str], session_id: Optional[str]) -> 
 
 
 def pop_oldest_anchored_pending_fold(owner: Optional[str], session_id: Optional[str]) -> tuple:
-    """ORW-1240: remove and return (index, entry) for the OLDEST entry with a row anchor, leaving every unanchored draft in place (so a
-    truncate during the settle still sees and discards it). (None, None) when there is none."""
+    """ORW-1240: remove and return (ahead, entry) for the OLDEST entry with a row anchor, leaving every unanchored draft in place (so a
+    truncate during the settle still sees and discards it). `ahead` is the list of drafts that were queued ahead of it, the only entries
+    older than it; a failed settle restores it relative to them (`requeue_pending_fold_at`). (None, None) when there is none."""
     key = _key(owner, session_id)
     q = _PENDING.get(key)
     if not q:
         return None, None
     for i, e in enumerate(q):
         if e.get("row_anchor"):
+            ahead = list(q[:i])
             q.pop(i)
             if not q:
                 del _PENDING[key]
-            return i, e
+            return ahead, e
     return None, None
 
 
-def requeue_pending_fold_at(owner: Optional[str], session_id: Optional[str], index: Optional[int], entry: dict) -> None:
-    """ORW-1240: put a failed entry back where it was taken from (`index` from `pop_oldest_anchored_pending_fold`; None = the front)."""
+def requeue_pending_fold_at(owner: Optional[str], session_id: Optional[str], ahead, entry: dict) -> None:
+    """ORW-1240: put a failed entry back AHEAD of every newer scene. The queue may have changed during the engine call (a truncate
+    discarded entries, a new turn staged one), so a numeric index captured before the call is not trusted: the entry goes right after the
+    last SURVIVING entry from `ahead` (the entries that were older than it when it was taken), else at the front. Every other entry, and
+    anything staged meanwhile, is newer and stays behind it. `ahead=None` = the front."""
     q = _PENDING.setdefault(_key(owner, session_id), [])
-    q.insert(min(index or 0, len(q)), entry)
+    older = {id(e) for e in (ahead or ())}
+    pos = 0
+    for i, e in enumerate(q):
+        if id(e) in older:
+            pos = i + 1
+    q.insert(pos, entry)
 
 
 def requeue_pending_fold_front(owner: Optional[str], session_id: Optional[str], entry: dict) -> None:

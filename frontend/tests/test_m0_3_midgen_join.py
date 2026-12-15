@@ -66,6 +66,7 @@ class _StubState:
         self.forced_script: list[dict] = []  # ORW-1144: scripted answers to a NON-streaming forced tool-call round (act-first): {"tool_calls": [{"name": ..., "args": {...}}]}; empty = no tool call
         self.rewrite_script: list[str] = []  # ORW-1623: scripted texts for the one check's REWRITE call (non-streaming, no tools; its last message is the production note); empty = the generic completion
         self.toast_reader = None  # ORW-1573: a callable(user_message) -> [{name, words}] answering the shown-toast reading; None = no tool call
+        self.utility_answer = None  # ORW-1240: a callable(request) -> str | None answering a NON-streaming helper call (e.g. the scene extraction); None or a None answer = the generic completion
         self.requests: list[dict] = []  # B13: every parsed request the stub saw (for pins that read what the narrator was handed)
 
     def pop(self):
@@ -110,7 +111,10 @@ class _StubHandler(BaseHTTPRequestHandler):
                 with STUB.lock:
                     msg = {"role": "assistant", "content": STUB.rewrite_script.pop(0)}
             offered = {((t or {}).get("function") or {}).get("name") for t in (req.get("tools") or [])}
-            if "readPlayerMessage" in offered:  # ORW-1290: the reading call (world first): a scripted proposal list, else no tool call (the reading falls back)
+            _ua = STUB.utility_answer(req) if (STUB.utility_answer and not offered) else None
+            if _ua is not None:  # ORW-1240
+                msg = {"role": "assistant", "content": _ua}
+            elif "readPlayerMessage" in offered:  # ORW-1290: the reading call (world first): a scripted proposal list, else no tool call (the reading falls back)
                 with STUB.lock:
                     rs = STUB.reading_script.pop(0) if STUB.reading_script else None
                 if rs:

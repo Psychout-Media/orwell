@@ -474,7 +474,7 @@ def test_the_route_schedules_the_settle_for_the_saved_reply():
     sched = src.index("schedule_settle_at_display(ctx.user, session, row_anchor=_saved_id)")
     assert 0 < sched - anchor < 1200
     helpers = (Path(__file__).resolve().parent.parent / "routes" / "chat_helpers.py").read_text()
-    assert "_fl_turn.begin_turn(user, session_id)" in helpers
+    assert "await _begin_turn_locked(user, session_id)" in helpers
 
 
 # ── second review round ─────────────────────────────────────────────────────────────────────────────
@@ -628,3 +628,78 @@ def test_a_truncate_during_the_display_settle_still_discards_a_draft_ahead(monke
     assert not fl.has_pending_fold(OWNER, sid), "the truncated draft never comes back"
     _run(al._settle_pending_fold(OWNER, sid))  # the next message's settle
     assert [a["content"] for a in applied] == ["the shown scene"]
+
+
+# ── takeover round (review: failed scenes keep their order; begin_turn under the per-chat lock) ─────────────────────────────
+
+def test_a_failed_scene_is_restored_ahead_of_newer_scenes(monkeypatch):
+    """[draft, older, newer] queued. The display settle takes `older`; while the engine call waits, a truncate of a later row discards the
+    draft but keeps `newer`; the call fails. `older` must go back AHEAD of `newer` (an index captured before the call would put it behind)."""
+    _capture(monkeypatch)
+    sid = "orw1240-failed-order"
+    sm = _session(sid)
+    fl.stage_pending_fold(OWNER, sid, content="a draft never shown", with_ids=["npc:3"], kind="bonding",
+                          consequence=None, felt_minutes=None, idempotency_key="k-draft")
+    sm.add_message(sid, ChatMessage("user", "the player talks", metadata={}))
+    fl.stage_pending_fold(OWNER, sid, content="the older scene", with_ids=["npc:3"], kind="bonding",
+                          consequence=None, felt_minutes=None, idempotency_key="k-older")
+    sm.add_message(sid, ChatMessage("assistant", "the older scene", metadata={}))
+    older_row = _last_row(sid)
+    assert fl.attach_row_anchor(OWNER, sid, older_row) is True
+    newer_row = _turn(sm, sid, "the newer scene", "k-newer")
+    sm.add_message(sid, ChatMessage("user", "a later message", metadata={}))
+    later_row = _last_row(sid)
+    assert [e["content"] for e in fl._PENDING[(OWNER, sid)]] == ["a draft never shown", "the older scene", "the newer scene"]
+
+    async def truncate_then_fail(*a, **k):
+        keep = sm.keep_count_before_message(sid, later_row)
+        sm.truncate_messages(sid, keep)
+        fl.discard_pending_fold(OWNER, sid, keep)  # drops the unanchored draft, keeps both anchored scenes
+        raise RuntimeError("engine blip")
+
+    from src import orwell_engine as oe
+    monkeypatch.setattr(oe, "record_interaction", truncate_then_fail)
+    _run(al._settle_pending_fold(OWNER, sid, at_display=True, upto_anchor=older_row))
+    assert [e["content"] for e in fl._PENDING[(OWNER, sid)]] == ["the older scene", "the newer scene"]
+    assert newer_row != older_row
+
+
+def test_a_try_again_overlapping_a_failing_display_settle_keeps_its_own_fold(monkeypatch):
+    """Two overlapping requests on one chat: the display settle of the shown reply is with the engine, and the player's "Try again" request
+    begins its turn meanwhile. The engine then fails, so the shown reply's consequence never landed: the re-told reply must stage its own fold.
+    Without the per-chat lock the retry reads the settle's provisional mark, counts as a re-tell and stages nothing (the turn gets no fold)."""
+    applied = _capture(monkeypatch)
+    sid = "orw1240-overlap"
+    sm = _session(sid)
+    row = _turn(sm, sid, "the shown scene", "k-1")
+    entered, fail_now = asyncio.Event(), asyncio.Event()
+
+    async def slow_fail(*a, **k):
+        entered.set()
+        await fail_now.wait()
+        raise RuntimeError("engine blip")
+
+    from src import orwell_engine as oe
+    monkeypatch.setattr(oe, "record_interaction", slow_fail)
+
+    async def retry_request():
+        await al.begin_turn_locked(OWNER, sid)  # the "Try again" request's turn begins
+        fl.stage_pending_fold(OWNER, sid, content="the re-told scene", with_ids=["npc:3"], kind="bonding", consequence=None,
+                              felt_minutes=None, idempotency_key="k-2")
+        sm.add_message(sid, ChatMessage("assistant", "the re-told scene", metadata={}))
+        fl.attach_row_anchor(OWNER, sid, _last_row(sid))
+
+    async def _go():
+        settle = asyncio.get_running_loop().create_task(al._settle_pending_fold(OWNER, sid, at_display=True, upto_anchor=row))
+        await entered.wait()
+        _try_again(sm, sid, row)  # the truncate lands while the settle is with the engine
+        retry = asyncio.get_running_loop().create_task(retry_request())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        fail_now.set()
+        await settle
+        await retry
+
+    _run(_go())
+    assert applied == []
+    assert "the re-told scene" in [e["content"] for e in fl._PENDING.get((OWNER, sid), [])], "the re-told reply carries the turn's fold"
