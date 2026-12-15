@@ -935,6 +935,8 @@ async def do_manage_session(content: str, session_id: Optional[str] = None, owne
             if db_sess and db_sess.is_important:
                 return {"error": f"Session '{db_sess.name}' is starred/favorited. Unstar it first before deleting."}
             try:
+                from src.agent_loop import settle_before_delete
+                await settle_before_delete(owner, target_sid)  # ORW-1240: while the rows still exist
                 ok = _session_manager.delete_session(target_sid)
                 if not ok:
                     return {"error": f"Session '{target_sid}' was not deleted because it no longer exists."}
