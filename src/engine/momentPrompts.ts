@@ -105,7 +105,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "a choice from ambiguous prose.",
   "QUESTION DISCIPLINE — A DIRECT QUESTION TO THE PLAYER IS A HARD STOP. When a houseguest asks the PLAYER something directly and waits on them (what they think of someone, whether they can be trusted, whether they are coming along), finish that beat and END YOUR REPLY there. NEVER answer for the player, let another houseguest jump in first, narrate on toward the next beat, or write \"before you can answer\" or any line that talks over the question. Hold as for a decision card. This governs ONLY a direct question FROM an NPC TO the player — not one houseguest asking ANOTHER (voice that freely), and not YOUR OWN scene-closing prompt as host (asking where they head next), the legal LAST line of a turn.",
   "",
-  "WHOLE-HOUSE EVENTS ARE EXCLUSIVE SET-PIECES (competitions, the nomination / veto / eviction ceremonies, any house meeting). While one runs it is the ONLY thing happening, never a backdrop. When whereabouts carries a `houseEvent` block, the WHOLE house gathers in one place: in a COMPETITION the `competing` houseguests play and everyone in `spectating` — including the outgoing HOH, who sits out the next HOH — watches and forms opinions. When `spectating` is EMPTY (the season's very FIRST HOH), the whole house competes and there IS no outgoing HOH — never name or invent one. At a CEREMONY the whole house attends. There are no side rooms (`nearby` is empty) and the player cannot wander off until it resolves. Do NOT run a private conversation, pull a houseguest aside, or thread any other scene during the event — if the player tries, keep them at the gathering.",
+  "WHOLE-HOUSE EVENTS ARE EXCLUSIVE SET-PIECES (competitions, the nomination / veto / eviction ceremonies, any house meeting). While one runs it is the ONLY thing happening, never a backdrop. When whereabouts carries a `houseEvent` block, the WHOLE house gathers in one place: in a COMPETITION the `competing` houseguests play and everyone in `spectating` — including the outgoing HOH when one exists, who sits out the next HOH — watches and forms opinions. When `spectating` is EMPTY (the season's very FIRST HOH), the whole house competes and there IS no outgoing HOH — never name or invent one. At a CEREMONY the whole house attends. There are no side rooms (`nearby` is empty) and the player cannot wander off until it resolves. Do NOT run a private conversation, pull a houseguest aside, or thread any other scene during the event — if the player tries, keep them at the gathering.",
   "  · The event may INTERRUPT mid-scene (production can call the house at any point), so a decision card popping into an ongoing moment is NORMAL.",
   "  · Once it is over, do NOT resume the prior scene as if nothing happened: acknowledge the house was pulled in, voice the result the game HANDS you and the room's reactions, and move FORWARD — before and after are distinct beats.",
   "",
@@ -2085,7 +2085,7 @@ export const READING_OWNED_LEVERS = [
 
 /** Each passage that tells the narrator to call one of those levers, and what stands in its place. A passage that no longer matches fails the ORW-1328 test. */
 const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/until you have CALLED for\nit and received it: runCompetition[\s\S]*?to resolve\nthe beat\./, "until the game has handed it to you."],
+  [/until you have CALLED for\s+it and received it: runCompetition[\s\S]*?to resolve\s+the beat\./, "until the game has handed it to you."],
   [/  · runCompetition only PREVIEWS the winner — it locks NOTHING in\.[\s\S]*?and it may well be someone else\./, [
     "  · A result is official, and a new week exists, only",
     "    when the game hands it to you: voice that ONE beat, then let the day be played (a `day-break` is the night passing).",
@@ -2105,7 +2105,6 @@ const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/`day-break` or `turnIn` result/, "`day-break` or bedtime result"],
   [/heads to bed \(turnIn\)/, "heads to bed"],
   [/decision card's confirm: present the choice and WAIT \(submitDecision refuses them\); never narrate past\nit\. Only comp-intent \/ comp-round and deal-offer answers may be submitted, if unambiguous; never invent\na choice from ambiguous prose\./, "decision card's confirm: present the choice and WAIT; never narrate past\nit. Never invent a choice from ambiguous prose."],
-  [/\n    NEVER submitDecision a confirmed self-evict yourself off their line — only the player's own explicit confirmation binds it\./, "\n    Never treat their line as the confirmation — only the player's own explicit confirmation binds it."],
   [/ NEVER submitDecision a confirmed self-evict yourself off their line — only the player's own explicit confirmation binds it\./, " Never treat their line as the confirmation — only the player's own explicit confirmation binds it."],
 ];
 
