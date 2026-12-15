@@ -49,6 +49,9 @@ describe("nobody steps in on a private talk (TC-6.2), unless they break in (ORW-
     const gate = head.indexOf("if (onPrivate && (!this.talkBreakInEnabled || onPrivate.npc === PLAYER || live.talkHold?.brokenIn !== undefined)) return null");
     expect(gate).toBeGreaterThan(0);
     expect(gate, "the gate comes before any ranking").toBeLessThan(head.indexOf("rankApproaches"));
-    expect(head.indexOf("this.breaksInNow(best.npc, onPrivate.npc, best.urgency)"), "on a private word only the most urgent want, and only one who would, breaks in").toBeGreaterThan(head.indexOf("rankApproaches"));
+    // ORW-1535 (rate call): on a private word every rested houseguest with a want is asked whether they would break in, and the most pressing of those who would is the one (it was only the single most urgent want before).
+    const ask = head.indexOf("this.breaksInNow(c.npc, onPrivate.npc, u)");
+    expect(ask, "each candidate is asked whether they would break in").toBeGreaterThan(head.indexOf("rankApproaches"));
+    expect(head.indexOf("if (!who) return null"), "nobody who would break in means no approach").toBeGreaterThan(ask);
   });
 });
