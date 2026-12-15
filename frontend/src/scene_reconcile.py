@@ -4,9 +4,8 @@ Prod 2026-11-28 03:54 to 04:05Z: the story and the player had three houseguests 
 engine and the beat never moved, because nothing ever resolved the disagreement: the system only re-asserted the engine and repeated it. This module is the missing step.
 
 * `note_contradiction` / `note_clean_turn` count how many turns in a row the same disagreement (the same room, overlapping names) shows up. One count per turn, however many guards see it.
-* `reground_allowed` is the "never the same fact twice in a row" gate: the first sighting is re-grounded once, a repeat is handed to `reconcile` instead of nagging again.
-* `reconcile` resolves a repeated disagreement. A person who is awake, in the house, within `MAX_HOPS` rooms and let in is walked over through the engine's own `moveHouseguest` (the engine stays the
-  authority and refuses an illegal move); the narrator is told to voice the arrival. A person who cannot come (asleep, gone, too far, a closed door) is explained once, with the real options.
+* `reground_allowed` is the "never the same fact twice in a row" gate: the first sighting is re-grounded once; a repeat is skipped (ORW-1288 removed the `reconcile` step that used to walk the
+  person over from the narration: presence changes only through the engine, and the one check's presence wall writes the reply again).
 * `regroup` is the logged ops entry point (dry run or commit) for a live save, so nobody needs an ad hoc script. `frontend/scripts/orwell_regroup.py` calls it.
 
 Deterministic, no model. Fail-open: any hiccup returns a no-op outcome and the old re-ground stands."""
@@ -77,7 +76,7 @@ def hops(a: str, b: str) -> Optional[int]:
 
 
 # ── the repeat counter (one count per turn) ──────────────────────────────────────────────────────
-_STREAK: dict = {}   # user key -> {"room", "names": set, "count", "token", "handled"}
+_STREAK: dict = {}   # user key -> {"room", "names": set, "count", "token"}
 
 
 def _k(user) -> str:
@@ -113,12 +112,12 @@ def note_contradiction(user, token, room: str, names: Iterable[str]) -> int:
     if cur and cur["room"] == room and cur["names"] & names:
         cur.update(names=cur["names"] | names, count=cur["count"] + 1, token=token)
         return cur["count"]
-    _STREAK[k] = {"room": room, "names": names, "count": 1, "token": token, "handled": None}
+    _STREAK[k] = {"room": room, "names": names, "count": 1, "token": token}
     return 1
 
 
 def note_clean_turn(user, token) -> None:
-    """A turn with no disagreement ends the streak (a handled one is over, a slip that did not repeat is forgotten)."""
+    """A turn with no disagreement ends the streak (a slip that did not repeat is forgotten)."""
     cur = _STREAK.get(_k(user))
     if cur and cur["token"] is not token:
         _STREAK.pop(_k(user), None)
@@ -129,117 +128,10 @@ def count(user) -> int:
     return cur["count"] if cur else 0
 
 
-def handled(user) -> Optional[str]:
-    """How the standing disagreement was already resolved ("committed" or "explained"), or None."""
-    cur = _STREAK.get(_k(user))
-    return cur.get("handled") if cur else None
-
-
-def mark_handled(user, mode: str) -> None:
-    cur = _STREAK.get(_k(user))
-    if cur:
-        cur["handled"] = mode
-
-
 def reground_allowed(user) -> bool:
-    """Never re-ground the same fact twice in a row: true for the first sighting only. A repeat goes to `reconcile`, and once it was resolved the plain nag stays off."""
+    """Never re-ground the same fact twice in a row: true for the first sighting only. A repeat is silently skipped (nothing resolves it from the narration any more, ORW-1288)."""
     cur = _STREAK.get(_k(user))
     return not cur or cur["count"] < REPEAT_TURNS
-
-
-def should_reconcile(user) -> bool:
-    cur = _STREAK.get(_k(user))
-    return bool(cur) and cur["count"] >= REPEAT_TURNS and not cur.get("handled")
-
-
-# ── resolving it ──────────────────────────────────────────────────────────────────────────────
-def _join(names) -> str:
-    names = [str(n) for n in names]
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-
-
-def _room_word(room: str, room_names=None) -> str:
-    nm = (room_names or {}).get(room) if isinstance(room_names, dict) else None
-    return nm.strip() if isinstance(nm, str) and nm.strip() else str(room).replace("-", " ")
-
-
-def committed_directive(names, room, room_names=None) -> str:
-    return ("ENGINE TRUTH, SCENE RECONCILED: the engine has just walked " + _join(names) + " into " + _room_word(room, room_names) + ", where the player is, so the scene you and the player were "
-            "playing is now real. Voice their arrival in one short beat, then play on with them here and move the story forward. Do not re-explain where they were and do not question the scene again.")
-
-
-def explained_directive(refused, room, here_names=(), room_names=None) -> str:
-    why = "; ".join(f"{n} {r}" for n, r in refused)
-    left = (" The people actually here are " + _join(here_names) + ".") if here_names else ""
-    return ("SAY THIS ONCE, THEN MOVE ON: the scene the player described cannot happen as told in " + _room_word(room, room_names) + " (" + why + ")." + left + " Tell the player plainly in one or two "
-            "lines why, then offer the real options: walk over to them, wait until they can come, or carry on with who is here. Do not stage them in this room and do not repeat this explanation on later turns.")
-
-
-def _id_of(state: dict, name: str) -> Optional[str]:
-    for h in (state.get("house") or []):
-        if isinstance(h, dict) and h.get("name") == name and h.get("id"):
-            return str(h["id"])
-    return None
-
-
-def _status_of(state: dict, name: str) -> str:
-    for h in (state.get("house") or []):
-        if isinstance(h, dict) and h.get("name") == name:
-            return str(h.get("status") or "active")
-    return "gone"
-
-
-def _asleep(state: dict) -> set:
-    return {str(a.get("name")) for a in (state.get("asleep") or []) if isinstance(a, dict) and a.get("name")}
-
-
-async def reconcile(user, room: str, names: Iterable[str], state: dict, engine, *, npc_rooms: Optional[dict] = None, room_names=None, here_names=()) -> dict:
-    """Resolve a repeated disagreement. Returns {"mode": "committed"|"explained"|"none", "moved": [names], "refused": [(name, reason)], "directive": str, "beatSeq": last move result}. Never raises.
-    `engine` is `src.orwell_engine` (or a stand-in with `move_houseguest(id, room, user=)`)."""
-    out = {"mode": "none", "moved": [], "refused": [], "directive": "", "last": None}
-    try:
-        npc_rooms = npc_rooms or {}
-        sleepers = _asleep(state)
-        moved, refused = [], []
-        for name in sorted({str(n) for n in names})[:MAX_PEOPLE]:
-            st = _status_of(state, name)
-            hid = _id_of(state, name)
-            if st != "active" or not hid:
-                refused.append((name, "has already left the house"))
-                continue
-            if name in sleepers:
-                refused.append((name, "has turned in and is asleep"))
-                continue
-            known = npc_rooms.get(name)
-            if known:
-                d = hops(str(known), room)
-                if d is not None and d > MAX_HOPS:
-                    refused.append((name, "is too far across the house to be here"))
-                    continue
-            try:
-                res = await engine.move_houseguest(hid, room, user=user)
-            except Exception as e:  # failsoft-ok: scene-reconcile (recorded RED; the person is explained below as unable to come, the loop never retries blind)
-                from src import log_rings as _lr
-                _lr.record_soft_failure("scene-reconcile:move", e, corrected="explained", user=user)
-                refused.append((name, "could not get here just now"))
-                continue
-            status = res.get("status") if isinstance(res, dict) else None
-            if status in ("moved", "noop"):
-                moved.append(name)
-                out["last"] = res
-            else:
-                refused.append((name, "is behind a door that stays shut to this scene"))
-        out["moved"], out["refused"] = moved, refused
-        if moved:
-            out["mode"] = "committed"
-            out["directive"] = committed_directive(moved, room, room_names)
-        if refused:
-            tail = explained_directive(refused, room, here_names, room_names)
-            out["mode"] = out["mode"] if moved else "explained"
-            out["directive"] = (out["directive"] + "\n" + tail) if moved else tail
-    except Exception as e:  # failsoft-ok: scene-reconcile is a repair step; on any hiccup the old re-ground path stands
-        logger.warning("[orwell] scene reconcile skipped: %s: %s", type(e).__name__, e)
-    return out
 
 
 # ── the ops entry point ──────────────────────────────────────────────────────────────────────

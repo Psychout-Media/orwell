@@ -41,15 +41,33 @@ def test_stop_serve_refuses_an_option_host_and_guards_a_good_one(monkeypatch):
     assert sent and " -- gpu-box " in sent[0]
 
 
-def test_the_endpoint_fallback_is_an_exact_host_and_port():
-    import inspect
+def test_the_endpoint_fallback_is_an_exact_host_and_port(monkeypatch):
+    """ORW-1629: drives the real `_delete_endpoint_for_task` against a stubbed client: a 'host:8080' endpoint is not deleted for a 'host:80' serve, and a 'host:80' one is (the scheme may differ)."""
     from src import cookbook_serve_lifecycle as c
-    src = inspect.getsource(c)
-    assert "hostport in (e.get(" not in src
-    import re
-    host, port = "h", 80
-    pat = lambda url: re.match(r"^[a-z]+://" + re.escape(f"{host}:{port}") + r"(?:[/?#]|$)", url)
-    assert pat("http://h:80/v1") and not pat("http://h:8080/v1")
+    deleted = []
+    eps = [{"id": "near", "base_url": "https://gpu-box:8080/v1"}, {"id": "exact", "base_url": "https://gpu-box:80/v1"}]
+
+    class R:
+        status_code = 200
+        content = b"[]"
+        def json(self):
+            return eps
+
+    class Client:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, **kw): return R()
+        async def delete(self, url, **kw):
+            deleted.append(url.rsplit("/", 1)[-1]); return R()
+
+    monkeypatch.setattr(c, "in_process_client", lambda *a, **k: Client())
+    task = {"remoteHost": "user@gpu-box", "payload": {"_cmd": "serve --port 80"}}
+    asyncio.run(c._delete_endpoint_for_task(task))
+    assert deleted == ["exact"]
+    deleted.clear()
+    eps[1:] = []  # only the 8080 endpoint is registered
+    asyncio.run(c._delete_endpoint_for_task(task))
+    assert deleted == []
 
 
 def test_cookbook_helper_ssh_lines_refuse_an_option_host_and_guard_a_good_one():
