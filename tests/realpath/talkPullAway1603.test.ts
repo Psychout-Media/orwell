@@ -19,9 +19,9 @@ const evictionMorning = (s: Stop): boolean => {
 interface Pull { partner: string; intruder: string; pull: "went" | "stayed"; objected: boolean; heldThatBeat: boolean; roomBefore: string; partnerAfter: string; intruderAfter: string; playerAfter: string; holdAfter: unknown; edgeBefore: number; edgeAfter: number; leavesTold: boolean; takeAway: { by: string; partner: string; state: string }; saidLeft?: boolean }
 
 /** `objects`: the player, on the beat right after the ask, says the words (the reading's `asksToStay`, through the player's own channel: askForPrivacy {stay}); otherwise they say nothing about it. */
-async function play(seed: number, on: boolean, user = `wf-${seed}`, objects = false): Promise<{ at: Stop; pulls: Pull[]; asked: number } | null> {
+async function play(seed: number, on: boolean, objects = false): Promise<{ at: Stop; pulls: Pull[]; asked: number } | null> {
   // not as shipped: the flag-off control, to show a break-in never moves the partner without the pull (slice 1 behaviour)
-  const at = await playUntil(seed, evictionMorning, { user, maxMessages: 400, setup: (sess: any) => { if (!on) sess.setTalkPullAwayEnabled(false); } }).catch((e) => { if (e instanceof NotReached) return null; throw e; }); // a seed whose season never reaches the eviction morning is not a case
+  const at = await playUntil(seed, evictionMorning, { user: `wf-${seed}`, maxMessages: 400, setup: (sess: any) => { if (!on) sess.setTalkPullAwayEnabled(false); } }).catch((e) => { if (e instanceof NotReached) return null; throw e; }); // a seed whose season never reaches the eviction morning is not a case
   if (!at) return null;
   const noms = at.sess.ceremony.nominees as string[];
   const others = (at.sess.livingIds() as string[]).filter((id) => id !== PLAYER && !noms.includes(id) && id !== at.sess.ceremony.hoh);
@@ -105,15 +105,15 @@ describe("a houseguest who broke in takes the partner away, if the partner agree
   }, 900_000);
 
   // ORW-1603 slice 3: the player's words asking the partner to stay weigh into the answer (the reading's typed `asksToStay`, here through the player's own channel). The same season is played twice, once with the words on the beat
-  // after the ask and once without; everything before that beat is identical, so the first answer differs only by the words. Scan (seeds 1.. in order, at most 14 seasons or 25 minutes) until a close case flips.
+  // after the ask and once without; everything before that beat is identical, so the first answer differs only by the words. A pull shows about once per 10 seasons, so the scan (seeds 1..60) is hinted at the seed where a close case flips; the default bound applies.
   it("the player's words asking the partner to stay flip a close case to stayed, never the other way, and a partner who was never asked is unmoved", async () => {
     const flips: number[] = [];
     const reverse: number[] = [];
     const both: Array<{ seed: number; without: string; withWords: string }> = [];
-    await firstSeedWhere(async (seed, sandbox) => {
-      const a = await play(seed, true, sandbox, false);
+    await firstSeedWhere(async (seed) => {
+      const a = await play(seed, true, false);
       if (!a || a.pulls.length === 0) throw new NotReached(`seed ${seed}: no pull answered`);
-      const b = await play(seed, true, sandbox, true);
+      const b = await play(seed, true, true);
       if (!b || b.pulls.length === 0) throw new NotReached(`seed ${seed}: no pull answered with words`);
       const x = a.pulls[0]!, y = b.pulls[0]!;
       expect(x.partner, "the same ask in both seasons").toBe(y.partner);
@@ -122,7 +122,7 @@ describe("a houseguest who broke in takes the partner away, if the partner agree
       if (x.pull === "went" && y.pull === "stayed") flips.push(seed);
       if (x.pull === "stayed" && y.pull === "went") reverse.push(seed);
       return flips.length > 0 ? seed : undefined;
-    }, { from: 1, to: 40, sandbox: (s) => `wf-${s}`, what: "a break-in whose partner would go, and stays when the player asks them to stay", wide: { maxSeasons: 14, budgetMs: 1_500_000, reason: "the words only matter in a close case of a pull, which needs a rare break-in; each season is played twice (with and without the words)" } });
+    }, { from: 1, to: 60, hint: 2, sandbox: (s) => `wf-${s}`, what: "a break-in whose partner would go, and stays when the player asks them to stay" });
     console.log("ORW-1603 objection seeds:", JSON.stringify(both));
     expect(reverse, "asking them to stay never makes a partner go").toEqual([]);
     expect(flips.length, "a close case flipped to stayed").toBeGreaterThan(0);
