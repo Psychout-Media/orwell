@@ -26,3 +26,10 @@ def test_orw261_a_chosen_tell_is_voiced_not_invented():
     s = ch._interruption_steer({"interruption": {"npc": "the Role", "desire": "check-in", "tells": "They tell you, in confidence and in their own words, that they are X."}})
     assert "choose to confide" in s and "that they are X." in s and "Add no outcome" in s
     assert "choose to confide" not in ch._interruption_steer({"interruption": {"npc": "the Role", "desire": "check-in"}})
+
+
+def test_orw1535_a_break_in_on_a_private_word_is_voiced_and_never_speaks_for_the_player():
+    s = ch._interruption_steer({"interruption": {"npc": "the Nominee", "desire": "plea", "breaksInOn": "the Partner"}})
+    assert "breaks in on the player's private word with the Partner" in s and "engine-decided" in s
+    assert "Do not speak or decide for the player" in s and "invent no outcome" in s
+    assert "breaks in" not in ch._interruption_steer({"interruption": {"npc": "the Nominee", "desire": "plea"}})

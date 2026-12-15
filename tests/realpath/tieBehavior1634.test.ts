@@ -33,10 +33,11 @@ function reach(seed: number, sandbox: string): { g: PlayedGame; hoh: string; rel
 
 describe("a family tie shapes the HOH's nomination (played)", () => {
   it("the HOH's push toward their relative is the family shield, and the relative is not on the block", () => {
-    const at = firstSeedWhereSync((seed, sandbox) => reach(seed, sandbox), { from: 1, to: 24, hint: 3, sandbox: (s) => `orw1634-tie-${s}`, what: "a played week with a family-tied houseguest holding the HOH" });
+    const at = firstSeedWhereSync((seed, sandbox) => reach(seed, sandbox), { from: 1, to: 24, hint: 3, sandbox: (s) => `orw1634-tie-${s}`, what: "a played week with a family-tied houseguest holding the HOH",
+      wide: { maxSeasons: 24, budgetMs: 1_200_000, reason: "ORW-1645: pre-show ties are rare by design (ORW-132), so most casts have no family tie; such a seed is refused at casting, before any play, so trying the whole range costs little" } });
     const { g, hoh, relative } = at.at;
     expect(g.s.tieNomPushFor(relative as never, hoh as never)).toBe(TIE_BEHAVIOR.family.nominationPush);
     expect(g.s.tieNomPushFor(relative as never, hoh as never)).toBeLessThan(0);
     expect((g.s.snapshot() as unknown as { live: Live }).live.nominees ?? [], "the HOH did not nominate their relative").not.toContain(relative);
-  }, 600_000);
+  }, 1_500_000);
 });
