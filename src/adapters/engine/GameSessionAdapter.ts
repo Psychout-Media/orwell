@@ -9496,7 +9496,9 @@ export class GameSessionAdapter implements GameSession {
     live.talkHold = cur ? { ...live.talkHold!, until, private: true } : { npc, room: here, until, private: true, scene: true as const, since: this.absHour() };
     // ORW-1604: what the talk is (the private kind of its latest such scene; a casual scene inside a private talk does not make it casual) and whom its scenes were about, for whoever walks in (engine-only)
     if (topic) live.talkHold.topic = topic;
-    if (about?.length) live.talkHold.about = [...new Set([...(live.talkHold.about ?? []), ...about])].slice(-6);
+    // ORW-1604 (change of subject): a scene that names someone is what the talk is about NOW, so the newest subject leads the list. What was said stays said, though: anyone already named in THIS talk stays unwelcome
+    // until it ends (the hold, and its list, go with the talk; a new talk starts clean). Capped at 6, the oldest names dropping first. A scene that names no one leaves the subject as it was.
+    if (about?.length) live.talkHold.about = [...new Set([...about, ...(live.talkHold.about ?? [])])].slice(0, 6);
   }
   /** ORW-1169: who the player is in a one-to-one talk with now (a view; null when none), with what the partner asked of one who walked in, for this turn's reply. */
   private privateTalkView(): { with: NamedRef; room: string; asked: Array<{ name: string; left: boolean }>; drawnIn: string[] } | null {
@@ -9544,11 +9546,16 @@ export class GameSessionAdapter implements GameSession {
     const allied = (a: EntityId, b: EntityId): boolean => this.alliances.shared(a, b).some(knows) || this.deals.open().some((d) => d.parties.includes(a) && d.parties.includes(b) && d.parties.includes(partner));
     const mine = new Set([...this.alliances.forMember(partner), ...this.alliances.forMember(PLAYER)].map((a) => a.id));
     const e = this.rel.edge(partner, id);
+    // ORW-1604: an ALLY is also in the same bloc (the engine's own derived read, `detectBlocs`) or a high-trust bond: the holder's own (trust + affinity) / 2 of them at the bar where the engine forms an alliance.
+    const c = this.ctx();
+    const blocs = this.live ? detectBlocs({ rel: this.rel, active: this.live.active, ...(c.loyaltyOf ? { loyaltyOf: c.loyaltyOf } : {}), ...(c.allianceTie ? { tieBoost: c.allianceTie } : {}) }) : [];
+    const sameBloc = (a: EntityId, b: EntityId): boolean => blocs.some((x) => x.members.includes(a) && x.members.includes(b));
+    const trusts = (from: EntityId, to: EntityId): boolean => { const r = this.rel.edge(from, to); return (r.trust + r.affinity) / 2 >= RELATIONSHIP_CONSTANTS.thresholds.alliance; };
     return walkInTake({
       ...(hold.topic !== undefined ? { topic: hold.topic } : {}),
       isTarget: (hold.about ?? []).includes(id),
-      allyOfPartner: allied(id, partner),
-      allyOfPlayer: allied(id, PLAYER),
+      allyOfPartner: allied(id, partner) || sameBloc(id, partner) || trusts(partner, id),
+      allyOfPlayer: allied(id, PLAYER) || sameBloc(id, PLAYER) || trusts(id, PLAYER),
       partnerThreat: e.threat,
       partnerAffinity: e.affinity,
       partnerAgainst: (this.live?.agendas?.[partner]?.goals ?? []).some((g) => g.status === "active" && g.target === id && (g.kind === "get-them-out" || g.kind === "revenge" || g.kind === "long-con")),
@@ -10717,7 +10724,9 @@ export class GameSessionAdapter implements GameSession {
     this.notePairDeparture(priv ? [here, theirRoom] : [theirRoom], npc, dest);
     // ORW-836: the hold is written BEFORE the walk. The walk persists (the commit funnel runs the movement tick), and a hold written after it meant the tick seated others into the room the two were walking into.
     // ORW-1599: `since` is when the two ARRIVE (the walk's game minutes on), so the arrival window still stands at the walk's own save and the tick it may run.
-    const askedHold: NonNullable<typeof live.talkHold> = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv, since: priv && dest !== here ? now + walkMinutes(here, dest) / 60 : now };
+    // ORW-1604: the ask itself can name what the word is about (`req.about`): a living houseguest other than the two of them. That is the talk's subject from the start, before any scene of it names one.
+    const askedAbout = priv ? [...new Set(req.about ?? [])].filter((x): x is EntityId => typeof x === "string" && x !== PLAYER && x !== npc && this.isActiveNpc(x)).slice(0, 6) : [];
+    const askedHold: NonNullable<typeof live.talkHold> = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv, since: priv && dest !== here ? now + walkMinutes(here, dest) / 60 : now, ...(askedAbout.length ? { about: askedAbout } : {}) };
     live.talkHold = askedHold;
     // ORW-1599: the houseguest is placed BEFORE the player's walk. That walk persists, and in the live runtime the commit runs the movement tick right there; a houseguest still in
     // the old room then read as "the partner left" (ORW-1194), the hold was dropped mid-walk, and the tick seated others in the room the two were walking into.
@@ -13778,6 +13787,9 @@ export class GameSessionAdapter implements GameSession {
       ...(carried ? { keepCharacter: false } : {}),
       ...(priorCastNames && priorCastNames.length ? { priorCastNames } : {}),
       ...(priorHouseThemes && priorHouseThemes.length ? { priorHouseThemes } : {}),
+      // ORW-509: the dead season's world picks must ride `effReq` too, or the registry's restart door (the live path) builds the next
+      // season in a fresh sandbox with NO world memory (only the standalone in-place restart below read `worldCarried`).
+      ...(worldCarried ? { avoidWorld: worldCarried } : {}),
       // 0104 (R4) — signal a SAME-CHARACTER return so the registry folds this user's notoriety into the
       // new cast's day-one reads. Derived from `keepCharacter` here because the line above strips it to
       // false (the fresh session has no prior house to carry from, so the flag would otherwise be lost).
@@ -13867,6 +13879,7 @@ export class GameSessionAdapter implements GameSession {
     const seed = adopt ? adopt.seed : (effReq.seed ?? entropySeed());
     this.gameSeed = seed; // B60/E12: every per-moment rng below keys off the GAME's seed
     this.eventSalt = null; // ORW-1624: a new game gets a new salt
+    this.seasonSeedSink?.(seed); // ORW-853: the player-action stream is keyed on the season too
     this.worldAvoid = effReq.avoidWorld ?? worldCarried ?? {};
     // The producer persona (producer-persona feature): keep the producer the player has been interviewing
     // with if one was already established pre-game; otherwise bind it to the season seed so a direct
@@ -14305,6 +14318,7 @@ export class GameSessionAdapter implements GameSession {
     const seed = req.seed ?? entropySeed();
     this.priorNames = new Map(); // ORW-463: a (re-)warmed cast is a new cast: names the last one carried must not rewrite its prose
     this.gameSeed = seed;
+    this.seasonSeedSink?.(seed); // ORW-853: the player-action stream is keyed on the season too
     if (this.producerSeed === null) this.producerSeed = seed; // keep the casting producer stable pre-game
     const portraitStyleAnchor = STYLE_ANCHOR_VARIANTS[
       new SeededRandom(hashSeed(`${seed}:portrait-style`)).int(STYLE_ANCHOR_VARIANTS.length)
@@ -16277,6 +16291,9 @@ export class GameSessionAdapter implements GameSession {
       // the calibration/golden harness ⇒ absent ⇒ the base 12-mechanic draw ⇒ byte-identical).
       ...(this.compMechanicsPlusEnabled ? { expandedComps: true as const } : {}),
       ...(this.compMechanicsPlusEnabled && this.compMechanicsMoreEnabled ? { moreComps: true as const } : {}),
+      // ORW-509: the previous seasons' mechanics (season memory), so this season's draw opens on the ones they never played. Only a
+      // carried/handed-in memory sets it (a confirmed restart or `avoidWorld`); a fresh install or a headless run has none => byte-identical.
+      ...(this.compMechanicsPlusEnabled && (this.worldAvoid.compMechanics?.length ?? 0) > 0 ? { priorCompMechanics: this.worldAvoid.compMechanics! } : {}),
       // 0127: blend a hybrid comp's secondary aptitude into its outcome — present ONLY when enabled (off in
       // the calibration/golden harness ⇒ absent ⇒ pure single-stat resolution ⇒ byte-identical).
       ...(this.compMixedEnabled ? { mixedComps: true as const } : {}),
@@ -16426,7 +16443,18 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1535: on a private word only the most urgent want breaks in (a goal, news or missing the player waits for the talk to end), and only when this houseguest would; a held one waits too (nothing spent).
     let picked: { npc: EntityId; desire: string; q?: string; breakIn?: true } | null = picked0;
     if (onPrivate) {
-      if (!picked || !best || picked.npc !== best.npc || picked.desire !== best.desire || !this.breaksInNow(best.npc, onPrivate.npc, best.urgency)) return null;
+      // ORW-1535 (rate call): every rested houseguest with a want of any kind may break in (a want under the threshold counts as AT it: only a rested one, no extra push); the most pressing of those who would is the one. A goal, news or missing the player still waits for the talk to end.
+      let who: { npc: EntityId; desire: Desire; urgency: number } | null = null;
+      for (const c of cands) {
+        const raw = desireUrgency({ desire: c.desire, drive: c.drive, hoursUntil: until, hoursSinceApproach: c.hoursSinceApproach, ...(c.presses ? { presses: c.presses } : {}) });
+        const rested = c.hoursSinceApproach === undefined || c.hoursSinceApproach >= DESIRE.cooldownHours;
+        if (raw < DESIRE.threshold && !rested) continue;
+        const u = Math.max(DESIRE.threshold, raw);
+        if (!this.breaksInNow(c.npc, onPrivate.npc, u)) continue;
+        if (!who || u > who.urgency + 1e-12 || (Math.abs(u - who.urgency) <= 1e-12 && c.npc < who.npc)) who = { npc: c.npc, desire: c.desire, urgency: u };
+      }
+      if (!who) return null;
+      picked = { npc: who.npc, desire: who.desire, ...(played ? { q: qOf(who.npc, who.desire) } : {}) };
       if ((played && today >= DESIRE.perDay.max) || streakHolds(live.approachStreak, picked.desire, this.absHour()) || (this.minuteMapOn() && !this.playerRoomHasRoom())) return null;
       picked = { ...picked, breakIn: true as const };
     }
@@ -16444,7 +16472,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.live?.talkHold?.deferredAt === this.absHour()) return false; // ORW-1535: a kept-out houseguest just came in this stretch: one entrance per stretch
     const c = this.agendaCharacterOf(id);
     const jitter = ((hashSeed(`${this.gameSeed ?? ""}:talk-break-in:${id}:${partner}:${Math.floor(this.absHour() / TALK_WALK_IN.slotHours)}`) % 1000) / 1000 - 0.5) * TALK_BREAK_IN.jitter;
-    return breaksIn({ urgency, threshold: DESIRE.threshold, boldness: boldnessOf(c?.archetype, c?.strategyStyle), threat: Math.max(this.rel.edge(id, PLAYER).threat, this.rel.edge(id, partner).threat) }, jitter);
+    return breaksIn({ urgency, threshold: DESIRE.threshold, boldness: boldnessOf(c?.archetype, c?.strategyStyle), threat: Math.max(this.rel.edge(id, PLAYER).threat, this.rel.edge(id, partner).threat), bondToPartner: (this.rel.edge(id, partner).affinity + this.rel.edge(id, partner).trust) / 2 }, jitter);
   }
   /**
    * ORW-1535: `id` broke in on the private word: once a talk, a plain witnessed event for the three of them (the scene that follows folds through recordInteraction as any scene does).
@@ -16942,6 +16970,9 @@ export class GameSessionAdapter implements GameSession {
    *  social graph). Only invoked when the deal-depth layer is on (the ledger gates `reputation` on it), so
    *  an unwired / flag-off game is byte-identical. */
   setDealReputationSink(fn: (honorer: EntityId, other: EntityId) => void): void { this.dealReputationSink = fn; }
+  /** ORW-853: told the season's seed the moment it is fixed (the cast warm or `createCharacter`), so the composition root can key the player-action stream on it. */
+  private seasonSeedSink?: (seed: number) => void;
+  setSeasonSeedSink(fn: (seed: number) => void): void { this.seasonSeedSink = fn; }
   /** 0121 R1 — wire the Vault-free reliability-reputation READER (the registry owns the KnowledgeService):
    *  which honorers a holder credits as "keeps their word" (the diffusing `reliable:<honorer>` belief). Read
    *  by the NPC deal-willingness lean in `mintNpcDeal`. Off unless the deal-depth layer is on ⇒ byte-identical. */
@@ -17064,8 +17095,10 @@ export class GameSessionAdapter implements GameSession {
     }
     const house = houseThemeById(this.live?.houseTheme);
     const eventLines = (this.record?.events() ?? []).filter((e) => e.type === "house-event").map((e) => String(e.content).replace(/^Week \d+(, day \d+)?: /, ""));
+    const hist = this.live?.compHistory;
     return {
       compThemes: [...compThemes],
+      ...(hist && (hist.hoh.length + hist.veto.length) > 0 ? { compMechanics: [...hist.hoh, ...hist.veto] } : {}),
       allianceNames: this.alliances.all().map((a) => a.name),
       compThemeTitles: [...(this.live?.recentCompThemes ?? [])],
       ...(house ? { houseThemes: [house.id], houseRoomNames: HOUSE_ROOM_IDS.map((r) => house.rooms[r].name) } : {}),
@@ -17084,6 +17117,9 @@ export class GameSessionAdapter implements GameSession {
     return {
       compThemes: merge(now.compThemes, prev.compThemes, 160),
       compThemeTitles: merge(now.compThemeTitles, prev.compThemeTitles, 60),
+      // ORW-509: mechanics keep draw ORDER (oldest first) so the next season's rolling shuffle continues: older seasons' ids not
+      // replayed this season come first, then this season's draws (ids are per phase, so mixing the phases loses nothing).
+      compMechanics: ((): string[] => { const nowIds = now.compMechanics ?? []; const seen = new Set(nowIds); return [...(prev.compMechanics ?? []).filter((id) => !seen.has(id)), ...nowIds].slice(-120); })(),
       allianceNames: merge(now.allianceNames, prev.allianceNames),
       houseThemes: merge(now.houseThemes, prev.houseThemes, 24),
       houseRoomNames: merge(now.houseRoomNames, prev.houseRoomNames, 80),

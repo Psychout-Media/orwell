@@ -48,11 +48,15 @@ describe("one entrance per stretch on a private talk", () => {
     const bold = { archetype: "hothead", strategyStyle: "aggressive" };
     sess.agendaCharacterOf = () => bold;
     const urgent = DESIRE.threshold + 0.9;
-    expect(sess.breaksInNow(visitor, partner, urgent), "the control: a bold, pressing want breaks in").toBe(true);
+    // the break-in is a chance per quarter hour (ORW-1535 rate call): step to a quarter hour where this bold, pressing houseguest comes in
+    const nextOpen = (): void => { for (let k = 0; k < 400 && !sess.breaksInNow(visitor, partner, urgent); k++) sess.live.nightDepth += TALK_WALK_IN.slotHours; };
+    nextOpen();
+    expect(sess.breaksInNow(visitor, partner, urgent), "the control: a bold, pressing want breaks in at some quarter hour").toBe(true);
     sess.talkWalkInSweep();
     expect(sess.live.talkHold.deferredAt).toBe(sess.absHour());
     expect(sess.breaksInNow(visitor, partner, urgent), "no break-in in the stretch an entrant came in").toBe(false);
     sess.live.nightDepth += TALK_WALK_IN.slotHours;
+    nextOpen();
     expect(sess.breaksInNow(visitor, partner, urgent), "a later stretch").toBe(true);
   }, 120_000);
 });

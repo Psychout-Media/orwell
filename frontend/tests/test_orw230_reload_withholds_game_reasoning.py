@@ -10,8 +10,7 @@ game state), so for a game or casting session the history the player reloads wit
   * a reasoning-only row is left out like a hidden row, so a reload never paints an empty bubble.
 The database rows are unchanged.
 
-`/api/history/{id}` is registered twice (`session_routes`, then `history_routes`) and the app serves the first
-match, so both handlers are pinned, alone and in the app's order. Roles only: no names.
+`/api/history/{id}` is served by `history_routes` alone (ORW-1653 removed the shadowing `session_routes` copy); pinned alone and in the app's order. Roles only: no names.
 """
 
 import importlib
@@ -153,7 +152,7 @@ def test_the_database_keeps_the_reasoning_the_reload_withholds(sm):
     assert _SECRET in stored[-1]["metadata"]["thinking"]
 
 
-@pytest.mark.parametrize("which", ["session_routes", "history_routes", "app"])
+@pytest.mark.parametrize("which", ["history_routes", "app"])  # ORW-1653: session_routes no longer registers it
 def test_both_history_handlers_withhold_it(sm, which):
     sid, sess = _new_session(sm)
     _seed_game_turns(sm, sess, sid)

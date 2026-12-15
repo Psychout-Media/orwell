@@ -102,10 +102,21 @@ class Handover:
         from src import fe_standby, turn_inflight
         turn_inflight.retire()   # a turn sent over a socket this process still holds is refused as held, and the page re-sends it to the successor
         fe_standby.STATE.retired = True
-        for s in list(self.server.servers):
-            s.close()          # stops THIS process accepting; the shared listen queue is untouched
+        self._defer_term()     # before the first await below: a SIGTERM from the switch can arrive in that step
+        servers = list(self.server.servers)
+        loop = asyncio.get_running_loop()
+        # Stop accepting FIRST, and close the servers only after one loop step (ORW-1595). asyncio's accept handler takes a batch of connections
+        # off the kernel queue and only schedules the task that builds each one's transport; that task calls Server._attach(), which asserts the
+        # server is still open. Closing the servers before it runs made _attach fail: asyncio swallows that, the accepted socket never reaches
+        # uvicorn (so the settle wait below cannot see it either), and the client gets a reset once it is dropped. With the readers removed no
+        # new connection is taken, and every transport task already scheduled runs before this coroutine resumes (FIFO), so each attaches.
+        for s in servers:
+            for ts in (s.sockets or ()):
+                loop.remove_reader(ts.fileno())
+        await asyncio.sleep(0)
+        for s in servers:
+            s.close()          # stops THIS process accepting for good; the shared listen queue is untouched
         logger.info("[serve] retired: no longer accepting; exiting after at least %.1fs (longer while a connection waits to be read, up to %.1fs more)", self.retire_grace_s, self.settle_max_s)
-        self._defer_term()
         self._exit_task = asyncio.get_running_loop().create_task(self._exit_when_settled())
 
     def _defer_term(self) -> None:
@@ -114,7 +125,7 @@ class Handover:
         loop = asyncio.get_running_loop()
 
         def on_term() -> None:
-            if self._exit_task is not None and not self._exit_task.done():
+            if self._exit_task is None or not self._exit_task.done():   # None: retire() has not reached the settle wait yet
                 logger.info("[serve] SIGTERM held until the retiring settle wait ends")
                 return          # _exit_when_settled sets should_exit when the wait is over
             self.server.handle_exit(signal.SIGTERM, None)

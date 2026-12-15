@@ -22,8 +22,9 @@ def _run(coro):
 def test_the_lever_is_agent_callable_in_every_place():
     schema = next(t for t in _all_schemas() if t["function"]["name"] == "askToTalkAlone")
     props = schema["function"]["parameters"]["properties"]
-    assert set(props) == {"npcId", "room", "private"} and schema["function"]["parameters"]["required"] == ["npcId"]
+    assert set(props) == {"npcId", "room", "private", "about"} and schema["function"]["parameters"]["required"] == ["npcId"]
     assert props["private"]["type"] == "boolean"
+    assert props["about"]["type"] == "array"  # ORW-1604: whom the private word is about
     assert "askToTalkAlone" in tool_schemas.ORWELL_GAME_TOOLS
     assert "askToTalkAlone" in agent_tools.TOOL_TAGS
     assert "askToTalkAlone" in agent_tools.GAME_TOOL_KEEP

@@ -6745,7 +6745,9 @@ async def do_ask_to_talk_alone(content: str, owner: Optional[str] = None) -> Dic
     if not npc_id:
         return {"error": "npcId (the houseguest being asked) is required", "exit_code": 1}
     try:
-        res = await orwell_engine.ask_to_talk_alone(npc_id, room, private, user=owner)
+        about = args.get("about")
+        about = [str(x).strip() for x in about if str(x).strip()] if isinstance(about, list) else None  # ORW-1604: whom the word is about
+        res = await orwell_engine.ask_to_talk_alone(npc_id, room, private, user=owner, **({"about": about} if about else {}))
         if res is None:
             return {"output": json.dumps({"outcome": None, "note": "no such houseguest in the house, or no game is being played"}), "exit_code": 0}
         await _refresh_after_model_progression(owner, res)
