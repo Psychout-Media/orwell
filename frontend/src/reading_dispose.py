@@ -662,6 +662,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         wa = await engine.whereabouts(user=user)
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
         from src import orwell_player_move as pm
+        pm._ON_THE_WAY.pop(user or "", None)  # ORW-1650: a new message: last turn's accepted walk is over (the follow slot that cleared it is gone)
         pm._DECIDED.discard(user or "")  # ORW-1300: last message's move verdicts are over (the old slots that cleared them stand down on an owned message)
         pm._ESCORT_DECLINED.pop(user or "", None)
         seen = ri.put(user, text, res.get("proposals"), roster=roster, here=here)  # ORW-1300

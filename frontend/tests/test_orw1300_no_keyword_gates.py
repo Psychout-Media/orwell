@@ -144,10 +144,17 @@ def test_fail_soft_a_failed_act_first_round_commits_nothing_and_the_ordinary_par
 REMOVED = ("prefilter", "has_cue", "can_commit_nothing", "plain_acts", "search_cue", "room_vetoed", "move_vetoed", "bed_vetoed", "step_vetoed", "clause_vetoed")
 #: The `gate_log.logged(` callers that stay, each with the reason it is not one of the removed act_first intent gates. Nothing else may use the decorator.
 STAYING = {
-    ("src/act_first.py", "act-first-accept"): "accept_intent: commits only on an engine fact (a standing invitation) and a closed list of yes phrasings; its own follow-on",
-    ("src/agent_loop.py", "bed-intent"): "the agent loop's bedtime belts and the sleep offer (_player_means_bed_now); its own follow-on",
     ("src/agent_gates.py", "belt-want-record"): "an after-reply belt on the narration, not a reading of the player's words",
 }
+#: ORW-1650: the last two player-intent gates, gone. Intent comes from the reading's typed proposals (bed, move after the inviter), never a word list.
+REMOVED_1650 = (("act_first", "accept_intent"), ("act_first", "_ACC_GO"), ("act_first", "_CUE"), ("agent_loop", "_player_means_going_to_bed"), ("agent_loop", "_BED_FOLLOWUP_RE"),
+                ("agent_loop", "note_bed_ask"), ("agent_loop", "bed_ask_outstanding"), ("orwell_player_move", "follow_before_narrator"))
+
+
+def test_the_last_two_player_intent_gates_are_gone():
+    import importlib
+    for mod, name in REMOVED_1650:
+        assert not hasattr(importlib.import_module(f"src.{mod}"), name), (mod, name)
 
 
 def test_no_removed_act_first_gate_is_defined_or_called_anywhere_in_the_front_end():

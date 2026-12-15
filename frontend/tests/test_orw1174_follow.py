@@ -18,15 +18,18 @@ pytestmark = pytest.mark.browser
 
 @pytest.fixture(scope="module")
 def stack_fl():
-    prior = os.environ.get("ORWELL_ACT_FIRST")
-    os.environ["ORWELL_ACT_FIRST"] = "1"
+    keys = ("ORWELL_ACT_FIRST", "ORWELL_WORLD_FIRST", "ORWELL_READING_CALL")  # ORW-1650: the turn's one reading decides the yes, so the reading call is on
+    prior = {k: os.environ.get(k) for k in keys}
+    for k in keys:
+        os.environ[k] = "1"
     try:
         yield from m03._boot_stack(auth_user="orw1144")
     finally:
-        if prior is None:
-            os.environ.pop("ORWELL_ACT_FIRST", None)
-        else:
-            os.environ["ORWELL_ACT_FIRST"] = prior
+        for k, v in prior.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def _where(stack):
@@ -52,10 +55,13 @@ _n = [0]
 _mark = [0]  # where the last turn's own model requests start
 
 
-def _turn(stack, sid, text, reply, forced=None):
+def _turn(stack, sid, text, reply, forced=None, reading=None):
     _n[0] += 1
     STUB.script.clear()
     STUB.forced_script.clear()
+    STUB.reading_script.clear()
+    if reading is not None:  # ORW-1650: the turn's ONE reading, as the real reader would answer it (no word list decides a yes any more)
+        STUB.reading_script.append({"proposals": reading})
     if forced is not None:
         STUB.forced_script.append({"tool_calls": forced})
     STUB.script.append({"deltas": [reply], "delay": 0})
@@ -74,7 +80,7 @@ def _invited(stack, sid, gid, gname, line):
 
 
 def _told_rule(stack):
-    return any("is on their way with" in str(m.get("content", ""))
+    return any(("is on their way with" in str(m.get("content", "")) or "AGREED and the engine has them in" in str(m.get("content", "")))  # ORW-1650: the reading names the room, so the walk is the escort (its engine note) or the follow (its rule)
                for r in STUB.requests[_mark[0]:] for m in (r.get("messages") or []) if isinstance(m, dict) and m.get("role") == "system")
 
 
@@ -95,7 +101,9 @@ def test_a_yes_to_an_invitation_puts_the_player_and_the_inviter_together_in_the_
     _settle_premiere(stack_fl, sid)
     gid, gname = _guest(stack_fl)
     _invited(stack_fl, sid, gid, gname, line)
-    _turn(stack_fl, sid, text.format(n=gname.split()[0]), "They set off together.")
+    said = text.format(n=gname.split()[0])
+    # the reading's move after the inviter is the yes (a move proposal naming the inviter AND the room their invitation named, as the reader sees it in the previous reply: `calls_from_reading` maps it to followInvite)
+    _turn(stack_fl, sid, said, "They set off together.", reading=[{"kind": "move", "targets": {"ids": [gid], "room": room}, "words": said, "pressed": []}])
     assert _together_in(stack_fl, room, gid), f"the player and the inviter are not together in {room} (player in {_where(stack_fl).get('room')})"
     assert _told_rule(stack_fl), "the narrator was not told the on-their-way rule"
 

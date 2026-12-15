@@ -26,7 +26,6 @@ import threading
 import time
 from typing import Any, Awaitable, Callable, Optional
 
-from src import gate_log  # kept for accept_intent (see its note); ORW-1300 removed every other act_first gate
 
 logger = logging.getLogger(__name__)
 
@@ -68,15 +67,6 @@ def _timeout_s() -> float:
 
 # ── cheap, deterministic parts: what is never asked, what is plainly a room name ───────────────
 _QUOTED = re.compile(r'"[^"]*"|“[^”]*”|‘[^’]*’')
-# A BROAD cue test: a message with none of these has nothing act-like in it, so no call is spent. It only ever widens what the model sees.
-_CUE = re.compile(
-    r"\b(go|going|goes|went|gone|head|heading|walk|walking|run|running|step|stepping|move|moving|enter|entering|leave|leaving|left|wander|wandering|stroll|strolling|"
-    r"slip|slipping|duck|ducking|retreat|retreating|off to|over to|back to|into|out to|lets|let's|let us|make my way|me to|take me|lead me|bring me|show me|"
-    r"get out|come|follow|bed|bunk|sleep|asleep|nap|rest|turn in|night|continue|next|proceed|carry on|keep going|on with|move on|hang|wait|chill|"
-    r"search|look for|find|seek|hunt|locate|track down|where is|where's|where are|where did|check|upstairs|downstairs|outside|inside|room|rooms|bedrooms|bunkroom|bunkrooms|kitchen|bathroom|backyard|yard|lounge|hallway|landing|diary|"
-    r"compete|win|throw|safe|deal|accept|decline|agree|yes|no|yeah|nope|ok|okay|sure|pass|refuse|"
-    r"one on one|one-on-one|1 on 1|1:1|alone|private|privately|aside|word with)\b", re.I)
-
 _ALIASES = {
     "kitchen": ("kitchen",), "living-room": ("living room", "livingroom", "living-room", "couch", "sitting room"), "dining-room": ("dining",),
     "backyard": ("backyard", "back yard", "yard", "out back", "outside", "garden", "patio", "pool"), "hallway": ("hallway", "hall"),
@@ -175,28 +165,6 @@ _HERE_STRICT = re.compile(r"\b(?:this (?:bed)?room|in here|right here|the room i
 # Prod 2026-11-28: the HOH asked the player for a one-to-one, and ten messages of "sure Ill walk with you!", "Yeah Letsd go Kai", "go join Kai", "Follow Kai inside for our chat.", "GO upstairs with Kai." moved the
 # player alone or nobody (the rule above wants every room named in the player's own words, and the model saw only the player's text). A houseguest's invitation IS their consent: the player's yes commits BOTH walks.
 # The invitation is an engine fact first: an open talk ask (`openTalkAsk`), or a houseguest standing in the player's room whose line in the last reply invites the player along. The words only say yes.
-_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan oh well sir certainly".split())
-_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds certainly".split())
-# Multi-word yes phrases match as whole phrases (never as loose single words): a head may open a reply, a tail may only follow a head.
-_YES_PHRASE_HEAD = re.compile(r"\b(?:sure thing|of course|why not|gladly|i'?d (?:be )?(?:love|glad|happy)(?: to)?|(?:happy|glad|love) to)\b")
-_YES_PHRASE_TAIL = re.compile(r"\b(?:let'?s go|lead the way|after you)\b")
-_WHY_NOT = re.compile(r"\bwhy not\b")
-_NEGATION = re.compile(r"\b(?:not|never|nothing|none|neither|nor|no one|nobody)\b|n't\b")
-# ORW-1348: a closed list of movement phrasings. Idioms ("go with the flow", "I'm in the mood", "I'll walk it back", "coming from you") and talk about a thing ("let's talk about the vote") are no yes.
-_NOT_A_PLACE = r"(?!\s+(?:with\s+)?\w+'s\b)(?!\s+(?:with\s+)?(?:the|a|an|my|your|our|their|his|her|its|it|that|this|these|those|what|whatever|how|everything|anything|something|nothing|plan|flow|gut|instinct|god|around|clean|forces|in (?:on|the|with|for)|tomorrow|later|rules?|alliance|vote|group|majority|crowd|back|figure|through|over|ahead|about|up with|off|away|down|to think)\b)"
-_ACC_GO = re.compile(
-    r"\blet'?s\w{0,2}\s+(?:go(?!\s+(?:over|through|ahead|there|figure|back|with the)\b)|do it|head(?!\s+(?:off|back)\b)|walk(?!\s+(?:through|away|it|back)\b)|move(?!\s+(?:on|past|forward)\b)|get going|follow"
-    r"|(?:talk|chat)(?!\s+(?:about|over|through|strategy|game|business|it out|tomorrow|later|numbers)\b))"
-    r"|\blead (?:the way|on)\b|\bafter you\b|\bi'?m (?:right )?behind you\b"
-    r"|\bi'?m in\s*(?:[.!,]|$|then\b|too\b|for (?:it|that|sure)\b|with (?:you|that|it)\b)"
-    r"|\bi'?m coming\s*(?:[.!,]|$|with\b|along\b|too\b|now\b|then\b|right\b|upstairs\b|inside\b|outside\b)"
-    r"|^\W*(?:(?:ok|okay|yes|yeah|sure)\W+)?coming\s*(?:[.!]*$|(?:with|along|too|now|then|right|upstairs|inside|outside)\b)"
-    r"|\b(?:i'?ll|ill|i will|i can|i'?m gonna|im gonna|i'?m going to|i'?d love to|happy to|gladly)\s+(?:walk|come|go|follow|join|tag)\b" + _NOT_A_PLACE +
-    r"|\b(?:follow|go with|walk with|come with|go join|join|tag along|go along with|go along)\b" + _NOT_A_PLACE +
-    r"|\bgo\s+(?:\w+\s+){0,3}?with\b" + _NOT_A_PLACE, re.I)
-_PLAYER_INVITES = re.compile(r"\b(?:join|follow|come|walk|go) (?:with )?(?:me|us)\b|\bcome here\b|\bmeet me\b|\bfollow me\b", re.I)
-_ACC_REFUSE = re.compile(r"\b(?:of course not|certainly not|no|nah|nope|nvm|never ?mind|not now|not yet|not really|rather not|pass|can'?t|cannot|don'?t|do not|won'?t|will not|not going|not gonna|not coming|stay|later|busy|sorry|decline|refuse|leave me alone)\b", re.I)
-_ACC_HEDGE = re.compile(r"\b(?:but|wait|first|hold on|one sec|one second|after|before|maybe|might|unless|except|if)\b", re.I)
 # What an invitation in a houseguest's own line looks like (read on the line of a houseguest who is standing in the player's room; the engine fact is their presence, the words only say they asked).
 _INVITE_A = re.compile(
     r"\bfollow me\b|\bcome (?:with me|along|on (?:up|in|over|out|inside|outside|upstairs)(?! to my side)|up|upstairs|inside|outside|in(?! (?:here and|handy|second|first|last|third|fourth|on the))|out(?! (?:of|with|ahead))|over|see|sit)\b(?! often)|\bcome here\b(?! often)|\bwalk with me\b|(?<!'d )(?<!would )\bwalk and talk\b|\bjoin me\b|\bmeet me\b|\blet'?s (?:go(?! (?:there|figure|back|over|through|to (?:commercial|bed|war|work|town|vote))\b)|talk(?=\s*[.!?]|\s*$|\s+(?:in|upstairs|somewhere|privately|alone|outside|inside|for|here|now|over there|downstairs|a (?:minute|sec|bit))\b)|head(?!\s+(?:off|back)\b)|take (?:a|this|it) (?:walk|stroll|minute|moment|outside|upstairs|somewhere)|step(?!\s+(?:up|back|down|on)\b)|walk|find (?:somewhere|a (?:quiet|private)|someplace)|grab (?:a |some )?(?:coffee|bite|seat|minute|moment|sec)|get (?:out|away|some air))"
@@ -284,40 +252,6 @@ def find_invite(text: str, ctx: dict) -> Optional[dict]:
             room = invite_room(c_line, here, names, speaker_is_hoh=(hid == hoh))
     src = "ask" if ask and ask["id"] == hid else "reply"
     return {"id": hid, "name": roster[hid], "room": room, "source": src, "line": line[:300]}
-
-
-def accept_vetoed(text: str, ctx: dict) -> bool:
-    """True when the words are no plain yes to the standing invitation: a refusal, a hedge or a condition, sarcasm, a message that names a DIFFERENT houseguest, or the player inviting instead."""
-    inv = ctx.get("invite")
-    low = strip_quotes(clean_text(text)).lower().replace("’", "'")
-    if not inv or not low.strip():
-        return True
-    if _ACC_REFUSE.search(low) or _ACC_HEDGE.search(low) or _SARC.search(low) or _PLAYER_INVITES.search(low):
-        return True
-    return any(h != inv.get("id") for h in _roster_hits(low, ctx.get("roster") or {}))
-
-
-@gate_log.logged("act-first-accept", fired=lambda r: r is not None)  # ORW-1300: LEFT in place (owned by a follow-on): it commits only when an engine fact stands (an open invitation) and the words match a closed list of yes/go phrasings
-def accept_intent(text: str, ctx: dict) -> Optional[dict]:
-    """{id, name, room, source} when the player's plain words say YES to the standing invitation (ctx['invite']): 'sure', 'yeah lets go', 'lead the way', 'I'll walk with you', 'follow Kai inside', 'go with Kai',
-    'go join Kai', 'go upstairs with Kai'. None for anything else: no invitation standing, a refusal ('no thanks'), a hedge, a question, another houseguest, a long message. Deterministic; a doubt is None."""
-    inv = ctx.get("invite")
-    if not inv:
-        return None
-    low = strip_quotes(clean_text(text)).lower().replace("’", "'").strip()
-    if not low or len(low.split()) > 18 or accept_vetoed(low, ctx):
-        return None
-    toks = re.findall(r"[a-z']+", low)
-    first = str(inv.get("name") or "").split()[0].lower() if str(inv.get("name") or "").split() else ""
-    if "?" in low or _NEGATION.search(_WHY_NOT.sub(" ", low)):
-        return None
-    # whole yes phrases become single marker words, so loose words like why / thing / not / to / love / happy / be / of never count as a yes by themselves
-    marked = _YES_PHRASE_TAIL.sub(" \x01tail ", _YES_PHRASE_HEAD.sub(" \x01head ", low))
-    mtoks = re.findall(r"[a-z'\x01]+", marked)
-    bare = bool(mtoks) and (mtoks[0] in _YES_HEAD or mtoks[0] == "\x01head") and all(t in _YES_WORDS or t in ("\x01head", "\x01tail") or t == first for t in mtoks)
-    if bare or _ACC_GO.search(low):
-        return {k: inv.get(k) for k in ("id", "name", "room", "source")}
-    return None
 
 
 def accept_note(inv: dict) -> str:
@@ -496,7 +430,7 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict, words: bool = True) ->
             out.append(("claimBed", {"room": room, "kind": kind}))
         elif name == "followInvite":
             inv = ctx.get("invite")
-            if not o["follow"] or not isinstance(inv, dict) or (words and accept_vetoed(text, ctx)):
+            if not o["follow"] or not isinstance(inv, dict):
                 return []
             out.append(("followInvite", {"id": inv["id"], "room": inv.get("room"), "source": inv.get("source")}))
         elif name == "turnIn":
@@ -847,12 +781,6 @@ async def decide(text: str, rooms, *, ctx: dict, fence: str, room_note: str = ""
     why = nothing_to_read(text)
     if why is None and ctx.get("pending_kind") and ctx.get("pending_kind") not in (WATCH_STEP, *COMP_KINDS, "deal-offer"):
         why = "pending"  # a binding card decision is open: the player's card owns it (never forced)
-    o = offered(ctx)
-    if why is None and o["follow"]:
-        ai = accept_intent(clean_text(text), ctx)  # ORW-1174: a plain yes to the invitation that stands commits without the model (kept: see accept_intent)
-        if ai:
-            bump("acted")
-            return {"acts": [("followInvite", {"id": ai["id"], "room": ai.get("room"), "source": ai.get("source")})], "outcome": "acted", "latencyMs": 0.0}
     if why is not None:
         bump("skipped")
         return {"acts": [], "outcome": f"skipped:{why}", "latencyMs": 0.0}
@@ -923,17 +851,12 @@ def calls_from_reading(proposals: Any, *, ctx: dict, roster: dict) -> list:
 
 
 def decide_from_reading(text: str, rooms, *, ctx: dict, proposals: Any, roster: dict) -> dict:
-    """ORW-1649: act-first's decision taken from the turn's ONE reading (no model call). Same skips and accept_intent as `decide`; the calls come from `calls_from_reading` and are checked on FACTS only
+    """ORW-1649: act-first's decision taken from the turn's ONE reading (no model call). Same skips as `decide`; a yes to a standing invitation is the reading's own move proposal (followInvite in `calls_from_reading`), never a phrase list; the calls come from `calls_from_reading` and are checked on FACTS only
     (`validate_calls(words=False)`: real rooms, roster houseguests, sleep last; `ctx['sleep_ok']` is the board alone on this path).
     Returns {"acts", "outcome", "latencyMs", "source": "reading"}; outcome acted | noAction | skipped:<reason>. Never raises."""
     why = nothing_to_read(text)
     if why is None and ctx.get("pending_kind") and ctx.get("pending_kind") not in (WATCH_STEP, *COMP_KINDS, "deal-offer"):
         why = "pending"
-    if why is None and offered(ctx)["follow"]:
-        ai = accept_intent(clean_text(text), ctx)
-        if ai:
-            bump("acted")
-            return {"acts": [("followInvite", {"id": ai["id"], "room": ai.get("room"), "source": ai.get("source")})], "outcome": "acted", "latencyMs": 0.0, "source": "reading"}
     if why is not None:
         bump("skipped")
         return {"acts": [], "outcome": f"skipped:{why}", "latencyMs": 0.0, "source": "reading"}

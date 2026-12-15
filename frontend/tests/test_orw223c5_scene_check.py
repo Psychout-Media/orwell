@@ -191,12 +191,20 @@ def test_the_content_trim_is_for_assertions_not_speculation():
 
 
 def test_a_bedtime_turn_with_an_open_decision_records_nothing_new(monkeypatch):
+    from src import reading_turn as rt
+    rt.clear()
+    rt.start_turn("o")  # ORW-1650: the bedtime is the turn's reading (a `bed` proposal), not the words
+    rt.put("o", "m", {"outcome": "read", "proposals": [{"kind": "bed", "targets": {"ids": [], "room": None}, "words": "Goodnight. I'm going to bed.", "pressed": []}]})
     env = Env(monkeypatch, pending="nominations")
     assert env.record(clean(), last_user="Goodnight. I'm going to bed.") is False
     assert env.writes == [] and env.belts == ["scene-check-drop"]
     # an ordinary conversation while a decision is open is play, not a bedtime: recorded as today
+    rt.clear()
+    rt.start_turn("o")
+    rt.put("o", "m", {"outcome": "read", "proposals": [{"kind": "talk", "targets": {"ids": [], "room": None}, "words": "I talk to them in the kitchen.", "pressed": []}]})
     env = Env(monkeypatch, pending="nominations")
     assert env.record(clean()) is True and env.belts == []
+    rt.clear()
 
 
 def test_an_ooc_turn_records_nothing(monkeypatch):

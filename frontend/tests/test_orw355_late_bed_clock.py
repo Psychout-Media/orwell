@@ -92,13 +92,19 @@ def test_direct_turn_in_note_quotes_the_engine_clock():
 
 def test_the_bed_belt_still_fires_at_night_and_holds_morning_and_afternoon():
     from src import agent_loop as al
-    kw = dict(player_text="It's late and I'm exhausted. I say goodnight and go to bed.", tools_sent=["turnIn"])
+    from src import reading_turn as rt
+    rt.clear()
+    rt.start_turn(None)
+    rt.put(None, "m", {"outcome": "read", "proposals": [{"kind": "bed", "targets": {"ids": [], "room": None}, "words": "x", "pressed": []}]})  # ORW-1650: the reading's bed read
+    kw = dict(tools_sent=["turnIn"])
     assert al._forced_tool_choice_for_bedtime(set(), status={"timeOfDay": "night", "started": True}, **kw) is not None
     for tod in ("morning", "afternoon"):
         assert al._forced_tool_choice_for_bedtime(set(), status={"timeOfDay": tod, "started": True}, **kw) is None
-    # a mention of bed that is not going to bed is never forced
-    assert al._forced_tool_choice_for_bedtime(
-        set(), player_text="I ask her whether she is going to bed.", status={"timeOfDay": "night"}, tools_sent=["turnIn"]) is None
+    # a mention of bed that is not going to bed (the reading reads talk) is never forced
+    rt.start_turn(None)
+    rt.put(None, "m2", {"outcome": "read", "proposals": [{"kind": "talk", "targets": {"ids": [], "room": None}, "words": "x", "pressed": []}]})
+    assert al._forced_tool_choice_for_bedtime(set(), status={"timeOfDay": "night"}, tools_sent=["turnIn"]) is None
+    rt.clear()
 
 
 def test_orw382_the_day_in_review_reaches_the_narrator_on_a_direct_turn_in():

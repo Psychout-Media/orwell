@@ -101,7 +101,7 @@ def test_the_turn_route_runs_no_old_move_slot_for_a_message_the_reading_owns():
     assert "_escort = None if _reading_owned else await escort_before_narrator(" in src
     chain = src[src.index("if _reading_owned:\n                pass"):]
     chain = chain[:chain.index("apply_escort(user, _escort, client_msg_id)")]
-    assert chain.count("elif") == 3 and "act_first_before_narrator" in chain  # follow, private talk, act-first: all behind the reading's own branch (ORW-1300: no separate gates-off branch)
+    assert chain.count("elif") == 2 and "act_first_before_narrator" in chain  # private talk, act-first (ORW-1650: the follow slot is gone): all behind the reading's own branch (ORW-1300: no separate gates-off branch)
 
 
 def test_no_gates_switch_remains_between_the_turn_route_and_act_first():

@@ -1,4 +1,4 @@
-"""ORW-1348: ordinary sentences are not an invitation, and ordinary player lines are not a yes to one. Roles only; no model."""
+"""ORW-1348: ordinary sentences are not an invitation. (ORW-1650: whether a player line is a YES to one is the reading's read now; the phrase-list accept pins were removed with the list.) Roles only; no model."""
 import importlib
 
 af = importlib.import_module("src.act_first")
@@ -11,9 +11,8 @@ def _ctx(line):
 
 
 def _accept(text, line="Come sit with me in the kitchen."):
-    ctx = _ctx(line)
-    inv = af.find_invite(text, ctx)
-    return bool(inv and af.accept_intent(text, {**ctx, "invite": inv}))
+    """True when the engine fact stands: this houseguest line is an invitation to the player (the yes itself is the reading's)."""
+    return bool(af.find_invite(text, _ctx(line)))
 
 
 NOT_INVITE_LINES = (
@@ -30,19 +29,6 @@ NOT_INVITE_LINES = (
     "Come and get it, the pizza is here.", "Did you really come out of that room smiling?", "Let's take it one day at a time.",
 )
 
-NOT_ACCEPT_TEXTS = (
-    "I'm in the mood for pizza", "go with the flow", "I'm in a good place", "I'm in love with this house", "I'm in trouble now",
-    "I'm in the HOH's bad books", "I'm coming for your spot in the game", "coming from you, that's rich", "go with your gut",
-    "I'll go with the plan", "I'll go with whatever the house decides", "I'll follow the rules", "I'll join the alliance",
-    "I'll walk it back", "I can walk that back", "I will go figure it out", "I'll come up with something",
-    "I'll go over the numbers", "I'm coming up with a new plan", "go along with the group",
-    "join the vote", "follow the plan", "let's talk about nominations", "let's go over the plan here",
-    "let's go ahead and vote", "let's chat about the game", "come to think of it, no", "I'm in on the secret",
-    "I'm in shock", "I'm in the kitchen", "go with Mia's vote", "I'll join in the fun", "let's chat tomorrow", "I'll come around eventually", "join forces with them",
-    "I'll come clean", "let's walk through it", "let's move on from this", "I'm coming back", "follow the money", "follow your heart", "I'm coming undone",
-    "I'm down to my last friend", "sit tight", "I'm in charge here", "go with God",
-)
-
 REAL_INVITES = (
     "Come with me.", "Come upstairs with me.", "Come on up, I want to talk.", "Come on in.", "Come outside for a minute.",
     "Follow me.", "Walk with me.", "Let's go talk upstairs.", "Let's talk in private.", "Got a minute to talk?",
@@ -50,13 +36,6 @@ REAL_INVITES = (
     "Let's take a walk.", "Let's step outside.", "Let's head to the yard.", "Join me on the couch.", "Come on, let's go.",
     "Come on, follow me upstairs.",
 )
-
-REAL_YESES = (
-    "sure", "yeah, let's go", "lead the way", "I'll walk with you", "follow Kai inside", "go with Kai", "go join Kai",
-    "go upstairs with Kai", "okay, I'm in", "I'm in!", "I'm coming", "coming!", "I'm behind you", "let's go", "let's talk", "I'll come",
-    "I'll follow you", "sure, I'm coming with you", "yes, I'll go with you",
-)
-
 
 def test_ordinary_houseguest_lines_are_not_invitations():
     bad = [ln for ln in NOT_INVITE_LINES if af.invite_line(ln)]
@@ -68,16 +47,6 @@ def test_ordinary_houseguest_lines_do_not_let_a_yes_move_the_player():
     assert not bad, bad
 
 
-def test_ordinary_player_lines_do_not_accept_a_standing_invitation():
-    bad = [t for t in NOT_ACCEPT_TEXTS if _accept(t)]
-    assert not bad, bad
-
-
 def test_real_invitations_are_still_invitations():
     bad = [ln for ln in REAL_INVITES if not af.invite_line(ln)]
-    assert not bad, bad
-
-
-def test_real_yeses_still_accept():
-    bad = [t for t in REAL_YESES if not _accept(t)]
     assert not bad, bad

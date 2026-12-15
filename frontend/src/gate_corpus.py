@@ -17,9 +17,7 @@ from typing import Any, Iterable, Optional
 
 ACTS = ("sleep", "bed", "move", "search")
 # gate -> the acts it must let through. A gate that is not listed is logged but not measured here (plain-acts is positive-only; the belt nudge gates have no message).
-GATE_ACTS = {
-    "bed-intent": ("sleep",),  # ORW-1300: the act_first gates were removed; bed-intent is the one measured gate left
-}
+GATE_ACTS: "dict[str, tuple]" = {}  # ORW-1650: bed-intent was the last measured gate and is removed (the reading decides sleep); no gate is measured here now
 _TOOL_ACT = {"turnIn": "sleep", "nap": "sleep", "claimBed": "bed", "moveTo": "move", "searchForHouseguest": "search", "search": "search"}
 _CLAIM_ACT = {"claim-sleep": "sleep", "claim-bed": "bed"}
 
@@ -49,9 +47,8 @@ def acts_of_turn(tool_names: Iterable[str], narration: str = "", moved: bool = F
 
 
 def gate_decisions(text: str, *, rooms: Optional[Iterable[str]] = None, people: Optional[Iterable[str]] = None) -> "dict[str, bool]":
-    """Each measured gate's decision (True = lets the act through) on one message, from the current gate code. Offline and deterministic. (ORW-1300: bed-intent is the only gate left to measure; `rooms` and `people` stay for the corpus builder's signature.)"""
-    from src.agent_loop import _player_means_going_to_bed
-    return {"bed-intent": bool(_player_means_going_to_bed(text))}
+    """Each measured gate's decision (True = lets the act through) on one message, from the current gate code. Offline and deterministic. (ORW-1650: no gate is left to measure; `rooms` and `people` stay for the corpus builder's signature.)"""
+    return {}  # ORW-1650: no word gate is left to replay
 
 
 def row_for(text: str, acts: Iterable[str], live_ctx: Optional[dict] = None, **kw) -> dict:

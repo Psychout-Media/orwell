@@ -16,11 +16,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 GATES = (
-    "bed-intent",  # agent_loop._player_means_going_to_bed: the player's own sleep act (ORW-1300: left in place, see the card)
-    "act-first-accept",  # act_first.accept_intent: a plain yes to a standing invitation (ORW-1174; ORW-1300: left in place)
     "belt-want-record", "belt-want-advance", "belt-want-approach",  # agent_gates.want_*: the fold / record / move belts
 )
-# ORW-1300 (TC-3.12): the pattern gates that guessed intent in act_first (prefilter, no-cue, ungrounded, plain-acts, search-cue, move-veto, bed-veto, step-veto) are removed; the reading call and the model round decide.
+# ORW-1300 / ORW-1650: bed-intent and act-first-accept were the last two player-intent gates and are removed; only the belt gates (they read the NARRATION) stay. ORW-1300 (TC-3.12): the pattern gates that guessed intent in act_first (prefilter, no-cue, ungrounded, plain-acts, search-cue, move-veto, bed-veto, step-veto) are removed; the reading call and the model round decide.
 _LOCK = threading.Lock()
 _COUNTS: "dict[str, dict[str, int]]" = {g: {"fired": 0, "skipped": 0} for g in GATES}
 _SEEN: "OrderedDict[tuple, bool]" = OrderedDict()
