@@ -10546,12 +10546,30 @@ export class GameSessionAdapter implements GameSession {
     if (!list.includes(id)) list.push(id);
     if (approach) (hold.deferredApproach ??= {})[id] = approach; // ORW-1629: the plan is spliced out of the stretch, so the approach it carried (goal, aimed step, what they meant to say) is kept with the id
   }
+  /** ORW-1629: has the reason a delayed visitor came for gone stale while they waited out the arrival window? The approach rule is asked again at the entrance (the desire clock, the trust floor, an avoidant tie), and so is the goal itself: still active, its target still in the house, a night-owl visit still has the player up. No draws: all reads. */
+  private deferredApproachStale(a: { plan: PlannedAction; hostile: boolean }): boolean {
+    const s = this.live, house = this.house, p = a.plan;
+    if (!s || !house) return false;
+    const aimed = (p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id);
+    if (aimed) {
+      const character = this.agendaView(p.actor)?.character ?? this.agendaCharacterOf(p.actor);
+      if (!this.desireClockEnabled || !(a.hostile || this.rel.edge(p.actor, house.player.id).trust >= DESIRE.goalMinTrust) || (character && tieAvoids(character).includes(house.player.id))) return true;
+    }
+    if (p.goalId) {
+      const g = (s.agendas?.[p.actor]?.goals ?? []).find((x) => x.id === p.goalId);
+      if (!g || g.status !== "active") return true; // served, achieved, dropped or replaced since
+      if (g.target && g.target !== house.player.id && !this.presence?.has(g.target)) return true; // the person they wanted left the house
+    }
+    if (p.nightOwl && !(this.awakeNow()?.has(house.player.id) ?? false)) return true;
+    return false;
+  }
   /** ORW-1629: a deferred houseguest has come in: raise the approach their held-back plan carried, as the stretch would have (goal approach, aimed step, the saved line), now that they stand in the room. */
   private raiseDeferredApproach(id: EntityId): void {
     const hold = this.live?.talkHold, s = this.live;
     const a = hold?.deferredApproach?.[id];
     if (!hold || !s || !a) return;
     delete hold.deferredApproach![id];
+    if (this.deferredApproachStale(a)) return; // ORW-1629: the reason went stale during the wait: they walk in as a plain visitor, with no goal approach, aimed step or saved line
     const p = a.plan;
     const desire = a.hostile ? "probe" : desireForAction(p.kind);
     const goalId = p.goalId ? p.goalId : p.nightOwl ? "night-owl" : p.drawn ? "attraction" : undefined;
