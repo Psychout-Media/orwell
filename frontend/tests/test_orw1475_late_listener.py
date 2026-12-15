@@ -30,12 +30,7 @@ def test_the_protocol_factory_matches_what_uvicorn_passes_its_own_listeners():
     assert inspect.signature(orwell_serve.make_protocol_factory).parameters.keys() == {"server"}
 
 
-def _free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
+from _ports import free_port as _free_port  # ORW-1606: a held port, not a probe that is closed before the child binds
 
 
 def _get(url, timeout=5):

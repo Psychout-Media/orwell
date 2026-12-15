@@ -129,6 +129,27 @@ def ready(engine_sock: str, fe_sock: str) -> Dict[str, Dict[str, Any]]:
     return out
 
 
+def watch_first_turn(url: str, host: str, seconds: float, poll: float, *, sleep=time.sleep, now=time.monotonic) -> str:
+    """ORW-1475: after the takeover, wait for the new front end's first real turn. "passed" it went through, "failed" the turn's generator raised (a fault in this build)
+    or the front end stopped answering, "no-turn" nobody played within the time (nothing to judge: the pre-takeover checks stand)."""
+    end, silent = now() + seconds, 0
+    while now() < end:
+        try:
+            st = http_json("GET", f"{url}/api/admin/fe-state", host=host, timeout=5)
+            silent = 0
+        except (RuntimeError, OSError):
+            st, silent = {}, silent + 1
+            if silent >= 5:
+                return "failed"
+        first = (st.get("modelTurns") or {}).get("firstOutcome")
+        if first == "ok":
+            return "passed"
+        if first == "failed":
+            return "failed"
+        sleep(max(poll, 0.5))
+    return "no-turn"
+
+
 def perform_switch(a: argparse.Namespace, *, sleep=time.sleep, now=time.monotonic, log=lambda m: print(f"    switch: {m}", file=sys.stderr, flush=True)) -> Dict[str, Any]:
     engine = a.scope == "both"
     host = probe_host(a.allowed_hosts or "")
@@ -156,7 +177,7 @@ def perform_switch(a: argparse.Namespace, *, sleep=time.sleep, now=time.monotoni
         return http_json("GET", f"{url}/api/admin/fe-state" + ("?flush=1" if flush else ""), host=host, timeout=5)
 
     started = {"engine": False, "frontend": False}
-    promote = serve = ""
+    promote = serve = new_fe = ""
     switched = False
     try:
         t = now()
@@ -251,6 +272,10 @@ def perform_switch(a: argparse.Namespace, *, sleep=time.sleep, now=time.monotoni
         except SwitchError as exc:
             log(f"the old engine could not be stopped ({exc}); a later restart clears it")
     report["ok"] = True
+    if a.watch_seconds > 0 and new_fe:
+        report["watch"] = watch_first_turn(new_fe, host, a.watch_seconds, a.poll, sleep=sleep, now=now)
+        if report["watch"] == "failed":
+            log("the new build's first real turn failed: the caller puts the previous build back")
     return report
 
 
@@ -271,6 +296,7 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--settle", type=float, default=0.2)
     ap.add_argument("--poll", type=float, default=0.1)
     ap.add_argument("--takeover-timeout", type=float, default=30.0)
+    ap.add_argument("--watch-seconds", type=float, default=0.0, help="after the switch, watch the new front end's first real turn this long; 0 = off")
     ap.add_argument("--spare-mb", type=int, default=512)
     ap.add_argument("--meminfo", default="/proc/meminfo")
     return ap
@@ -292,8 +318,9 @@ def main(argv: Optional[list] = None) -> int:
             http_json("GET", f"http://127.0.0.1:{units['frontend']['active']['port']}/api/admin/fe-state", host=probe_host(a.allowed_hosts or ""), timeout=5)
             print(json.dumps({"ok": True, **{n: {k: st.get(k) for k in ("active", "stale", "switchable", "rssKb") if k in st} for n, st in units.items()}}))
             return 0
-        print(json.dumps(perform_switch(a)))
-        return 0
+        report = perform_switch(a)
+        print(json.dumps(report))
+        return 4 if report.get("watch") == "failed" else 0   # 4: switched, then the first real turn failed (the updater rolls back)
     except (SwitchError, RuntimeError, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1

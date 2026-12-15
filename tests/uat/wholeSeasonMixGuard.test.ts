@@ -60,7 +60,7 @@ const OUT_DIR = process.env.WSMIX_OUT, FROM_DIR = process.env.WSMIX_FROM;
 function readSeasons(dir: string): SeasonOut[] {
   const missing = SEEDS.filter((seed) => !existsSync(join(dir, `seed-${seed}.json`)));
   if (missing.length) throw new Error(`no result for season(s) ${missing.join(", ")} in ${dir}`);
-  return SEEDS.map((seed) => JSON.parse(readFileSync(join(dir, `seed-${seed}.json`), "utf8")) as SeasonOut);
+  return SEEDS.flatMap((seed) => [JSON.parse(readFileSync(join(dir, `seed-${seed}.json`), "utf8")) as SeasonOut | SeasonOut[]].flat()); // a play job writes one season, or the array of its replicas
 }
 
 describe("whole-season house-life mix guard", () => {
@@ -69,7 +69,7 @@ describe("whole-season house-life mix guard", () => {
     const narrowed = only || !!OUT_DIR; // a play job judges nothing
     const all: MixScene[] = [];
     const per: SeasonOut[] = FROM_DIR ? readSeasons(FROM_DIR) : await Promise.all(Array.from({ length: REPLICAS }, (_, r) => seeds.map((seed) => playInChild(seed, sandboxOf(seed, r)))).flat());
-    if (OUT_DIR) { mkdirSync(OUT_DIR, { recursive: true }); for (const r of per) writeFileSync(join(OUT_DIR, `seed-${r.seed}.json`), JSON.stringify(r)); }
+    if (OUT_DIR) { mkdirSync(OUT_DIR, { recursive: true }); for (const sd of new Set(per.map((r) => r.seed))) writeFileSync(join(OUT_DIR, `seed-${sd}.json`), JSON.stringify(per.filter((r) => r.seed === sd))); }
     for (const r of per) {
       const scenes: MixScene[] = r.scenes.map(([type, week, out]) => ({ type, action: "", msg: 0, week, playerOut: out === 1 }));
       const shares = poolByPhase(scenes); // per seed: player-in scenes only (a seed with a short stay has an empty later phase)
