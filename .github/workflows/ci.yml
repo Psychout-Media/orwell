@@ -1024,6 +1024,17 @@ jobs:
           npx playwright install chromium
       - name: web — Playwright smoke (load, history, send, stream, reload, no dupes)
         run: bash frontend/web/scripts/run-smoke.sh
+      # ORW-1652: a failed smoke keeps its evidence (screenshots, error-context.md, and the throwaway stack's engine/front-end/fake-model logs), so a
+      # flake that cannot be reproduced locally can still be read. Failure only; the stack is a throwaway one on a fake model, with no real data or keys.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: fe-web-smoke-failure
+          path: |
+            frontend/web/test-results/
+            .audit-telemetry/play-stack/logs/
+          retention-days: 14
+          if-no-files-found: ignore
 
   # ── Keep the backlog whole (ORW-758) ────────────────────────────────────────────────
   # Ryne: "if the backlog has holes, then the code that it's built off of also has holes." Every PR, docs-only included, and never reused (the PR body
