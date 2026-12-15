@@ -118,9 +118,12 @@ def test_dispatch_marks_sending():
 
 def test_catch_hook_marks_failed_after_the_requeue_cap():
     js = _read("static/js/chat.js")
-    requeue_at = js.index("_requeueOutboxItem(_clientMsgId, msg, _userMsgEl, streamSessionId)")
-    markfail_at = js.index("_markSendFailedById(_clientMsgId, msg, _userMsgEl, streamSessionId)")
-    recover_at = js.index("_tryAutoRecover(holder, accumulated, streamSessionId)")
+    # The promise is about the network-failure catch of the send, so anchor the order check THERE (its own `_requeuedOffline` flag), not on the first textual call in the file
+    # (ORW-1587 added a queued-line helper earlier in handleChatSubmit that also requeues and marks failed, on the pre-stream refusal paths only).
+    catch_at = js.index("let _requeuedOffline = false;")
+    requeue_at = js.index("_requeueOutboxItem(_clientMsgId, msg, _userMsgEl, streamSessionId)", catch_at)
+    markfail_at = js.index("_markSendFailedById(_clientMsgId, msg, _userMsgEl, streamSessionId)", catch_at)
+    recover_at = js.index("_tryAutoRecover(holder, accumulated, streamSessionId)", catch_at)
     assert requeue_at < markfail_at < recover_at, (
         "on a classified network failure the durable-failed marking must run AFTER the requeue "
         "(only when the cap is spent) and BEFORE the generic auto-recover/error surface"

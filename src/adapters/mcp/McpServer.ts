@@ -383,6 +383,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "askForPrivacy": // ORW-1523
       guardSyncFields(true); // CAS + at-most-once: it can move people
       if (args["npcIds"] !== undefined && !(Array.isArray(args["npcIds"]) && args["npcIds"].every((x) => isStr(x)))) refuse("npcIds", "an array of houseguest ids when present");
+      if (args["stay"] !== undefined && typeof args["stay"] !== "boolean") refuse("stay", "a boolean when present"); // ORW-1603
       return;
     case "exposeSecret":
       // 0093 — out a learned secret. EITHER a real `factId` (a string) OR a `bluff` (a boolean) with a

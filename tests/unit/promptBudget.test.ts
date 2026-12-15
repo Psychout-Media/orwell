@@ -113,7 +113,7 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
   //    load-bearing rules) — the content pins would catch a NAMED rule, but a big unnamed cut would
   //    slip past them while this trips. Keep it well below the current size.
   it("BASE_GAME_MASTER_PROMPT has not collapsed (guards a botched over-trim)", () => {
-    const FLOOR = 40_000; // ~10k tok — a real over-deletion drops below this
+    const FLOOR = 37_000; // ~9.3k tok — a real over-deletion drops below this (ORW-1328: lowered from 40,000 after the deliberate rewrite slices; each rewritten rule is pinned by its own KEPT test)
     expect(BASE_GAME_MASTER_PROMPT.length).toBeGreaterThanOrEqual(FLOOR);
   });
 });

@@ -208,8 +208,11 @@ def test_network_failure_classification_and_requeue():
     assert "failed to fetch" in fn and "networkerror" in fn
     assert "_outboxOnline()" in fn
     # the catch hook re-queues BEFORE the auto-recover branch, only for a zero-byte real player turn
-    hook_at = js.index("_requeueOutboxItem(_clientMsgId, msg, _userMsgEl, streamSessionId)")
-    recover_at = js.index("_tryAutoRecover(holder, accumulated, streamSessionId)")
+    # anchored on the network catch's own span (its `_requeuedOffline` flag), not the first textual requeue call in the file: ORW-1587's queued-line helper, earlier in
+    # handleChatSubmit, also requeues, but only a flushed line refused before it left (zero bytes by definition) on the pre-stream refusal paths.
+    catch_at = js.index("let _requeuedOffline = false;")
+    hook_at = js.index("_requeueOutboxItem(_clientMsgId, msg, _userMsgEl, streamSessionId)", catch_at)
+    recover_at = js.index("_tryAutoRecover(holder, accumulated, streamSessionId)", catch_at)
     assert hook_at < recover_at, "the requeue classification must precede auto-recover"
     hook_region = js[hook_at - 600:hook_at]
     assert "!accumulated && _userMsgEl && _isNetworkSendFailure(err)" in hook_region + js[hook_at - 120:hook_at + 120], \
