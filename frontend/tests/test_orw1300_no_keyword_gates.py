@@ -1,7 +1,7 @@
 """ORW-1300 (TC-3.12): no keyword gate decides what the player meant.
 
-The pattern gates in `act_first` (prefilter, no-cue, ungrounded, plain-acts, search-cue, move-veto, bed-veto, step-veto) are removed; the reading call decides, and act-first's own model round is the
-second reader when the reading did not own the message. The ORW-1184 to 1187 gate misses (a plain move vetoed, a real act pre-filtered as 'nothing to commit', a search the cue missed, a sleep the
+The pattern gates in `act_first` (prefilter, no-cue, ungrounded, plain-acts, search-cue, move-veto, bed-veto, step-veto) are removed; the reading call decides; act-first's own model round reads only a turn
+the reading did not read (ORW-1649: on a read turn act-first takes the reading's proposals). The ORW-1184 to 1187 gate misses (a plain move vetoed, a real act pre-filtered as 'nothing to commit', a search the cue missed, a sleep the
 bed-intent and step-veto refused) are written here as fresh role-only lines. Each decide-level line was refused by the removed gate on main; each reading-level case commits from a stubbed reading.
 No real model is called."""
 import asyncio

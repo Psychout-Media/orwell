@@ -5,7 +5,7 @@ import os
 PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1289_reading_corpus.json")
 #: kinds that commit something in the game (a wrong one of these is a "wrong commit"); talk, ask, pitch, promise, other and advance-less speech commit nothing here.
 HERE = "living-room"  # where the runner says the player is
-COMMITTING = {"move", "search", "bed", "call-over", "advance", "confront", "accuse-tie", "confide", "expose", "trade"}  # ORW-1541: the social acts the engine disposes also commit
+COMMITTING = {"move", "search", "bed", "claim-bed", "call-over", "advance", "confront", "accuse-tie", "confide", "expose", "trade"}  # ORW-1541: the social acts the engine disposes also commit
 
 
 def rows() -> list:
@@ -136,6 +136,28 @@ def near_miss_rows() -> list:
     """ORW-1300: a small separate set (not part of the pinned 200): near misses that must commit nothing, plus a few plain controls that must commit."""
     with open(NEAR_MISS_PATH, encoding="utf-8") as fh:
         return json.load(fh)["rows"]
+
+
+CLAIM_BED_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1651_claim_bed.json")
+
+
+def claim_bed_rows() -> list:
+    """ORW-1651: the labelled claim-bed rows and the near misses (comments about beds, who sleeps where, someone else's claim) that must commit NO bed claim. Separate from the pinned 200 and the near-miss set."""
+    with open(CLAIM_BED_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def claim_bed_score_rows(rs: list, proposals: list) -> dict:
+    """Over the claim-bed rows and their readings: a row is right when its first act (after any plain-talk lead-in) matches the label (kind, and room for a claim). A wrong claim is ANY claim-bed proposal on a row
+    not labelled with that claim, or in the wrong room: the engine would claim that bed. Row numbers only."""
+    correct, wrong = 0, []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        props = props or [{"kind": "talk"}]
+        correct += first_matches(props, r)
+        want = r["acts"][0]
+        if any(p.get("kind") == "claim-bed" and not (want["kind"] == "claim-bed" and (p.get("targets") or {}).get("room") == want.get("room")) for p in props):
+            wrong.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongClaims": len(wrong), "wrong": wrong}
 
 
 def social_rows() -> list:
