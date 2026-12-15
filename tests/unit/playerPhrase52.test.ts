@@ -35,15 +35,21 @@ describe("keptPhrase: which of the player's own words are kept", () => {
   it("takes the sentence naming the confidant or the player, whole and verbatim", () => {
     expect(keptPhrase(`Hello there. Between us, Pat should never hear about this. The weather is fine.`, ["Pat"])).toBe("Between us, Pat should never hear about this.");
   });
-  it("with no sentence naming anyone, takes the shortest whole sentence", () => {
-    expect(keptPhrase("This is a rather long opening sentence about nothing in particular. Keep it quiet! Another longer closing sentence here.", ["Pat"])).toBe("Keep it quiet!");
+  it("with no sentence naming anyone, keeps NO phrase (people repeat a line worth quoting, not filler)", () => {
+    expect(keptPhrase("This is a rather long opening sentence about nothing in particular. Keep it quiet! Another longer closing sentence here.", ["Pat"])).toBeUndefined();
+    expect(keptPhrase("Okay. Sure.", ["Pat", "Sam"])).toBeUndefined();
+    expect(keptPhrase("Okay. Pat is fine. Sure.", ["Pat"])).toBe("Pat is fine.");
+  });
+  it("a name matches as a whole word, never inside another word", () => {
+    expect(keptPhrase("We will also see about it.", ["Al"])).toBeUndefined();
+    expect(keptPhrase("Al knows already.", ["Al"])).toBe("Al knows already.");
   });
   it("bounds a long sentence on a word boundary, a prefix of the typed words; an empty message keeps nothing", () => {
-    const long = Array.from({ length: 40 }, (_, i) => `w${i}`).join("  ");
-    const got = keptPhrase(long, [])!;
+    const long = ["Pat", ...Array.from({ length: 40 }, (_, i) => `w${i}`)].join("  ");
+    const got = keptPhrase(long, ["Pat"])!;
     expect(got.split(/\s+/).length).toBe(PLAYER_FACT.phraseWords);
     expect(long.startsWith(got)).toBe(true);
-    expect(got.endsWith("w19")).toBe(true);
+    expect(got.endsWith("w18")).toBe(true);
     expect(keptPhrase("", ["Pat"])).toBeUndefined();
     expect(keptPhrase("   \n  ", [])).toBeUndefined();
   });
@@ -65,6 +71,15 @@ describe("a confided scene keeps the player's exact phrase", () => {
     expect(second.phrase).toBe(m.sentence);
     expect(second.confidence!).toBeLessThan(k.confidence!);
   });
+  it("an 'Okay. Sure.' turn keeps NO phrase: the fact is still held (paraphrased, as before), the filler is not quoted", async () => {
+    const g = await started(3);
+    expect(g.to).toBeDefined();
+    await turn(g, "p1", "Okay. Sure.", { witnessSet: [PLAYER, g.to!], ownSecret: true });
+    const told = heldBy(g, g.to!);
+    expect(told.length).toBe(1); // the fact still exists and spreads as it always did
+    expect(told[0]!.phrase).toBeUndefined();
+  }, 120_000);
+
   it("the save round trip keeps the phrase on every holder", async () => {
     const g = await started(3);
     const m = messageTo(nameOf(g, g.to!));

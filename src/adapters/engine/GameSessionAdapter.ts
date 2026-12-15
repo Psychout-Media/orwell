@@ -2444,7 +2444,8 @@ export class GameSessionAdapter implements GameSession {
   private phraseOfThisTurn(parties: readonly EntityId[]): string | undefined {
     const t = this.turnPlayerText, now = this.lastNotedMessageId();
     if (!t || now === undefined || t.msg !== now) return undefined;
-    return keptPhrase(t.text, [this.nameOf(PLAYER), ...parties.map((id) => this.nameOf(id))]);
+    // the player, the confidant(s) and every other houseguest: a line that names no one is not worth quoting (ORW-52)
+    return keptPhrase(t.text, [...new Set([PLAYER, ...parties, ...this.livingIds()])].flatMap((id) => { const full = this.nameOf(id); const first = full.split(/\s+/)[0] ?? full; return first.length >= 2 && first !== full ? [full, first] : [full]; }));
   }
   private playerFactSheet(id: EntityId): PlayerFactSheet {
     const c = this.agendaCharacterOf(id);

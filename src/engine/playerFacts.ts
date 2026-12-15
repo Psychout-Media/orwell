@@ -88,16 +88,18 @@ function weightedPick<T extends { id: string }>(from: readonly T[], roll: number
 }
 
 /**
- * ORW-52 - the player's OWN words for a confidence, kept verbatim (never generated or paraphrased). The sentence of `text` that names one of `names` (the player or the confidants), the shortest such;
- * with none naming them, the shortest whole sentence. Bounded to `PLAYER_FACT.phraseWords` words: a longer sentence is cut on a word boundary (a prefix of the typed words). Undefined for an empty message.
+ * ORW-52 - the player's OWN words for a confidence, kept verbatim (never generated or paraphrased). The shortest sentence of `text` that names one of `names` (the player, the confidant, any other houseguest), each
+ * matched as a whole word. A line is kept only if it is worth quoting: when no sentence names anyone ("Okay. Sure.") NO phrase is kept and the fact spreads as the paraphrased scene, as before. Bounded to
+ * `PLAYER_FACT.phraseWords` words: a longer sentence is cut on a word boundary (a prefix of the typed words). Undefined for an empty message.
  */
 export function keptPhrase(text: string, names: readonly string[]): string | undefined {
   const sentences = String(text ?? "").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => /\S/.test(s));
   if (sentences.length === 0) return undefined;
-  const shortest = (xs: string[]): string => xs.reduce((a, b) => (b.length < a.length ? b : a));
-  const wanted = names.map((n) => n.trim().toLowerCase()).filter((n) => n.length > 0);
-  const naming = sentences.filter((s) => { const low = s.toLowerCase(); return wanted.some((n) => low.includes(n)); });
-  const chosen = shortest(naming.length > 0 ? naming : sentences);
+  const esc = (n: string): string => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const wanted = [...new Set(names.map((n) => n.trim()).filter((n) => n.length > 0))].map((n) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(n)}(?![\\p{L}\\p{N}])`, "iu"));
+  const naming = sentences.filter((s) => wanted.some((re) => re.test(s)));
+  if (naming.length === 0) return undefined;
+  const chosen = naming.reduce((a, b) => (b.length < a.length ? b : a));
   const words = [...chosen.matchAll(/\S+/g)];
   if (words.length <= PLAYER_FACT.phraseWords) return chosen;
   const last = words[PLAYER_FACT.phraseWords - 1]!;
