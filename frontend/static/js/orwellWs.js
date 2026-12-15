@@ -40,6 +40,7 @@
   var API_BASE = window.API_BASE || "";
   var PROTOCOL = 1;
   var HELLO_TIMEOUT_MS = 3000;   // ~3s to first `ack` (§6 negotiation)
+  var HELLO_SILENT_MAX_MS = 60000;   // ORW-1587: a first-connect socket that OPENED waits for its hello answer while frames still arrive (the server pings every 20 s); this long with no frame at all = no answer
   var RECONNECT_BASE_MS = 500;
   var RECONNECT_MAX_MS = 15000;
   var RECONNECT_GIVEUP = 6;      // consecutive failed reconnects → permanent fallback
@@ -184,6 +185,9 @@
 
   function _nextCid() { _cid += 1; return "c_" + _cid.toString(36); }
 
+  // ORW-1587: did this connect attempt's socket open, and when did it last hear a frame (any frame: the server's heartbeat pings prove it is there while a hello is slow)?
+  var _connectOpened = false;
+  var _lastFrameAt = 0;
   function _now() { return (typeof Date !== "undefined" && Date.now) ? Date.now() : +new Date(); }
 
   function _emitWindow(name, detail) {
@@ -758,6 +762,8 @@
       var kicked = false;
       (function check() {
         if (_mode === "ws" && _sock && _sock.readyState === 1) return resolve(true);
+        // ORW-1587: an OPEN socket still waiting for its hello answer is a slow server: wait as long as the socket itself does (its hello timer decides when there is no answer).
+        if (_mode === "negotiating" && _sock && _sock.readyState === 1) deadline = Math.max(deadline, _now() + 1000);
         if (_mode === "fallback") {
           var recoverable = _fallbackReason === "pregame-not-live" || _fallbackReason === "pertab-pending";
           if (!recoverable || kicked) return resolve(false);   // permanent cause, or our one upgrade attempt already fell back again
@@ -773,6 +779,15 @@
 
   // ORW-406 slice 2: is the page riding out a drop of a socket that WAS live (a front-end release, a wifi hop)? The reconnect loop is already running; a send should wait for it, not fail.
   // A previously-live socket that is already non-open (mode still "ws", onclose not yet run) is reconnecting too: the page must wait for it, not refuse the turn (review of #2719).
+  // ORW-1587: is this page's FIRST connect still under way (a reload on a busy server)? A send waits for it like a reconnect: its line stays queued and shows it is sending.
+  function isConnecting() { return !_everLive && _mode === "negotiating"; }
+  // ORW-1587: the verdict a send that could not use the socket is told, so its refusal says what happened. kind: "blocked" (the socket never opened: a network or proxy that
+  // blocks it), "no-answer" (it opened but the server never answered, or closed or refused it), "not-ready" (the server answered that the game is not live yet, or the
+  // connection is still being set up). Review of #4318: an opened socket alone is not "no answer" - a not-live answer opened too.
+  function lastFallback() {
+    var notReady = _mode !== "fallback" || _fallbackReason === "pregame-not-live" || _fallbackReason === "pertab-pending";
+    return { reason: _mode === "fallback" ? _fallbackReason : null, opened: _connectOpened, kind: notReady ? "not-ready" : (_connectOpened ? "no-answer" : "blocked") };
+  }
   function isReconnecting() { return _everLive && (_mode === "negotiating" || (_mode === "ws" && !!_sock && _sock.readyState !== 1)); }
 
   // ORW-406 slice 2: send a turn that waits out a reconnect gap. Waits (up to maxMs) for the socket, then sends. Retries ONLY when the frame provably never left the device
@@ -840,7 +855,7 @@
     try { if (window.OrwellReport) window.OrwellReport.fail('ws:fallback', String(_fallbackReason), 'this page load continues on the SSE transport', { corrected: 'SSE transport' }); } catch (_) {}
     // ORW-44 S3: a PERMANENT fallback cause in the game build means this network cannot carry the live connection: tell the player (orwellWsBlocked.js shows the banner). The two recoverable
     // pre-game causes never announce it (the next turn's ensure() retries them).
-    if (_gameBuild() && _fallbackReason !== "pregame-not-live" && _fallbackReason !== "pertab-pending") _emitWindow("orwell:ws-blocked", { reason: _fallbackReason });
+    if (_gameBuild() && _fallbackReason !== "pregame-not-live" && _fallbackReason !== "pertab-pending") _emitWindow("orwell:ws-blocked", { reason: _fallbackReason, opened: _connectOpened });
     _chatSubscribed = false;
     _chatTailActive = false;
     _edgesSubscribed = false;
@@ -950,6 +965,7 @@
     _mode = "negotiating";
     _closingForGood = false;
     _connectStartedAt = _now();
+    _connectOpened = false;
     var perTabId = _perTabId();
     var sock;
     try {
@@ -960,14 +976,22 @@
     // ~3s upgrade budget: no `ack` in time ⇒ blocked proxy / dead route ⇒
     // permanent fallback (§6). We never hang the player on a wedged upgrade.
     _clearHelloTimer();
-    _helloTimer = setTimeout(function () {
+    _helloTimer = setTimeout(function onHelloTimeout() {
       if (_mode === "ws") return;
+      // ORW-1587: the socket OPENED and only the answer to its hello is late: a slow server (a reload on a busy box), not a network that blocks the connection. A first connect in the game build
+      // (no other transport) waits for it, bounded, instead of the permanent blocked-network fallback, which bounced a line queued before the reload back into the message box.
+      // A sender riding this wait keeps its line queued ("sending…"); ensure() waits as long as this does. Only a socket that has heard nothing at all for HELLO_SILENT_MAX_MS gives up, as "no-answer".
+      if (!_everLive && _gameBuild() && _sock === sock && sock.readyState === 1) {
+        if (_now() - _lastFrameAt < HELLO_SILENT_MAX_MS) { _helloTimer = setTimeout(onHelloTimeout, 250); return; }
+        try { sock.close(); } catch (_) {} _goFallback("no-answer"); return;
+      }
       // ORW-308: a RECONNECT whose hello is unanswered is a flaky link, not a blocked proxy: close and let onclose schedule the retry.
       if (_everLive && _gameBuild()) { try { sock.close(); } catch (_) {} if (_sock === sock) _onSocketGone(sock); return; }
       try { sock.close(); } catch (_) {} _goFallback("proxy");
     }, HELLO_TIMEOUT_MS);
 
     sock.onopen = function () {
+      if (_sock === sock) { _connectOpened = true; _lastFrameAt = _now(); }   // ORW-1587
       // #1596 — capture reconnect-ness BEFORE `_activate()` clears `_reconnectFails`. A reconnect
       // handshake is a fresh authoritative sync point (used for the engine-restart beatSeq self-heal
       // + the run-gone reconcile below).
@@ -1059,6 +1083,7 @@
 
     sock.onmessage = function (ev) {
       _clearProbe(); // ORW-308: any inbound frame proves the socket is alive
+      if (_sock === sock) _lastFrameAt = _now();   // ORW-1587: so does it for a first connect waiting on a slow hello answer
       var frame;
       try { frame = JSON.parse(ev.data); } catch (_) { return; }
       _handleFrame(frame);
@@ -1200,6 +1225,8 @@
     sendTurnWhenLive: sendTurnWhenLive,
     _setTurnAckTimingForTest: function (graceMs, timeoutMs) { if (typeof graceMs === "number") TURN_ACK_GRACE_MS = graceMs; if (typeof timeoutMs === "number") TURN_ACK_TIMEOUT_MS = timeoutMs; },
     isReconnecting: isReconnecting,
+    isConnecting: isConnecting,   // ORW-1587
+    lastFallback: lastFallback,   // ORW-1587
     sendDecision: sendDecision,
     cancelRequest: cancelRequest,
     sendLayout: sendLayout,
