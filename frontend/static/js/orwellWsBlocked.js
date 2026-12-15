@@ -6,15 +6,19 @@
 
 const ID = 'orwell-ws-blocked';
 
-export function showBlockedBanner() {
+export function showBlockedBanner(ev) {
   if (typeof document === 'undefined' || document.getElementById(ID)) return;
+  // ORW-1587: a socket that OPENED and then got no answer (or was refused) is the game server, not this network: say so.
+  const opened = !!(ev && ev.detail && ev.detail.opened);
   const box = document.getElementById('chat-history');
   if (!box || !box.parentNode) return;
   const el = document.createElement('div');
   el.id = ID;
   el.className = 'ow-ws-blocked';
   el.setAttribute('role', 'alert');
-  el.textContent = 'This network blocks the live connection Orwell needs to play. Switch to another network (or turn off a VPN or proxy), then reload.';
+  el.textContent = opened
+    ? 'The game server did not answer the live connection Orwell needs to play. Reload the page to try again.'
+    : 'This network blocks the live connection Orwell needs to play. Switch to another network (or turn off a VPN or proxy), then reload.';
   box.parentNode.insertBefore(el, box);
 }
 
