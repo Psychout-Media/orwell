@@ -236,7 +236,7 @@ Stable belt names (the registry — keep these tokens stable across refactors):
 `preview-commit` / `decision-deliver` / `eviction-drain` / `stall-force` / …),
 `forced-tool-choice:<tool>` (#1154 + the casting force + the ORW-310 bedtime force), `bedtime-turn-in` (ORW-310, applied turnIn only), `auto-record-scene`, `auto-record-promise` (ORW-860), `auto-record-deal`, `auto-record-deal-renewal` (ORW-987: counted besides `auto-record-deal` for each applied deal the extraction flagged as the renewal of a deal that ran out; the engine still decides through makeDeal), `auto-promise` (ORW-750, only a promise the ledger gained), `auto-talk-alone` (ORW-750 part 1, only an accepted askToTalkAlone),
 `auto-answer-deal-offer` (ORW-86: a standing 0123 offer the player answered in chat but the model never submitted),
-`auto-confide`, `auto-expose-secret`, `auto-trade-secret`, `auto-move-player`, `auto-move-npc`,
+`auto-confide`, `auto-expose-secret`, `auto-trade-secret`, (the `auto-move-player` and `auto-move-npc` belts are removed: ORW-1248, ORW-1288),
 `premiere-meet-belt`, `casting-record-belt`, `casting-nudge`, `casting-finalize-force`,
 `eviction-reveal-steer`, `ceremony-narration-steer`, `pre-resolve-npc-ceremony`,
 `headshot-on-file-framing`, `house-entry-gate-hold`, `loop-break-advance` (#1742, no pending open),
