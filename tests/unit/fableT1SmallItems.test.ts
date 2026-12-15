@@ -108,7 +108,8 @@ describe("2. the secret-veto replacement reads like any veto replacement in a pl
   });
 
   it("the HOH's memory reaches the played read too (the normal replacement's memory term)", () => {
-    const grudge = { memoryTiltFor: (t: EntityId) => (t === npc(4) ? 0.3 : 0) };
+    // ORW-1631: the played secret veto reads the ledger through the ORWELL_ENDGAME_MEMORY provider (the same tilt); the normal replacement keeps memoryTiltFor.
+    const grudge = { endgameMemoryFor: (t: EntityId) => (t === npc(4) ? 0.3 : 0) };
     expect(secretVetoReplacement(mkCtx(grudge), npc(3), npc(4), true).replacement).toBe(npc(4));
   });
 });

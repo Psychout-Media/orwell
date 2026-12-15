@@ -1,9 +1,10 @@
 # Feature 0129 — The jury house. Expands 0046 (juror seat) + pairs with its ceremonies-as-broadcast model.
-# HARD rule: roles only (player, juror, finalist, active houseguest). SLICES 1-4 BUILT and wired into the BDD gate (cucumber.cjs;
+# HARD rule: roles only (player, juror, finalist, active houseguest). SLICES 1-5 BUILT and wired into the BDD gate (cucumber.cjs;
 # steps in features/step_definitions/jury_house.steps.ts): the roster projection, jurors voiced from their own knowledge, the
-# askJuror lever, the informed juror-vote card (slice 4 is an ASSUMED default, pending Ryne). NOT BUILT (scenarios tagged
-# @pending, skipped): jurors approaching the player, rolling updates as new evictees arrive, the broadcast of ceremony outcomes
-# into a juror's view, jury gossip, and the roundtable. Spec authored 2026-07-13 during the 0046 PO review; wired ORW-385.
+# askJuror lever, the informed juror-vote card (slice 4 confirmed as built, no regard shown; ORW-1609), and jury gossip (slice 5,
+# ORW-1609: a newcomer tells the seated jurors the public results they missed, and their own reads spread juror to juror).
+# Still @pending (skipped): the jurors-approach scenario (ORW-1390's unit gate covers the approach). Not built: the roundtable (ORW-1609).
+# Spec authored 2026-07-13 during the 0046 PO review; wired ORW-385.
 
 Feature: The jury house (living with the evicted)
 
@@ -50,14 +51,15 @@ Feature: The jury house (living with the evicted)
     And no Vault sentinel value appears anywhere in the jury-house projection
     And no sealed ballot attribution appears in the juror's voice or in what they tell the player
 
-  # Unbuilt: rolling updates as new evictees arrive, and the ceremony broadcast reaching a juror's view (0129.md section 9).
-  @pending
+  # STATUS: BUILT (slice 5, jury gossip, ORW-1609; played proof tests/uat/realPathJuryGossip1609.test.ts)
   Scenario: The jury-house picture updates as new evictees arrive
     Given the player is a juror and another houseguest is then evicted
     When the new evictee joins the jury house
     Then the jury-house picture updates with the new arrival's fresh read and the shared broadcast
+    And the jurors already seated are told the public results they missed by the new arrival
+    And what the new arrival brought spreads juror to juror, retold, and never to the player as a listener
 
-  # STATUS: BUILT, ASSUMED default pending Ryne (slice 4, the informed juror-vote card; tests/unit/jurorVoteCard0129.test.ts)
+  # STATUS: BUILT, confirmed (slice 4, the informed juror-vote card, no regard shown; tests/unit/jurorVoteCard0129.test.ts)
   Scenario: The deliberation informs the player's finale vote
     Given the player has spent the jury phase talking with the other jurors
     When the finale arrives

@@ -197,7 +197,8 @@ When("the player engages in free-text social conversation", function (this: BbWo
 });
 
 Then("the conversation is recorded as a witnessed event", function (this: BbWorld) {
-  const visible = this.liveDecision!.sb.player.getVisibleState().visibleEvents.some((e) => e.id === this.ack!.eventId);
+  const mine = this.liveDecision!.sb.engine.events.query({ witnessedBy: PLAYER }).find((e) => e.id === this.ack!.eventId);
+  const visible = !!mine && this.liveDecision!.sb.player.getVisibleState().visibleEvents.some((e) => e.content === mine.content); // the id is an opaque digest outward (ORW-1624)
   assert.ok(visible, "the scene is in the player's visible projection");
 });
 

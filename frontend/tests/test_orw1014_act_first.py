@@ -305,6 +305,6 @@ def test_loop_wiring_is_flag_gated_and_registered():
     al = importlib.import_module("src.agent_loop")
     assert "actfirst" in al._DEEPSEEK_FORCE_SITES
     src = open(al.__file__).read()
-    assert "_af.take_stash(" in src and "act-first-miss:auto-move-player" in src
+    assert "_af.take_stash(" in src and "act-first-miss:auto-move-player" not in src  # ORW-1248: the player move belt is gone
     ch = open(importlib.import_module("routes.chat_helpers").__file__).read()
     assert "act_first_before_narrator" in ch and "resolve_player_move_before_narrator(message, user, client_msg_id" in ch
