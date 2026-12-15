@@ -2,13 +2,15 @@ import { describe, it, expect } from "vitest";
 import { PLAYER } from "../../src/domain/ids";
 import { nextMilestone } from "../../src/engine/daySchedule";
 import { type Stop, playUntil } from "./playedSeason";
+import { firstSeedWhere } from "../support/firstSeedWhere";
 
 /**
  * ORW-1535: a houseguest whose want is pressing may break in on the player's private word, by who they are (`talkWalkIn.ts` breaksIn; ORWELL_TALK_BREAK_IN, default ON). In a played season: the scripted
  * player plays to the morning of an eviction day; from there the test is the player, through the player's channel only: they ask a houseguest for a private word, talk on message after message, and ask
  * again whenever the talk ends, until the eviction is due. Nothing hidden is written. Roles only.
  */
-const SEED = 5;
+// ORW-1198: no fixed seed. A break-in is a moment only the houseguests make, so the season is scanned for (the hint is the seed that showed one when this was written; CI's seed rescue probes 1..60 when it stops qualifying).
+const HINT_SEED = 5;
 const evictionMorning = (s: Stop): boolean => {
   const g = s.sess.getGameState() as { daySchedule?: { due: boolean }; pending?: unknown };
   const noms = (s.sess.ceremony?.nominees ?? []) as string[];
@@ -20,8 +22,8 @@ const evictionMorning = (s: Stop): boolean => {
 interface BreakIn { msg: number; partner: string; intruder: string; since: number; view: { npc: string; breaksInOn?: string } }
 
 /** Play the eviction day as a player who keeps holding private words. Returns every message on which someone stepped in while the talk was private, and the break-ins the engine recorded. */
-async function privateWordsAllDay(on: boolean): Promise<{ at: Stop; steppedInOnPrivate: number; breakIns: BreakIn[]; talks: number }> {
-  const at = await playUntil(SEED, evictionMorning, { user: `wf-${SEED}`, maxMessages: 400, ...(on ? {} : { setup: (sess: any) => sess.setTalkBreakInEnabled(false) }) }); // not as shipped: the off arm
+async function privateWordsAllDay(on: boolean, seed: number): Promise<{ at: Stop; steppedInOnPrivate: number; breakIns: BreakIn[]; talks: number }> {
+  const at = await playUntil(seed, evictionMorning, { user: `wf-${seed}`, maxMessages: 400, ...(on ? {} : { setup: (sess: any) => sess.setTalkBreakInEnabled(false) }) }); // not as shipped: the off arm
   const noms = at.sess.ceremony.nominees as string[];
   const others = (at.sess.livingIds() as string[]).filter((id) => id !== PLAYER && !noms.includes(id) && id !== at.sess.ceremony.hoh);
   const breakIns: BreakIn[] = [];
@@ -46,8 +48,14 @@ async function privateWordsAllDay(on: boolean): Promise<{ at: Stop; steppedInOnP
 }
 
 describe("a pressing want breaks in on a private word (played season)", () => {
+  let foundSeed = HINT_SEED; // the season the flag-on scan settled on; the flag-off arm plays the same one
   it("flag ON: someone breaks in on the player's private word; the reply is told who, with whom; the three of them witnessed it; one break-in a talk at most", async () => {
-    const { at, breakIns, steppedInOnPrivate, talks } = await privateWordsAllDay(true);
+    const found = await firstSeedWhere(async (seed) => { // the precondition is that the season shows a break-in at all; every claim below is an assertion on the one found
+      const r = await privateWordsAllDay(true, seed);
+      return r.breakIns.length > 0 ? r : undefined;
+    }, { from: 1, to: 60, hint: HINT_SEED, sandbox: (seed) => `wf-${seed}`, what: "a season whose private words are broken in on" });
+    foundSeed = found.seed;
+    const { at, breakIns, steppedInOnPrivate, talks } = found.at;
     expect(talks).toBeGreaterThan(1);
     expect(breakIns.length, "a houseguest broke in on a private word").toBeGreaterThan(0);
     expect(steppedInOnPrivate, "every step into a private word is a recorded break-in").toBe(breakIns.length);
@@ -66,7 +74,7 @@ describe("a pressing want breaks in on a private word (played season)", () => {
   }, 600_000);
 
   it("flag OFF: nobody steps in on a private word, and no break-in is recorded (as before ORW-1535)", async () => {
-    const { at, breakIns, steppedInOnPrivate, talks } = await privateWordsAllDay(false);
+    const { at, breakIns, steppedInOnPrivate, talks } = await privateWordsAllDay(false, foundSeed);
     expect(talks).toBeGreaterThan(1);
     expect(steppedInOnPrivate).toBe(0);
     expect(breakIns).toEqual([]);
