@@ -12254,7 +12254,7 @@ async def _stream_agent_loop_impl(
                                         # A2: the scene is cut — halt the rest of the round's visible
                                         # stream (reuse the tool-opener halt), and drop the buffered tail.
                                         _visible_halted = True
-                                _quote_debt = _quote_debt or ("x" if _chunk_leaves_quote_debt(_complete, _shown_piece) else "")  # ORW-735
+                                _quote_debt = _quote_debt or ("x" if (_ts_seam.pending is None and _chunk_leaves_quote_debt(_complete, _shown_piece)) else "")  # ORW-735 (text the seam holds is not a drop)
                                 _prev_chunk_dropped = _chunk_ended_in_drop(_complete, _shown_piece) and _ts_seam.pending is None  # ORW-437 (ORW-1366: text the seam holds is not a drop)
                             if _visible_halted:
                                 if _opener_halt and _game_buf:
