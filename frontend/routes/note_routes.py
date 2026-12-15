@@ -570,7 +570,8 @@ def setup_note_routes(task_scheduler=None):
         return get_current_user(request)
 
     def _is_admin_or_single_user(request: Request, user: str | None) -> bool:
-        if user == "internal-tool":
+        from core.middleware import is_internal_tool_request  # ORW-1613: the one trust rule
+        if is_internal_tool_request(request):
             return True
         if not user:
             # require_user() already admitted this request, which only happens

@@ -64,6 +64,22 @@ export const upBeforeTheCall = (rs: readonly Routine[]): boolean => rs.some((r) 
 /** An onlooker knows someone's routine once they have seen it on enough separate days (`days` = the distinct in-game days they saw it). */
 export const knowsRoutine = (daysSeen: number): boolean => daysSeen >= ROUTINES.learnAfterDays;
 
+/**
+ * ORW-1611 review: model-authored routine words made safe to show, once, where the routine is validated. Escape sequences (7-bit ESC and 8-bit CSI) and leftover "[31m" fragments
+ * go; C0, DEL and C1 controls become spaces; bidi overrides and zero-width characters go; spaces collapse. Capped at 160 characters by code point, so an emoji is never cut in half.
+ */
+export function cleanRoutineWords(raw: string): string {
+  const s = raw
+    .replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, " ") // a whole escape sequence (CSI), 7-bit or 8-bit
+    .replace(/\u001b[@-_]?/g, " ") // any other escape
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ") // C0, DEL, C1 (U+0085 included)
+    .replace(/\p{Cf}/gu, "") // every Unicode format control: zero-width, bidi marks and overrides (U+200E/F, U+061C included), BOM
+    .replace(/\[[0-9;?]+[mKJHABCDGf]/g, " ") // an ANSI fragment whose escape character was lost ("[31m")
+    .replace(/\s+/g, " ")
+    .trim();
+  return Array.from(s).slice(0, 160).join("").trim();
+}
+
 /** Validate one authored routine against the house (rooms, times, the action library). Returns a clean routine, or undefined (dropped, never repaired into a different one). */
 export function validRoutine(raw: unknown, rooms: ReadonlySet<string>, slots: ReadonlySet<string>, actions: ReadonlySet<string>): Routine | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -74,7 +90,7 @@ export function validRoutine(raw: unknown, rooms: ReadonlySet<string>, slots: Re
   if (typeof action !== "string" || !actions.has(action)) return undefined;
   const co: RoutineCompany = company === "a-regular" || company === "whoever" ? company : "alone";
   const s = typeof strength === "number" && Number.isFinite(strength) ? clamp01(strength) : 0.5;
-  const words = typeof gist === "string" && gist.trim() ? gist.trim().slice(0, 160) : undefined;
+  const words = typeof gist === "string" ? cleanRoutineWords(gist) || undefined : undefined; // ORW-1611 review: cleaned once, here
   return { slot: slot as TimeOfDay, place: place as Room, action, company: co, strength: s, source: "authored", ...(words ? { gist: words } : {}) };
 }
 

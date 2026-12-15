@@ -215,7 +215,7 @@ def test_both_disconnect_handlers_save_through_the_one_helper_with_the_game_flag
 
 def test_both_end_of_turn_saves_pass_the_game_flag():
     src = _routes_src()
-    calls = src.split("_saved_id = save_assistant_response(")[1:]
+    calls = src.split("_saved_id = await asyncio.to_thread(save_assistant_response,")[1:]  # ORW-1594: the save runs in a thread
     assert len(calls) == 2
     for c in calls:
         assert "game=bool(ctx.framed)" in c[:1500]

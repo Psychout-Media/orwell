@@ -50,7 +50,7 @@ SLOW_TEXT = "".join(SLOW_DELTAS).strip()
 SLOW_DELAY_S = 0.25  # 80 × 0.25s ≈ 20s of live streaming — a wide mid-gen window
 
 
-from _ports import free_port as _free_port  # ORW-414: one shared free-port helper
+from _ports import boot_server, free_port as _free_port  # ORW-414: one shared free-port helper
 
 
 # ── the scripted OpenAI-compatible stub ────────────────────────────────────────────────
@@ -64,6 +64,7 @@ class _StubState:
         self.script: list[dict] = []  # {"text": str, "delay": float}
         self.reading_script: list[dict] = []  # ORW-1290: scripted answers to the reading call: {"proposals": [...]}
         self.forced_script: list[dict] = []  # ORW-1144: scripted answers to a NON-streaming forced tool-call round (act-first): {"tool_calls": [{"name": ..., "args": {...}}]}; empty = no tool call
+        self.rewrite_script: list[str] = []  # ORW-1623: scripted texts for the one check's REWRITE call (non-streaming, no tools; its last message is the production note); empty = the generic completion
         self.toast_reader = None  # ORW-1573: a callable(user_message) -> [{name, words}] answering the shown-toast reading; None = no tool call
         self.requests: list[dict] = []  # B13: every parsed request the stub saw (for pins that read what the narrator was handed)
 
@@ -104,6 +105,10 @@ class _StubHandler(BaseHTTPRequestHandler):
         entry = STUB.pop() if (stream and req.get("tools")) else None
         if not stream:
             msg = {"role": "assistant", "content": "ok"}
+            last = str(((req.get("messages") or [{}])[-1] or {}).get("content") or "")
+            if last.startswith("Production note, not for the player.") and STUB.rewrite_script:  # ORW-1623: the one check's rewrite call
+                with STUB.lock:
+                    msg = {"role": "assistant", "content": STUB.rewrite_script.pop(0)}
             offered = {((t or {}).get("function") or {}).get("name") for t in (req.get("tools") or [])}
             if "readPlayerMessage" in offered:  # ORW-1290: the reading call (world first): a scripted proposal list, else no tool call (the reading falls back)
                 with STUB.lock:
@@ -145,6 +150,8 @@ class _StubHandler(BaseHTTPRequestHandler):
         emit({"role": "assistant"})
         if entry is not None and entry.get("tool_calls"):
             # A40: a scripted NATIVE tool call (the fake narrator "decides" to call an engine lever), e.g. {"tool_calls": [{"name": "advanceGame", "args": {}}]}.
+            for piece in entry.get("deltas") or []:  # ORW-1573 (slice 2): optional reply text streamed BEFORE the call, in the same round (the narrator writes, then calls)
+                emit({"content": piece})
             for i, tc in enumerate(entry["tool_calls"]):
                 emit({"tool_calls": [{"index": i, "id": f"call_stub_{i}", "type": "function",
                                       "function": {"name": tc["name"], "arguments": json.dumps(tc.get("args") or {})}}]})
@@ -230,18 +237,28 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
     # state forced the browser tests to run one at a time).
     fe_data = tempfile.mkdtemp(prefix="orwell-m03-data-")
 
-    stub_port = _free_port()
-    stub = ThreadingHTTPServer(("127.0.0.1", stub_port), _StubHandler)
+    stub = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)  # ORW-1606: bind port 0 and read the real port back (no probe window)
+    stub_port = stub.server_address[1]
     threading.Thread(target=stub.serve_forever, daemon=True).start()
 
-    engine_port = _free_port()
-    engine_env = dict(os.environ, ORWELL_DATA_DIR=engine_data_dir or tempfile.mkdtemp(prefix="orwell-m03-engine-"),
-                      ORWELL_ENGINE_PORT=str(engine_port),
-                      **(engine_env_extra or {}))
-    engine = subprocess.Popen(["node", dist], cwd=REPO, env=engine_env,
-                              stdout=open(f"/tmp/m03-engine-{engine_port}.log", "w"), stderr=subprocess.STDOUT)
-    ebase = f"http://127.0.0.1:{engine_port}"
-    fe_port = _free_port()
+    # ORW-1606: each server takes its port per start attempt and is started again on a lost port race (see `_ports.boot_server`).
+    def _spawn_engine(port):
+        env = dict(os.environ, ORWELL_DATA_DIR=engine_data_dir or tempfile.mkdtemp(prefix="orwell-m03-engine-"), ORWELL_ENGINE_PORT=str(port), **(engine_env_extra or {}))
+        log = f"/tmp/m03-engine-{port}.log"
+        return subprocess.Popen(["node", dist], cwd=REPO, env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT), log
+
+    def _close_stub():
+        try:
+            stub.shutdown()
+            stub.server_close()
+        except Exception:
+            pass
+
+    try:
+        engine, ebase = boot_server(_spawn_engine, ready_path="/player/tools", budget_s=60)
+    except RuntimeError as exc:
+        _close_stub()
+        raise AssertionError(f"engine never came up: {exc}")
     fe_env = dict(
         os.environ,
         ORWELL_GAME_BUILD="1", AUTH_ENABLED=("true" if auth_user else "false"), LOCALHOST_BYPASS=("false" if auth_user else "true"),
@@ -250,15 +267,26 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
         DATABASE_URL="sqlite:///" + os.path.join(tempfile.mkdtemp(prefix="orwell-m03-fe-"), "app.db"),
         ORWELL_DATA_DIR_FE=fe_data,
     )
-    fe_log = f"/tmp/m03-fe-{fe_port}.log"
-    fe = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app",
-                           "--host", "127.0.0.1", "--port", str(fe_port)],
-                          cwd=FRONTEND, env=fe_env,
-                          stdout=open(fe_log, "w"), stderr=subprocess.STDOUT)
-    fbase = f"http://127.0.0.1:{fe_port}"
+    fe_logs = []
+
+    def _spawn_fe(port):
+        log = f"/tmp/m03-fe-{port}.log"
+        fe_logs.append(log)
+        return subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+                                cwd=FRONTEND, env=fe_env, stdout=open(log, "w"), stderr=subprocess.STDOUT), log
+
     try:
-        _wait_http(ebase + "/player/tools", engine, "engine", 60)
-        _wait_http(fbase + "/openapi.json", fe, "front-end", 120)
+        fe, fbase = boot_server(_spawn_fe, ready_path="/openapi.json", budget_s=120)
+    except RuntimeError as exc:
+        engine.terminate()
+        try:
+            engine.wait(timeout=10)
+        except Exception:
+            engine.kill()
+        _close_stub()
+        raise AssertionError(f"front-end never came up: {exc}")
+    fe_log = fe_logs[-1]
+    try:
         auth = {}
         if auth_user:
             _post_json(fbase, "/api/auth/setup", {"username": auth_user, "password": "orw1144-pass-word"})
@@ -386,7 +414,7 @@ def _canon(stack) -> str:
 def _fresh_stub_script():
     """ORW-1392 root cause (second half): the scripted-reply queues are module-wide, so an entry a failed or skipped test never consumed (often a gated one) was taken by the next
     test's turn and never released. Each test starts with empty queues."""
-    for q in (STUB.script, STUB.reading_script, STUB.forced_script):
+    for q in (STUB.script, STUB.reading_script, STUB.forced_script, STUB.rewrite_script):
         q.clear()
     yield
 
@@ -418,6 +446,21 @@ _SETTLED_JS = """
   return !!(el.dataset && el.dataset.dbId) && !el.classList.contains('streaming') && !live;
 }
 """
+
+
+def _set_one_check(stack, on: bool) -> None:
+    """ORW-1623: the owner's `game_one_check` setting (the one check before display, with a rewrite) for the NEXT turn of this stack; it only runs with the hold on (the default). Read per turn through the ~2s settings cache."""
+    sfile = stack["settings"]
+    cur = {}
+    if os.path.exists(sfile):
+        with open(sfile, encoding="utf-8") as fh:
+            cur = json.load(fh)
+    cur["game_one_check"] = bool(on)
+    tmp = sfile + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cur, fh, indent=2)
+    os.replace(tmp, sfile)
+    time.sleep(3.0)  # past the settings cache TTL
 
 
 def _set_hold(stack, on: bool) -> None:

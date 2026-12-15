@@ -1425,6 +1425,10 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
                 tied.add(b)
     if any_ok and combined_npcs:
         await _repair_pass()
+    # ORW-1600: who is still without a model-authored slot after the repair pass (the engine floors them). An answer that is only an id carries nothing, so it does not count as authored.
+    # Only a gather that produced a proposal says so: a re-roll that got nothing leaves what the earlier attempt recorded.
+    if any_ok and combined_npcs:
+        _UNAUTHORED[_key(owner)] = [i for i in ids if i not in {str(n.get("id")) for n in combined_npcs if any(k != "id" for k in n)}]
     if not any_ok or not combined_npcs:
         return {}
     _final_job_pass(entries, combined_npcs, directives)
@@ -1437,7 +1441,8 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
 
 
 async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: WriteFn,
-                            *, chunk_size: Optional[int] = None, owner: Optional[str] = None) -> dict:
+                            *, chunk_size: Optional[int] = None, owner: Optional[str] = None,
+                            only_ids: Optional[set] = None) -> dict:
     """Propose the WHOLE cast skeleton → parse → write back (recordCastGenesis) → bounded re-roll
     (≤GENESIS_MAX_REROLLS), echoing the engine's structured re-roll violations back to the model.
     Best-effort + fail-soft: any failure leaves the engine's deterministic FLOOR cast in place
@@ -1453,6 +1458,7 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
     valid_ids = {str(n.get("id")) for n in (roster or []) if isinstance(n, dict) and n.get("id")}
     if not valid_ids:
         return {"committed": 0, "accepted": False, "varianceOk": True, "rerolls": 0, "reason": "empty-roster"}
+    _UNAUTHORED.pop(_key(owner), None)  # ORW-1600: a list from an earlier run says nothing about this one
     brief = generate_season_brief(seed)
     # The seeded per-slot casting cards (role/archetype 1-3x / accented 20-30% / delivery axes) --
     # the cross-cast constraints computed up front and injected per slot (each per-NPC call sees only its own).
@@ -1510,7 +1516,9 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
                 break
             await RP._default_sleep(_wait)
         if _chunked:
-            proposal = await _gather_chunked_proposal(roster, brief, llm_fn, valid_ids, feedback, chunk_size,
+            # ORW-1600: `only_ids` re-asks just the slots that were floored (the slot cards stay the full cast's, dealt by position)
+            _g_roster = [n for n in roster if isinstance(n, dict) and str(n.get("id")) in only_ids] if only_ids else roster
+            proposal = await _gather_chunked_proposal(_g_roster, brief, llm_fn, (valid_ids & only_ids) if only_ids else valid_ids, feedback, chunk_size,
                                                       directives, owner=owner)
             if not proposal:
                 logger.debug("[cast-genesis] every chunk failed — keeping the deterministic floor")
@@ -1592,6 +1600,12 @@ _STRICT_FAILED: set = set()
 # duplicate LLM sketch call, no double fold. Cleared on the new-season scrub.
 _COMMITTED: dict = {}
 
+# ORW-1600: slots a committed genesis left to the engine's floor because the provider failed them (a credit or rate fault). `_UNAUTHORED` is the last gather's
+# unauthored ids per owner; `_OWED` is what the run left owing: {seed, ids}. Process memory, backed by the persisted retry list (SLOT_KIND below).
+_UNAUTHORED: dict = {}
+_OWED: dict = {}
+SLOT_KIND = "cast-genesis-slot"
+
 
 def _key(user: Optional[str]) -> str:
     return str(user) if user else "default"
@@ -1647,9 +1661,11 @@ def reset_state(user: Optional[str] = None) -> None:
         _STRICT_FAILED.clear()
         _COMMITTED.clear()
         _IN_FLIGHT.clear()
+        _OWED.clear(); _UNAUTHORED.clear()
     else:
         _STRICT_FAILED.discard(_key(user))
         _COMMITTED.pop(_key(user), None)
+        _drop_owed(user)  # ORW-1600: the last season's owed slots do not follow a new cast
         try:  # ORW-1205: the durable record of this season's skeleton goes with it (a new season starts clean)
             from src import orwell_warm_ledger
             orwell_warm_ledger.clear(user)
@@ -1749,6 +1765,21 @@ async def run_genesis(roster: list, seed: int, owner: Optional[str], *,
     return await asyncio.shield(task)
 
 
+def _make_write(owner: Optional[str]):
+    """The engine write-back for a genesis proposal (shared by the run and the ORW-1600 re-ask of floored slots)."""
+    async def _write(proposal: dict) -> dict:
+        from src import orwell_engine
+        # ORW-532: the engine keeps the dealt surname and refuses a name on the recent-seasons memory.
+        def _avoid():
+            from src.orwell_engine import _avoid_args
+            return _avoid_args(owner, None)
+        avoid = _retry_sync("cast-genesis:avoid-args", _avoid, owner=owner)  # ORW-1478 (GN9): asked twice, then recorded; the write goes on without the recent-seasons memory
+        if avoid is _FAILED:
+            avoid = {}
+        return await orwell_engine.record_cast_genesis({**proposal, **avoid, "keepDealtSurname": True}, user=owner)
+    return _write
+
+
 async def _run_genesis_once(roster: list, seed: int, owner: Optional[str], *,
                             write: Optional[WriteFn] = None) -> dict:
     """The single-flight body of ``run_genesis`` (see the dedup wrapper above)."""
@@ -1779,17 +1810,7 @@ async def _run_genesis_once(roster: list, seed: int, owner: Optional[str], *,
         else:
             logger.debug("[cast-genesis] no utility/narration model — keeping the deterministic floor")
         return {"committed": 0, "accepted": False, "varianceOk": True, "rerolls": 0, "reason": "no-model"}
-    from src import orwell_engine
-
-    async def _write(proposal: dict) -> dict:
-        # ORW-532: the engine keeps the dealt surname and refuses a name on the recent-seasons memory.
-        def _avoid():
-            from src.orwell_engine import _avoid_args
-            return _avoid_args(owner, None)
-        avoid = _retry_sync("cast-genesis:avoid-args", _avoid, owner=owner)  # ORW-1478 (GN9): asked twice, then recorded; the write goes on without the recent-seasons memory
-        if avoid is _FAILED:
-            avoid = {}
-        return await orwell_engine.record_cast_genesis({**proposal, **avoid, "keepDealtSurname": True}, user=owner)
+    _write = _make_write(owner)
 
     # The LIVE path authors ONE houseguest per call in bounded-concurrency waves (GENESIS_CHUNK_SIZE in
     # flight) — maximizing per-NPC independence + killing cross-call name collisions; a failed call is
@@ -1800,10 +1821,145 @@ async def _run_genesis_once(roster: list, seed: int, owner: Optional[str], *,
     # loudly + latches the pre-finalize gate. Soft: byte-identical legacy silent floor.
     if isinstance(result, dict) and result.get("accepted") and int(result.get("committed") or 0) > 0:
         _mark_committed(owner, seed, int(result.get("committed") or 0))  # idempotency: no second sketch call
+        _note_owed_slots(owner, seed)  # ORW-1600: a slot the provider failed is listed, not left to the floor for the season
     else:
         _fail_loud("cast genesis committed nothing (model or write-back failed)",
                    detail=f"result={result}")
     return result
+
+
+# ── ORW-1600: a slot the provider failed is OWED, not floored for the season ───────────────────────────────────────────────────────
+def _okey(owner: Optional[str]) -> str:
+    return str(owner) if owner else "default"
+
+
+def _persisted_owed(owner: Optional[str]) -> dict:
+    """{seed (str): [ids]} from the persisted retry list (kind SLOT_KIND, this owner): what survives a restart."""
+    out: dict = {}
+    try:
+        for f in RP.open_faults():
+            if f.get("kind") != SLOT_KIND or str(f.get("owner") or "default") != _okey(owner):
+                continue
+            seed, _, hid = str(f.get("item") or "").partition(":")
+            if hid:
+                out.setdefault(seed, []).append(hid)
+    except Exception:  # failsoft-ok: the in-process debt still stands
+        pass
+    return out
+
+
+def _drop_owed(owner: Optional[str]) -> None:
+    """Forget this owner's owed slots, in memory and on the retry list."""
+    _OWED.pop(_key(owner), None); _UNAUTHORED.pop(_key(owner), None)
+    for seed, ids in _persisted_owed(owner).items():
+        for hid in ids:
+            RP.resolve(SLOT_KIND, owner, f"{seed}:{hid}")
+
+
+def _note_owed_slots(owner: Optional[str], seed) -> None:
+    """After a genesis commit: the slots the gather left unauthored (a provider fault: credit, rate limit) are listed as owed, each on the persisted retry list, and the pre-finalize gate
+    holds the start until they are authored (a partial cast keeps the slots that DID land: nothing is re-ground). None unauthored clears the debt. A slot that is no longer owed is closed on the list."""
+    missing = list(_UNAUTHORED.pop(_key(owner), []) or [])
+    before = set((_OWED.get(_key(owner)) or {}).get("ids") or [])
+    if not missing:
+        _OWED.pop(_key(owner), None)
+    else:
+        _OWED[_key(owner)] = {"seed": seed, "ids": missing}
+    for hid in before - set(missing):
+        RP.resolve(SLOT_KIND, owner, f"{seed}:{hid}")  # authored now: its retry item must not write it again
+    for hid in [h for h in missing if h not in before]:  # a slot already listed is not listed again
+        try:
+            RP.defer_now("cast-genesis:slot-floored", "the model did not author this slot (provider fault); the retry list asks again", kind=SLOT_KIND, owner=owner,
+                         item=f"{seed}:{hid}", payload={"seed": seed, "id": hid}, substitute="engine-floor-slot-until-authored")
+        except Exception:  # failsoft-ok: the in-process debt below still holds the start
+            pass
+
+
+def slots_owed(owner: Optional[str]) -> list:
+    """The ids of the slots this owner's committed genesis still owes (empty when none). After a restart the in-process debt is gone, so it is read back from the persisted retry list."""
+    cur = _OWED.get(_key(owner))
+    if cur:
+        return list(cur.get("ids") or [])
+    persisted = _persisted_owed(owner)
+    if not persisted:
+        return []
+    seed = sorted(persisted)[-1]  # one cast at a time: the newest list is this season's
+    ids = sorted(set(persisted[seed]))
+    try:
+        seed = int(seed)
+    except ValueError:
+        pass
+    _OWED[_key(owner)] = {"seed": seed, "ids": ids}
+    return list(ids)
+
+
+_REDO_LOCKS: dict = {}
+
+
+async def redo_owed_slots(owner: Optional[str]) -> bool:
+    """Ask again for the owed slots (only those): True when none are owed any more. A provider still out of credit leaves them owed without a call. One re-ask per owner at a time (a second caller
+    waits for the first and reads its result). Never raises."""
+    ids = slots_owed(owner)
+    if not ids:
+        return True
+    lock = _REDO_LOCKS.setdefault(_key(owner), asyncio.Lock())
+    async with lock:
+        ids = slots_owed(owner)
+        if not ids:
+            return True
+        try:
+            from src import orwell_provider_credit
+            if orwell_provider_credit.any_blocked("text"):
+                return False
+        except Exception:
+            pass
+        try:
+            from src import orwell_engine
+            seed = (_OWED.get(_key(owner)) or {}).get("seed")
+            warm = await orwell_engine.pre_seed_cast(seed=None, user=owner)
+            if not (isinstance(warm, dict) and warm.get("warmed") and warm.get("house")):
+                return False
+            if warm.get("seed") != seed:  # a different cast is warmed now: this debt belongs to a season that is gone
+                _drop_owed(owner)
+                return True
+            llm_fn = await _resolve_llm_fn(owner)
+            if llm_fn is None:
+                return False
+            res = await seed_cast_genesis(warm.get("house") or [], seed, llm_fn, _make_write(owner), chunk_size=GENESIS_CHUNK_SIZE, owner=owner, only_ids=set(ids))
+            if isinstance(res, dict) and res.get("accepted") and int(res.get("committed") or 0) > 0:
+                _note_owed_slots(owner, seed)  # only a landed write settles the debt; a refused one leaves every slot owed
+        except Exception as e:  # failsoft-ok: the slots stay owed and the gate holds
+            logger.warning(f"[cast-genesis] re-asking the owed slots failed: {e}")
+            return False
+    return not slots_owed(owner)
+
+
+def owed_refusal_message() -> str:
+    """The casting-finalize refusal while slots are owed. It goes to the producer voice, which says it to the player: plain and in-world (never a hang, never jargon). The way to try again is added by
+    the caller (`_refusal_with_warm`), so it is said once."""
+    return ("The house isn't ready yet: a few of the housemates are still being finished. Tell the player so in the producer's voice, in plain words, with no technical talk: "
+            "the house isn't ready yet, give it a moment and try again. The housemates already cast are kept.")
+
+
+async def _redo_slot(owner: Optional[str], item: str, payload: dict) -> None:
+    """The retry-list worker for one floored slot: done when it is authored; dropped when the season has started or the cast it belonged to is gone (genesis is a pre-game write)."""
+    seed = (payload or {}).get("seed")
+    hid = str((payload or {}).get("id"))
+    from src import orwell_engine
+    state = await orwell_engine.get_game_state(user=owner)
+    if isinstance(state, dict) and state.get("started") is True:
+        raise RP.Obsolete()
+    warm = await orwell_engine.pre_seed_cast(seed=None, user=owner)
+    if not (isinstance(warm, dict) and warm.get("warmed") and warm.get("seed") == seed):
+        raise RP.Obsolete()  # a different cast is warmed now: an old season's slot is never asked for
+    if hid not in slots_owed(owner):
+        return  # authored by another route (the finalize re-ask): nothing left
+    await redo_owed_slots(owner)
+    if hid in slots_owed(owner):
+        raise RP.RetryFailure("slot-still-owed")
+
+
+RP.register_handler(SLOT_KIND, _redo_slot)
 
 
 # ── ORW-1478 (GN11): the finalize's wall-clock backstop released the turn onto the floor and said nothing ────────────────────────────

@@ -70,7 +70,7 @@ async function talk(seed: number, user: string) {
   sess.agendaCharacterOf = (id: string) => sheets[id] ?? INCURIOUS;
   const real = sess.rel;
   sess.rel = new Proxy(real, { get: (t, k) => (k === "edge" ? (a: EntityId, b: EntityId) => ({ ...t.edge(a, b), affinity: likes[`${a}>${b}`] ?? 0.6, threat: 0.3 }) : typeof (t as any)[k] === "function" ? (t as any)[k].bind(t) : (t as any)[k]) });
-  sess.noteConversationPartners([partner]);
+  sess.noteConversationPartners([partner], "strategy");
   expect(sess.live.talkHold).toMatchObject({ npc: partner, private: true, room: ROOM });
   const walkIn = (): void => { expect(sess.recordHouseguestMove(walker, ROOM).status).toBe("moved"); };
   const say = async (content: string) => { await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, partner], content }); return engine.events.queryAll().find((e: any) => e.content === content); };
@@ -205,7 +205,7 @@ describe("in a played game, a granted private talk is walked in on", () => {
         const thirds = [...s.presence].filter(([id, r]) => r === here && id !== PLAYER && id !== partner);
         if (thirds.length) walkIns++;
         told += facts.mustVoice.filter((m: any) => m.kind === "arrival").length;
-        s.noteConversationPartners([partner]); // the talk goes on
+        s.noteConversationPartners([partner], "strategy"); // the talk goes on
       }
     }
     expect(talks).toBeGreaterThan(5);

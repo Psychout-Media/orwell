@@ -322,7 +322,7 @@ def test_persistence_is_not_split_route_keeps_save_on_the_run_session():
     # the saves pass `session` (the per-tab id, which == canonical once converged), not run_key. The
     # save call's positional args are `sess, session_manager, session, ...` — whitespace-insensitive.
     import re
-    saves = re.findall(r"save_assistant_response\(\s*sess,\s*session_manager,\s*(\w+),", src)
+    saves = re.findall(r"save_assistant_response[(,]\s*sess,\s*session_manager,\s*(\w+),", src)  # ORW-1594: also the to_thread(save_assistant_response, sess, ...) form
     assert saves and all(arg == "session" for arg in saves), \
         f"the save sites must persist under `session` (not run_key) — found {saves}"
     # and the run key is the canonical-aware run_key, distinct from the persist key.

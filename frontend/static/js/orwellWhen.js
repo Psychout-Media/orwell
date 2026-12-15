@@ -74,7 +74,20 @@
     return !(allMet && (closed || (day !== null && day >= 2)));
   }
 
-  const api = { band, dayOf, isNight, inPremiere, headerPhase, headerNextTomorrow, premiereTitle, showCastStrip };
+  // ORW-1639: the player's place in the premiere arrival queue, while they are still outside: "You're next to walk in" or "You walk in 9th of 16 · 3 more before you".
+  // From the engine's own entrance view (playerPosition is 1-based, index = how many have walked in); null once the player is inside, outside the entrances, or on a malformed view.
+  function ordinal(n) { const t = n % 100, u = n % 10; return n + (t >= 11 && t <= 13 ? "th" : u === 1 ? "st" : u === 2 ? "nd" : u === 3 ? "rd" : "th"); }
+  function arrivalQueue(st) {
+    const e = st && st.premiere && st.premiere.entrance;
+    if (!e || e.stage !== "entrances" || e.playerInside !== false) return null;
+    const pos = Number(e.playerPosition), inside = Number(e.index), total = Number(e.total);
+    if (!Number.isInteger(pos) || !Number.isInteger(inside) || pos < 1 || inside < 0 || inside >= pos) return null;
+    const before = pos - 1 - inside;
+    if (before === 0) return "You're next to walk in";
+    return "You walk in " + ordinal(pos) + (Number.isInteger(total) && total >= pos ? " of " + total : "") + " \u00b7 " + before + " more before you";
+  }
+
+  const api = { band, dayOf, isNight, inPremiere, headerPhase, headerNextTomorrow, premiereTitle, showCastStrip, arrivalQueue };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.OrwellWhen = api;
 })(typeof window !== "undefined" ? window : null);
