@@ -10599,15 +10599,6 @@ def _interruption_steer(game_state) -> str:
     why = _DESIRE_LINES.get(str(i.get("desire") or ""), _DESIRE_LINES["check-in"])
     tells = str(i.get("tells") or "").strip()
     on = str(i.get("breaksInOn") or "").strip()
-    pull = str(i.get("pull") or "").strip()
-    if on and pull == "went":  # ORW-1603: the engine moved the partner out with them: the talk is over and the player is left in the room
-        return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the player's private word with {on} and takes {on} away - {on} goes with them, and the two leave the room together. "
-                f"Voice the entrance and the two leaving in a line or two; {on} does not stay and the private talk does not go on. Do not speak or decide for the player, "
-                "and invent no outcome, vote or secret beyond that.")
-    if on and pull == "stayed":  # ORW-1603: they tried to take the partner and the partner chose to stay
-        return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the player's private word with {on} and tries to take {on} away - {on} chooses to stay with the player. "
-                f"Voice the entrance and the refusal in a line or two, in character; {i['npc']} is left standing there. Do not speak or decide for the player, "
-                "and invent no outcome, vote or secret beyond that.")
     if on:  # ORW-1535: the engine decided this houseguest's want would not wait, so they break in on the player's private word; the player and the partner react as themselves
         return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the player's private word with {on} - they {why}, and it would not wait. "
                 f"Voice the entrance in a line or two and let {i['npc']} speak first; {on} reacts in character. Do not speak or decide for the player, "
@@ -10617,6 +10608,27 @@ def _interruption_steer(game_state) -> str:
                 f"Voice the entrance and let them say it in their own words, gently and in character: {tells} Add no outcome, vote or other secret beyond that.")
     return (f"AN INTERRUPTION (engine-decided): {i['npc']} steps into the player's conversation - they {why}. Voice the entrance in a line or two and let them speak first; "
             "invent no outcome, vote or secret beyond that.")
+
+
+@_counted_steer
+def _take_away_steer(game_state) -> str:
+    """ORW-1603: the one who broke in on the player's private word asked the partner to go with them. The ENGINE holds the partner's answer: `asked` = not yet answered (the partner stays put this beat), `went` / `stayed` = decided.
+    The narrator voices what the engine decided and never the player's side."""
+    t = game_state.get("takeAway") if isinstance(game_state, dict) else None
+    if not isinstance(t, dict) or not t.get("by") or not t.get("partner"):
+        return ""
+    by, partner, state = str(t["by"]), str(t["partner"]), str(t.get("state") or "")
+    tail = "Do not speak or decide for the player, and invent no outcome, vote or secret beyond that."
+    if state == "asked":
+        return (f"A REQUEST (engine-decided): {by} has asked to borrow {partner} for a minute, away from the player. {partner} has NOT answered yet and stays right here this beat: voice the asking, "
+                f"let {partner} look to the player or hesitate in character, but do not have {partner} agree, refuse or leave. {tail}")
+    if state == "went":
+        return (f"THE ENGINE HAS DECIDED: {partner} goes with {by}, and the two leave the room together; the private talk is over. Voice {partner} going in their own manner "
+                f"(if the player asked them to stay, they weighed it and went anyway). Do not have {partner} stay on. {tail}")
+    if state == "stayed":
+        return (f"THE ENGINE HAS DECIDED: {partner} stays with the player and does not go with {by}. Voice {partner} staying in their own manner "
+                f"(if the player asked them to stay, that counted). {by} is left standing there. {tail}")
+    return ""
 
 
 @_counted_steer
@@ -12208,6 +12220,12 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _int_steer
         except Exception as e:
             logger.warning("[orwell] interruption steer framing skipped for user=%s: %s", _gkey, e)
+        try:
+            _ta_steer = _take_away_steer(game_state)
+            if _ta_steer:
+                gm_prompt = gm_prompt + "\n\n" + _ta_steer
+        except Exception as e:
+            logger.warning("[orwell] take-away steer framing skipped for user=%s: %s", _gkey, e)
         try:
             _ah_steer = _approach_held_steer(game_state)
             if _ah_steer:

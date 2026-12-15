@@ -137,6 +137,26 @@ async def dispose_asks(asks: list, *, user: Optional[str], text: str, roster: di
     return n
 
 
+async def dispose_stay(proposals: Any, *, user: Optional[str], text: Any, client_msg_id: Optional[str] = None, engine: Any = None) -> bool:
+    """ORW-1603: the reading says the player asked their private-talk partner to STAY (a typed flag, never words matched here). The engine weighs it into the partner's answer to being asked away by one who broke in,
+    only while such an ask stands; the answer rides the game state (`takeAway`) to the narrator. Needs no move and never blocks one. True when the engine answered; never raises."""
+    try:
+        if not any(isinstance(p, dict) and p.get("asksToStay") is True for p in (proposals if isinstance(proposals, list) else [])):
+            return False
+        from src.ooc_aside import is_aside_only
+        if is_aside_only(text):
+            return False
+        res = await engine.ask_for_privacy(None, stay=True, idempotency_key=(f"stay:{client_msg_id}" if client_msg_id else None), user=user)
+        return isinstance(res, dict) and res.get("outcome") == "asked"
+    except Exception as exc:  # failsoft-ok: the partner answers on their own reads, as if the player had not said it
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("reading-dispose:stay-failed", exc, corrected="the partner answers without the plea", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[reading-dispose] stay failed (fail-soft): %s", type(exc).__name__)
+        return False
+
+
 async def dispose_privacy(proposals: Any, *, user: Optional[str], text: Any, client_msg_id: Optional[str] = None, engine: Any = None) -> bool:
     """ORW-1523: the player asked whoever walked in for some privacy. The engine asks them (each decides by who they are) and the narrator is told who left and who stayed. True when the engine answered."""
     asks = [p for p in (proposals if isinstance(proposals, list) else []) if isinstance(p, dict) and p.get("kind") == "ask-privacy"]
@@ -593,6 +613,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         pm._ESCORT_DECLINED.pop(user or "", None)
         seen = ri.put(user, text, res.get("proposals"), roster=roster, here=here)  # ORW-1300
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
+        await dispose_stay(res.get("proposals") or [], user=user, text=text, client_msg_id=client_msg_id, engine=engine)  # ORW-1603: a plea to stay weighs into the partner's answer; it needs no move
         asks_first, asks_later = split_asks(res.get("proposals"))
         answered = await dispose_asks(asks_first, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1293: like a promise, it needs no move
         from src import reading_accusations as ra  # ORW-1541: a confrontation, an accusation, a press or a secret put to use needs no move either; one said after the player's act is put where that act leaves them
