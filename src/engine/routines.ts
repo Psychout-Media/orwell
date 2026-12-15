@@ -73,7 +73,7 @@ export function cleanRoutineWords(raw: string): string {
     .replace(/(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g, " ") // a whole escape sequence (CSI), 7-bit or 8-bit
     .replace(/\u001b[@-_]?/g, " ") // any other escape
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ") // C0, DEL, C1 (U+0085 included)
-    .replace(/[\u200b-\u200d\u2060\u202a-\u202e\u2066-\u2069\ufeff]/g, "") // zero-width and bidi controls
+    .replace(/\p{Cf}/gu, "") // every Unicode format control: zero-width, bidi marks and overrides (U+200E/F, U+061C included), BOM
     .replace(/\[[0-9;?]+[mKJHABCDGf]/g, " ") // an ANSI fragment whose escape character was lost ("[31m")
     .replace(/\s+/g, " ")
     .trim();

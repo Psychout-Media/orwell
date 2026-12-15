@@ -78,7 +78,7 @@ def tool_schema() -> dict:
         "parameters": {"type": "object", "properties": {"proposals": {"type": "array", "minItems": 1, "maxItems": MAX_PROPOSALS, "items": {"type": "object", "properties": {
             "kind": {"type": "string", "enum": list(KINDS), "description": "move: the player goes to a listed room or to / after a named houseguest. talk: they speak to someone or the room. pitch: they propose a deal, alliance or plan. "
                      "promise: they commit themselves to something. confront: they take up with a houseguest something that houseguest did, said or is planning, which the player has found out. accuse-tie: they charge that two houseguests knew each other before the show. confide: they draw a houseguest out to open up about themselves. expose: they tell the others something a houseguest has been hiding. trade: they offer information about one houseguest to another for something back. ask: they put a question to someone. search: they look for someone, named or just anyone to talk to. call-over: they call someone to them. ask-privacy: they ask someone who is there to give them some privacy. listen-in: they listen in on others. "
-                     "interrupt: they cut into others' talk. bed: they go to sleep or turn in. advance: they bare-ask the story to go on. other: none of these (waiting until something, trying hard in a competition, a going-along with no listed room)."},
+                     "interrupt: they cut into others' talk. bed: they go to sleep or turn in, now or at a time they name. Saying how they slept, or how tired they are, is no bed. advance: they bare-ask the story to go on. other: none of these (waiting until something, trying hard in a competition, a going-along with no listed room)."},
             "sure": {"type": "boolean", "description": "false when you could reasonably read this act another way, or are guessing what the player wants to happen. An unsure act is treated as plain talk. Short, casual or soft wording is no reason to be unsure: the player giving their word, or putting a proposal to someone, is sure however briefly it is said. Nor is naming nobody, or having no scene to go on: such words are said to whoever the player is with."},
             "targets": {"type": "object", "properties": {
                 "ids": {"type": "array", "maxItems": 8, "items": {"type": "string"}, "description": "Houseguest ids from the roster the act is directed at; never invent one. For confront the one confronted; for accuse-tie exactly the two said to know each other; for confide the one drawn out; for expose only the one the secret is about, never the listeners; for trade only the one it is offered to."},
@@ -97,6 +97,7 @@ def tool_schema() -> dict:
             "secretAbout": {"type": "string", "description": "Only for kind trade: the id of the houseguest the offered information is about, when the player says."},
             "allianceName": {"type": "string", "description": "Only for a form-alliance pitch: the name the player gives the group, copied from the message. Leave it out when they give none."},
             "awaitsYes": {"type": "boolean", "description": "For a pitch only: true when it still needs the other's answer, a yes with a new term of the player's own included. false when it is nothing but a yes to, or sealing, what was already offered. A bare word of agreement, or a gesture that seals it, is that yes even when the offer itself is not in view."},
+            "offerAnswer": {"type": "string", "enum": ["accept", "decline"], "description": "Set on ANY proposal when the message answers a deal a houseguest has just put to the player (see the previous reply): accept when the player agrees to it, decline when they turn it down. Leave it out when it answers nothing, is a counter-proposal or a question, or is unclear."},
             "socialKind": {"type": "string", "enum": list(SOCIAL_KINDS), "description": "For a pitch only: join-alliance when the player says yes to a houseguest who asked them into an alliance; favour when the player asks ONE houseguest to honour a favour they owe; form-alliance when the player proposes that they and the houseguest(s) in targets.ids become an alliance, a team or a named group, with no particular deal term (then leave dealKind out). Leave it out otherwise or when unsure."},
             "weeks": {"type": "integer", "description": "For a pitch with a dealKind only, when the player says how long it lasts: the number of weeks counting this one ('this week' is 1). Leave it out when they name no length."},
             "dealKind": {"type": "string", "enum": list(DEAL_KINDS), "description": "For a pitch only, when the player clearly proposes one of these: safety (promise not to nominate or target each other), vote (a vote deal), final-two (take each other to the final two), target-other (go after a named third houseguest together). Leave it out when unsure or for any other kind."},
@@ -229,6 +230,8 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 w = p.get("weeks")
                 if isinstance(w, int) and not isinstance(w, bool) and 1 <= w <= 12:
                     item["weeks"] = w  # ORW-1583: the length the player named; the engine bounds it
+            if p.get("offerAnswer") in ("accept", "decline") and p["kind"] in ("pitch", "talk"):
+                item["offerAnswer"] = p["offerAnswer"]  # ORW-1248: the player answers a standing offer; the engine submits it (a closed word, never guessed)
             if p["kind"] == "other" and p.get("nature") in NATURE_WORDS:
                 item["nature"] = p["nature"]  # ORW-1295: kept only when it is one of the engine's natures
             if p["kind"] in ("move", "call-over") and p.get("private") is True:
@@ -244,7 +247,9 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 item = {"kind": "talk", "targets": item["targets"], "words": item["words"], "pressed": item["pressed"], "unsure": item["kind"]}
             if item["kind"] == "pitch" and p.get("awaitsYes") is False and item.get("socialKind") != "join-alliance":
                 item = {"kind": "talk", "targets": item["targets"], "words": item["words"], "pressed": item["pressed"], **({"wait": item["wait"]} if "wait" in item else {})}
-                if "wait" not in item:
+                if p.get("offerAnswer") in ("accept", "decline"):
+                    item["offerAnswer"] = p["offerAnswer"]
+                if "wait" not in item and item.get("offerAnswer") is None:  # ORW-1248: a yes that answers a standing offer is an act, not a lead-in
                     lead_ins.append(item)
             out.append(item)
     if len(out) > 1:  # ORW-1300: a search that names nobody is the player on their own looking for company; beside another act it is a guess, so it commits nothing

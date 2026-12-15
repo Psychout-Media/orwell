@@ -139,6 +139,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // mirroring formCampaigns/advanceCampaign/campaignTilt — self-gated by the session's own campaign flag.
   commands.setPlayerTalkNote((withIds, kind, named, parties) => session.notePlayerTalk(withIds, kind, named, parties));
   commands.setPlayerCampaignFold((target, holder) => session.foldPlayerCampaignMove(target, holder));
+  commands.setPlayerFeudPitch((holder, about, direction, witnesses, parties, wear) => session.notePlayerFeudPitch(holder, about, direction, witnesses, parties, wear)); // ORW-1611 slice 2
   // #1419 — the player-side social-fatigue fold: a recorded scene's INITIATOR moves the needle
   // ASYMMETRICALLY when sleep-deprived (WARMING folds dampened, SOURING amplified — "harder to scheme
   // if you aren't sleeping"). Reads the session's Vault-free rest-deficit valence; returns {1,1} (a
@@ -591,7 +592,8 @@ function importSnapshot(sb: UserSandbox, snap: SessionSnapshot): void {
   // first delta a resumed session serves (keyed on the resumed token) slices its tail instead of looping
   // on full-refresh. (`restore` clears the ring; events arrive only above, after it.)
   sb.session.seedDeltaBaseline();
-  sb.session.armRestoredMeetTheCast(); // ORW-800: an old save in the toast with no introduction record arms now (after the relationship layer is back)
+  sb.session.baselineRestoredJurySeats(); // ORW-1609 review: an old save's seated jurors are a jury-gossip baseline from the moment it loads, before any commit seats a newcomer
+    sb.session.armRestoredMeetTheCast(); // ORW-800: an old save in the toast with no introduction record arms now (after the relationship layer is back)
 }
 
 export class GameSessionRegistry {

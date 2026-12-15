@@ -75,7 +75,7 @@ import { whisperScarce, whisperConspicuousPairings, whisperLongDiaryStay, type D
 import { issueNightBatch, publicTraits, validateAllianceName, normName, type TraitTable } from "../../engine/allianceNaming";
 import { pairKey, isClosePair, inDebriefWindow, habitRoom, nicknameOf, allianceNameFromHouse, noteIdentity, noteWords, validateGroupIdentity, GROUP_IDENTITY, type PairCloseness } from "../../engine/groupIdentity";
 import { runJuryHouseStretch, bearingWord, mannerGrudge } from "../../engine/juryHouse";
-import { JURY_HOUSE, JURY_LIFE, JURY_HOUSE_PACING } from "../../engine/juryHouseConstants";
+import { JURY_HOUSE, JURY_LIFE, JURY_HOUSE_PACING, JURY_GOSSIP, JURY_NEWS_PREFIX } from "../../engine/juryHouseConstants";
 import { juryFadeRate, juryEaseFactor, juryPersonalityMult, type JuryPersonality } from "../../engine/juryFade";
 import { planJuryNotes } from "../../engine/juryNotes";
 import type { KnowledgeService } from "../../ports/KnowledgeService";
@@ -161,7 +161,7 @@ import { validateTraits, validateCulture, validateReflection } from "../../engin
 import { jurorArchetypeFor, finalHohChoice, estimateJuryShare, type FinalHohOption } from "../../engine/juryMinds";
 import type { Agenda, Goal, AgendaCharacter, AgendaView, AgendaBoard, AgendaTrigger } from "../../engine/agenda";
 import { seedAgenda, recheckAgenda, mullAgenda, tieAvoids, agendaRoll } from "../../engine/agenda";
-import { CHORE_FEUD, feudPicks, routineWords, subjectFromWords } from "../../engine/choreFeud"; // ORW-48
+import { CHORE_FEUD, feudPicks, feudStep, feudBoilsOver, historySubject, routineWords, subjectFromWords, takesSide, type PairHistory } from "../../engine/choreFeud"; // ORW-48
 import { AUDIENCE, crowdFor, emptyStanding, evictionKey, fanThreatFor, favoriteOf, foldMoment, tasteOf, type CrowdReaction } from "../../engine/audience";
 import type { EditMoment, EditMomentKind } from "../../engine/editWorthiness";
 import { questionLive, questionAnswered } from "../../engine/voteQuestions";
@@ -310,7 +310,9 @@ import { startNewGame, resolveStrategyStyle, repairPlayerStrategyStyle, hashSeed
 import type { Disposition } from "../../engine/characterFactory";
 import type { GameHouse, StrategyStyle, Soul, HiddenElement, Character } from "../../engine/characterFactory";
 import { evolveEmotion, arcNote, offscreenEmotion, composedEmotion, effectiveDisposition, settleScaleOf } from "../../engine/emotionalArc";
-import { strategicDriveWeight } from "../../engine/offscreen";
+import { strategicDriveWeight, STRATEGIC_CADENCE, SOCIETY, schemeTargetOf, npcTargetClause } from "../../engine/offscreen";
+/** ORW-1630: the most a scheming scene of the least strategic houseguest is thinned in house life (slight: 0120 is "slight variance, not wildly skewed"). */
+const HOUSE_LIFE_CADENCE_THIN = 0.5;
 import type { EmotionalEvent } from "../../engine/emotionalArc";
 import type { SoulProvider } from "../../ports/SoulProvider";
 import type { InteractionType } from "../../engine/relationships";
@@ -2508,7 +2510,7 @@ export class GameSessionAdapter implements GameSession {
     const byFact = new Map<string, { subject: EntityId; held: Array<{ holder: EntityId; content: string; confidence?: number }> }>();
     for (const h of npcs) {
       for (const k of knowledge.knownTo(h)) {
-        const subject = k.subject;
+        const subject = k.subject ?? k.heardAbout; // ORW-756: a muffled overheard fragment is a hunch: the secret-break pass alone reads who it was about
         const factId = k.factId ?? k.id;
         if (subject === undefined || subject === h || !livingSet.has(subject) || done.has(factId) || factId.startsWith("canary:") || this.secretUsedAs[factId] === "exposed") continue;
         const row = byFact.get(factId) ?? { subject, held: [] };
@@ -14506,7 +14508,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1437: a houseguest born abroad who came at 13 or older takes a given name from their birth country (own sub-stream; the SSA draw above is unchanged).
     const bc = new SeededRandom(hashSeed(`${seed}:birth-country-names`));
     npcs.forEach((n, i) => {
-      const pick = drawBirthCountryName(bc, n.character.bornAbroad, n.character.genderPresentation, new Set([...taken, ...given.filter((_, j) => j !== i)]), avoid);
+      const pick = drawBirthCountryName(bc, n.character.bornAbroad, n.character.genderPresentation, new Set([...taken, ...given.filter((_, j) => j !== i)]), avoid, n.character.age); // ORW-1517: the age picks the birth decade's list where the place publishes one
       if (pick !== undefined) given[i] = pick;
     });
     npcs.forEach((n, i) => {
@@ -14537,7 +14539,7 @@ export class GameSessionAdapter implements GameSession {
       let nextGiven = given, nextFamily = family;
       if (clashGiven) {
         const othersGiven = new Set([pGiven, ...others.map((m) => m.name.split(" ")[0]!)]);
-        nextGiven = drawBirthCountryName(rng, n.character.bornAbroad, n.character.genderPresentation, othersGiven, avoid) ?? dealEraGivenNames(rng, [{ age: n.character.age, ...(n.character.genderPresentation ? { gender: n.character.genderPresentation } : {}) }],
+        nextGiven = drawBirthCountryName(rng, n.character.bornAbroad, n.character.genderPresentation, othersGiven, avoid, n.character.age) ?? dealEraGivenNames(rng, [{ age: n.character.age, ...(n.character.genderPresentation ? { gender: n.character.genderPresentation } : {}) }],
           new Set([pGiven, ...others.map((m) => m.name.split(" ")[0]!)]), avoid)[0]!;
       }
       if (clashFamily) {
@@ -14590,7 +14592,7 @@ export class GameSessionAdapter implements GameSession {
       const g: "man" | "woman" | "nonbinary" =
         facet === "nonbinary" && readGender !== "unisex" ? readGender
         : facet ?? (readGender === "man" ? "man" : readGender === "woman" ? "woman" : "nonbinary");
-      const birth = drawBirthCountryName(rng, n.character.bornAbroad, facet, used); // taken names (the colliding one too) stay out of the birth-country draw
+      const birth = drawBirthCountryName(rng, n.character.bornAbroad, facet, used, undefined, n.character.age); // taken names (the colliding one too) stay out of the birth-country draw
       used.delete(given); // free the colliding given before picking the replacement
       const next = birth ?? pickGivenNameFor(g, rng, used); // ORW-1437: a teen or adult arrival keeps a birth-country name through the re-pick
       used.add(next);
@@ -15784,6 +15786,8 @@ export class GameSessionAdapter implements GameSession {
    *  Used ONLY to route an emphasized surfaced thread's belief additionally TO THE PLAYER (open-set
    *  knowledge; no fold, no rng, no outcome). False when the layer is off / no note / not on the shortlist. */
   private showrunnerEmphasizes(threadId: string): boolean {
+    // ORW-1632: this to-player routing is the Phase-1 effect, so it follows the SHOWRUNNER switch itself. The reweight (Phase 2) composes a note too, and a note alone must not turn this routing on.
+    if (!this.showrunnerEnabled) return false;
     return emphasisForThread(this.currentShowrunnerNote(), threadId) > SHOWRUNNER.minEmphasis;
   }
 
@@ -16710,6 +16714,26 @@ export class GameSessionAdapter implements GameSession {
   /** 0120 — how often this houseguest INITIATES off-screen scheming, weighted by strategic intelligence
    *  (Mental stat) + personality (strategyStyle). Engine-internal (the off-screen society is hidden) —
    *  never a player-facing number. A bounded, slight variance (see `strategicDriveWeight`). */
+  /**
+   * ORW-1630: the house-life stretch gives every awake houseguest one step, so the 0120 cadence (sharper players initiate scheming more often) acts here by THINNING: a scheming scene
+   * (strategy / alliance) of a below-peak strategic mind is occasionally not held this hour, on a keyed side roll (never the shared rng). The sharpest mind is never thinned; the thinning is slight.
+   * False when the flag is off (byte-identical) or for any other scene type.
+   */
+  private thinnedByCadence(actor: EntityId, type: InteractionType, key: string): boolean {
+    if (!this.strategicCadenceEnabled || this.live?.playedGame !== true || (type !== "strategy" && type !== "alliance")) return false;
+    const peak = STRATEGIC_CADENCE.floor + STRATEGIC_CADENCE.mentalSlope + STRATEGIC_CADENCE.styleBonus;
+    const skip = HOUSE_LIFE_CADENCE_THIN * Math.max(0, 1 - this.initiatorDrive(actor) / peak);
+    return new SeededRandom(hashSeed(key)).next() < skip;
+  }
+  /** ORW-1630: the Wave-2 scheme-target clause for a hidden house-life scheming scene (` - plotting to take X out`), grounded in the initiator's own threat read, on the scene's own side stream. "" when off, or the scene already names its subject. */
+  private houseLifeSchemeClause(evId: string, actor: EntityId, partner: EntityId, type: InteractionType, about: EntityId | undefined, pool: readonly EntityId[]): string {
+    if (!this.schemeTargetsEnabled || this.live?.playedGame !== true || about || !(type === "strategy" || type === "conflict" || type === "alliance")) return "";
+    if (new SeededRandom(hashSeed(`${evId}:scheme-target`)).next() >= SOCIETY.schemeTargetProb) return "";
+    const me = this.house!.player.id;
+    const target = schemeTargetOf((a, b) => this.rel.edge(a, b), actor, [partner, me], pool);
+    return target ? npcTargetClause(actor, target, type) : "";
+  }
+
   initiatorDrive(id: EntityId): number {
     const npc = this.house?.npcs.find((n) => n.id === id);
     return strategicDriveWeight(this.statsOf(id).mental, npc?.character.strategyStyle);
@@ -18330,6 +18354,7 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     if (this.live.playedGame === true) this.juryLife(jurors);
+    if (this.live.playedGame === true) this.juryGossip(events, knowledge, jurors);
     // #1790 AC1 — TRAITORS' FURY: route the POSSIBLY-WRONG deduced blame into each juror's knowledge,
     // then diffuse it through the jury-house gossip graph as named-blame grievance. FLAG-GATED: with the
     // flag OFF this entire block is a no-op (zero draws, zero beliefs, zero diffuse) — byte-identical.
@@ -18440,6 +18465,117 @@ export class GameSessionAdapter implements GameSession {
     }
     // Lie discovery: a juror who now holds that the breaker lied to them learns of the quiet break once (the ORW-597 gate).
     if (heardLie.size > 0) for (const deal of this.deals.all) if (deal.parties.some((p) => heardLie.has(p))) this.learnBreakIfCaught(deal as Deal, this.gameSeed ?? 0);
+  }
+
+  /**
+   * Review of #4323/#4335: a save from before jury gossip (jurors seated, no `juryGossip`) is given its baseline WHEN IT IS LOADED, from the jurors seated in the save. Stamping it at the
+   * first commit instead swept in a juror that commit seated (an old save loaded just before an eviction), and that newcomer then never told or heard. Called after a restore; no rng.
+   */
+  baselineRestoredJurySeats(): void {
+    const live = this.live;
+    if (!this.juryHouseEnabled || !live || live.playedGame !== true || live.juryGossip || !this.house) return;
+    const seated = this.jurorsNow().filter((id) => id !== this.house!.player.id);
+    if (seated.length === 0) return; // nobody seated yet: the first commit starts the record as for a new season
+    const at = this.record?.events().length ?? 0;
+    live.juryGossip = { seatedAt: Object.fromEntries(seated.map((id) => [id, at])), told: [...seated], baseline: [...seated] };
+  }
+
+  /**
+   * ORW-1609 (0129 jury gossip): stamp each NPC juror's seat once, at the beat that seated them (the event-record length after it), so the jury house knows what each juror missed.
+   * A juror who returns to the house loses the stamp (and their place among the news-bringers), so a second eviction seats them afresh. Played games with the jury house on only; no rng.
+   * The record starts at the game's first commit, before anyone is seated. A save from before jury gossip (no record, jurors already seated) makes those seats a BASELINE: their true seat
+   * is unknown, so they never tell and are not caught up; only a later arrival does (review of #4323). The first juror of a season has nobody to bring news to, so they are marked told.
+   */
+  private stampJurySeats(): void {
+    const live = this.live;
+    if (!this.juryHouseEnabled || !live || live.playedGame !== true || !this.record || !this.house) return;
+    const seated = this.jurorsNow().filter((id) => id !== this.house!.player.id);
+    const at = this.record.events().length;
+    if (!live.juryGossip) {
+      live.juryGossip = { seatedAt: Object.fromEntries(seated.map((id) => [id, at])), told: [...seated], ...(seated.length > 0 ? { baseline: [...seated] } : {}) };
+      return;
+    }
+    const g = live.juryGossip;
+    const inSeat = new Set(seated);
+    for (const id of Object.keys(g.seatedAt)) if (!inSeat.has(id)) delete g.seatedAt[id];
+    if (g.heldAt) for (const id of Object.keys(g.heldAt)) if (!inSeat.has(id)) delete g.heldAt[id]; // a returnee's reads are counted afresh at their next seat
+    g.told = g.told.filter((id) => inSeat.has(id));
+    if (g.baseline) { g.baseline = g.baseline.filter((id) => inSeat.has(id)); if (g.baseline.length === 0) delete g.baseline; }
+    const nobodyBefore = Object.keys(g.seatedAt).length === 0;
+    const fresh = seated.filter((id) => g.seatedAt[id] === undefined);
+    for (const id of fresh) g.seatedAt[id] = at;
+    if (nobodyBefore && fresh.length > 0) g.told.push(fresh[0]!); // the season's first juror (the earlier of a pair seated together): nobody is seated before them to tell
+  }
+
+  /**
+   * ORW-1609 (0129 jury gossip), played games only, once per new juror's arrival (inside the 0100 stretch): the newcomer brings the house's news, like the show.
+   * (1) Each juror already seated is TOLD the public ceremony results they missed (the broadcast record between their own seat and the newcomer's; at most `JURY_GOSSIP.newsLines`, the most
+   * recent), through the newcomer (`told-by:<newcomer>`, a hidden juror-to-juror telling, lineage `jury-news:<event>`). Public record only: no ballot attribution, no hidden scene.
+   * (2) The newcomer's own freshest house reads (what they witnessed or were told before THEIR eviction; never the Diary Room class, a sealed attribution, a reputation belief or another
+   * jury-house lineage) start spreading through the jury-house graph by retelling (0038: `diffuseGossip`, each hop less sure and drifting). Jurors only: the player is never a node, so nothing
+   * reaches the player except when a juror later chooses to say it (`askJuror`). No relationship fold (no `rel`/`subjects`), so no edge moves and the finale vote is untouched. Its own seeded
+   * side stream `jury-gossip:<seed>:<stretch>`; the 0100 and 0189 streams are unchanged.
+   */
+  private juryGossip(events: EventStore, knowledge: KnowledgeService, jurors: readonly EntityId[]): void {
+    const g = this.live?.juryGossip;
+    if (!g) return;
+    const inSeat = jurors.filter((id) => g.seatedAt[id] !== undefined);
+    // Review of #4323/#4335: what each newly seated juror held before the jury house could tell them anything, counted at the first stretch after their seat and before any telling in it
+    // (a juror's knowledge only grows). A double eviction runs two stretches: the second newcomer's own reads are what they held here, never what the first newcomer told them a stretch ago.
+    const heldAt = (g.heldAt ??= {});
+    for (const id of inSeat) if (heldAt[id] === undefined) heldAt[id] = knowledge.knownTo(id).length;
+    if (inSeat.length < 2) return;
+    // The newcomer: the earliest seat that has not brought its news yet. One stretch runs per arrival, so a double eviction (two seated by one beat, two stretches back to back) has BOTH
+    // newcomers tell, one stretch each, in seat order and then the jurors' own order (the earlier evicted first): no rng, nothing reordered (review of #4323, Coordinator default).
+    const teller = inSeat.filter((id) => !g.told.includes(id)).sort((a, b) => g.seatedAt[a]! - g.seatedAt[b]! || inSeat.indexOf(a) - inSeat.indexOf(b))[0];
+    if (teller === undefined) return; // every seated juror has brought their news
+    g.told.push(teller);
+    const until = g.seatedAt[teller]!;
+    const log = events.queryAll();
+    for (const listener of inSeat) {
+      if (listener === teller || g.baseline?.includes(listener)) continue; // a seat from before jury gossip is not caught up (its true seat is unknown)
+      const from = g.seatedAt[listener]!;
+      if (from >= until) continue;
+      const held = new Set(knowledge.knownTo(listener).map((f) => f.factId));
+      const lines = log.slice(from, until).filter(GameSessionAdapter.isPublicSeasonLine).filter((e) => !held.has(`${JURY_NEWS_PREFIX}${e.id}`)).slice(-JURY_GOSSIP.newsLines);
+      for (const e of lines) {
+        const content = e.content.trim().slice(0, 240);
+        knowledge.transmitGossip(teller, listener, {
+          content, originalContent: content, factId: `${JURY_NEWS_PREFIX}${e.id}`, confidence: JURY_GOSSIP.newsConfidence, source: teller, hops: 1, distortion: 0,
+        }, `told-by:${teller}`);
+      }
+    }
+    // (2) the newcomer's freshest reads, retold through the jury house.
+    const others = inSeat.filter((id) => id !== teller);
+    const heldBy = new Map(others.map((id) => [id, new Set(knowledge.knownTo(id).map((f) => f.factId))] as const));
+    const reads: Array<{ factId: string; content: string; subject?: EntityId }> = [];
+    for (const f of knowledge.knownTo(teller).slice(0, heldAt[teller]).reverse()) { // only what the teller held before the jury house (review of #4323/#4335)
+      if (reads.length >= JURY_GOSSIP.readsPerArrival) break;
+      const id = f.factId;
+      if (!id || f.pathway === NO_NPC_PATHWAY || GameSessionAdapter.isSealedAttribution(f) || id.startsWith(RELIABLE_FACT_PREFIX) || id.startsWith("jury-") || id.startsWith("canary:")) continue;
+      if (reads.some((r) => r.factId === id) || others.every((o) => heldBy.get(o)!.has(id))) continue;
+      reads.push({ factId: id, content: f.content, ...(f.subject !== undefined ? { subject: f.subject } : {}) });
+    }
+    if (reads.length === 0) return;
+    const rel = { edge: (a: EntityId, b: EntityId) => this.rel.edge(a, b) };
+    const edges: Array<readonly [EntityId, EntityId]> = [];
+    for (let i = 0; i < inSeat.length; i++) {
+      for (let j = i + 1; j < inSeat.length; j++) {
+        if (gossipEdgeAffinity(rel, inSeat[i]!, inSeat[j]!) > JURY_HOUSE.affinityEdge) edges.push([inSeat[i]!, inSeat[j]!] as const);
+      }
+    }
+    if (edges.length === 0) return;
+    const graph = makeSocialGraph(edges);
+    const rng = new SeededRandom(hashSeed(`jury-gossip:${this.gameSeed ?? ""}:${this.juryHouseTickCount}`));
+    const voiceOf = this.gossipDriftEnabled ? (id: EntityId) => this.house?.npcs.find((n) => n.id === id)?.character.voice : undefined;
+    for (const r of reads) {
+      diffuseGossip({
+        knowledge, graph, rng, origin: teller, factId: r.factId,
+        fact: { content: r.content, ...(r.subject !== undefined ? { subject: r.subject } : {}) },
+        rounds: JURY_GOSSIP.rounds, transmitProb: JURY_HOUSE.transmitProb, decay: JURY_HOUSE.decay,
+        ...(voiceOf ? { voiceOf } : {}),
+      });
+    }
   }
 
   /** Turn the JURY-HOUSE grudge layer on/off (0100). Off by default — the calibration harness leaves it off
@@ -19186,11 +19322,17 @@ export class GameSessionAdapter implements GameSession {
    */
   private routinesOf(id: EntityId, character: AgendaCharacter, authoredHabits: readonly Habit[] | undefined, seed: number): Routine[] {
     const store = (this.live!.routines ??= {});
-    // ORW-978: the free-form routines the model wrote from the whole profile (validated when recorded) lead the ones mapped from the closed habit set; both are "authored" and both land when the traits do.
-    const written = this.live!.npcMindsAuthored?.traits?.[id]?.routines ?? [];
-    const authored = written.length || authoredHabits?.length ? [...written, ...(authoredHabits?.length ? routinesFromHabits(authoredHabits, id, seed) : [])] : [];
+    const authored = this.authoredRoutinesOf(id, authoredHabits, seed);
     if (store[id] && authored.length) return mergeAuthoredRoutines(store, id, authored);
     return store[id] ?? addRoutines(store, id, authored.length ? authored : floorRoutinesFor(character, id, seed));
+  }
+  /**
+   * ORW-978: a houseguest's authored routines: the free-form routines the model wrote from the whole profile (validated when recorded) lead the ones mapped from the closed habit set;
+   * both are "authored" and both land when the traits do. Pure read; shared by `routinesOf` and the feud subject's `feudSheetOf` (review of #4334: one composition, not two copies).
+   */
+  private authoredRoutinesOf(id: EntityId, authoredHabits: readonly Habit[] | undefined, seed: number): Routine[] {
+    const written = this.live?.npcMindsAuthored?.traits?.[id]?.routines ?? [];
+    return written.length || authoredHabits?.length ? [...written, ...(authoredHabits?.length ? routinesFromHabits(authoredHabits, id, seed) : [])] : [];
   }
   /**
    * ORW-651: the player is where a routine puts its holder, awake, on this day: count it. On the third separate day the player knows the routine, as a third-person fact the narrator may voice
@@ -19840,6 +19982,7 @@ export class GameSessionAdapter implements GameSession {
         let over = "";
         let boil = false;
         let feud: "recur" | undefined;
+        let sharper = true;
         if (p.kind === "chore-fight" && s.playedGame === true) {
           const key = [p.actor, partner].sort().join("|");
           const rec = ((s.choreFeuds ??= {})[key] ??= { n: 0, seen: 0 });
@@ -19850,17 +19993,22 @@ export class GameSessionAdapter implements GameSession {
             rec.n++;
             if (roomPlans.has(p)) rec.seen++;
             quarrelled.add(key);
-            if (rec.n >= CHORE_FEUD.blowUpAt && !rec.blown) { rec.blown = true; boil = true; }
+            // ORW-1611 slice 2: the step is read from the clashes and the pair's reads of each other; it boils over at the top, and "sharper" is said only of a step that rose
+            const step = Math.round(this.feudStepOf(p.actor, partner, rec.n) * 100) / 100; // kept as stored, so "sharper" compares like with like (review of #4334)
+            sharper = rec.step === undefined || step > rec.step;
+            rec.step = step;
+            if (feudBoilsOver(rec.n, step) && !rec.blown) { rec.blown = true; boil = true; }
           }
           if (rec.n >= 2) feud = "recur"; // ORW-1611: the pair is back on its sore point (what-fired counts it)
         }
         if (boil) this.feudSparks.push(p.actor, partner); // ORW-1611: the boiling-over is a full spark for the 0091 trigger check this tick
         if (boil) this.recordChoreBlowUp(events, p.actor, partner, this.choreFeudSubject([p.actor, partner].sort().join("|"), p.place, tod, seed), stretchIndex, `${seed}:chore-blowup:${day}:${hour}`, knowledge);
-        if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge, again, over, feud); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
-        else {
-        const content = actionLine(p) + over;
+        if (roomPlans.has(p)) this.recordRoomAct(events, p, type, people, { day, hour, stretchIndex }, seed, knowledge, dodge, again, over, feud, sharper); // ORW-621: seen by the player, so never hidden; folded here on its own keyed stream
+        else if (!this.thinnedByCadence(p.actor, type, `${seed}:cadence:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}:${p.kind}`)) {
+        const evId = `offscreen:${type}:${events.count()}:${hashSeed(`${seed}:life:${day}:${hour}:${p.actor}:${p.kind}`) % 1_000_000_000}`;
+        const content = actionLine(p) + over + this.houseLifeSchemeClause(evId, p.actor, partner, type, p.about, awakeIds);
         const event: GameEvent = {
-          id: `offscreen:${type}:${events.count()}:${hashSeed(`${seed}:life:${day}:${hour}:${p.actor}:${p.kind}`) % 1_000_000_000}`,
+          id: evId,
           ts: stretchIndex, type, initiator: p.actor, witnessSet: people, hidden: true, content, baseContent: content, ...(feud ? { feud } : {}),
           houseLife: { ...(p.nightOwl ? { nightOwl: true } : {}), ...(dodge ? { dodge } : {}), action: p.kind, place: p.place, manner: p.manner, truthful: p.truthful, ...(p.about ? { about: p.about } : {}), ...(p.ritual ? { ritual: p.ritual } : {}), ...(p.habit ? { habit: p.habit } : {}), stretch: stretchIndex, ...(this.inGameAbsHour() !== undefined ? { at: this.inGameAbsHour() } : {}),
             ...(() => { const seen = this.onlookers([...presence.entries()].filter(([id, room]) => room === p.place && !people.includes(id) && id !== house.player.id).map(([id]) => id).sort(), type, people, `${seed}:hide-catch:${day}:${hour}:${p.actor}:${p.kind}`); return seen.length ? { seenBy: seen } : {}; })() }, // ORW-539: who could see it; 0184 part 2b: a hiding pair's time together is caught only on a roll
@@ -19924,11 +20072,11 @@ export class GameSessionAdapter implements GameSession {
    * (`roomActLine`), never the goal. It carries no `houseLife` record, so the bond record reads the actor and the first partner as the principals and the player (and anyone else there) as watchers (ORW-609).
    * It folds here through the scene's own interaction type on its own keyed stream (the orchestrator's fold uses the shared one), and the player holds it as something they witnessed.
    */
-  private recordRoomAct(events: EventStore, p: PlannedAction, type: InteractionType, people: readonly EntityId[], k: { day: number; hour: number; stretchIndex: number }, seed: number, knowledge?: KnowledgeService, dodge?: DodgeFact, again = false, over = "", feud?: "recur"): void {
+  private recordRoomAct(events: EventStore, p: PlannedAction, type: InteractionType, people: readonly EntityId[], k: { day: number; hour: number; stretchIndex: number }, seed: number, knowledge?: KnowledgeService, dodge?: DodgeFact, again = false, over = "", feud?: "recur", sharper = true): void {
     const me = this.house!.player.id;
     const partner = p.with[0]!;
     // ORW-1078: what the player sees when the one pressed does not answer: that they turn it aside (and hand it back), never why; the narrator words how
-    const content = roomActLine(p, (id) => this.nameOf(id)) + over + (again ? " again, sharper than last time" : "") + (dodge ? `; ${this.nameOf(partner)} turns the question aside${dodge.pushesBack ? " and hands it back" : ""}` : "");
+    const content = roomActLine(p, (id) => this.nameOf(id)) + over + (again ? (sharper ? " again, sharper than last time" : " again") : "") + (dodge ? `; ${this.nameOf(partner)} turns the question aside${dodge.pushesBack ? " and hands it back" : ""}` : "");
     const id = `roomlife:${this.roomLifeHourKey(k)}|${p.actor}|${events.count()}`;
     events.record({
       id,
@@ -19949,10 +20097,6 @@ export class GameSessionAdapter implements GameSession {
    */
   private feudSparks: EntityId[] = [];
   /**
-   * ORW-1611: a houseguest's own routine records for a feud's subject: the season's kept routines when composed, else what `routinesOf` would compose (the model's written routines and
-   * the authored habits, else the engine floor from the character), read without storing anything. Engine-only.
-   */
-  /**
    * ORW-1611 review: what a pair's quarrel is about, as the player hears it now. Fixed at the pair's first clash (each side's routine, kept by key, and the room); a side's authored
    * words are used only once the player knows that routine (`knowsRoutine` on the player's own sightings, the 3-day rule), since they can carry backstory. Before then, and in the
    * kept `subject`, it is the routine's time, act and room. A quarrel from a save made before the picks were kept reads its kept subject.
@@ -19962,6 +20106,8 @@ export class GameSessionAdapter implements GameSession {
     const rec = ((s.choreFeuds ??= {})[key] ??= { n: 0, seen: 0 });
     const ids = key.split("|");
     if (rec.subject === undefined) {
+      const hist = this.feudHistoryOf(ids[0]!, ids[1]!); // ORW-1611 (12-14 ruling): what really happened between the two comes first; the routines only when there is no history
+      if (hist) { rec.subject = historySubject(hist); rec.fromHistory = true; rec.place = hist.place ?? place; return rec.subject; }
       const picks = feudPicks(ids.map((id) => this.feudSheetOf(id, seed)), { place, timeOfDay }, (k) => agendaRoll(seed, key, `chore-subject:${k}`));
       rec.picks = picks.map((r) => (r ? routineKey(r) : ""));
       rec.place = place;
@@ -19977,13 +20123,52 @@ export class GameSessionAdapter implements GameSession {
     }
     return subjectFromWords(parts, rec.place);
   }
+  /**
+   * ORW-1611 (12-14 ruling): the pair's last real clash, slight or betrayal on the record that the player saw (a hidden scene is never a quarrel's subject: the line is told to the player). Newest first;
+   * the kind is the one the engine filed it under, the room is the event's own. Undefined when the pair has none.
+   */
+  private feudHistoryOf(a: EntityId, b: EntityId): PairHistory | undefined {
+    const events = this.record?.events() ?? [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!;
+      if (e.hidden || e.id.startsWith("chore-") || !e.witnessSet.includes(a) || !e.witnessSet.includes(b)) continue;
+      const kind = e.interactionKind ?? e.type;
+      if (kind !== "conflict" && kind !== "betrayal") continue;
+      if (e.feud !== undefined || e.houseLife?.action === "chore-fight") continue; // an earlier chore quarrel is the feud itself, not its history
+      return { kind, ...(e.houseLife?.place ? { place: e.houseLife.place } : {}) };
+    }
+    return undefined;
+  }
+  /** ORW-1611 slice 2: a feud's step now (`n` clashes on its subject plus the heat of the two's reads of each other). Engine-only; never projected. */
+  private feudStepOf(a: EntityId, b: EntityId, n: number): number {
+    return feudStep(n, [this.rel.edge(a, b), this.rel.edge(b, a)]);
+  }
+  /**
+   * ORW-1611 slice 2 (ORW-48): the player, in their own words, pitched one of a feuding pair about the other (a recorded scene's `aboutEdges`, model-proposed, engine-weighed).
+   * Calming or stoking moves the holder's read of the other through the third-party fold already; here, a player who TAKES THE HOLDER'S SIDE in front of the other one is seen doing it,
+   * so the other one's read of the player cools by a bounded share of a conflict (its own keyed stream). Only a running feud between the two, only when the other one witnessed it and the
+   * holder is one the player spoke with (`parties`, review of #4334: never a bystander named in a pitch); `wear` meters the cooled edge first. True when it applied; no number reaches anyone.
+   */
+  notePlayerFeudPitch(holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[], parties: readonly EntityId[] = [], wear?: (from: EntityId, to: EntityId) => void): boolean {
+    const s = this.live, me = this.house?.player.id;
+    if (!s || !me || s.playedGame !== true || holder === about) return false;
+    const key = [holder, about].sort().join("|");
+    if (!s.choreFeuds?.[key] || !takesSide(direction) || !witnesses.includes(about) || !witnesses.includes(holder) || !parties.includes(holder)) return false;
+    wear?.(about, me);
+    const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:feud-side:${key}:${holder}:${this.inGameAbsHour() ?? s.dayNumber ?? s.week}`));
+    this.rel.applyImpactDirected(about, me, scaleImpact(natureFoldImpact("conflict"), CHORE_FEUD.sideShare), rng);
+    return true;
+  }
+  /**
+   * ORW-1611: a houseguest's own routine records for a feud's subject: the season's kept routines when composed, else what `routinesOf` would compose (the model's written routines and
+   * the authored habits, else the engine floor from the character), read without storing anything. Engine-only.
+   */
   private feudSheetOf(id: EntityId, seed: number): readonly Routine[] {
     const kept = this.live?.routines?.[id];
-    if (kept?.length) return kept;
+    if (kept?.length) return kept; // a kept list already carries authored routines that landed later: the hour's planning (`routinesOf`) merges them before any clash is played
     const character = this.agendaCharacterOf(id);
     if (!character) return [];
-    const traits = this.live?.npcMindsAuthored?.traits?.[id];
-    const authored = [...(traits?.routines ?? []), ...(traits?.habits?.length ? routinesFromHabits(traits.habits, id, seed) : [])];
+    const authored = this.authoredRoutinesOf(id, this.live?.npcMindsAuthored?.traits?.[id]?.habits, seed);
     return authored.length ? authored : floorRoutinesFor(character, id, seed);
   }
   /**
@@ -20522,7 +20707,7 @@ export class GameSessionAdapter implements GameSession {
     const options: FinalHohOption[] = rivals.map((evict) => {
       const keep = rivals.find((r) => r !== evict)!;
       const e = rel.edge(hoh, evict);
-      return { evict, keep, myJuryShareVsKeep: estimateJuryShare(hoh, keep, evict, jury, bond, resume), threatOfEvict: e.threat, bondWithEvict: e.affinity, ...(this.live?.playedGame === true && this.live.agendas ? { agendaPush: this.agendaPullOf(evict, hoh).value } : {}) };
+      return { evict, keep, myJuryShareVsKeep: estimateJuryShare(hoh, keep, evict, jury, bond, resume), threatOfEvict: e.threat, bondWithEvict: e.affinity, ...(this.live?.playedGame === true && this.live.agendas ? { agendaPush: this.agendaPullOf(evict, hoh).value } : {}), ...(this.endgameMemoryEnabled ? { memoryPush: this.endgameMemoryFor(evict, hoh) } : {}) }; // ORW-1631: what the HOH remembers of the one they would cut (0 unless a played game with the ledger on)
     });
     return finalHohChoice(me, options, why).evict;
   }
@@ -21533,6 +21718,7 @@ export class GameSessionAdapter implements GameSession {
     const heldText = new Set(playerHolds.map((k) => k.content));
     const candidates = this.npcKnowledge.known(jurorId)
       .filter((f) => f.factId && f.pathway !== "diary-room" && !GameSessionAdapter.isSealedAttribution(f)
+        && !f.factId.startsWith(JURY_NEWS_PREFIX) // ORW-1609: a public result a newcomer told them is the broadcast the player already has (the catch-up), not a juror's read
         && !heldIds.has(f.factId) && !heldText.has(f.content));
     const roll = rng.next();
     const none: AskJurorResult = { told: false, bearing: juror.bearing };
@@ -21609,8 +21795,12 @@ export class GameSessionAdapter implements GameSession {
   /** The PUBLIC season lines (the broadcast record: ceremony and competition results, not each knock-out round; never a hidden scene), from event index `from` to `to`. */
   private publicSeasonLines(from: number, to?: number): string[] {
     return (this.record?.events() ?? []).slice(from, to)
-      .filter((e) => !e.hidden && e.id.startsWith("season:") && e.type === "house-event" && !e.compRound && e.content.trim().length > 0)
+      .filter(GameSessionAdapter.isPublicSeasonLine)
       .map((e) => e.content.trim().slice(0, 240));
+  }
+  /** One line of the broadcast record: a public `season:` ceremony or competition result, not a knock-out round, never a hidden scene. */
+  private static isPublicSeasonLine(e: { hidden: boolean; id: string; type: string; compRound?: true; content: string }): boolean {
+    return !e.hidden && e.id.startsWith("season:") && e.type === "house-event" && !e.compRound && e.content.trim().length > 0;
   }
   /**
    * ORW-745 (0129): the narration-only jury-house lines for THIS prompt. `news` = each juror who arrived AFTER the player, once (who, the week, and the public ceremony lines that name them);
@@ -24347,6 +24537,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.couchWatchEnabled && this.live?.spectator && this.live.couchFromEvent === undefined) this.live.couchFromEvent = (this.record?.events().length ?? 0) + (ev && this.onEvent ? 1 : 0);
     if (ev?.lastDrops) this.onEvent?.({ ...ev.lastDrops, content: this.humanize(ev.lastDrops.content) }); // ORW-830: a staged comp's last batch of drops, told just before the crown (inert, no step)
     if (ev) this.onEvent?.({ beat: ev.beat, content: this.humanize(ev.content), participants: ev.participants });
+    this.stampJurySeats();
     // 0039/E42: a binding ceremony beat may honor or break open deals — the engine adjudicates
     // EVERY binding actor's action (NPC votes and tie-breaks included), never only the player's.
     if (ev) for (const action of this.bindingActionsFor(ev)) { this.reconcileDeals(action); this.reconcileAllianceBetrayals(action); }
@@ -26752,7 +26943,12 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1285 (world first S7, TC-2.8): the world block is built first, from the frozen snapshot; when it goes out, the rest of the prompt points at it instead of listing who is here (one list, no two can disagree).
     const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView2) : undefined;
     const narrView: GameStateView = worldBlock ? { ...narrView2, worldBlockOn: true } : narrView2;
-    const moment = req.moment ?? view.moment;
+    // ORW-854: the "diary-room" moment (the producer speaks only from the public record and declines in character) was never
+    // selected: the moment follows the phase, so a player sitting in the Diary Room got the house moment and its board, and the
+    // model recited them in a flat system voice. While the PLAYER is in the Diary Room on an ordinary stretch of the day (the house
+    // moment, no single-lever beat waiting), the narration takes the Diary Room moment. A caller that names a different moment keeps it.
+    const asked = req.moment ?? view.moment;
+    const moment = asked === view.moment && this.playerInDiaryRoomLull(view) ? "diary-room" : asked;
     // #1735 (A4) — the terminal HARD-CONSTRAINTS block, a SEPARATE field from `systemPrompt` so the
     // caller (the front-end) can append it as the LAST message before generation instead of folding it
     // into the leading system-prompt stack (the measured "lost in the middle" region). Absent when
@@ -26949,6 +27145,12 @@ export class GameSessionAdapter implements GameSession {
       this.producerCache = mergeProducer(producerForSeed(this.producerSeed), this.producerProfile);
     }
     return this.producerCache;
+  }
+
+  /** ORW-854: the player is in the Diary Room during the ordinary day (the house moment, no ceremony or comp lever waiting). Reads presence only. */
+  private playerInDiaryRoomLull(view: GameStateView): boolean {
+    if (!view.started || !this.house || this.presence?.get(this.house.player.id) !== "diary-room") return false;
+    return (view.moment === "social" || view.moment === "default") && !view.requiredLever;
   }
 
   /**

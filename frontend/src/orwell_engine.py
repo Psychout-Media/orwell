@@ -653,11 +653,11 @@ def mutation_count(user: str | None = None) -> int:
     return _MUTATION_COUNT.get(user or "", 0)
 
 
-def _note_ledger_write(user: str | None, name: str, res) -> None:
+def _note_ledger_write(user: str | None, name: str, res, keyed: bool = False) -> None:
     """ORW-435: tell the sync ledger an FE-dispatched write landed (it decides whether it bumped beatSeq and whether it falls between turns)."""
     try:
         from src import orwell_sync_ledger as _led
-        _led.note_engine_write(user, name, res)
+        _led.note_engine_write(user, name, res, keyed=keyed)
     except Exception:  # failsoft-ok: ledger bookkeeping is observability-only; the write itself already succeeded
         pass
 
@@ -686,6 +686,10 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
     we strip the payload to timing metadata only (the seal prevents the Vault leak through the
     I/O tap described in R-VLT-5: docs/audits/2026-07-22-full-repo-audit-backlog.md).
     """
+    from src import shadow_extract as _shadow  # ORW-1299: inside a shadow scope an extractor's write is counted, never sent
+    _shadowed = _shadow.intercept(name, args, user)
+    if _shadowed is not None:
+        return _shadowed
     import time as _t
     from src import log_rings as _rings
     t0 = _t.monotonic()
@@ -709,7 +713,7 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
             if name not in engine_read_cache.PURE_READS:
                 # Deliberate trade-off (review of #2743): a write that TIMED OUT or failed client-side is NOT counted, although the engine may have applied it. Counting it would hide a real
                 # dropped fold behind a write that never landed; not counting errs toward the louder alarm (a false `sync:dropped-fold` that the ORW-439 beatLog explanation then classifies).
-                _note_ledger_write(user, name, res)  # ORW-435: the seam every FE-owned player-channel write passes through (`_admin_call` has its own, for the admin channel)
+                _note_ledger_write(user, name, res, keyed=bool(isinstance(args, dict) and args.get("idempotencyKey")))  # ORW-435: the seam every FE-owned player-channel write passes through (ORW-1608: `keyed` = the call carried an idempotencyKey) (`_admin_call` has its own, for the admin channel)
         finally:
             if name not in engine_read_cache.PURE_READS:
                 # ...and again once it has landed OR FAILED: a write that timed out client-side may still have been applied by the engine

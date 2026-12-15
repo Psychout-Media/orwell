@@ -32,7 +32,7 @@ import urllib.request
 
 import pytest
 
-from _ports import free_port
+from _ports import boot_server
 
 from _settings_open import open_settings_deterministically
 
@@ -177,27 +177,20 @@ def test_appearance_card_order_css_no_longer_counts_a_theme_card():
 # test's _boot() connect to the WRONG (h2b-seeded) app — so the convergence/select-population waits
 # below could never satisfy this test's assertions and time out (a flake that compounded the orphan-
 # scrim lockup these two gates were diagnosed under). A separate port removes the cross-test race.
-PORT = free_port()  # ORW-414: a kernel-assigned free port per process (was a fixed default), so two browser tests can run at once
-
-
 def _boot(env):
     os.makedirs(os.path.join(FRONTEND, "data"), exist_ok=True)
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(PORT)],
-        cwd=FRONTEND, env=env,
-        stdout=open(f"/tmp/fe-h2h3-{PORT}-{os.getpid()}.log", "w"), stderr=subprocess.STDOUT,
-    )
-    base = f"http://127.0.0.1:{PORT}"
-    for _ in range(300):  # ORW-414: poll every 0.2 s (same 60 s budget) so a ready server is noticed at once
-        if proc.poll() is not None:
-            pytest.fail(f"uvicorn exited early; see /tmp/fe-h2h3-{PORT}-{os.getpid()}.log")
-        try:
-            urllib.request.urlopen(base + "/openapi.json", timeout=2)
-            return proc, base
-        except Exception:
-            time.sleep(0.2)
-    proc.terminate()
-    pytest.fail("front-end never became ready")
+
+    def spawn(port):  # ORW-1606: the port is taken per attempt (`boot_server` retries on a lost port race)
+        log = f"/tmp/fe-h2h3-{port}-{os.getpid()}.log"
+        return subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+            cwd=FRONTEND, env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT,
+        ), log
+
+    try:
+        return boot_server(spawn)
+    except RuntimeError as exc:
+        pytest.fail(str(exc))
 
 
 def test_runtime_image_options_are_a_subset_of_chat_options():

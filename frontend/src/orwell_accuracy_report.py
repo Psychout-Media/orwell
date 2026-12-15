@@ -38,6 +38,10 @@ MIDTALK_TARGET = 1.0          # mid-talk departures voiced with a visible exit a
 TTFW_MAX_MS = 7000            # ORW-1252: time from message to first word, no worse than the pre-contract median (about 7 seconds), read as the season's p50
 
 
+#: ORW-1299 (TC-3.11): the removal gate, per extractor: the reading leaves under this share of read turns for it to commit.
+SHADOW_MAX_RATE = 0.01
+
+
 def strict_count(v: Any) -> int | None:
     """A count as stored: an int that is not a bool and not negative. Anything else is None (unreadable), never coerced."""
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
@@ -140,6 +144,11 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     evh, evu = ex + arr + slp + ofv + ofu, exu + aru + slu + ofu
     # ORW-1289 (TC-3.1 criterion 4): the reading call's turns, its fallbacks, and the p95 of its latency over the turns that made one (`reading-ms` is that turn's call time)
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
+    # ORW-1299 (TC-3.11): the shadow miss rate per extractor: turns the reading read where an extractor would have committed what the reading did not, over the shadowed turns that
+    # the reading read. The card's removal gate is under 1% each, every one reviewed.
+    sh_turns = _sum("shadow-turns")
+    sh_names = sorted({k[len("shadow-would:"):] for e in rows if isinstance(e.get("counters"), dict) for k in e["counters"] if k.startswith("shadow-would:")})
+    shadow_miss = {n: {"turns": _sum("shadow-would:" + n), "rate": round(_sum("shadow-would:" + n) / sh_turns, 4) if sh_turns else None} for n in sh_names}
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
     # ORW-1270 (TC-0.11): replies the one check read, and of those the ones shown with a closed-fact contradiction
     checked, shown_wrong = _sum("one-check-ran"), _sum("contradiction-shown")
@@ -186,6 +195,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "offersOpened": ofo, "offersVoiced": ofv, "offersUnvoiced": ofu, "offersUnvoicedByKind": ofk, "offersVoicedRate": round(ofv / (ofv + ofu), 3) if (ofv + ofu) else None,
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
+            "shadowTurns": sh_turns, "shadowMiss": shadow_miss,
             "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
             "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
             "ttfwMedianMs": med,
@@ -290,6 +300,9 @@ def missed_targets(r: dict) -> list[str]:
     rr = r.get("redoRate")
     if isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr >= REDO_MAX_RATE:
         out.append("replies written twice: %s of turns (target under %d%%)" % (_pct(rr), round(REDO_MAX_RATE * 100)))
+    for name, v in sorted((r.get("shadowMiss") or {}).items()):  # ORW-1299: an extractor the reading left a miss rate of 1% or more is not yet safe to remove
+        if isinstance(v.get("rate"), float) and v["rate"] >= SHADOW_MAX_RATE:
+            out.append("shadow extractor %s missed by the reading on %s of read turns (target under %d%%)" % (name, _pct(v["rate"]), round(SHADOW_MAX_RATE * 100)))
     tw = r.get("ttfwSeasonP50Ms")
     if isinstance(tw, (int, float)) and not isinstance(tw, bool) and tw > TTFW_MAX_MS:
         out.append("time to first word: %.1fs median over %d turns (target %ds or less)" % (tw / 1000.0, int(r.get("ttfwSeasonN") or 0), TTFW_MAX_MS // 1000))
@@ -325,11 +338,30 @@ def _format_base(user: str, season: str, r: dict) -> str:
                ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"], r.get("playerRewriteTurns", 0), r.get("contradictionsShown", "not measured"), r.get("repliesChecked", 0)))
 
 
+def _shadow_line(r: dict) -> str:
+    """ORW-1299: the shadow miss rate per extractor (empty when no shadowed turn was read; the gate is under 1% each)."""
+    n = r.get("shadowTurns") or 0
+    if not n:
+        return ""
+    miss = r.get("shadowMiss") or {}
+    parts = ["%s %s (%d)" % (k, "%.1f%%" % (v["rate"] * 100) if v.get("rate") is not None else "n/a", v["turns"]) for k, v in miss.items()]
+    return ", shadow extractors over %d read turns: %s" % (n, "; ".join(parts) if parts else "no misses")
+
+
+def _stitch_gate_line(r: dict) -> str:
+    """ORW-1306 (TC-4.7): the two figures of the stitch-removal gate in one place: sentences deleted from a shown reply (TC-0.12, target 0) and replies written twice (TC-0.16, target under 5%)."""
+    rr = r.get("redoRate")
+    cut, ok_cut = r.get("sentencesCut", 0), r.get("sentencesCut", 0) == 0
+    ok_redo = isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr < REDO_MAX_RATE
+    return ", stitch gate (ORW-1306): sentences cut %d (target 0), replies written twice %s (target under %d%%): %s" % (
+        cut, _pct(rr), round(REDO_MAX_RATE * 100), "MET" if ok_cut and ok_redo else "NOT MET")
+
+
 def format_line(user: str, season: str, r: dict) -> str:
     """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
     whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
-    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or [])
+    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r)
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:

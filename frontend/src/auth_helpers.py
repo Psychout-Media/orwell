@@ -21,7 +21,7 @@ from fastapi import Request, HTTPException
 _SHARED_AUTH_MANAGER: Any = None
 
 
-def shared_auth_manager(request: Optional[Request] = None) -> Any:
+def shared_auth_manager(request: Optional[Request] = None, *, fresh: bool = False) -> Any:
     """Return the one shared :class:`AuthManager`, never re-reading per call.
 
     Resolution order:
@@ -32,6 +32,9 @@ def shared_auth_manager(request: Optional[Request] = None) -> Any:
 
     Construction of ``AuthManager`` is the slow/log-spammy part, so it happens
     at most once here outside the app's own startup instance.
+
+    ORW-1627: with ``fresh=True`` (the security gates: admin, single-user, god-mode) a copy that is NOT the app's own manager is re-read from disk first, so the "no accounts" reading can
+    never be a stale one. The app's own manager is always current and is never reloaded here.
     """
     global _SHARED_AUTH_MANAGER
     if request is not None:
@@ -39,10 +42,25 @@ def shared_auth_manager(request: Optional[Request] = None) -> Any:
         mgr = getattr(state, "auth_manager", None)
         if mgr is not None:
             return mgr
+    if _LIVE_AUTH_MANAGER is not None:  # ORW-1627: the app's own manager, never a second copy that can go stale
+        return _LIVE_AUTH_MANAGER
     if _SHARED_AUTH_MANAGER is None:
         from core.auth import AuthManager
         _SHARED_AUTH_MANAGER = AuthManager()
+    elif fresh:
+        _SHARED_AUTH_MANAGER._load()  # ORW-1627: no app bound its manager: this is a copy, and a copy can be stale, so a security reading starts from the file
     return _SHARED_AUTH_MANAGER
+
+
+_LIVE_AUTH_MANAGER = None
+
+
+def bind_live_auth_manager(mgr) -> None:
+    """ORW-1627: app.py hands over the app's own account manager (the one `app.state.auth_manager` holds, kept current by every account change). A request-free caller then
+    reads the same account store as the app, never a separate copy built once and never reloaded: on a first-run box that copy kept saying "no accounts" after the first
+    admin was created, which let every non-admin use the god-mode tools until a restart."""
+    global _LIVE_AUTH_MANAGER
+    _LIVE_AUTH_MANAGER = mgr
 
 
 def get_current_user(request: Request) -> Optional[str]:
