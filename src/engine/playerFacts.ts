@@ -25,6 +25,8 @@ export const PLAYER_FACT = {
   spread: { base: 0.05, perLeak: 0.6, perCandor: 0.35, perAffection: 0.7, min: 0.02, max: 0.95 },
   /** A scene's words kept for a confidence are bounded. */
   maxContent: 600,
+  /** ORW-52: the player's own words kept with a confidence: one sentence, at most this many words. */
+  phraseWords: 20,
 } as const;
 
 export interface PlayerFactSheet { archetype?: string; strategyStyle?: string; /** How much they like the player, 0..1. */ affinity: number }
@@ -83,4 +85,21 @@ function weightedPick<T extends { id: string }>(from: readonly T[], roll: number
   let left = clamp01(roll) * sorted.reduce((t, h) => t + weight(h), 0);
   for (const h of sorted) { left -= weight(h); if (left <= 0) return h; }
   return sorted[sorted.length - 1];
+}
+
+/**
+ * ORW-52 - the player's OWN words for a confidence, kept verbatim (never generated or paraphrased). The sentence of `text` that names one of `names` (the player or the confidants), the shortest such;
+ * with none naming them, the shortest whole sentence. Bounded to `PLAYER_FACT.phraseWords` words: a longer sentence is cut on a word boundary (a prefix of the typed words). Undefined for an empty message.
+ */
+export function keptPhrase(text: string, names: readonly string[]): string | undefined {
+  const sentences = String(text ?? "").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => /\S/.test(s));
+  if (sentences.length === 0) return undefined;
+  const shortest = (xs: string[]): string => xs.reduce((a, b) => (b.length < a.length ? b : a));
+  const wanted = names.map((n) => n.trim().toLowerCase()).filter((n) => n.length > 0);
+  const naming = sentences.filter((s) => { const low = s.toLowerCase(); return wanted.some((n) => low.includes(n)); });
+  const chosen = shortest(naming.length > 0 ? naming : sentences);
+  const words = [...chosen.matchAll(/\S+/g)];
+  if (words.length <= PLAYER_FACT.phraseWords) return chosen;
+  const last = words[PLAYER_FACT.phraseWords - 1]!;
+  return chosen.slice(0, last.index! + last[0].length);
 }

@@ -205,7 +205,9 @@ export class InMemoryKnowledgeService implements KnowledgeService {
     const sounded = this.knownTo(from).find((k) => k.sounded !== undefined && (k.factId ?? k.id) === fact.factId)?.sounded;
     const carried = this.knownTo(from).find((k) => k.gist !== undefined && (k.factId ?? k.id) === fact.factId)?.gist;
     const gist = carried === undefined ? undefined : retellGist(carried, fact.hops ?? 0, `${fact.factId}:${from}:${to}`); // ORW-1526: it drifts as it is retold
-    return this.pushKnown(to, { ...fact, pathway, sourceEventId, ts, ...(sounded !== undefined ? { sounded } : {}), ...(gist !== undefined ? { gist } : {}) });
+    // ORW-52: the player's own words ride a retelling unchanged (confidence, not words); they are never carried into the player's own record.
+    const phrase = to === PLAYER ? undefined : fact.phrase ?? this.knownTo(from).find((k) => k.phrase !== undefined && (k.factId ?? k.id) === fact.factId)?.phrase;
+    return this.pushKnown(to, { ...fact, ...(phrase !== undefined ? { phrase } : {}), pathway, sourceEventId, ts, ...(sounded !== undefined ? { sounded } : {}), ...(gist !== undefined ? { gist } : {}) });
   }
 
   /** ORW-1526: the gist of the teller's own copy of what is being told: the newest exact copy, else the newest it derives from. */
@@ -219,7 +221,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
     f: {
       content: string; pathway: string; ts: number; sourceEventId?: string; subject?: EntityId; heardAbout?: EntityId;
       factId?: string; source?: EntityId; confidence?: number; hops?: number;
-      distortion?: number; originalContent?: string; sounded?: string; gist?: string;
+      distortion?: number; originalContent?: string; sounded?: string; gist?: string; phrase?: string;
     },
   ): KnowledgeFact {
     const k: KnowledgeFact = {
@@ -239,6 +241,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
       ...(f.originalContent !== undefined ? { originalContent: f.originalContent } : {}),
       ...(f.sounded !== undefined ? { sounded: f.sounded } : {}),
       ...(f.gist !== undefined ? { gist: f.gist } : {}),
+      ...(f.phrase !== undefined ? { phrase: f.phrase } : {}),
     };
     const list = this.knowledge.get(entity) ?? [];
     list.push(k);
