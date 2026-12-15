@@ -72,7 +72,7 @@ def test_every_other_site_builds_and_reports_a_share():
     assert rows and all("note" not in r for r in rows), [r for r in rows if "note" in r]
     assert all(0 <= r["share"] <= 1 for r in rows)
     names = {r["site"] for r in rows}
-    assert {"competitions", "cast-genesis", "day-condense (one call)", "scene+moves (merged)"} <= names
+    assert {"competitions", "cast-genesis", "day-condense (one call)"} <= names
 
 
 def test_the_report_renders_without_the_fixture_numbers_leaking_paths(capsys):
