@@ -8,6 +8,7 @@ All modules should import from here instead of accessing files directly.
 import os
 import re
 import json
+import threading
 import time
 import logging
 from typing import Any
@@ -66,7 +67,7 @@ DEFAULT_SETTINGS = {
     # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
     # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
     # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
-    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness"],  # ORW-1253: a reply that speaks for the player is rewritten; ORW-1304: so is one where a houseguest says a secret they do not know
+    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker", "player-voice", "knowledge-wall", "invented-confession", "tell-faithfulness", "presence-wall"],  # ORW-1253: a reply that speaks for the player is rewritten; ORW-1304: so is one where a houseguest says a secret they do not know
     # ORW-1253: every save writes the whole merged dict, so a box that saved settings under an older default holds that older go-live list and would never get the rules added since.
     # A saved file whose version is below this one has its list upgraded once (`_migrate_go_live_rules`): a list equal (as a set) to a list this repo once shipped as the default becomes
     # the current default; any other list was edited by hand and stands. The version is then written, so a list edited after the upgrade (the rollback) is never touched again.
@@ -925,6 +926,9 @@ _PRIOR_GO_LIVE_DEFAULTS = (
 )
 
 
+_SETTINGS_IO_LOCK = threading.RLock()   # serializes a settings save with the migration's read-modify-write of the same file
+
+
 def _migrate_go_live_rules(saved: dict) -> dict:
     """ORW-1253 versioned migration of `game_one_check_go_live_rules`. Runs once per version: a saved list that equals (as a set) a previously shipped default is replaced by the current default,
     so an install that only ever persisted the default gets the rules added since (player-voice first); a list that matches no shipped default was chosen by hand and is kept. Either way the
@@ -943,19 +947,21 @@ def _migrate_go_live_rules(saved: dict) -> dict:
     try:
         import json
         from core.atomic_io import atomic_write_json
-        # Write the two fields onto a FRESH read of the file, not the snapshot this load took: a settings save that landed in between is kept.
-        try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
-                fresh = json.load(fh)
-            if not isinstance(fresh, dict):
+        # Write the two fields onto a FRESH read of the file, not the snapshot this load took: a settings save that landed in between is kept. The read and the write hold the same lock
+        # `save_settings` takes, so a save cannot land between them and be overwritten by the older file.
+        with _SETTINGS_IO_LOCK:
+            try:
+                with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
+                    fresh = json.load(fh)
+                if not isinstance(fresh, dict):
+                    fresh = dict(saved)
+            except Exception:  # noqa: BLE001 - unreadable now: fall back to the snapshot
                 fresh = dict(saved)
-        except Exception:  # noqa: BLE001 - unreadable now: fall back to the snapshot
-            fresh = dict(saved)
-        out = dict(fresh)
-        if upgraded and fresh.get(key) == cur:   # only if nobody changed the list since this load
-            out[key] = list(DEFAULT_SETTINGS[key])
-        out[vkey] = want
-        atomic_write_json(SETTINGS_FILE, out, indent=2)
+            out = dict(fresh)
+            if upgraded and fresh.get(key) == cur:   # only if nobody changed the list since this load
+                out[key] = list(DEFAULT_SETTINGS[key])
+            out[vkey] = want
+            atomic_write_json(SETTINGS_FILE, out, indent=2)
         if upgraded:
             logger.warning("settings: the saved go-live rules were an older default; upgraded to %s", ", ".join(migrated[key]))
     except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
@@ -966,7 +972,8 @@ def _migrate_go_live_rules(saved: dict) -> dict:
 def save_settings(settings: dict):
     """Persist settings to disk (atomic; see core.atomic_io)."""
     from core.atomic_io import atomic_write_json
-    atomic_write_json(SETTINGS_FILE, settings, indent=2)
+    with _SETTINGS_IO_LOCK:
+        atomic_write_json(SETTINGS_FILE, settings, indent=2)
     _invalidate_caches()
 
 

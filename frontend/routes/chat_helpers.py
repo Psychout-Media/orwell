@@ -1794,7 +1794,7 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, e
     plan, and a person is in exactly ONE place at a time.
 
     It DELIBERATELY permits narrated movement — people may wander between rooms during the scene and the
-    engine records it (ADR 0009 D2, the `_auto_move_npc`/`moveHouseguest` path) — so the house stays
+    engine records it (ADR 0009 D2, the NPC-move belt (removed, ORW-1288)/`moveHouseguest` path) — so the house stays
     dynamic; only the IMPOSSIBLE is forbidden. The residual impossible claim that still slips through is
     caught pre-emission (D3 Part B). Returns None when there is no usable whereabouts (pre-game / the
     player is out of the house), leaving the turn framed exactly as before."""
@@ -2621,7 +2621,7 @@ def _desync_key(user):
 # AFTER the moment prompt was built — so the board "rearranges" right as the player finishes reading a
 # scene that was grounded in the PRE-tick occupancy (the D-series root cause #4). The freeze pins the
 # gadget to the snapshot the CURRENT turn's prose was grounded in (captured at framing), then re-applies
-# the narrated moves the FE ITSELF issued this turn (the D2 `_auto_move_npc` belt) so D2's visibility is
+# the narrated moves the FE ITSELF issued this turn (the D2 NPC-move belt (removed, ORW-1288) belt) so D2's visibility is
 # preserved — while the off-screen reshuffle the FE never issued is held back until the NEXT turn (when
 # the next prose narrates the new arrangement). The same one snapshot now drives the prose grounding and
 # the gadget.
@@ -5394,17 +5394,19 @@ def _presence_facts(state: dict, user=None) -> Optional[dict]:
         elif name not in in_view:
             active_offscene.add(name)
     # P3 (2026-11-04): tonight's evictee is legitimately in the room through the whole ceremony (ballots, result, goodbye) until they walk out - not "gone" yet.
+    ceremony_exit: set = set()
     ev = state.get("eviction")
     tonight = ((ev.get("evictee") or {}).get("name") if isinstance(ev, dict) and isinstance(ev.get("evictee"), dict) else None)
     if tonight and tonight in evicted:
         evicted.discard(tonight); in_view.add(tonight); room_present.add(tonight)
+        ceremony_exit.add(tonight)  # ORW-1288: their walk out is the ceremony's, not a presence failure
     # ORW-1077: someone who walks out as their reaction to the player coming in is acting in this scene on this turn, though the board already has them next door
     for _r in ((state.get("walkedIn") or {}).get("reactions") or []) if isinstance(state.get("walkedIn"), dict) else []:
         if isinstance(_r, dict) and _r.get("left") and isinstance(_r.get("name"), str):
             exempt.add(_r["name"].strip())
     return {"room": wa.get("room"), "in_view": in_view, "room_present": room_present,
             "evicted": evicted, "active_offscene": active_offscene,
-            "far_zone": far_zone, "adjacent": adjacent, "adjacent_rooms": adjacent_rooms, "exempt": exempt, "exempt_left": exempt_left, "npc_rooms": npc_rooms, "room_names": room_names,
+            "far_zone": far_zone, "ceremony_exit": ceremony_exit, "adjacent": adjacent, "adjacent_rooms": adjacent_rooms, "exempt": exempt, "exempt_left": exempt_left, "npc_rooms": npc_rooms, "room_names": room_names,
             **({"adjacent_room_ids": adjacent_room_ids} if adjacent_room_ids else {})}
 
 
@@ -5433,6 +5435,67 @@ def _name_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bo
     if len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1:
         return _staged(parts[0])
     return False
+
+
+# ORW-1288 (TC-2.11): a narrated ENTRANCE into the player's room. The engine alone moves houseguests: an arrival the story writes that the world block did not hand over is a presence failure of the
+# one check (the reply is written again), no longer a move the front end records from the prose. An entrance is the name, then (within two words) a verb of coming in that needs no direction
+# ("enters", "arrives", "appears") or one that takes it ("walks in", "comes over", "steps into the room").
+_ENTRANCE_BARE = r"enter|enters|entered|entering|arrive|arrives|arrived|arriving|appear|appears|appeared"
+_ENTRANCE_DIR = (r"walk|walks|walked|come|comes|came|coming|step|steps|stepped|stroll|strolls|strolled|wander|wanders|wandered|slip|slips|slipped|stride|strides|strode|saunter|saunters|"
+                 r"sauntered|drift|drifts|drifted|burst|bursts|barge|barges|barged|pad|pads|padded|stomp|stomps|stomped|breeze|breezes|breezed|pop|pops|popped|show|shows|showed")
+_ENTRANCE_PARTICLE = r"(?:in|into|inside|over|through|toward|towards|across|along|around|down\s+(?:the|to|into)|downstairs|upstairs)\b"   # no bare "up" or "from": "stepped up" is an idiom, "from" can name where someone LEFT
+
+
+def _arrival_staged(sentence: str, name: str) -> bool:
+    """True when the narration (quoted speech blanked) has `name` come into the scene."""
+    narr = _narration_only(sentence or "", False)[0]
+    n = re.escape(name)
+    # the name is the SUBJECT: a possessive ("Bo's name comes up", "Bo's photo appears") is a mention of the houseguest, not their arrival
+    bare = rf"\b{n}\b(?!['\u2019]s)(?:\s+\w+){{0,2}}?\s+(?:{_ENTRANCE_BARE})\b"
+    directed = rf"\b{n}\b(?!['\u2019]s)(?:\s+\w+){{0,2}}?\s+(?:{_ENTRANCE_DIR})\s+(?:{_ENTRANCE_PARTICLE}|up\s+to\b)"
+    return bool(re.search(bare, narr, re.IGNORECASE) or re.search(directed, narr, re.IGNORECASE))
+
+
+def _arrival_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bool:
+    """`_arrival_staged` by the full name, or by the first name alone when it is unique across the roster."""
+    if _arrival_staged(sentence, full_name):
+        return True
+    parts = full_name.split()
+    return len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1 and _arrival_staged(sentence, parts[0])
+
+
+# ORW-1288 (TC-2.11): a narrated DEPARTURE from the player's room. Someone the engine has in the room is written leaving it, and the world block did not hand that exit over: a failure of the one
+# check (written again), no longer a move the front end records from the prose. Read only in the check's report mode (the streaming screen never cuts a departure). A departure is the name,
+# then (within two words) "leaves/left" taking the room or a way out, "exits", or a verb of going with a direction out ("walks out", "storms off", "heads upstairs").
+_DEPART_LEAVE = r"leave|leaves|left|leaving"
+_DEPART_LEAVE_OBJ = r"(?:the\s+(?:\w+\s+)?(?:room|house|kitchen|lounge|yard|backyard|bedroom|hall|hallway|landing|patio|garden)|for\b|early\b|together\b|abruptly\b|without\b)"
+_DEPART_GO = (r"walk|walks|walked|step|steps|stepped|slip|slips|slipped|storm|storms|stormed|stomp|stomps|stomped|stalk|stalks|stalked|head|heads|headed|go|goes|went|sneak|sneaks|sneaked|"
+              r"wander|wanders|wandered|drift|drifts|drifted|stroll|strolls|strolled|retreat|retreats|retreated|excuse|excuses|excused")
+_DEPART_DIR = r"(?:out|off|away|upstairs|downstairs|to\s+bed|to\s+the\s+(?:door|bedroom)|(?:themselves|herself|himself)\b)"
+
+
+_NOT_A_DEPARTURE_RE = re.compile(r"\b(?:not|never|n['\u2019]t|cannot|can['\u2019]?t|won['\u2019]?t|doesn['\u2019]?t|didn['\u2019]?t|about|thinks?|thought|considers?|considered|wants?|wanted|wishes|wished|wonders?|wondered|might|may|could|would|should|if|whether|decides?\s+against|almost|nearly|tempted|tries|tried|threatens?|threatened)\b", re.IGNORECASE)
+
+
+def _departure_staged(sentence: str, name: str) -> bool:
+    """True when the narration (quoted speech blanked) has `name` go out of the scene."""
+    narr = _narration_only(sentence or "", False)[0]
+    n = re.escape(name)
+    head = rf"\b{n}\b(?!['\u2019]s)[,]?\s+(?:(?-i:(?![A-Z]))[\w,'\u2019-]+\s+){{0,6}}?"  # up to six lower-case words (never another name) between the name and the verb
+    # a denied, considered or wished departure is not one ("doesn't leave", "thinks about leaving", "wants to leave"): the words between the name and the verb say so
+    pats = (head + rf"(?:{_DEPART_LEAVE})\s+{_DEPART_LEAVE_OBJ}", head + r"exit(?:s|ed)?\b", head + rf"(?:{_DEPART_GO})\s+{_DEPART_DIR}")
+    for pat in pats:
+        for m in re.finditer(pat, narr, re.IGNORECASE):
+            if not _NOT_A_DEPARTURE_RE.search(m.group(0)):
+                return True
+    return False
+
+
+def _departure_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bool:
+    if _departure_staged(sentence, full_name):
+        return True
+    parts = full_name.split()
+    return len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1 and _departure_staged(sentence, parts[0])
 
 
 # ORW-1514 (1): "Bo's at the door" is "Bo is at the door", a placement as much as "Bo Lane at the door". Only the NEARNESS prepositions count (never "in" or "on": "Bo's in the
@@ -5583,10 +5646,10 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
             if n not in _exempt and (_who == str(n).lower() or (_who == first and first_counts.get(first, 0) <= 1)):
                 return n
     for n in facts.get("evicted") or ():
-        if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
+        if n not in _exempt and (_name_staged_unique(_narr_only, n, first_counts) or _arrival_staged_unique(_narr_only, n, first_counts)):
             return n
     for n in facts.get("active_offscene") or ():
-        if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
+        if n not in _exempt and (_name_staged_unique(_narr_only, n, first_counts) or _arrival_staged_unique(_narr_only, n, first_counts)):  # ORW-1288: an entrance nobody called for
             return n
     # ORW-249 (the hard roster): someone in an ADJACENT room who is staged speaking or acting IN the player's scene is as absent as someone across the house. The one legitimate form is the
     # glimpse/overhear framed as the OTHER room ("you hear Mara laughing in the backyard", "from next door, Mara's voice..."), which stays.
@@ -5595,14 +5658,22 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
     # the quotes) and the narration itself carries no elsewhere framing, the dialogue's room word must not exempt them. Staged only inside a quote, the old sentence-wide reading stands (never a new drop).
     _narr = _QUOTED_SPEECH_RE.sub(" ", sentence or "")
     _narr_elsewhere = _elsewhere and _narr != (sentence or "") and _sentence_frames_elsewhere(_narr, facts)
+    if _elsewhere:   # an entrance into the player's room is not a glimpse of another one, even when it names the room the houseguest came from ("Bo walks in from the kitchen")
+        for n in facts.get("adjacent") or ():
+            if n not in _exempt and _arrival_staged_unique(_narr_only, n, first_counts):
+                return n
     if not _elsewhere or (not _narr_elsewhere and _narr != (sentence or "")):
         for n in facts.get("adjacent") or ():
             if n in _exempt:
                 continue
             if not _elsewhere:
-                if _name_staged_unique(_narr_only, n, first_counts):  # ORW-1235: next door too, a quoted mention is not a placement
+                if _name_staged_unique(_narr_only, n, first_counts) or _arrival_staged_unique(_narr_only, n, first_counts):  # ORW-1235: next door too, a quoted mention is not a placement
                     return n
             elif _name_staged_unique(_narr, n, first_counts):
+                return n
+    if facts.get("check_departures"):  # ORW-1288: the check's report mode only; someone in the room written leaving it, with no exit handed over
+        for n in sorted(facts.get("room_present") or ()):
+            if n not in _exempt and n not in (facts.get("ceremony_exit") or ()) and _departure_staged_unique(_narr_only, n, first_counts):
                 return n
     return None
 
@@ -5747,18 +5818,6 @@ async def record_post_turn_presence_check(user, narration: str) -> None:
             from src import scene_reconcile as _sr
             _tok = before if isinstance(before, dict) else _dkey
             _sr.note_contradiction(_dkey, _tok, facts["room"], staged)
-            if _sr.should_reconcile(_dkey):
-                _res = await _sr.reconcile(user, facts["room"], staged, state, orwell_engine, npc_rooms=facts.get("npc_rooms"), room_names=facts.get("room_names"),
-                                           here_names=sorted(facts.get("room_present") or ()))
-                if _res["directive"]:
-                    _sr.mark_handled(_dkey, _res["mode"])
-                    if _res.get("last") is not None:
-                        _refresh_beat_seq(user, _res["last"])
-                    _reground_remove(_dkey, directive)
-                    _reground_enqueue(_dkey, _res["directive"])
-                    _note_belt(user, "scene-reconcile-" + _res["mode"], len(_res["moved"]) or len(_res["refused"]))
-                    logger.warning("[orwell] scene reconcile for user=%s: %s (moved=%d refused=%d)", user, _res["mode"], len(_res["moved"]), len(_res["refused"]))
-                    directive = None
             if directive and not _sr.reground_allowed(_dkey):
                 directive = None  # ORW-1148: the same fact is never re-grounded twice in a row
         else:
@@ -5863,7 +5922,9 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             logger.warning("[orwell] presence-wall: game-state read skipped for user=%s: %s", user, _exc_detail(e))
             return text  # engine unreachable this turn — never hold narration on a read hiccup
     facts = _presence_facts(state if isinstance(state, dict) else {}, user)
-    if not facts or (not facts.get("evicted") and not facts.get("active_offscene") and not facts.get("adjacent") and not facts.get("far_zone")):
+    if facts and report is not None:
+        facts = {**facts, "check_departures": True}  # ORW-1288
+    if not facts or (not facts.get("evicted") and not facts.get("active_offscene") and not facts.get("adjacent") and not facts.get("far_zone") and not (facts.get("check_departures") and facts.get("room_present"))):
         if carry.get("drop_quote") or carry.get("quote"):
             pass  # ORW-917: a quote still open (or a drop still running) from an earlier chunk: scan below so the state stays true
         else:
@@ -5906,7 +5967,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             _q_before = None
             if not part.strip():
                 continue
-        if not facts or not (facts.get("evicted") or facts.get("active_offscene") or facts.get("adjacent") or facts.get("far_zone")):
+        if not facts or not (facts.get("evicted") or facts.get("active_offscene") or facts.get("adjacent") or facts.get("far_zone") or (facts.get("check_departures") and facts.get("room_present"))):
             out.append(part)  # ORW-917: only finishing a carried drop this chunk; nothing to screen
             continue
         try:
@@ -9805,7 +9866,7 @@ async def screen_streamed_headcount(user, sentence: str) -> bool:
 #
 # The location counterpart of the closed-set guard above. The PO's overriding constraint (2026-06-21)
 # is NO visible historic conflict between the prose and the board. A legal narrated MOVE is hard-folded
-# into the board (the D2 `_auto_move_npc`/`moveHouseguest` path), so it is never a conflict. The
+# into the board (the D2 NPC-move belt (removed, ORW-1288)/`moveHouseguest` path), so it is never a conflict. The
 # residual IMPOSSIBLE claim is "a houseguest who has LEFT the house (evicted, or now on the jury) is
 # back in a room" — that can never be folded into a legal state, so it must be caught BEFORE the player
 # sees it (never a later-turn correction, which would leave the conflict visible in the transcript).
@@ -13359,7 +13420,8 @@ async def build_chat_context(
     )
 
     # Add user message to history
-    add_user_message(sess, chat_handler, preprocessed, incognito=incognito, client_msg_id=client_msg_id)
+    # ORW-1594: the DB write runs off the event loop (a slow disk must not freeze every other request)
+    await asyncio.to_thread(add_user_message, sess, chat_handler, preprocessed, incognito=incognito, client_msg_id=client_msg_id)
 
     # Fire events
     if not incognito:

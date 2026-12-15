@@ -2,6 +2,8 @@
 an absent houseguest is never delivered: it is written again once from fresh state, and a second failure becomes a short plain line from the engine's facts. The delivered text is what is stored.
 One setting turns the hold off (streaming as before). A houseguest who SPEAKS a line is present; one only talked about inside someone else's quoted speech is not. Stubbed model, invented names."""
 import pytest
+
+pytestmark = pytest.mark.usefixtures("presence_wall_count_only")  # ORW-1288: these pin the streaming screen's own behaviour (the rule in count mode); the rule is live by default
 import json
 import logging
 
