@@ -30,8 +30,11 @@ export const VOTE_TALK = {
   lieCandor: 0.15,
   /** The ceiling no combination of the above passes: most tellings stay honest. */
   lieMax: 0.8,
-  /** ORW-46: a houseguest who liked the evictee at least this much, and did not vote them out, goes round asking the voters how they voted. */
-  askAroundLiking: 0.7,
+  /** ORW-46: a houseguest who liked the evictee at least this much, and did not vote them out, goes round asking the voters how they voted.
+   *  ORW-1620: set from played seasons (40 seeds, 348 evictions, through the engine's own ticks): the liking a non-evicting houseguest holds for the evictee
+   *  has median 0.24 (strangers start at 0.25), 90th percentile 0.34, 99th 0.39, highest 0.47, so the old 0.7 was never reached. At 0.35 about the top 7% of
+   *  them qualify and an evictee with keep votes has an asker about one time in four: real friends, not everyone. */
+  askAroundLiking: 0.35,
   /** How many tellings one speaker makes per eviction (being asked by the evictee's friend is a separate answer). */
   maxPerSpeaker: 1,
   /** The listener is drawn from this many of the speaker's closest houseguests (by the listener's liking of the speaker); the player is one of the candidates (ORW-613). */
