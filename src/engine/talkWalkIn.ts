@@ -128,15 +128,20 @@ export function walkInTake(r: WalkInRelation): WalkInTake {
  */
 export const TALK_BREAK_IN = {
   /** Their will to break in must clear this. */
-  bar: 0.55,
+  bar: 1.25,
   /** What boldness, how far past the threshold the want is, and feeling threatened by the two each weigh. */
-  bold: 0.6,
+  bold: 0.5,
   press: 0.35,
   stake: 0.3,
+  /** What being close to the one in the talk adds (coming in for a friend). */
+  close: 0.3,
   /** How far past the desire clock's threshold reads as "as pressing as it gets" (urgency units). */
   pressSpan: 1,
-  /** The width of the keyed jitter that separates near ties. */
-  jitter: 0.08,
+  /**
+   * The width of the keyed jitter (one draw per houseguest per quarter hour, from the caller's side stream). ORW-1535 rate call (Coordinator, realism): it is wide on purpose, so it is the CHANCE a houseguest
+   * who is willing comes in this quarter hour, not a tie-break. Measured over 20 played eviction mornings: about 1 break-in attempt in 8 of the player's private talks (it was 1 in 19), led by hotheads, villains and wildcards.
+   */
+  jitter: 1,
 } as const;
 
 /** How readily each archetype cuts into someone else's conversation (0..1). */
@@ -158,13 +163,16 @@ export interface BreakInSheet {
   boldness: number;
   /** The larger threat they feel from either of the two talking, 0..1. */
   threat: number;
+  /** How close they are to the one the player is talking with (their own read: mean of affinity and trust), 0..1; absent reads as not close. */
+  bondToPartner?: number;
 }
 
 /** Does this houseguest break in on the private talk now? */
 export function breaksIn(s: BreakInSheet, jitter = 0): boolean {
   const press = clamp01((s.urgency - s.threshold) / TALK_BREAK_IN.pressSpan);
   const stake = Math.max(0, clamp01(s.threat) - 0.5) * 2;
-  const will = TALK_BREAK_IN.bold * clamp01(s.boldness) + TALK_BREAK_IN.press * press + TALK_BREAK_IN.stake * stake + jitter;
+  const close = clamp01((clamp01(s.bondToPartner ?? 0) - 0.25) / 0.5); // reads sit low: a bond starts to count at 0.25 and is as close as it gets at 0.75 (the pull rule's own floor and full mark)
+  const will = TALK_BREAK_IN.bold * clamp01(s.boldness) + TALK_BREAK_IN.press * press + TALK_BREAK_IN.stake * stake + TALK_BREAK_IN.close * close + jitter;
   return will >= TALK_BREAK_IN.bar;
 }
 

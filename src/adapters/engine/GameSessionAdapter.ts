@@ -16415,7 +16415,18 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1535: on a private word only the most urgent want breaks in (a goal, news or missing the player waits for the talk to end), and only when this houseguest would; a held one waits too (nothing spent).
     let picked: { npc: EntityId; desire: string; q?: string; breakIn?: true } | null = picked0;
     if (onPrivate) {
-      if (!picked || !best || picked.npc !== best.npc || picked.desire !== best.desire || !this.breaksInNow(best.npc, onPrivate.npc, best.urgency)) return null;
+      // ORW-1535 (rate call): every rested houseguest with a want of any kind may break in (a want under the threshold counts as AT it: only a rested one, no extra push); the most pressing of those who would is the one. A goal, news or missing the player still waits for the talk to end.
+      let who: { npc: EntityId; desire: Desire; urgency: number } | null = null;
+      for (const c of cands) {
+        const raw = desireUrgency({ desire: c.desire, drive: c.drive, hoursUntil: until, hoursSinceApproach: c.hoursSinceApproach, ...(c.presses ? { presses: c.presses } : {}) });
+        const rested = c.hoursSinceApproach === undefined || c.hoursSinceApproach >= DESIRE.cooldownHours;
+        if (raw < DESIRE.threshold && !rested) continue;
+        const u = Math.max(DESIRE.threshold, raw);
+        if (!this.breaksInNow(c.npc, onPrivate.npc, u)) continue;
+        if (!who || u > who.urgency + 1e-12 || (Math.abs(u - who.urgency) <= 1e-12 && c.npc < who.npc)) who = { npc: c.npc, desire: c.desire, urgency: u };
+      }
+      if (!who) return null;
+      picked = { npc: who.npc, desire: who.desire, ...(played ? { q: qOf(who.npc, who.desire) } : {}) };
       if ((played && today >= DESIRE.perDay.max) || streakHolds(live.approachStreak, picked.desire, this.absHour()) || (this.minuteMapOn() && !this.playerRoomHasRoom())) return null;
       picked = { ...picked, breakIn: true as const };
     }
@@ -16433,7 +16444,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.live?.talkHold?.deferredAt === this.absHour()) return false; // ORW-1535: a kept-out houseguest just came in this stretch: one entrance per stretch
     const c = this.agendaCharacterOf(id);
     const jitter = ((hashSeed(`${this.gameSeed ?? ""}:talk-break-in:${id}:${partner}:${Math.floor(this.absHour() / TALK_WALK_IN.slotHours)}`) % 1000) / 1000 - 0.5) * TALK_BREAK_IN.jitter;
-    return breaksIn({ urgency, threshold: DESIRE.threshold, boldness: boldnessOf(c?.archetype, c?.strategyStyle), threat: Math.max(this.rel.edge(id, PLAYER).threat, this.rel.edge(id, partner).threat) }, jitter);
+    return breaksIn({ urgency, threshold: DESIRE.threshold, boldness: boldnessOf(c?.archetype, c?.strategyStyle), threat: Math.max(this.rel.edge(id, PLAYER).threat, this.rel.edge(id, partner).threat), bondToPartner: (this.rel.edge(id, partner).affinity + this.rel.edge(id, partner).trust) / 2 }, jitter);
   }
   /**
    * ORW-1535: `id` broke in on the private word: once a talk, a plain witnessed event for the three of them (the scene that follows folds through recordInteraction as any scene does).
