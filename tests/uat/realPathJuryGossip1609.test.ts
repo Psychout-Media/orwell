@@ -61,6 +61,7 @@ describe("ORW-1609 - jury gossip, played", () => {
     const log = s.engine.events.queryAll();
     // (1) the news: a public season line recorded between the listener's seat and the teller's, told by a juror seated later, at most newsLines per pair.
     const perPair = new Map<string, number>();
+    console.log("DBG1609 seed", (s as unknown as { seed?: number }).seed, "seats", JSON.stringify(seats), "news", JSON.stringify(news(s).map(({ holder, fact }) => ({ holder, teller: tellerOf(fact), factId: fact.factId, src: fact.sourceEventId, at: at(s, fact.sourceEventId), hops: fact.hops }))));
     for (const { holder, fact } of news(s)) {
       const teller = tellerOf(fact)!;
       expect(seats[teller], "the teller is a juror").toBeDefined();

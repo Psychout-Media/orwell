@@ -40,12 +40,11 @@ jobs:
           LEG: ${{ matrix.leg }}
         run: |
           set -u
-          files=$(printf '%s\n' tests/uat/realPathJuryGossip1609.test.ts tests/uat/realPathJuryGossip1609.test.ts | awk -v leg="$LEG" 'NR % 4 == leg')
-          if [ "$LEG" = "1" ]; then export ORWELL_SEED_SCAN_REVERSE=0; echo "leg 1 runs in NORMAL order"; fi
+          files=$(printf '%s\n' tests/uat/realPathJuryGossip1609.test.ts | awk -v leg="$LEG" 'NR % 4 == leg')
           failed=""
           for f in $files; do
             if npx vitest run "$f" --testTimeout=3600000 > "$RUNNER_TEMP/out.txt" 2>&1; then echo "passed reversed: $f"
-            else failed="$failed $f"; echo "::warning::$f failed with its seed order reversed"; grep -E "never reached in|AssertionError|Error:" "$RUNNER_TEMP/out.txt" | head -5; fi
+            else failed="$failed $f"; echo "::warning::$f failed with its seed order reversed"; grep -E "never reached in|AssertionError|Error:|DBG1609" "$RUNNER_TEMP/out.txt" | head -12; fi
           done
           { echo "### Seed-scan tests that failed with the seed order reversed (leg $LEG)"; if [ -z "$failed" ]; then echo "none"; else for f in $failed; do echo "- $f"; done; fi; } >> "$GITHUB_STEP_SUMMARY"
           [ -z "$failed" ]
