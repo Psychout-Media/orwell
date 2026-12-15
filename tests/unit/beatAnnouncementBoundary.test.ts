@@ -254,7 +254,7 @@ describe("T0-3 — no announcement for a rolled-back commit", () => {
     let pending: PendingDecisionView | undefined;
     for (const seed of SEED_FAN_OUT) {
       runtime.registry.sandboxFor(user).session.createCharacter({
-        playerName: "P", seed, confirmRestart: true,
+        playerName: "P", seed, confirmRestart: true, isolateSeason: true, // ORW-921: a seed search carries no season memory between tries
       });
       try {
         pending = driveToPendingKind(runtime.registry.sandboxFor(user).session, "nominations");

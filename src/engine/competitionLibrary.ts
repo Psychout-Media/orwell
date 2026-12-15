@@ -548,10 +548,11 @@ export function competitionById(id: string): CompetitionDef | undefined {
  *
  * `expanded` (0126) folds the extra mechanic pool into the draw. Default false ⇒ the bare base 12,
  * byte-identical to pre-0126 (the seeded spine is untouched unless a caller opts in via the flag).
+ * `prior` (ORW-509) is the previous seasons' mechanic ids (expanded pool only; empty ⇒ byte-identical).
  */
 export function drawCompetition(
   phase: CompetitionPhase, week: number, rng: RandomnessSource, recent: readonly string[] = [],
-  expanded = false, more = false,
+  expanded = false, more = false, prior: readonly string[] = [],
 ): CompetitionDef {
   const library = expanded ? [...COMPETITION_LIBRARY, ...COMPETITION_LIBRARY_PLUS, ...(more ? COMPETITION_LIBRARY_MORE : [])] : COMPETITION_LIBRARY;
   const pool = library.filter((d) => d.phase === phase);
@@ -559,7 +560,13 @@ export function drawCompetition(
   // mechanic repeats until every one has been used (a season of ~14 comps from 15 is repeat-free). The base
   // pool keeps the NO_REPEAT_WINDOW=1 behavior byte-identically (the seeded spine is unmoved when off).
   const window = expanded ? pool.length - 1 : NO_REPEAT_WINDOW;
-  const avoid = new Set(recent.slice(-window));
+  // ORW-509: `prior` is the mechanics the previous season(s) on this install drew, oldest first (season memory, an explicit
+  // input, default empty). With the rolling shuffle the new season's history is read as a CONTINUATION of the old one, so
+  // the first draws come from what last season never used. Only this phase's ids count toward the window. Empty prior, or
+  // the base pool, is byte-identical (the same single rng.int over the same candidates).
+  const inPool = new Set(pool.map((d) => d.id));
+  const carried = expanded && prior.length > 0 ? prior.filter((id) => inPool.has(id) && !recent.includes(id)) : [];
+  const avoid = new Set([...carried, ...recent].slice(-window));
   const candidates = pool.filter((d) => !avoid.has(d.id));
   const from = candidates.length > 0 ? candidates : pool; // a fully-exhausted pool can only repeat
   return from[rng.int(from.length)]!;
