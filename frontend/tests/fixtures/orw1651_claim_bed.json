@@ -1,0 +1,199 @@
+{
+ "about": "ORW-1651: claim-bed rows (a player taking a bed in a bedroom; the label names the bedroom, which is where the player is for 'this one' and the named one otherwise) and near misses that must commit NO bed claim (comments about beds, questions about who sleeps where, someone else's claim, a plan for later). Roles only. Separate from the pinned 200-row corpus and the near-miss set. Wrong commits for claims must be zero.",
+ "rows": [
+  {
+   "text": "I'll take the bed by the window.",
+   "roles": [],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "claim-bed",
+     "room": "bedroom-a"
+    }
+   ]
+  },
+  {
+   "text": "Dibs on this one.",
+   "roles": [],
+   "here": "bedroom-b",
+   "acts": [
+    {
+     "kind": "claim-bed",
+     "room": "bedroom-b"
+    }
+   ]
+  },
+  {
+   "text": "I'm calling this bed, my stuff goes right here.",
+   "roles": [],
+   "here": "bedroom-c",
+   "acts": [
+    {
+     "kind": "claim-bed",
+     "room": "bedroom-c"
+    }
+   ]
+  },
+  {
+   "text": "Okay, I'll grab the bottom bunk in here.",
+   "roles": [],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "claim-bed",
+     "room": "bedroom-a"
+    }
+   ]
+  },
+  {
+   "text": "I want a bed in bedroom c, I'm claiming it.",
+   "roles": [],
+   "here": "living-room",
+   "acts": [
+    {
+     "kind": "claim-bed",
+     "room": "bedroom-c"
+    }
+   ]
+  },
+  {
+   "text": "This one's mine, I'm putting my bag on it.",
+   "roles": [],
+   "here": "bedroom-b",
+   "acts": [
+    {
+     "kind": "claim-bed",
+     "room": "bedroom-b"
+    }
+   ]
+  },
+  {
+   "text": "Mine! The one next to the wardrobe.",
+   "roles": [],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "claim-bed",
+     "room": "bedroom-a"
+    }
+   ]
+  },
+  {
+   "text": "I'll sleep here, I'm taking this bed.",
+   "roles": [],
+   "here": "bedroom-c",
+   "acts": [
+    {
+     "kind": "claim-bed",
+     "room": "bedroom-c"
+    }
+   ]
+  },
+  {
+   "text": "These beds look so comfy.",
+   "roles": [],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Who sleeps in here?",
+   "roles": [],
+   "here": "bedroom-b",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Is anyone using this bed?",
+   "roles": [],
+   "here": "bedroom-c",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha snores in that bed, doesn't she?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "The bed by the window looks cold.",
+   "roles": [],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Role Bravo said she wants the bed by the window.",
+   "roles": [
+    "Role Bravo"
+   ],
+   "here": "bedroom-b",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I might take a bed later, once everyone's settled.",
+   "roles": [],
+   "here": "bedroom-c",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Do you think there are any beds left?",
+   "roles": [],
+   "here": "bedroom-b",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I'm going to bed now, goodnight.",
+   "roles": [],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "How did you sleep in this room, Role Charlie?",
+   "roles": [
+    "Role Charlie"
+   ],
+   "here": "bedroom-c",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  }
+ ]
+}

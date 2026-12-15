@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any, Awaitable, Callable
 
-MOVEMENT_KINDS = frozenset({"move", "search", "call-over", "bed", "advance"})
+MOVEMENT_KINDS = frozenset({"move", "search", "call-over", "bed", "claim-bed", "advance"})
 
 
 def _p(kind: str, ids=(), room=None) -> dict:
@@ -34,7 +34,9 @@ async def read(text: str, *, call: Callable[..., Awaitable[list]], names: list, 
     for tool, args in d["acts"]:
         if tool == "moveTo":
             props.append(_p("move", room=args.get("room")))
-        elif tool in ("claimBed", "turnIn"):
+        elif tool == "claimBed":  # ORW-1651
+            props.append(_p("claim-bed", room=args.get("room")))
+        elif tool == "turnIn":
             props.append(_p("bed", room=args.get("room")))
         elif tool == "search":
             props.append(_p("search", [by_name[args["who"]]] if args.get("who") in by_name else []))
