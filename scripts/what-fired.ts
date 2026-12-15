@@ -25,6 +25,11 @@ const today = (): string => new Date().toISOString().slice(0, 10);
 const scratch = mkdtempSync(join(tmpdir(), "what-fired-"));
 process.env["ORWELL_DATA_DIR"] = join(scratch, "data");
 delete process.env["ORWELL_FLAGS_OFF"];
+// ORW-1624 made the per-game event-id salt random (saved in the snapshot). The nightly compares saved state across runs and processes (the determinism check, the restarts,
+// every ablation child), so it fixes the salt the way the BDD runner does (cucumber.cjs: the runner marker plus the salt; the engine honours the salt only under a test runner,
+// and the server entry removes both). Without it every season differs at message 0 and every flag reads as firing (the 12-14 nightly).
+process.env["ORWELL_BDD_RUNNER"] = "1";
+process.env["ORWELL_TEST_EVENT_SALT"] ??= "what-fired-event-salt";
 if (mode === "ablate-one") { // the toggled flag is read when the engine module loads, so the env is set BEFORE any engine import (each ablation is its own process)
   process.env[arg("flag")!] = arg("to")!;
 }

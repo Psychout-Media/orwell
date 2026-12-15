@@ -13359,7 +13359,8 @@ async def build_chat_context(
     )
 
     # Add user message to history
-    add_user_message(sess, chat_handler, preprocessed, incognito=incognito, client_msg_id=client_msg_id)
+    # ORW-1594: the DB write runs off the event loop (a slow disk must not freeze every other request)
+    await asyncio.to_thread(add_user_message, sess, chat_handler, preprocessed, incognito=incognito, client_msg_id=client_msg_id)
 
     # Fire events
     if not incognito:
