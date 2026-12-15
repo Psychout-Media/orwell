@@ -74,7 +74,7 @@ export function renderableCues(themeId: string | undefined): Set<string> {
 /** The public kind of an engine move by the call site that made it (a fixed list; an unknown source is plain). */
 export function kindForSource(source: string): PublicKind {
   switch (source) {
-    case "ceremony-gather": case "premiere-circle": case "tour": case "tour-hold": return "production";
+    case "ceremony-gather": case "premiere-circle": case "tour": case "tour-hold": case "tour-arrival": return "production";
     case "approach": return "approach";
     case "bedtime": return "bedtime"; // a bedtime walk that waited for the settle
     case "summon": return "summoned"; // S9 (TC-2.10): the player called them and they came
