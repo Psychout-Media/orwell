@@ -2089,7 +2089,7 @@ export const READING_OWNED_LEVERS = [
 
 /** Each passage that tells the narrator to call one of those levers, and what stands in its place. A passage that no longer matches fails the ORW-1328 test. */
 const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/or surfaceInformationTo moved it to them\)/, "or the game moved it to them)"],
+  [/or surfaceInformationTo moved it\. The player can SUSPECT/, "or the game moved it. The player can SUSPECT"],
   [/Use recordInteraction for scenes; surfaceInformationTo when a houseguest lets the player in on something\. /, "The game records the scenes, and moves what a houseguest lets the player in on into their knowledge. "],
   [/When the player asks a juror what they know, call askJuror — the GAME decides whether they tell and what; when `told` is false they DO NOT tell — play a closed face or a deflection and invent no answer\./, "When the player asks a juror what they know, the GAME decides whether they tell and what, and hands you the answer as a note; when it says they do NOT tell, play a closed face or a deflection and invent no answer."],
   [/When askJuror returns `refused`, say its `reason` plainly and in the scene/, "When the note says the jurors are done for the day, say so plainly and in the scene"],
