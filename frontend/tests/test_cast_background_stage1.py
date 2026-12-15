@@ -229,7 +229,7 @@ def test_cast_progress_reports_only_what_is_true(env, monkeypatch):
 def test_the_front_end_cue_reads_the_counts_endpoint_and_invents_nothing():
     from pathlib import Path
     js = (Path(__file__).resolve().parent.parent / "static" / "js" / "orwellOnboarding.js").read_text()
-    assert "/api/orwell/cast-progress" in js and "_castCueStart()" in js
+    assert "/api/orwell/cast-progress" in js and "_castCueStart(warmGen)" in js
     assert "p.faces" in js and "p.total" in js
     assert "Math.random" not in js[js.index("_castCueText"):js.index("_castCueStart")]
 
@@ -264,3 +264,51 @@ def test_an_in_flight_402_shrinks_the_queue_to_one_until_a_shot_lands(env, monke
     assert all(o == b"png" for o in out)
     assert P.billing_breaker_open() is False
     assert P.effective_image_parallel() == 3  # a landed shot lifts the back-pressure
+
+
+def test_orw676_the_interview_progress_cue_stops_when_the_season_starts():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "static" / "js" / "orwellOnboarding.js").read_text()
+    body = js[js.index("function _hideWelcomeForStartedGame"):]
+    body = body[:body.index("\n  }\n")]
+    assert "_castCueStop()" in body
+    # it rides the existing started gate + gamechanged listener, never a new dispatcher
+    import re
+    assert not re.search(r"new\s+CustomEvent\(\s*[\"'`]orwell:gamechanged", js)
+
+
+def test_orw676_a_poll_or_warm_in_flight_when_the_season_starts_cannot_revive_the_cue():
+    """Behavior test: runs the REAL cue code in node with a controllable fetch. Old code redraws the cue
+    (and re-arms the timer) when an in-flight response lands after the stop."""
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = (Path(__file__).resolve().parent.parent / "static" / "js" / "orwellOnboarding.js").read_text()
+    code = js[js.index("const _CAST_CUE_ID"):js.index("let _openSent")]
+    prog = """
+const shown = []; let timers = 0; let pending = null;
+const window = { OrwellNoticeKit: { create() { return { show() { shown.push("show"); }, hide() { shown.push("hide"); }, setBody(t) { shown.push("body:" + t); } }; } } };
+function setTimeout(fn) { timers += 1; return timers; }
+function clearTimeout() {}
+function fetch() { return new Promise((res) => { pending = res; }); }
+""" + code + """
+(async () => {
+  const poll = _castCuePoll();                        // request in flight
+  _castCueStop();                                     // the season starts
+  const before = timers;
+  pending({ ok: true, json: async () => ({ total: 15, phase: "authoring" }) });
+  await poll;
+  const polled = { shown: shown.filter((x) => x !== "hide"), rearmed: timers - before };
+  _castCueStart(0);                                   // a warm that began before the stop answers late
+  console.log(JSON.stringify({ polled, lateWarmArmed: timers - before }));
+})();
+"""
+    out = subprocess.run([node, "-e", prog], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == {"polled": {"shown": [], "rearmed": 0}, "lateWarmArmed": 0}
