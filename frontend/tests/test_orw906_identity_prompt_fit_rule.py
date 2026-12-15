@@ -30,8 +30,8 @@ def test_the_prompt_has_no_closed_pick_list_for_orientation():
     # no weight, rate or percentage is attached to any single word
     for word in ("gay", "lesbian", "bisexual", "queer", "pansexual"):
         assert not re.search(rf'"{word}"[^\n.]{{0,24}}\d+(\.\d+)?\s*%', system), word
-    # the only rates are the age rates (23 / 10 / 3 and the overall 9), unchanged
-    assert "23% of adults under 30" in system
+    # the only rates left in the prompt are the population ones (main no longer carries per-orientation percentages); the nonbinary age rate stands, unchanged
+    assert "of adults under 30 are nonbinary" in system
 
 
 def test_every_word_the_engine_accepts_is_still_named():
