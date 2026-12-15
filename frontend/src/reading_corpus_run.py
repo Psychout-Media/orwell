@@ -221,7 +221,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
 
 
 async def serve_near_miss_flag(ops_dir: str, *, call=None) -> bool:
-    """ORW-1300: ops trigger `reading-nearmiss-requested` (optional words: a model id, and `reading` to score the reading call instead of the act-first baseline). Writes `reading-nearmiss-result.json`."""
+    """ORW-1300: ops trigger `reading-nearmiss-requested` (optional words: a model id, and `reading` to score the reading call instead of the act-first baseline). With `reading` it ALSO scores the ORW-1651 claim-bed rows (result key `claimBed`; its `wrongCommits` must be 0). Writes `reading-nearmiss-result.json`."""
     flag = os.path.join(ops_dir, NEAR_MISS_FLAG)
     if not os.path.exists(flag):
         return False
@@ -231,7 +231,14 @@ async def serve_near_miss_flag(ops_dir: str, *, call=None) -> bool:
     except OSError:
         return False
     reader = "reading" if "reading" in words else "baseline"
-    return await _serve(ops_dir, NEAR_MISS_FLAG, NEAR_MISS_RESULT, lambda model, conf, base: run_near_miss(call=call, model_override=model, reader=reader))
+
+    async def near_and_claims(model, conf, base) -> dict:
+        ev = await run_near_miss(call=call, model_override=model, reader=reader)
+        if reader == "reading" and "error" not in ev:  # ORW-1651: the same run also scores the claim-bed rows (the baseline reader has no claim kind, so only the reading is asked)
+            ev["claimBed"] = await run_claim_bed(call=call, model_override=model)
+        return ev
+
+    return await _serve(ops_dir, NEAR_MISS_FLAG, NEAR_MISS_RESULT, near_and_claims)
 
 
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
