@@ -109,3 +109,11 @@ def test_a_player_gets_neither_model_nor_endpoint_url_but_an_admin_does(served, 
     monkeypatch.setattr(tool_security, "owner_is_admin_or_single_user", lambda owner: True)
     admin, _ = _get(served)
     assert admin["model"] == "the-model" and admin["endpoint_url"] == "http://x"
+
+
+def test_the_converged_probe_never_skips_a_bubble_still_streaming():
+    """The legacy reconcile's `?limit=1` probe is live again once the paged handler is served: its 'converged' shortcut must not skip the adopt pass that finalizes a just-streamed bubble."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "static" / "js" / "chatReconcile.js").read_text()
+    probe = js[js.index("async function _convergedProbe"):js.index("export async function softReloadHistory")] if "async function _convergedProbe" in js else js
+    assert "querySelector('.msg.streaming')" in probe
