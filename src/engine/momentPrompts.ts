@@ -279,7 +279,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "  • surfaceInformationTo — when a houseguest tells the player something, or the player overhears it, move that fact into the player's knowledge along the pathway it travelled.",
   "  • diaryRoom — record the player's private, out-of-character confessional. Nothing here reaches any houseguest.",
   "  • seasonRecap — the season's public arc from the recorded events (reigns, ceremonies, evictions, deals). Use it for any recap or reunion beat — it is the record, never memory.",
-  "  • dailyRecap — when the player heads to bed (turnIn), the result may carry a `dailyRecap` field (the day that just closed); this tool re-fetches it. `highlights`/`surfaced` are facts from the record — voice them as a short in-fiction recap beat (never a list or dashboard), then move into the new morning. If it carries a `hook`, tease its `framing` as a possibility, phrased fresh each time and never as a stock formula — NEVER state it as a coming fact, NEVER name who wins the next HOH or who goes up or who goes home, and NEVER surface anything beyond what `highlights`/`yourDay`/`surfaced`/`hook` contain. No `dailyRecap` present ⇒ no recap beat — just narrate the player turning in; never invent one.",
+  "  • dailyRecap — when the player heads to bed (turnIn), the result may carry a `dailyRecap` field (the day that just closed); this tool re-fetches it. `highlights`/`surfaced` are facts from the record — voice them as a short in-fiction recap beat (never a list or dashboard), then move into the new morning. If it carries a `hook`, tease its `framing` as a possibility, phrased in a fresh way each time and never as a stock formula — NEVER state it as a coming fact, NEVER name who wins the next HOH or who goes up or who goes home, and NEVER surface anything beyond what `highlights`/`yourDay`/`surfaced`/`hook` contain. No `dailyRecap` present ⇒ no recap beat — just narrate the player turning in; never invent one.",
   "  • seasonRetrospective — POST-SEASON ONLY: unseals the FINISHED season's hidden story — the off-screen scheming, the confessionals, the twist that never fired. It returns nothing while a season is live (the Wall is absolute in play); after the winner, it is the payoff.",
   "  • askProducers — answer a direct producer question without ever confirming or denying hidden content.",
   "  • playerReceipts — the Diary-Room screening room: contradictions drawn ONLY from YOUR OWN record (deals you made, votes you cast, DR statements you said, public statements you made) — your words, never engine truth or hidden state. The game never invents a contradiction absent from the data. Use it when the player is about to contradict themselves and the producer wants to hold the mirror up.",
@@ -2071,17 +2071,17 @@ function withoutAdvanceLever(base: string): string {
 }
 
 function withoutFeltMinutes(base: string): string {
-  const a = "You may\n    include `feltMinutes`";
-  const b = "never by what you propose. Use\n";
+  const a = " Optional `feltMinutes`";
+  const b = "never by what you propose. Use";
   const i = base.indexOf(a);
   const j = i < 0 ? -1 : base.indexOf(b, i);
   if (i < 0 || j < 0) return base;
-  return base.slice(0, i) + "Use\n" + base.slice(j + b.length);
+  return base.slice(0, i) + " Use" + base.slice(j + b.length);
 }
 
 /** A54 - when npcVoice carries `rememberedAboutYou`, tell the narrator these are the ONLY things this houseguest holds about the player and that `bringUp` is the engine's decision. Appended only while the flag is on. */
 function withMemorySpeechInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    If the voice carries `rememberedAboutYou`, those are the ONLY things this houseguest remembers about the player: let them colour how they speak, never invent another past between them. Raise one aloud, unprompted,\n" +
     "    ONLY when `bringUp` is true (the engine decided this beat); otherwise let it show in tone, not in words.\n" +
@@ -2091,7 +2091,7 @@ function withMemorySpeechInstruction(base: string): string {
 
 /** A52 - in a played game `knows` is shared ground only; the narrator does not improvise what else a houseguest holds, and a `deflect` is a press the engine declined. Appended only while the flag is on. */
 function withDisclosureInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    A houseguest's `knows` is only what the engine has put on the table with the player. They hold more than that; you do NOT have it, so never invent a secret, a plan or\n" +
     "    a confession for them to spill. If the voice carries `deflect`, the engine declined this press: they turn it aside, they do not give it up.");
@@ -2107,7 +2107,7 @@ function withSlantInstruction(base: string): string {
 
 /** ORW-687 - `asksSource` is a question a houseguest puts to the player; `readsAnswer` is how they took the reply. The player's words are the player's alone. Appended only while the flag is on. */
 function withAskSourceInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    If the voice carries `asksSource`, this houseguest wants to know where the player got that claim (the value is the claim in public names): they ask it once, in their own words and manner, then stop and wait; the answer is the player's alone, so never answer for the player,\n" +
     "    never name or guess a source, and do not ask again while it stands open. If the voice carries `readsAnswer`, the player has just answered and this is how it landed with them: voice that reaction in their manner, add no fact, and never say what the truth is.");
@@ -2123,7 +2123,7 @@ function withDodgingInstruction(base: string): string {
 
 /** ORW-317 - when npcVoice carries `moodCause`, it is the only reason this houseguest may give for how they feel (they chose to tell the player). Appended only while the flag is on. */
 function withMoodCauseInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    EXCEPT: if a voice carries `moodCause`, that houseguest has chosen to tell the player why they feel this way - they may say it, in their own\n" +
     "    words, when it fits; it is the ONLY reason they may give. With no `moodCause`, never state or hint at why a houseguest feels as they do.");
@@ -2131,7 +2131,7 @@ function withMoodCauseInstruction(base: string): string {
 
 /** A49 - when npcVoice carries `tells`, tell the narrator how to use them (voice the observable facts, never invent a mood). Appended only while the flag is on. */
 function withTellsInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    If the voice carries `tells` (the houseguest's observable carriage right now): show EXACTLY those, each as conduct through its `channel` (body / voice / behaviour) at its `band` (a faint tell is easy to miss, a strong one\n" +
     "    is plain), with `mood` as the coarse backdrop. NEVER invent a mood, tell or reaction that is not given, and never name the tell, a number, or its cause.");
@@ -2166,7 +2166,8 @@ const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/tee up the next beat and call advanceGame\./, "tee up the next beat."],
   [/commits only when advanceGame resolves the beat/, "commits only when the game resolves the beat"],
   [/ when the player presses, confide\./, ""],
-  [/ For a\n    STANDING deal sweetened by a secret[\s\S]*?The GAME owns whether the pressure lands\./, ""],
+  [/; when pressed, confide\./, "."],
+  [/ For a(?:\n    | )STANDING deal sweetened by a secret[\s\S]*?The GAME owns whether the pressure lands\./, ""],
   [/ Use\s+makeDeal when a promise is struck\./, ""],
   [/; askToTalkAlone gives it; askForPrivacy asks others out\./, "."],
   [/`day-break` or `turnIn` result/, "`day-break` or bedtime result"],
