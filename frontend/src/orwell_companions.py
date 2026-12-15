@@ -99,8 +99,9 @@ def register(user, last_user: str, present: Iterable[dict], prior_present: Itera
     return added
 
 
-async def update(user, last_user: str, narration: str) -> int:
-    """Post-turn: register / end companions from the player's words, then re-seat every companion in the player's room. Returns the number of engine moves applied. Never raises."""
+async def update(user, last_user: str, narration: str, reseat: bool = True) -> int:
+    """Post-turn: register / end companions from the player's words, then (with `reseat`) re-seat every companion in the player's room. Returns the number of engine moves applied. Never raises.
+    ORW-1288: the agent loop calls it with `reseat=False`: nobody is moved from what the narration said; the pre-reply `enforce` seats an agreed companion through the engine."""
     try:
         from src import orwell_engine as _oe
         w = await _oe.whereabouts(user=user)
@@ -109,7 +110,7 @@ async def update(user, last_user: str, narration: str) -> int:
         k = _key(user)
         present = [p for p in (w.get("present") or []) if isinstance(p, dict)]
         register(user, last_user, present, _LAST_PRESENT.get(k) or (), narration)
-        moved = await _reseat(user, w)
+        moved = await _reseat(user, w) if reseat else 0
         _LAST_PRESENT[k] = {p.get("id") for p in present if p.get("id")} | set(companions_of(user))
         return moved
     except Exception as e:  # failsoft-ok: companions are a steady-state aid; the next turn re-checks
