@@ -40,8 +40,8 @@ jobs:
           LEG: ${{ matrix.leg }}
         run: |
           set -u
-          files=$(printf '%s\n' tests/realpath/tieBehavior1634.test.ts tests/realpath/copresenceSeeking.test.ts tests/realpath/dailyRecap0102.test.ts tests/realpath/tieBehavior1634.test.ts | awk -v leg="$LEG" 'NR % 4 == leg')
-          if [ "$LEG" = "3" ]; then export ORWELL_SEED_SCAN_REVERSE=0; echo "leg 3 runs in NORMAL order"; fi
+          files=$(printf '%s\n' tests/uat/realPathJuryGossip1609.test.ts tests/uat/realPathJuryGossip1609.test.ts | awk -v leg="$LEG" 'NR % 4 == leg')
+          if [ "$LEG" = "1" ]; then export ORWELL_SEED_SCAN_REVERSE=0; echo "leg 1 runs in NORMAL order"; fi
           failed=""
           for f in $files; do
             if npx vitest run "$f" --testTimeout=3600000 > "$RUNNER_TEMP/out.txt" 2>&1; then echo "passed reversed: $f"
