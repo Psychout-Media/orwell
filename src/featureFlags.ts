@@ -348,6 +348,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   // B29 / #2017 E3: observers react to a visible tell (comfort / exploit / avoid; needs ORWELL_NPC_TELLS). ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   // ORW-1535: a houseguest whose want is pressing may break in on the player's private word, by their own boldness and stake (once a talk, within the approach caps). Played games only; `=0` keeps a private word closed to approaches byte for byte.
   { envKey: 'ORWELL_TALK_BREAK_IN', key: 'talkBreakIn', parser: 'defaultOn' },
+  // ORW-1603 (ORW-1535 slice 2): the houseguest who broke in on a private word may take the partner away, if the partner agrees (their own bond to the asker beats their bond to the player). `=0` leaves the talk going after a break-in.
+  { envKey: 'ORWELL_TALK_PULL_AWAY', key: 'talkPullAway', parser: 'defaultOn' },
   { envKey: 'ORWELL_TELL_REACTIONS', key: 'tellReactions', parser: 'defaultOn' },
   // 0176 / ORW-561 (theme 3 slice 10, part 2): territory - a hidden tenure map (hours per room), a mild pull toward people who share your top room, and a small capped bond nudge for roommates and shared-room pairs. A played game only. `=0` opts out.
   { envKey: 'ORWELL_TERRITORY', key: 'territory', parser: 'defaultOn' },

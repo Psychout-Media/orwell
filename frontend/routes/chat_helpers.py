@@ -10599,6 +10599,15 @@ def _interruption_steer(game_state) -> str:
     why = _DESIRE_LINES.get(str(i.get("desire") or ""), _DESIRE_LINES["check-in"])
     tells = str(i.get("tells") or "").strip()
     on = str(i.get("breaksInOn") or "").strip()
+    pull = str(i.get("pull") or "").strip()
+    if on and pull == "went":  # ORW-1603: the engine moved the partner out with them: the talk is over and the player is left in the room
+        return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the player's private word with {on} and takes {on} away - {on} goes with them, and the two leave the room together. "
+                f"Voice the entrance and the two leaving in a line or two; {on} does not stay and the private talk does not go on. Do not speak or decide for the player, "
+                "and invent no outcome, vote or secret beyond that.")
+    if on and pull == "stayed":  # ORW-1603: they tried to take the partner and the partner chose to stay
+        return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the player's private word with {on} and tries to take {on} away - {on} chooses to stay with the player. "
+                f"Voice the entrance and the refusal in a line or two, in character; {i['npc']} is left standing there. Do not speak or decide for the player, "
+                "and invent no outcome, vote or secret beyond that.")
     if on:  # ORW-1535: the engine decided this houseguest's want would not wait, so they break in on the player's private word; the player and the partner react as themselves
         return (f"AN INTERRUPTION (engine-decided): {i['npc']} breaks in on the player's private word with {on} - they {why}, and it would not wait. "
                 f"Voice the entrance in a line or two and let {i['npc']} speak first; {on} reacts in character. Do not speak or decide for the player, "

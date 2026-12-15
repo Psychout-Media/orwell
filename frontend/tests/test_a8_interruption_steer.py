@@ -33,3 +33,11 @@ def test_orw1535_a_break_in_on_a_private_word_is_voiced_and_never_speaks_for_the
     assert "breaks in on the player's private word with the Partner" in s and "engine-decided" in s
     assert "Do not speak or decide for the player" in s and "invent no outcome" in s
     assert "breaks in" not in ch._interruption_steer({"interruption": {"npc": "the Nominee", "desire": "plea"}})
+
+
+def test_orw1603_taking_the_partner_away_is_voiced_as_engine_decided_and_never_speaks_for_the_player():
+    went = ch._interruption_steer({"interruption": {"npc": "the Nominee", "desire": "plea", "breaksInOn": "the Partner", "pull": "went"}})
+    assert "takes the Partner away" in went and "private talk does not go on" in went and "Do not speak or decide for the player" in went
+    stayed = ch._interruption_steer({"interruption": {"npc": "the Nominee", "desire": "plea", "breaksInOn": "the Partner", "pull": "stayed"}})
+    assert "chooses to stay with the player" in stayed and "takes" not in stayed.split("tries to take")[0]
+    assert "away" not in ch._interruption_steer({"interruption": {"npc": "the Nominee", "desire": "plea", "breaksInOn": "the Partner"}})
