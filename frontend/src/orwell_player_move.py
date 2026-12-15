@@ -824,7 +824,8 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
 
 async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None,
                                     previous_reply: Optional[str] = None, engine: Any = None, call: Any = None) -> bool:
-    """Take resolvePlayerMove's slot when the act-first flag is on. ONE owner per message: ONE forced call over a closed toolset decides the player's acts; the engine commits
+    """Take resolvePlayerMove's slot when the act-first flag is on. ONE owner per message: the turn's reading (ORW-1649: when the reading call read this turn, its proposals, checked by the same validators,
+    and no model call of act-first's own), else ONE forced call over a closed toolset, decides the player's acts; the engine commits
     the move / bed claim / search here (before the briefing is built); the sleep / advance / step-answer acts ride a stash to the agent loop (they go through the tool dispatcher);
     the engine's other text resolvers (who-told-you, meeting call, own-bed walk) still run, with the move and bed text parses switched off. Returns True when act-first owned the
     message; False (nothing committed, the caller runs the ordinary parser, one idempotency key) when it is off, the route cannot force, or the round failed or timed out. Never raises."""
@@ -836,7 +837,11 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
                                     _player_means_bed_now, _bedtime_board_allows)
         url = getattr(sess, "endpoint_url", "") or ""
         model = getattr(sess, "model", "") or ""
-        if call is None and not _model_honors_forced_tool_choice(model, route=url, site="actfirst"):
+        # ORW-1649: a turn the reading call read takes act-first's answer from that reading (no second model round); only a turn with no reading, or one that did not come back, pays the forced round.
+        from src import reading_turn as _rt
+        reading = _rt.take(user, client_msg_id) if _rt.turn_was_read(user) else None
+        reading = reading if isinstance(reading, dict) and reading.get("outcome") == "read" else None
+        if reading is None and call is None and not _model_honors_forced_tool_choice(model, route=url, site="actfirst"):
             return False
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]
@@ -872,13 +877,24 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
         if _inv:
             ctx["invite"] = _inv["ctx"]["invite"]
             ctx["roster"] = _inv["ctx"]["roster"]
-        if call is None:
-            from src.llm_core import llm_tool_call_async as call  # type: ignore[no-redef]
-            from src.endpoint_resolver import resolve_session_headers
-            kw = {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
+        if reading is not None:
+            roster = {str(h.get("id")): str(h.get("name")) for h in ((state or {}).get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name")
+                      and str(h.get("status") or "active") == "active"} if isinstance(state, dict) else {}
+            ctx.setdefault("roster", roster)
+            d = af.decide_from_reading(text, _HOUSE_ROOMS, ctx=ctx, proposals=reading.get("proposals"), roster=roster)
+            try:
+                from src import orwell_sync_ledger as _led
+                _led.note_counter(user, "act-first-from-reading", 1)
+            except Exception:  # failsoft-ok: telemetry only
+                pass
         else:
-            kw = {}
-        d = await af.decide(text, _HOUSE_ROOMS, ctx=ctx, fence=_EXTRACTION_UNTRUSTED_FENCE, room_note=_themed_rooms_note(names), call=call, **kw)
+            if call is None:
+                from src.llm_core import llm_tool_call_async as call  # type: ignore[no-redef]
+                from src.endpoint_resolver import resolve_session_headers
+                kw = {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
+            else:
+                kw = {}
+            d = await af.decide(text, _HOUSE_ROOMS, ctx=ctx, fence=_EXTRACTION_UNTRUSTED_FENCE, room_note=_themed_rooms_note(names), call=call, **kw)
         outcome = d["outcome"].split(":")[0]
         if d["outcome"] in ("error", "timeout") or d["outcome"] == "skipped:pending":
             return False  # the forced round failed / a card decision is open: the ordinary parser, once

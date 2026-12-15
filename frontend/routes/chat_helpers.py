@@ -13575,7 +13575,8 @@ async def build_chat_context(
             # ORW-1201: a plain request for a private talk ("start my one on one with Kai") commits askToTalkAlone (private) before the narrator; the houseguest may decline.
             elif _escort is None and await private_talk_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user):
                 pass
-            # ORW-1300 (TC-3.12): no pattern gate stands between the player's words and the model's read (act-first's prefilter, cue and vetoes are gone); this round asks the model and the engine disposes.
+            # ORW-1300 (TC-3.12): no pattern gate stands between the player's words and the model's read (act-first's prefilter, cue and vetoes are gone). ORW-1649: on a turn the reading read, act-first takes its acts
+            # from that reading's proposals (the same validators, no second model round); only a turn with no reading, or one whose reading did not come back, pays act-first's own forced round.
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
