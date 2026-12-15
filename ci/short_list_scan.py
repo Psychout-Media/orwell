@@ -172,7 +172,8 @@ def text_hits(lang: str, path: str, strings: list[tuple[int, str]]) -> list[Hit]
 
 
 # --------------------------------------------------------------------------- shared deal-use logic
-DEAL_ID = r"(?:pick\w*|choice|choices|sample|shuffle|among|spreadFacet|oneOf)"
+# choice/choices/sample are bounded on the left so `_note_forced_choice(` or `foo_choice(` is not a deal (ORW-1591); pick\w* stays a prefix match so `_pick_one(` still is.
+DEAL_ID = r"(?:pick\w*|(?<!\w)(?:choice|choices|sample)|shuffle|among|spreadFacet|oneOf)"
 
 
 def ts_skeleton(src: str) -> str:
