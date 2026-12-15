@@ -21,7 +21,7 @@ describe("event visibility", () => {
     core.events.record({ id: "v", ts: 1, type: "conversation", initiator: PLAYER, witnessSet: [PLAYER], hidden: false, content: "seen" });
     core.events.record({ id: "h", ts: 2, type: "conversation", initiator: npc(1), witnessSet: [npc(1), npc(2)], hidden: true, content: "hidden" });
     const vss = new VisibleStateService(core.events, core.knowledge);
-    expect(vss.getVisibleStateFor(PLAYER).visibleEvents.map((e) => e.id)).toEqual(["v"]);
+    expect(vss.getVisibleStateFor(PLAYER).visibleEvents.map((e) => e.content)).toEqual(["seen"]); // the id is an opaque digest outward (ORW-1624)
   });
 
   it("surfacing adds a fact to knowledge with a traceable pathway and records the telling", () => {
