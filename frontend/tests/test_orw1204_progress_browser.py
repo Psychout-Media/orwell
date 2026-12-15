@@ -11,11 +11,9 @@ import os
 
 import pytest
 
-from _ports import free_port
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC = os.path.join(FRONTEND, "static")
-_PORT = free_port()
 
 _HARNESS = """
 <!doctype html><html><head><meta charset="utf-8"></head><body data-game-build="1">
@@ -54,10 +52,10 @@ def _server():
     class _Q(socketserver.TCPServer):
         allow_reuse_address = True
 
-    httpd = _Q(("127.0.0.1", _PORT), handler)
+    httpd = _Q(("127.0.0.1", 0), handler)  # ORW-1605: the kernel picks the port at bind (no look-up-then-rebind race)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
-        yield f"http://127.0.0.1:{_PORT}"
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
     finally:
         httpd.shutdown()
 

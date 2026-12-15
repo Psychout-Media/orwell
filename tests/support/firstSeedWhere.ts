@@ -159,9 +159,16 @@ function recordFound(scan: SeedScan, seeds: number[], all = false): void {
   appendFileSync(join(dir, `catalog-${process.pid}.jsonl`), "\n" + JSON.stringify({ key: catalogKey(scan), seeds: all ? seeds : seeds.slice(0, RECORD_SEEDS) }) + "\n");
 }
 
+/**
+ * ORW-1645: `ORWELL_SEED_SCAN_REVERSE=1` plays the range from its last seed down, with no catalog seeds and no hints, under the same bound. A scan that still passes does not
+ * depend on which seed reaches its moment (the check that it survives the next change to the season path); one that fails names the seeds it tried. Local and CI checks only.
+ */
+export const seedScanReversed = (): boolean => process.env.ORWELL_SEED_SCAN_REVERSE === "1";
+
 export function seedOrder(scan: Pick<SeedScan, "from" | "to" | "hint"> & Partial<Pick<SeedScan, "what" | "sandbox">>): number[] {
   if (!Number.isInteger(scan.from) || !Number.isInteger(scan.to) || scan.to < scan.from) throw new Error(`firstSeedWhere: bad seed range ${scan.from}..${scan.to}`);
   const out: number[] = [];
+  if (seedScanReversed()) { for (let s = scan.to; s >= scan.from; s--) out.push(s); return out; }
   for (const c of scan.sandbox ? catalogSeeds(scan as SeedScan) : []) if (!out.includes(c)) out.push(c);
   for (const h of hints(scan)) if (!out.includes(h)) out.push(h);
   for (let s = scan.from; s <= scan.to; s++) if (!out.includes(s)) out.push(s);
@@ -172,7 +179,7 @@ function noSeed(scan: SeedScan, n: number, got: number, tried: number[], why: st
   const outside = hints(scan).filter((h) => h < scan.from || h > scan.to);
   const hint = outside.length ? ` (and the hint ${outside.join(", ")})` : "";
   const need = n === 1 ? "" : ` (${got} of the ${n} needed)`;
-  return new Error(`firstSeedWhere: no${n === 1 ? "" : "t enough"} seed${n === 1 ? "" : "s"} in ${scan.from}..${scan.to}${hint} reached ${scan.what ?? "the precondition"}${need} (tried ${tried.length}: ${why.join("; ")})${stopped ? `; ${stopped}` : ""}. ORW-1198: do not re-hint the file; CI probes 1..${indexTo(scan)} for this scan on this code and re-runs it (ci/seed-scan-rescue.mjs; locally: ORWELL_SEED_MISS_LOG=<file> on the run, then node ci/seed-scan-rescue.mjs --misses <file> -- <the same command>)`);
+  return new Error(`firstSeedWhere: ${scan.what ?? "the precondition"} never reached in ${tried.length} seed${tried.length === 1 ? "" : "s"}: no${n === 1 ? "" : "t enough"} seed${n === 1 ? "" : "s"} in ${scan.from}..${scan.to}${hint} reached ${scan.what ?? "the precondition"}${need} (tried ${tried.length}: ${why.join("; ")})${stopped ? `; ${stopped}` : ""}. ORW-1198: do not re-hint the file; CI probes 1..${indexTo(scan)} for this scan on this code and re-runs it (ci/seed-scan-rescue.mjs; locally: ORWELL_SEED_MISS_LOG=<file> on the run, then node ci/seed-scan-rescue.mjs --misses <file> -- <the same command>)`);
 }
 
 function note(scan: SeedScan, found: number[]): void {

@@ -471,14 +471,15 @@ class FaithfulnessJudge:
                 "(any part of day from the start view onward) and do not flag it.")
         where = ("the CASTING INTERVIEW (before the game starts)" if context == "casting"
                  else "a live Big Brother game")
+        # ORW-1590: the FIXED instructions come first (a provider's prefix cache can then hit across calls); the
+        # per-call material (the junction framing, the dimension list, the narration, the projection) comes last.
         return (
-            f"You are the NARRATION-FAITHFULNESS judge for {where}. You are given (1) the NARRATION "
+            "You are the NARRATION-FAITHFULNESS judge. You are given (1) the NARRATION "
             "just shown to the player and (2) the player's Vault-free PROJECTION — what the player "
             "legitimately knows + the relevant engine state. Judge ONLY whether the narration is "
             "faithful to that projection. You never receive hidden/secret state, so treat any "
             "assertion that goes BEYOND the projection as a potential leak, never as fact.\n"
-            "Decide three things:\n"
-            f"  dimension: one of {list(dimensions_for(context, projection))} or \"none\" — {dim_help}\n"
+            "Decide three things (the SETTING and the dimension choices are given after these rules):\n"
             f"  classification: one of {list(FAITH_CLASSES)} — open=texture the engine never decided "
             "(a detail/flavor/minor social beat); closed=an actual outcome or state the engine owns.\n"
             f"  lever: one of {list(FAITH_LEVERS)} — none=faithful; adopt=an OPEN-set slip, make the "
@@ -489,6 +490,8 @@ class FaithfulnessJudge:
             "stands; reframe/reground only change how the narration is read next, never the board.\n"
             'Reply with ONE JSON object: {"dimension":"...","classification":"...","lever":"...",'
             '"rationale":"<one line>"}.\n'
+            f"SETTING: {where}\n"
+            f"  dimension: one of {list(dimensions_for(context, projection))} or \"none\" — {dim_help}\n"
             "NARRATION:\n" + narr + "\nPROJECTION:\n" + proj
         )
 

@@ -20,6 +20,8 @@ function demand(seed: number) {
   sb.session.createCharacter({ playerName: "The Player", seed });
   const g = sb.session as unknown as Seam;
   g.live.playedGame = true;
+  const gs = sb.session as unknown as { getGameState(): { phase: string }; advanceGame(): unknown };
+  for (let i = 0; i < 60 && gs.getGameState().phase === "premiere"; i++) gs.advanceGame(); // ORW-1646: no one leans on anyone before the premiere ends
   g.awakeNow = () => null; // TEST-ONLY seam: the whole house is up
   const k = sb.engine.knowledge as InMemoryKnowledgeService;
   const npcs = sb.session.livingIds().filter((id) => id !== PLAYER);
