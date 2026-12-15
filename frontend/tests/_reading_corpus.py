@@ -160,3 +160,31 @@ def social_score(read) -> dict:
     """`read(row) -> proposals`. See `social_score_rows`."""
     rs = social_rows()
     return social_score_rows(rs, [read(r) for r in rs])
+
+
+STAY_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1603_stay_corpus.json")
+
+
+def stay_rows() -> list:
+    """ORW-1603 (slice 3): the labelled rows for the reading's typed `asksToStay` flag (the player asks their private-talk partner to stay) and the near misses that must not set it."""
+    with open(STAY_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def stay_score_rows(rs: list, proposals: list) -> dict:
+    """A row is right when `asksToStay` is set on some proposal exactly when the row says so. A wrong commit is the flag set on a row that is labelled false: the engine weighs it into the partner's answer. Row numbers only in `wrong` and `missed`."""
+    correct, wrong, missed = 0, [], []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said = any(isinstance(p, dict) and p.get("asksToStay") is True for p in (props or []))
+        correct += said == bool(r["asksToStay"])
+        if said and not r["asksToStay"]:
+            wrong.append(i)
+        elif r["asksToStay"] and not said:
+            missed.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+
+
+def stay_score(read) -> dict:
+    """`read(row) -> proposals`. See `stay_score_rows`."""
+    rs = stay_rows()
+    return stay_score_rows(rs, [read(r) for r in rs])
