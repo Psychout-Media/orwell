@@ -186,7 +186,12 @@ async function main() {
         const dayA = (await call<State>("getGameState")).clockLabel;
         const ti2 = await call<{ held?: unknown }>("turnIn", { idempotencyKey: key });
         const dayB = (await call<State>("getGameState")).clockLabel;
-        rec("N3 a repeated bed (same key) replays and never rolls a second day", JSON.stringify(ti2) === JSON.stringify(ti) && dayA === dayB, `seed ${seed} night ${nights}: clock ${dayA} -> ${dayB}, same view ${JSON.stringify(ti2) === JSON.stringify(ti)}`);
+        // ORW-1607: `beatsCommitted` (ORW-1017) counts what THIS call committed, so the first reply carries it and the replay, which commits nothing, does not (the front end's
+        // ledger reads its absence as a cached repeat, ORW-1608). The view the player sees is everything else, and must match exactly.
+        const { beatsCommitted: firstBeats, ...view } = ti as Record<string, unknown>;
+        const { beatsCommitted: replayBeats, ...view2 } = ti2 as Record<string, unknown>;
+        const same = JSON.stringify(view2) === JSON.stringify(view);
+        rec("N3 a repeated bed (same key) replays and never rolls a second day", same && replayBeats === undefined && dayA === dayB, `seed ${seed} night ${nights}: clock ${dayA} -> ${dayB}, same view ${same}, beats committed ${String(firstBeats)} then ${String(replayBeats)}`);
       }
       if (process.env.BWW_DEBUG) console.log(`   turnIn at ${before.clockLabel} (${before.timeOfDay}) -> ${ti.held ? "HELD " + JSON.stringify(ti.held) : "slept"}`);
       if (ti.held) { await note(); continue; } // not bedtime yet (the gate): the next held advance tries again
