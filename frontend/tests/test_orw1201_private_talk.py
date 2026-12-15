@@ -42,7 +42,6 @@ def _run(coro):
 def test_the_prod_text_reads_as_a_private_talk_with_kai():
     assert af.private_talk_cue(PROD)
     assert af.private_talk_intent(PROD, {"roster": ROSTER}) == {"id": "npc:k", "name": "Kai Role"}
-    assert af._CUE.search(PROD)  # act-first is at least consulted
 
 
 def test_the_phrasings_each_name_one_houseguest():

@@ -65,25 +65,29 @@ NEGATIVES = [
 
 @pytest.fixture(autouse=True)
 def _reading_call_off(monkeypatch):
-    """ORW-1300: these tests script the narrator's own turn with a stub model, which is the reading-call-off (rollback) path."""
+    """ORW-1300: these tests script the narrator's own turn with a stub model (no live reading call is made); ORW-1650: the reading itself is stubbed per row by `_say`."""
     monkeypatch.setenv("ORWELL_READING_CALL", "0")
 
 
-@pytest.mark.parametrize("text", POSITIVES)
-def test_clear_bedtime_declarations_are_detected(text):
-    from src.agent_loop import _player_means_going_to_bed
-    assert _player_means_going_to_bed(text) is True, text
+# ORW-1650: the bed intent is the turn's reading, not a word list. The text-detector tests that were here (POSITIVES / NEGATIVES through `_player_means_going_to_bed`) are gone with the gate; the reading is stubbed
+# below to the typed result a row's label expects (POSITIVES read as a `bed` proposal, everything else as talk), and tests/test_orw1650_reading_intent.py proves the reading-to-act path on the near-miss set.
+_BED_TEXTS = set(POSITIVES) | {"Goodnight everyone. I'm going to bed."}
 
 
-@pytest.mark.parametrize("text", NEGATIVES)
-def test_talk_about_bed_or_sleep_is_not_going_to_bed(text):
-    from src.agent_loop import _player_means_going_to_bed
-    assert _player_means_going_to_bed(text) is False, text
+def _say(user, text):
+    """Stub this turn's ONE reading for `user`: bed for a labelled bed phrasing, talk for anything else."""
+    from src import reading_turn as rt
+    rt.start_turn(user)
+    kind = "bed" if text in _BED_TEXTS else "talk"
+    rt.put(user, "m1", {"outcome": "read", "proposals": [{"kind": kind, "targets": {"ids": [], "room": None}, "words": text, "pressed": []}]})
 
 
-def test_ooc_aside_is_ignored():
-    from src.agent_loop import _player_means_going_to_bed
-    assert _player_means_going_to_bed("((I go to bed now)) What is everyone doing?") is False
+@pytest.fixture(autouse=True)
+def _no_stale_reading():
+    from src import reading_turn as rt
+    rt.clear()
+    yield
+    rt.clear()
 
 
 # ── the pure gate ────────────────────────────────────────────────────────────────────────────────
@@ -92,7 +96,8 @@ _NIGHT = {"timeOfDay": "late-night", "pending": None, "started": True}
 
 def _gate(text="I sleep.", fired=(), status=_NIGHT, tools=("turnIn", "advanceGame")):
     from src.agent_loop import _forced_tool_choice_for_bedtime
-    return _forced_tool_choice_for_bedtime(set(fired), player_text=text, status=status, tools_sent=list(tools))
+    _say(None, text)
+    return _forced_tool_choice_for_bedtime(set(fired), status=status, tools_sent=list(tools))
 
 
 def test_gate_forces_turn_in_at_night_and_late_night():
@@ -212,6 +217,8 @@ def _drive(monkeypatch, *, text, model=GLM, status=None, scripts=None, owner="or
     forced: list = []
     monkeypatch.setattr(al, "_note_belt", lambda o, b, n=1: belts.__setitem__(b, belts.get(b, 0) + n))
     monkeypatch.setattr(al, "_note_forced_choice", lambda o, t, honored: forced.append((t, honored)))
+
+    _say(owner, text)
 
     async def go():
         out = []
@@ -511,7 +518,8 @@ import re as _re
 def _held(text="Goodnight everyone. I'm going to bed.", fired=(), status=None):
     from src.agent_loop import _bedtime_held_note
     st = {**_NIGHT, "timeOfDay": "evening"} if status is None else status
-    return _bedtime_held_note(set(fired), player_text=text, status=st)
+    _say(None, text)
+    return _bedtime_held_note(set(fired), status=st)
 
 
 @pytest.mark.parametrize("tod", ["evening", "afternoon", "morning"])

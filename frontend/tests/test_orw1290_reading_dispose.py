@@ -166,7 +166,7 @@ def test_the_chat_route_runs_the_reading_first_and_the_old_move_slots_stand_down
     ch = (pathlib.Path(__file__).resolve().parents[1] / "routes" / "chat_helpers.py").read_text()
     i = ch.index("dispose_before_narrator(message")
     assert i < ch.index("escort_before_narrator(message", i) and "_reading_owned" in ch[i:i + 1200]
-    assert "if _reading_owned:\n                pass\n            elif _escort is None and await follow_before_narrator" in ch
+    assert "if _reading_owned:\n                pass\n            # ORW-1201" in ch and "follow_before_narrator" not in ch  # ORW-1650: the phrase-list follow slot is gone
 
 
 # ── a walk WITH one houseguest: the engine asks them and walks the player (shared commit with the text escort) ──

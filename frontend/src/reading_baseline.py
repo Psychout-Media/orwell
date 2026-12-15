@@ -14,14 +14,14 @@ def _p(kind: str, ids=(), room=None) -> dict:
 
 
 async def read(text: str, *, call: Callable[..., Awaitable[list]], names: list, rooms: list, here: str, fence: str, **call_kwargs) -> dict:
-    """{"proposals", "outcome"} for one message, through today's own functions. The set carries no game state, so the house is assumed open: nothing pending, the next step offered, sleep decided by the live bed gate."""
-    from src import act_first as af, agent_loop, summon_call
+    """{"proposals", "outcome"} for one message, through today's own functions. The set carries no game state, so the house is assumed open: nothing pending, the next step offered, sleep offered to the model round."""
+    from src import act_first as af, summon_call
 
     t = text.replace("Role ", "")  # the gates match a houseguest by first name
     roster = {f"npc:{i + 1}": n for i, n in enumerate(names)}
     by_name = {n: k for k, n in roster.items()}
     ctx: dict = {"pending_kind": None, "required_lever": "advanceGame", "social_hold": False, "room_names": None, "here": here, "people": list(names), "roster": roster, "rooms": list(rooms),
-                 "recent_ids": [], "addressee": None, "sleep_ok": bool(agent_loop._player_means_bed_now(t, None))}
+                 "recent_ids": [], "addressee": None, "sleep_ok": True}  # ORW-1650: the bed word gate is gone; the baseline is the act-first model round with sleep offered (the set carries no board)
     props: list = []
     escort = af.escort_intent(t, ctx)
     if escort:

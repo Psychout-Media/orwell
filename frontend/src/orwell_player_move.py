@@ -549,46 +549,6 @@ async def commit_follow(inv: dict, text: Any, user: Optional[str], *, engine: An
         return None
 
 
-async def follow_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, previous_reply: Optional[str] = None, engine: Any = None) -> bool:
-    """ORW-1174: the player's plain yes to a standing invitation ('sure', 'yeah lets go', 'follow Kai inside', 'go upstairs with Kai') commits BOTH walks before the narrator speaks, whether or not act-first is on.
-    True when this slot owned the message (the player's own move parse is then switched off: it would walk the player away from the inviter); False when it did not (nothing committed, the ordinary path runs). Never raises."""
-    try:
-        _ON_THE_WAY.pop(user or "", None)  # a new message: last turn's walk is over
-        from src import act_first as af
-        if not isinstance(text, str) or not text.strip() or af.nothing_to_read(text):
-            return False
-        t = af.strip_quotes(af.clean_text(text))
-        if not (af._CUE.search(t) or af._ACC_GO.search(t) or re.search(r"\blead\b|\bafter you\b", t, re.I)):
-            return False  # nothing yes-like in the words: no engine read is spent
-        if engine is None:
-            from src import orwell_engine as engine  # type: ignore[no-redef]
-        got = await invite_context(text, user, previous_reply, engine=engine)
-        if not got:
-            return False
-        ctx = got["ctx"]
-        acc = af.accept_intent(text, ctx)
-        if not acc:
-            return False
-        r = await commit_follow(acc, text, user, engine=engine, here=ctx.get("here"), room_names=ctx.get("room_names"))
-        if r is None:
-            return False
-        key = user or "default"
-        af.put_stash(key, {"outcome": "follow", "text": text, "done": r["done"], "pending": [], "blocked": [], "notes": r["notes"]})
-        if r["committed"]:
-            af.put_commit_memo(key, client_msg_id, r["notes"])
-        _DECIDED.add(user or "")
-        extra = {"previous_reply": previous_reply} if previous_reply else {}
-        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)  # the other text resolvers still run; the walk is the engine's already
-        return True
-    except Exception as exc:
-        try:
-            from src import log_rings
-            log_rings.record_soft_failure("follow:slot-failed", exc, corrected="the ordinary move parser runs", user=user)
-        except Exception:  # failsoft-ok: the recorder itself is down
-            logger.warning("[orwell] follow slot failed (fail-soft): %s", exc)
-        return False
-
-
 # ── ORW-1167: "go somewhere alone" (no one named): the player goes off on their own; the engine picks an empty private room and nobody follows, joins or walks in ──────────────────────
 async def _go_off_alone(text: str, user: Optional[str], client_msg_id: Optional[str], here: str, engine: Any, *, previous_reply: Optional[str] = None) -> bool:
     """ORW-1167 (season 3, 12-01 02:55Z): "go somewhere outside alone" read no cue, no move was made, and a houseguest walked straight over. The engine's askToTalkAlone(alone) picks the nearest EMPTY private room, walks the player
@@ -847,7 +807,7 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
         if not af.enabled() or not isinstance(text, str) or not text.strip():
             return False
         from src.agent_loop import (_model_honors_forced_tool_choice, _HOUSE_ROOMS, _season_room_names, _themed_rooms_note, _EXTRACTION_UNTRUSTED_FENCE,
-                                    _player_means_bed_now, _bedtime_board_allows)
+                                    _bedtime_board_allows)
         url = getattr(sess, "endpoint_url", "") or ""
         model = getattr(sess, "model", "") or ""
         # ORW-1649: a turn the reading call read takes act-first's answer from that reading (no second model round); only a turn with no reading, or one that did not come back, pays the forced round.
@@ -886,7 +846,7 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
             "required_lever": _ch._LAST_FRAMED_REQUIRED_LEVER.get(key),
             "social_hold": bool(_ch.veto_draw_holds_force(user or "") or (_ch.event_pause_holds(user) and _ch.event_pause_kind(user) != "ceremony-step")),  # ORW-1297: a watch-step hold is for the talk turn that set it; the next message may be the player's own continue
             "room_names": names, "here": here, "people": people,
-            "sleep_ok": bool(_player_means_bed_now(text, user) and _bedtime_board_allows(status)),
+            "sleep_ok": False,  # ORW-1650: whether the player means to sleep is the reading's read; this branch has none (the flag off, or the call failed), so the forced round is never offered turnIn and no word list stands in
         }
         # ORW-1174: the standing invitation (an open talk ask, or a houseguest here whose last line invited the player): the round sees it, so a yes can be read as a yes.
         _inv = await invite_context(text, user, previous_reply, engine=engine, state=state, status=status, wa=wa) if not kind else None

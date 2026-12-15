@@ -6,7 +6,6 @@ Wraps stream_llm() with multi-round tool execution.
 The LLM decides when to use tools by writing fenced code blocks.
 """
 
-from src import gate_log as _gate_log  # ORW-1156 part 3
 import asyncio
 import contextvars
 import collections
@@ -1960,25 +1959,6 @@ def _forced_tool_choice_for_whereabouts(turn_tool_names, *, game_mode, premiere_
 # detection is deliberately CONSERVATIVE: a first-person, present/intent, action-shaped sentence, with no
 # negation / hedge / question / third-person / later-time cue. Talk ABOUT bed or sleep never fires.
 _BED_SPLIT_RE = re.compile(r"[.!?;\n]+|\s[-–—]+\s|—|–")
-_BED_FIRST_PERSON_RE = re.compile(r"\b(?:i|i'm|im|i’m|i'll|i’ll|i'd|let's|let’s|lets|we'll|we’ll|my)\b", re.IGNORECASE)
-_BED_ACTION_RE = re.compile(
-    r"\bgo(?:ing)?\s+to\s+(?:sleep|bed)\b"
-    r"|\bhead(?:ing)?\s+(?:off\s+)?to\s+(?:bed|sleep|bedroom)\b"
-    r"|\bfall(?:ing)?\s+asleep\b"
-    r"|\b(?:get|getting|climb|climbing|crawl|crawling|slip|slipping|slide|sliding|hop|hopping)\s+(?:back\s+)?(?:in|into|in\s+to|under)\s+(?:my\s+|the\s+)?(?:bed|covers|sheets|blankets?)\b"
-    r"|\bturn(?:ing)?\s+in\b(?!\s+(?:the|my|a|an|your|his|her|their)\b)"
-    r"|\bcall(?:ing)?\s+it\s+a\s+(?:night|day)\b"
-    r"|\bsleep\s+(?:until|till)\s+(?:morning|tomorrow)\b"
-    r"|\bsleep\s+(?:through|for)\s+the\s+night\b"
-    r"|\bhit(?:ting)?\s+the\s+(?:hay|sack)\b"
-    r"|\blay(?:ing)?\s+down\s+(?:and|to)\s+(?:sleep|go\s+to\s+sleep)\b",
-    re.IGNORECASE,
-)
-_BED_BARE_SLEEP_RE = re.compile(
-    r"^\s*(?:ok(?:ay)?[,\s]+|alright[,\s]+|so[,\s]+|well[,\s]+)?i(?:'ll|’ll|\s+will)?\s+(?:just\s+)?sleep"
-    r"(?:\s+(?:now|tonight|until\s+\w+|till\s+\w+|through\s+the\s+night|for\s+the\s+night))?\W*$",
-    re.IGNORECASE,
-)
 # Any of these in the SAME sentence means it is not a bedtime declaration: negation, inability, hedge,
 # hypothetical, a later time, someone else's sleep, or a reflexive observation about sleep/bed.
 _BED_REJECT_RE = re.compile(
@@ -1993,55 +1973,19 @@ _BED_REJECT_RE = re.compile(
 )
 
 
-# ORW-1150 (prod 11-28): a polite request ("I would like to go to bed", "I'd like to sleep", "I want to go to
-# sleep") is the player's own act, not a hedge. "would" stays a reject word for real hypotheticals ("I would
-# go to bed if..."): only the request forms below are rewritten to a plain first-person act before the checks.
-_BED_POLITE_RE = re.compile(
-    r"\b(?:i\s+would\s+(?:really\s+)?(?:like|love)\s+to|i['’]d\s+(?:really\s+)?(?:like|love)\s+to|"
-    r"i\s+(?:really\s+)?(?:want|need)\s+to|i\s+wanna|i['’]?m\s+gonna|let\s+me)\s+",
-    re.IGNORECASE,
-)
-# ORW-1150: a bare command is the player's own act too ("Sleep.", "Go to sleep.", "Bed.", "Goodnight").
-_BED_IMPERATIVE_RE = re.compile(
-    r"^\s*(?:ok(?:ay)?[,\s]+|alright[,\s]+)?(?:please\s+)?"
-    r"(?:sleep|bed|go\s+to\s+(?:sleep|bed)|time\s+(?:for|to)\s+(?:bed|sleep)|good\s*night|lights\s+out)"
-    r"(?:\s+now)?(?:[,\s]+please)?\W*$",
-    re.IGNORECASE,
-)
-
-
-@_gate_log.logged("bed-intent")
-def _player_means_going_to_bed(text) -> bool:
-    """ORW-310 — True only when the player's message CLEARLY declares THEIR OWN going to bed / sleeping now.
-    Pure, conservative. A sentence counts only if it is first-person, action-shaped (go to bed / turn in /
-    fall asleep / get into my bed / call it a night / sleep until morning / bare "I sleep"), is not a
-    question, and carries no negation / hedge / hypothetical / later-time / third-person cue. OOC `(( ))`
-    asides are ignored. Any single qualifying sentence is enough."""
-    if not text or not isinstance(text, str):
+# ORW-1650 (ORW-1300 criterion 2): whether the player means to go to bed is the turn's ONE reading call's read (a `bed` proposal), never a pattern over their words. The old first-person/action/reject word
+# lists, the polite-request and bare-command rewrites and the "am i awake" follow-up memory are gone. No reading for this turn (the flag off, a card open, the call failed) means no bed intent: nothing is
+# forced, offered or held from words, and the narrator's own `turnIn` (or the engine's board) is all that remains.
+def _reading_says_bed(user=None) -> bool:
+    """True when THIS turn's reading really read the message (`outcome == "read"`) and holds a `bed` proposal (the reading already turns a doubtful guess into talk). Pure read of the stash; never raises."""
+    try:
+        from src import reading_turn as _rt
+        if not _rt.turn_was_read(user):
+            return False
+        res = _rt.take(user)
+        return any(isinstance(p, dict) and p.get("kind") == "bed" for p in ((res or {}).get("proposals") or []))
+    except Exception:  # failsoft-ok: no reading is no bed intent
         return False
-    body = re.sub(r"\(\([^)]*\)\)", " ", text, flags=re.DOTALL)
-    body = _BED_POLITE_RE.sub("I ", body)  # ORW-1150: "I would like to go to bed" -> "I go to bed"
-    # Quoted speech reporting is not the player's own act ("she says 'I go to bed'") - leave to the cue rejects.
-    for raw in re.split(r"(?<=[.!?\n])", body):
-        if "?" in raw:
-            continue
-        for sent in _BED_SPLIT_RE.split(raw):
-            sent = sent.strip(" \t\"'“”")
-            if not sent:
-                continue
-            if _BED_BARE_SLEEP_RE.match(sent) or _BED_IMPERATIVE_RE.match(sent):
-                return True
-            if (_BED_ACTION_RE.search(sent) and _BED_FIRST_PERSON_RE.search(sent)
-                    and not _BED_REJECT_RE.search(sent)):
-                return True
-    # Phrase 2 shape: one long sentence whose first clause is first-person and a later comma clause carries
-    # the bed action ("I walk down the hall to bedroom A, get into my bed, and fall asleep.").
-    for raw in re.split(r"(?<=[.!?\n])", body):
-        if "?" in raw or _BED_REJECT_RE.search(raw):
-            continue
-        if _BED_FIRST_PERSON_RE.search(raw) and _BED_ACTION_RE.search(raw) and raw.count(",") >= 1:
-            return True
-    return False
 
 
 # Only the deep-night bands: the engine's bedtime gate also holds the evening in message mode (the FE's
@@ -2278,38 +2222,9 @@ async def _refresh_context_after_turn_in(messages, owner, turn_in_output) -> boo
         return False
 
 
-# ORW-1154 (complements the ORW-1150 wording fix, which owns what counts as a bedtime sentence): after a bedtime ask that did not put the player to bed, a confused follow-up ("am i awake...?", "why can't I sleep",
-# "I said sleep") is the SAME ask. The memory is per user, in memory only, and ends when a turnIn applies or after 20 minutes.
-_BED_FOLLOWUP_RE = re.compile(
-    r"\bam\s+i\s+(?:still\s+)?awake\b|\b(?:i(?:'m|\u2019m|m|\s+am))\s+still\s+awake\b|\bwhy\s+(?:am\s+i\s+still\s+awake|(?:can'?t|cant|won'?t|wont|am\s+i\s+not)\s+i\s+(?:go\s+to\s+)?(?:sleep|bed))\b"
-    r"|\blet\s+me\s+(?:go\s+to\s+)?(?:sleep|bed)\b|\bi\s+(?:said|asked|told\s+you)\b[^.!?]{0,40}\b(?:sleep|bed)\b|\bcan\s+i\s+(?:please\s+)?(?:go\s+to\s+)?(?:sleep|bed)\b"
-    r"|\bwhy\s+(?:can'?t|cant)\s+i\b[^.!?]{0,20}\b(?:sleep|bed)\b",
-    re.IGNORECASE)
-_BED_ASK_TTL_S = 20 * 60
-_BED_ASKS: "dict[str, float]" = {}  # user -> monotonic time of the last bedtime ask that did not end the night (memory-only)
-
-
-def note_bed_ask(user) -> None:
-    if user:
-        _BED_ASKS[str(user)] = time.monotonic()
-
-
-def clear_bed_ask(user) -> None:
-    _BED_ASKS.pop(str(user), None)
-
-
-def bed_ask_outstanding(user) -> bool:
-    t = _BED_ASKS.get(str(user)) if user else None
-    return t is not None and time.monotonic() - t <= _BED_ASK_TTL_S
-
-
-def _player_means_bed_now(text, user=None) -> bool:
-    """`_player_means_going_to_bed`, or (ORW-1154) a confused follow-up while this user's earlier bedtime ask is still outstanding."""
-    if _player_means_going_to_bed(text):
-        return True
-    if user is None or not isinstance(text, str) or not bed_ask_outstanding(user):
-        return False
-    return bool(_BED_FOLLOWUP_RE.search(re.sub(r"\(\([^)]*\)\)", " ", text, flags=re.DOTALL)))
+def _player_means_bed_now(user=None) -> bool:
+    """ORW-1650: the reading's `bed` read for this turn (see `_reading_says_bed`). ORW-1154's follow-up memory ("am i awake...?") was a word list and is gone with it."""
+    return _reading_says_bed(user)
 
 
 def _woke_before_the_house(status) -> bool:
@@ -2335,7 +2250,7 @@ def _bedtime_board_allows(status) -> bool:
     return True
 
 
-def _forced_tool_choice_for_bedtime(turn_tool_names, *, player_text, status, tools_sent, user=None):
+def _forced_tool_choice_for_bedtime(turn_tool_names, *, status, tools_sent, user=None):
     """ORW-310 — `tool_choice` forcing `turnIn`, or None. Pure. Forces only when the player CLEARLY went to
     bed, the board allows it, `turnIn` is on the wire and the model has NOT already called it this turn (a
     model that calls `turnIn` itself is never forced or nudged again)."""
@@ -2345,7 +2260,7 @@ def _forced_tool_choice_for_bedtime(turn_tool_names, *, player_text, status, too
         return None
     if "turnIn" not in set(tools_sent or ()):
         return None
-    if not _player_means_bed_now(player_text, user):
+    if not _player_means_bed_now(user):
         return None
     if not _bedtime_board_allows(status):
         return None
@@ -2355,7 +2270,7 @@ def _forced_tool_choice_for_bedtime(turn_tool_names, *, player_text, status, too
 _BEDTIME_HELD_TIMES = frozenset({"morning", "afternoon", "evening"})
 
 
-def _bedtime_held_note(turn_tool_names, *, player_text, status, user=None):
+def _bedtime_held_note(turn_tool_names, *, status, user=None):
     """ORW-421 - the short system note for the HELD band, or None. Pure. When the player clearly goes to bed
     in the morning/afternoon/evening (the engine's bedtime gate holds `turnIn` there; ORW-310 owns night and
     late-night and `_bedtime_board_allows` is unchanged), the narrator used to write them asleep while the
@@ -2365,7 +2280,7 @@ def _bedtime_held_note(turn_tool_names, *, player_text, status, user=None):
         return None
     if "turnIn" in (turn_tool_names or set()):
         return None
-    if not _player_means_bed_now(player_text, user):
+    if not _player_means_bed_now(user):
         return None
     if not isinstance(status, dict):
         return None
@@ -5025,7 +4940,7 @@ async def _scene_check_gate(owner, ids, kind, content, consequence, present_ids,
             present = {i for i in present if isinstance(i, str)}
         view = {"present": sorted(present), "awake": sorted(present - set(asleep)),
                 "known_ids": sorted(i for i in valid if isinstance(i, str)), "asleep": asleep, "pending": pend or None}
-        act = "go-to-bed" if _player_means_going_to_bed(last_user) else "talk"
+        act = "go-to-bed" if _reading_says_bed(owner) else "talk"
         return _sp.gate_scene_record(ids, kind, content, consequence, view, act)
     except Exception as _sc_err:
         try:  # #1599: a fail-open is never silent - it is a RED soft failure
@@ -9263,7 +9178,7 @@ _SEASON_PACING_STORES = (
     _FIRST_WEEK_HINT, _CASTING_STALL_LEVEL, _CASTING_SUBSTANCE_LEVEL, _TOAST_VOICE_HOLDS,
     _DEFERRED_FAITH, _ADVANCE_STALL_LEVEL, _ADVANCE_STALL_FLAGS, _TURNS_SINCE_PROGRESS, _ESC_INELIGIBLE_ROUNDS,
     _SILENT_FORCE_ADVANCE_STREAK, _ANTI_STALE_CAP_HOLDS, _LOOP_LAST_FRAMED_KEY, _LOOP_STREAK,
-    _LOOP_BREAK_PENDING_NOTE, _POSTSEASON_OFFTOPIC_TURNS, _REAPPROACH_LEVEL, _OUTAGE_ALERTED, _GENDER_HEAL_DONE, _ANN_HELD, _RECAP_VOICED_DAY, _BED_ASKS,
+    _LOOP_BREAK_PENDING_NOTE, _POSTSEASON_OFFTOPIC_TURNS, _REAPPROACH_LEVEL, _OUTAGE_ALERTED, _GENDER_HEAL_DONE, _ANN_HELD, _RECAP_VOICED_DAY,
     _SETTLE_LOCKS, _SETTLE_TIMERS,  # ORW-1240: the owner's timers are cancelled first (`_cancel_display_settles`)
 )
 
@@ -11327,7 +11242,7 @@ async def _stream_agent_loop_impl(
     _direct_applied = False  # ORW-1014 (prod 2026-11-28 01:48Z): the own-round tail reads it after an act-first move that ran at the slot; only the bedtime/nap/pending-act branches used to bind it, so that turn died with UnboundLocalError
     _act_first_done = False  # ORW-1014: the act-first round runs at most once per turn
     _act_first_outcome = None  # ORW-1014: its outcome this turn (None = it did not run); an after-reply move belt that fires on a noAction counts as a miss
-    if _is_live_game and not _player_means_going_to_bed(_extract_last_user_message(messages) or ""):
+    if _is_live_game and not _reading_says_bed(owner):
         _rc_note = await _recap_replay_note(owner, session_id)  # ORW-1155: a closed day's recap never voiced (the turnIn ran outside a narrator turn)
         if _rc_note:
             messages.append({"role": "system", "content": _rc_note})
@@ -11679,18 +11594,16 @@ async def _stream_agent_loop_impl(
             try:
                 _bt_turn_tools = {ev.get("tool") for ev in (tool_events or [])
                                   if isinstance(ev, dict) and ev.get("tool")}
-                _bt_text = _extract_last_user_message(messages) or ""
                 # ORW-1154: a rejecter model (the prod narrator) has the player's turnIn run DIRECTLY, which needs no wire entry, so a wire that dropped `turnIn` no longer stands the belt down for it.
                 _bt_rejecter = not _model_honors_forced_tool_choice(model, route=endpoint_url, site="bedtime")
                 if ("turnIn" not in _bt_turn_tools and ("turnIn" in set(_tool_names_sent) or _bt_rejecter)
-                        and _player_means_bed_now(_bt_text, _force_owner)):
+                        and _player_means_bed_now(_force_owner)):
                     from src import orwell_engine as _oe_bt
                     _bt_status = await _oe_bt.game_status(user=_force_owner)
-                    note_bed_ask(_force_owner)  # ORW-1154: cleared once a turnIn applies; until then "am i awake...?" is the same ask
                     _bt_choice = _forced_tool_choice_for_bedtime(
-                        _bt_turn_tools, player_text=_bt_text, status=_bt_status, tools_sent=set(_tool_names_sent) | ({"turnIn"} if _bt_rejecter else set()), user=_force_owner)
+                        _bt_turn_tools, status=_bt_status, tools_sent=set(_tool_names_sent) | ({"turnIn"} if _bt_rejecter else set()), user=_force_owner)
                     if _bt_choice is None and "bedtime-held" not in _rejecter_fallback_sent:
-                        _bt_held = _bedtime_held_note(_bt_turn_tools, player_text=_bt_text, status=_bt_status, user=_force_owner)
+                        _bt_held = _bedtime_held_note(_bt_turn_tools, status=_bt_status, user=_force_owner)
                         if _bt_held:  # ORW-421: success-gated - counted only once the note is in the messages
                             _rejecter_fallback_sent.add("bedtime-held")
                             messages.append({"role": "system", "content": _bt_held})
@@ -11741,9 +11654,7 @@ async def _stream_agent_loop_impl(
                                 logger.info(f"[orwell] ORW-310b ran the player's turnIn directly (rejecter model) round={round_num} user={_force_owner}")
                         except Exception as _bt_dir_err:
                             logger.warning(f"[orwell] ORW-310b direct turnIn skipped: {_bt_dir_err}")
-                        if _direct_applied:
-                            clear_bed_ask(_force_owner)
-                        else:
+                        if not _direct_applied:
                             messages.append({"role": "system", "content": _rejecter_force_fallback_line("turnIn")})
                             _note_belt(owner, "forced-tool-fallback-line:turnIn")
                             _bt_note = _bedtime_refused_note(_bt_out if isinstance(_bt_out, str) else "")  # ORW-1154: the game would not end the night: the narrator says so in the fiction, never a silent skip
@@ -15062,7 +14973,6 @@ async def _stream_agent_loop_impl(
                 "exit_code": result.get("exit_code"),
             }
             if block.tool_type == "turnIn" and _turn_in_applied(result):
-                clear_bed_ask(_force_owner)  # ORW-1154: the night ended; no ask is outstanding
                 _turn_slept = True
                 _mark_recap_voiced(owner, session_id, result.get("output"))  # ORW-1155
             _engine_result = _engine_result_for_transcript(block.tool_type, result)

@@ -19,7 +19,6 @@ FIXTURES = json.loads((pathlib.Path(__file__).parent / "fixtures" / "replay_turn
 
 ch = importlib.import_module("routes.chat_helpers")
 ov = importlib.import_module("src.overseer")
-af = importlib.import_module("src.act_first")
 zc = importlib.import_module("src.zero_clocks")
 al = importlib.import_module("src.agent_loop")
 oe = importlib.import_module("src.orwell_engine")
@@ -69,14 +68,8 @@ def _gender_heal(inp, monkeypatch):
     return done
 
 
-def _accept(inp, monkeypatch):
-    ctx = {"roster": {"npc:k": "Kai Role", "npc:v": "Valerie Role"}, "present": ["npc:k", "npc:v"], "here": "kitchen", "room_names": {},
-           "hoh_id": "npc:k", "open_ask": None, "reply_lines": [], "invite": inp["invite"]}
-    return af.accept_intent(inp["text"], ctx) is not None
-
-
 DECIDERS = {"overseer": _overseer, "clock_misstated": _clock_misstated, "zero_clock": _zero_clock, "empty_room": _empty_room,
-            "vote_pattern": _vote_pattern, "headcount": _headcount, "gender_heal": _gender_heal, "accept": _accept}
+            "vote_pattern": _vote_pattern, "headcount": _headcount, "gender_heal": _gender_heal}
 
 
 def _params():
