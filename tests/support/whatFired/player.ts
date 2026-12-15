@@ -3,6 +3,8 @@ import { FileSaveStore } from "../../../src/adapters/engine/FileSaveStore";
 import { autoResolve, type PendingDecision } from "../../uat/fullGameUatHarness";
 import type { MixScene } from "../houseMixDriver";
 import { createHash } from "node:crypto";
+import { isMateriallyDistorted } from "../../../src/domain/beliefReliability";
+import { WAKE_HOUR } from "../../../src/engine/timeOfDay";
 
 /**
  * ORW-729 (Automation 1): the SCRIPTED TALKING PLAYER and the played season it drives. Engine-side developer tooling: it holds the engine's own full access in-process,
@@ -49,6 +51,13 @@ export interface PlayOpts {
   /** ORW-1569: the player walks the house like a real one (seeded, on its own stream): now and then they go to a neighbouring room, so walk-ins, interruptions and room features get a chance. */
   roams?: boolean;
   /**
+   * ORW-1633: measure what the plain script cannot see. The nightly turns it on (every run of a seed: baseline, restart and ablation alike, so they still compare); the real-path tests and the mix guard do not.
+   * (1) the narrator's reads on some talk turns (`getMomentPrompt`, `npcVoice`, `playerReceipts`), as the front end makes them every turn, so a flag that only changes what the narrator is handed is traced;
+   * (2) one traced post-crown read (`seasonRetrospective`, `hallOfFame`), so a flag that only acts after the crown is compared; (3) a few moves a real player makes that the rotation never does:
+   * asking the house where an out-of-view houseguest is, an open-ended hang-out on the Day-1 morning, an assurance said with a second houseguest listening, a houseguest telling the room what they heard about the player.
+   */
+  measureMore?: boolean;
+  /**
    * ORW-1575 (with `survive`): the social player. Before HOSTILE_FROM_WEEK, whatever the survival script leaves free goes to talk, mostly with the same few houseguests: no assurances, confiding, alliances of their own
    * making or deals outside the lobbying the survival script already does. From that week on it plays the usual rotation. Over 12 seeds it lasted longer than plain `survive`; asking for deals and alliances early lasted no longer.
    */
@@ -78,6 +87,8 @@ export interface SeasonRecord {
   stalledAt?: string;
   divergedAt?: number;
   eventTypes: Record<string, number>;
+  /** ORW-1611 review: the events the season recorded (the total; `eventTypes` also carries marker rows such as feud-recur, which are not extra events). Absent in an older record. */
+  eventCount?: number;
   houseLifeActions: Record<string, number>;
   eventFields: Record<string, number>;
   /** state keys (live.<key> / top-level <key>) that were non-empty at any sample */
@@ -95,6 +106,10 @@ export interface SeasonRecord {
   noEffect: Record<string, number>;
   /** social actions the script tried, by tool */
   tried: Record<string, number>;
+  /** ORW-1633 (`measureMore` only): how many (HOH or voter, nominee) pairs in the season share a pre-show tie; the ablation seed `+tie` replays the season with the most */
+  tieTouches?: number;
+  /** ORW-1633 (`measureMore` only): how many talks the player walked in on, on the late nights */
+  walkIns?: number;
   /** ORW-991 (leftover of ORW-749): each deal the player pitched, by the houseguest's announced consent stance just before the pitch (the narrator's `dealConsent` tell) and the outcome: `<stance>><accepted|refused>`. A pitch accepted against "will-decline" contradicts what the narrator was told (target 0). */
   dealStances?: Record<string, number>;
   /** the game week the player left the game (evicted), when they did: a season where the player goes early exercises the late game only as a spectator */
@@ -188,6 +203,19 @@ export const ACTIVE_SEEDS: readonly number[] = [12, 30];
 
 /** ORW-1569: how often (per talk turn) a roaming player goes next door. */
 export const ROAM_CHANCE = 0.15;
+/** ORW-1633 (`measureMore`): every Nth talk turn reads what the narrator is handed; every Mth asks the house where someone out of view is. */
+export const NARRATOR_READ_EVERY = 24;
+export const SEARCH_EVERY = 16;
+/** ORW-1633: the Day-1 morning, played open-ended (no stated wait) for the first this-many messages, so an approach after the toast can come. */
+export const OPEN_MORNING_MESSAGES = 240;
+/** ORW-1633: how many times a season the measuring player makes each rare move (going back to bed, a misfired confrontation) and walks in on the late house */
+export const MEASURE_TRIES = 1;
+export const WALK_TRIES = 4;
+/** ORW-1633: nights a season the measuring player stays up late, and the hang-outs it spends up each time */
+export const LATE_NIGHTS = 3;
+/** ORW-1638: lies told to the player that the measuring player asks the liar about ("who told you that?"), a season */
+export const SOURCE_ASKS = 3;
+export const LATE_NIGHT_BEATS = 12;
 
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const { seed } = opts;
@@ -241,6 +269,8 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const eventHash = (e: any): string => (e ? hash(stable({ t: e.type, i: e.initiator, w: e.witnessSet, h: e.hidden, c: e.content, a: e.houseLife?.action })) : "-");
 
   opts.beforeCreate?.(sess());
+  // ORW-1633: the casting interview's first answers and the pre-game view, as the front end reads them, so what the interview asks next is compared (CASTING_PRONOUN_ASK)
+  if (opts.measureMore === true) { await must("updateCasting", { castPhoto: "skipped", playerName: "The Player" }, -1); await must("getGameState", {}, -1); }
   await must("createCharacter", { playerName: "The Player", seed, archetype: "floater" }, -1);
   opts.setup?.(sess());
   let msg = 0, nonce = 0, stampedUpTo = 0, week = 1, finished = false, restarted = false;
@@ -256,11 +286,23 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   let allianceId: string | undefined;
   const probes: Array<(typeof LEVER_PROBES)[number]> = opts.probeLevers === true ? [...LEVER_PROBES] : [];
 
+  let toldAboutMe = false, dozes = 0, walks = 0, confronts = 0;
+  let lateNights = 0;
+  const holdsHoh = (): boolean => { const h = sess().live?.ceremony?.hoh ?? sess().getGameState().ceremony?.hoh; return (typeof h === "string" ? h : h?.id) === "player"; };
   const pass = async (tag: string): Promise<void> => { // the held night, played the way a person plays it: hang out through the day, turn in at night
     for (let k = 0; k < 60; k++) {
       const st = await must("gameStatus", {}, msg);
       const tod = st?.timeOfDay;
       if (tod === "evening" || tod === "night" || tod === "late-night") {
+        // ORW-1633 (`measureMore`): a few nights a season the player stays up with the night owls instead of turning in at dusk, so the late house is played (night talks, walk-ins).
+        // Only in a week the player is HOH: they cannot play the next HOH competition, so the hidden rest cost of a late night does not decide whether they last (it cut a season from week 9 to week 2)
+        if (opts.measureMore === true && lateNights < LATE_NIGHTS && k === 0 && holdsHoh()) {
+          lateNights++;
+          for (let b = 0; b < LATE_NIGHT_BEATS && ["evening", "night", "late-night"].includes((await must("gameStatus", {}, msg))?.timeOfDay); b++) {
+            if (walks < WALK_TRIES && await walkIn()) continue;
+            await must("hangOut", { maxBeats: 2 }, msg);
+          }
+        }
         const t = await must("turnIn", {}, msg);
         if (!t?.held) return;
         for (let q = 0; q < Math.max(1, Math.ceil((t.held.minutesUntil ?? 5) / 5)); q++) await must("noteMessage", { messageId: `${tag}-${k}-${q}-${nonce++}` }, msg);
@@ -375,6 +417,71 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: t % 4 === 1 ? "we plan the week together" : "we talk about home and laugh for a while", kind: t % 4 === 1 ? "strategy" : "bonding" });
   };
 
+  /** ORW-1633: the scene's named witnesses: the player and `npc`, plus `other` on every second such turn when `measureMore` is on and two are here. */
+  const listening = (npc: string, other: string, t: number): string[] => (opts.measureMore === true && other !== npc && (t >> 4) % 2 === 1 ? ["player", npc, other] : ["player", npc]);
+  /** ORW-1633: the reads and moves `measureMore` adds to a talk turn. Reads go through `read` (traced in the narrator view, not counted as tried); moves through `social`. */
+  /** ORW-1633: the player walks into the room where a late talk of the still-awake house just happened (a night-owl talk is walked in on only with WALKIN_GROUPS on; the harness reads the record to find it, a person would hear it). True when it moved. */
+  const walkIn = async (): Promise<boolean> => {
+    const s = sess(), mine = s.presence?.get("player"), awake = new Set<string>(s.awakeAmong(s.livingIds().filter((id: string) => id !== "player")));
+    const evs = events(), recent = evs.slice(Math.max(0, evs.length - 40)).reverse();
+    const talk = recent.find((e: any) => e.hidden && e.houseLife?.nightOwl === true && e.houseLife.place && e.houseLife.place !== mine
+      && e.witnessSet.filter((x: string) => x !== "player").length >= 2 && e.witnessSet.every((x: string) => x === "player" || (awake.has(x) && s.presence?.get(x) === e.houseLife.place)));
+    if (!talk) return false;
+    walks++;
+    const before = (s.walkInDone ?? []).length;
+    await social("moveTo", { room: talk.houseLife.place });
+    if ((sess().walkInDone ?? []).length > before) rec.walkIns = (rec.walkIns ?? 0) + 1;
+    return true;
+  };
+  const confronted = new Set<string>(), tieSeen = new Set<string>(), askedLiars = new Set<string>();
+  const measureTurn = async (t: number, present: readonly string[]): Promise<void> => {
+    if (t % NARRATOR_READ_EVERY === 3) {
+      await read("getMomentPrompt", {});
+      if (present.length) await read("npcVoice", { id: present[t % present.length]! });
+      await read("playerReceipts", {});
+    }
+    if (t % SEARCH_EVERY === 7) {
+      const out = outNow(), here = new Set(present);
+      const away = ((sess().house?.npcs ?? []) as Array<{ id: string }>).map((x) => x.id).filter((id) => !here.has(id) && !out.has(id));
+      if (away.length) await social("whereabouts", { search: true, lookingFor: away[t % away.length]! });
+    }
+    if (msg < OPEN_MORNING_MESSAGES && (sess().live?.dayNumber ?? 1) === 1 && sess().live?.timeOfDay === "morning" && t % 4 === 1) await social("hangOut", {});
+    // once a season (it turns the listeners on whoever the tale is about, so a repeated one would end the player's game early and cost the late weeks their coverage)
+    const lv = sess().live;
+    // a player up before the house goes back to bed until the wake-up call (DOZE_BACK_TO_BED); the engine refuses a morning bed outside that window.
+    // Only in the player's HOH week or the late game: a doze early in the season cost the turns the player needs (two seasons out in week 2 instead of 10 and 11)
+    if (dozes < MEASURE_TRIES && (holdsHoh() || week >= HOSTILE_FROM_WEEK) && lv?.timeOfDay === "morning" && lv.wakeHour !== undefined && typeof lv.nightDepth === "number" && lv.nightDepth >= 0 && lv.nightDepth < WAKE_HOUR && !lv.pending) { dozes++; await social("turnIn", {}); return; }
+    if (walks < WALK_TRIES && (lv?.timeOfDay === "night" || lv?.timeOfDay === "late-night") && await walkIn()) return;
+    // a told fact that drifted in the retelling, thrown at the houseguest it is about (GOSSIP_CONSEQUENCE: the confrontation misfires)
+    if (confronts < MEASURE_TRIES && week >= HOSTILE_FROM_WEEK && present.length) { // late, like the other hostile moves: the misfire costs as much as a betrayal
+      const out = outNow(), here = new Set(present);
+      const f = (rt.registry.sandboxFor(user).engine.knowledge.knownTo("player") as any[]).find((x) => x.pathway !== "witnessed" && x.pathway !== "diary-room" && !confronted.has(x.factId ?? x.id) && isMateriallyDistorted(x) && (x.subject ? here.has(x.subject) && !out.has(x.subject) : true));
+      if (f) { const id = f.factId ?? f.id; confronted.add(id); confronts++; await social("confront", { npcId: f.subject ?? present[0]!, factId: id }); return; }
+    }
+    // ORW-1638: a lie a houseguest told the player, and the liar is here: the player asks them "who told you that?" (COVER_SLIPS: the liar's cover may slip)
+    if (askedLiars.size < SOURCE_ASKS && (holdsHoh() || week >= HOSTILE_FROM_WEEK) && present.length) { // the HOH week or the late game, like the other costly moves: a slip rattles the liar against the player
+      const here = new Set(present);
+      const lie = ((lv?.claims?.items ?? []) as any[]).slice().reverse().find((c) => c.listener === "player" && c.intent === "mislead" && c.isTrue === false && here.has(c.speaker) && !askedLiars.has(c.id));
+      const name = lie ? ((sess().house?.npcs ?? []) as Array<{ id: string; name: string }>).find((n) => n.id === lie.speaker)?.name : undefined;
+      if (lie && name) { askedLiars.add(lie.id); await social("resolvePlayerMove", { text: `${name}, who told you that?` }); return; }
+    }
+    // who the HOH and the voters are tied to before the show, for the `+tie` ablation seed (TIE_BEHAVIOR acts only where a tie meets a nomination)
+    const c = lv?.ceremony ?? sess().getGameState().ceremony, noms: string[] = (c?.nominees ?? []).map((n: any) => (typeof n === "string" ? n : n?.id)).filter(Boolean);
+    const hoh: string | undefined = typeof c?.hoh === "string" ? c.hoh : c?.hoh?.id;
+    const key = `${week}|${hoh}|${noms.join(",")}`;
+    if (hoh && noms.length && !tieSeen.has(key)) {
+      tieSeen.add(key);
+      const s = sess(), tie = (a: string, b: string): boolean => { try { return !!s.tieBetween(a, b); } catch { return false; } };
+      const voters = (s.livingIds() as string[]).filter((id) => id !== hoh && id !== "player" && !noms.includes(id));
+      rec.tieTouches = (rec.tieTouches ?? 0) + noms.filter((n) => tie(hoh, n)).length + voters.reduce((k, v) => k + noms.filter((n) => tie(v, n)).length, 0);
+    }
+    if (!toldAboutMe && week >= PROBE_FROM_WEEK && present.length >= 2) {
+      toldAboutMe = true;
+      const [teller, listener] = [present[t % present.length]!, present[(t + 1) % present.length]!];
+      await social("recordInteraction", { initiator: teller, witnessSet: ["player", teller, listener], content: "they tell the room what they heard about me", kind: "gossip", heardAboutMe: { nature: "targeting", from: teller } });
+    }
+  };
+
   const talk = async (t: number): Promise<void> => {
     let wa = await read("whereabouts", {});
     if (opts.roams === true && roam() < ROAM_CHANCE) {
@@ -382,6 +489,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       if (rooms.length) { await social("moveTo", { room: rooms[Math.floor(roam() * rooms.length)]! }); wa = await read("whereabouts", {}); }
     }
     const present: string[] = (wa?.present ?? []).map((x: { id: string }) => x.id).filter((id: string) => id !== "player");
+    if (opts.measureMore === true) await measureTurn(t, present);
     // answer an approach first: a houseguest who came to the player is spoken to (a bonding approach warmly, a probing one carefully)
     const inits = (await read("socialInitiatives", {})) as Array<{ houseguest: { id: string }; motive: string }> | null;
     if (inits?.length) { const a = inits[0]!; await social("recordInteraction", { initiator: a.houseguest.id, witnessSet: ["player", a.houseguest.id], content: a.motive === "bond" ? "they came over to talk and we got along" : "they came over to feel me out and I gave little away", kind: a.motive === "bond" ? "bonding" : "strategy" }); }
@@ -404,8 +512,9 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       case 0: case 5: case 9: case 13: await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we talk about home and laugh for a while", kind: SCENES[t % SCENES.length] }); break;
       case 1: if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we get to know each other over a long talk", kind: "bonding" }); else if (opts.survive === true && await askNextDealKind(npc, other)) break; else { const d = await pitchDeal({ with: npc, kind: DEALS[(t >> 4) % DEALS.length], terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(npc); } break;
       case 2: await social("confide", { npcId: npc }); break;
-      case 3: await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "I tell them they are safe with me this week", kind: "alliance", assurance: { kind: "safe" } }); break;
-      case 4: await social("recordInteraction", { initiator: npc, witnessSet: ["player", npc], content: "they tell me I am safe with them this week", kind: "alliance", assurance: { kind: "vote" } }); break;
+      // ORW-1633 (`measureMore`): now and then the assurance is said with a second houseguest listening (who heard it is part of what is remembered)
+      case 3: await social("recordInteraction", { initiator: "player", witnessSet: listening(npc, other, t), content: "I tell them they are safe with me this week", kind: "alliance", assurance: { kind: "safe" } }); break;
+      case 4: await social("recordInteraction", { initiator: npc, witnessSet: listening(npc, other, t), content: "they tell me I am safe with them this week", kind: "alliance", assurance: { kind: "vote" } }); break;
       case 6: if (present.length >= 2) { const r = await social("formAlliance", { name: `Alliance ${t}`, members: [npc, other] }); allianceId = r?.id ?? r?.allianceId ?? allianceId; } break;
       case 7: if (allianceId) await social("joinAlliance", { allianceId }); break;
       case 8: if (hostile && t % 64 === 8) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we argue about the last vote", kind: "conflict" }); else await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we plan the week together", kind: "strategy" }); break;
@@ -445,6 +554,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   };
 
   rec.stopped = "cap";
+  let roomWas: { me: string; here: Set<string> } | null = null, hourWas: number | null = null, roomChanges = 0, gameHours = 0;
   for (; msg < maxMessages && !finished; msg++) {
     await must("noteMessage", { messageId: `m${msg}` }, msg);
     if (opts.saveDir && msg % 10 === 0) await new Promise<void>((r) => setImmediate(r)); // the durable store syncs in the background: let it, or its files pile up in a loop that never yields
@@ -470,6 +580,15 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const out = !!sess().live?.evictionOrder?.includes(sess().house?.player?.id);
     if (out && rec.playerOutWeek === undefined) rec.playerOutWeek = week;
     while (stampedUpTo < evs.length) stamp[stampedUpTo++] = { msg, week, out };
+    { // ORW-1243 (TC-2.3, acceptance 4): entrances and exits of the player's room, and the game hours they happened over; counts only, read off the presence map whatever path moved people
+      const me = sess().house?.player?.id, pres = sess().presence as Map<string, string> | undefined, h = sess().inGameAbsHour?.() as number | undefined;
+      if (me !== undefined && pres) {
+        const here = new Set<string>([...pres].filter(([id, r]) => id !== me && r === pres.get(me)).map(([id]) => id));
+        if (roomWas !== null && roomWas.me === pres.get(me)) for (const id of new Set([...here, ...roomWas.here])) if (here.has(id) !== roomWas.here.has(id)) roomChanges++;
+        roomWas = { me: pres.get(me) as string, here };
+      }
+      if (h !== undefined) { if (hourWas !== null && h > hourWas && !out) gameHours += h - hourWas; hourWas = h; } // hours count only while the player is in the house: after an eviction their room changes stop, so spectator hours would dilute the rate
+    }
     const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]), ...(trackView ? { nv: narratorView } : {}) };
     if (msg % sampleEvery === 0) row.st = sampleState();
     rec.trace.push(row);
@@ -486,13 +605,26 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       rt = mk(); ({ call, admin } = bind()); // a fresh runtime over the same durable save: the game resumes from disk
     }
   }
+  // ORW-1633 (`measureMore`): one traced read after the crown, so a flag that only changes the post-season views (the edit, the reunion) is compared like any other turn
+  if (finished && opts.measureMore === true && rec.stopped !== "diverged" && rec.stopped !== "watched") {
+    await read("seasonRetrospective", {}); await read("hallOfFame", {});
+    const evs = events();
+    const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]), st: sampleState(), ...(trackView ? { nv: narratorView } : {}) };
+    rec.trace.push(row);
+    const b = opts.against?.[msg];
+    if (opts.against && (!b || b.ev !== row.ev || b.last !== row.last || (b.st !== undefined && b.st !== row.st) || (b.nv !== undefined && b.nv !== row.nv))) { rec.stopped = "diverged"; rec.divergedAt = msg; finished = false; }
+    msg++;
+  }
   if (finished) rec.stopped = "finished";
   rec.milestones = milestonesOf(sess().snapshot()?.live ?? {}, finished ? await read("seasonRetrospective", {}) : null, rt.registry.sandboxFor(user).engine.knowledge.knownTo("player" as never));
+  rec.milestones = { ...rec.milestones, "player-room changes": roomChanges, "game hours played": Math.round(gameHours) };
   await opts.after?.({ sess: sess(), engine: rt.registry.sandboxFor(user).engine, call });
   rec.finished = finished; rec.messages = msg; rec.week = week;
   const evs = events();
+  rec.eventCount = evs.length;
   for (const e of evs) {
     rec.eventTypes[e.type] = (rec.eventTypes[e.type] ?? 0) + 1;
+    if (e.feud) rec.eventTypes[`feud-${e.feud}`] = (rec.eventTypes[`feud-${e.feud}`] ?? 0) + 1; // ORW-1611 (ORW-48): a chore feud back on its sore point, and its boiling-over
     for (const f of Object.keys(e)) rec.eventFields[f] = (rec.eventFields[f] ?? 0) + 1;
     if (e.houseLife) {
       const a = String(e.houseLife.action);

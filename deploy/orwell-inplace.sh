@@ -115,10 +115,16 @@ orwell_inplace_switch() {
   cast="${ORWELL_UPDATE_CAST_ACTIVE_SECONDS:-120}"; [[ "$cast" =~ ^[0-9]{1,4}$ ]] || cast=120
   if declare -F _update_run_dir_ready >/dev/null; then _update_run_dir_ready || return 1; fi
   echo "==> switching to the new build with the game up (${scope}): the new pair starts beside the running one, then takes over between turns"
-  if out="$(python3 "${app}/deploy/orwell_switch.py" switch --scope "$scope" --run-dir "$run" --app-dir "$app" --from-sha "$from" \
-        --cast-active "$cast" --allowed-hosts "$(_inplace_env_value ALLOWED_HOSTS "$envf")")"; then
+  local rc=0 watch="${ORWELL_UPDATE_WATCH_SECONDS:-60}"; [[ "$watch" =~ ^[0-9]{1,4}$ ]] || watch=60
+  out="$(python3 "${app}/deploy/orwell_switch.py" switch --scope "$scope" --run-dir "$run" --app-dir "$app" --from-sha "$from" \
+        --cast-active "$cast" --watch-seconds "$watch" --allowed-hosts "$(_inplace_env_value ALLOWED_HOSTS "$envf")")" || rc=$?
+  if (( rc == 0 )); then
     echo "==> switched with the services up: ${out}"
     return 0
+  fi
+  if (( rc == 4 )); then   # switched, then the new build's first real turn failed: not a fall-back to a restart, the caller puts the previous build back
+    echo "WARN: switched, but the new build's first real turn failed: ${out}"
+    return 4
   fi
   echo "WARN: the in-place switch did not happen: ${out}"
   echo "      Falling back to the gap update (restart between turns)."

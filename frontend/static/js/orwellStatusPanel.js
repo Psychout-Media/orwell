@@ -680,14 +680,17 @@ import { onNarrowChange } from './platform.js';
     const W = window.OrwellWhen;
     const objEl = el.querySelector("#os-prem-obj-title");
     if (objEl) objEl.textContent = (W && W.premiereTitle(state)) || "Move-in night";
+    // ORW-1639: the one line under the title is the player's own place in the arrival queue while they wait outside (the engine's entrance view; never who else is still to come).
+    const leftEl = el.querySelector("#os-prem-left");
+    const queue = W && W.arrivalQueue ? W.arrivalQueue(state) : null;
+    if (leftEl) { leftEl.textContent = queue || ""; leftEl.hidden = !queue; }
     if (W && !W.showCastStrip(state)) { clearPremiereStrip(el); wrap.hidden = false; return; }
-    // No progress count and no still-to-meet list. Keep the elements in the DOM but empty/hidden; the roster
+    // No progress count and no still-to-meet list (the one line under the title is the player's own queue place, ORW-1639, above). The roster
     // strip is the only content now. (ORW-196: while the staged entrances run, tiles of houseguests who have
     // not walked in yet are dimmed; from the toast on every tile is lit.)
     const countEl = el.querySelector("#os-prem-count");
     if (countEl) countEl.textContent = "";
-    const leftEl = el.querySelector("#os-prem-left");
-    if (leftEl) { leftEl.textContent = ""; leftEl.hidden = true; }
+
     renderPremiereStrip(el, state); // the sixteen-tile cast roster strip
     wrap.hidden = false;
   }

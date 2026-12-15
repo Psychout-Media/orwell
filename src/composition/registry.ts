@@ -88,6 +88,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // content also interpolates raw ids + pathway slugs — wire the live public roster so the narrator
   // receives names ("Ada and Bo are getting close"), never `npc:8 and npc:14 are … · more or less#7`.
   outward.visible.setRoster(() => session.publicRoster());
+  outward.visible.setIdSalt(() => session.eventIdSalt()); // ORW-1624: outward event ids are opaque digests
   // Validated references (B39): a recorded interaction may only name LIVING houseguests — the session
   // knows who's still in the house (player + non-evicted NPCs).
   commands.setLivingProvider(() => session.livingIds());
@@ -99,7 +100,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // House presence (0049): recorded scenes are grounded in the live occupancy — co-present
   // houseguests witness them; occupants of adjacent rooms may overhear (both directions).
   commands.setPresenceProvider(() => session.sendTimeOccupancy());
-  commands.setSceneSink((ids) => session.noteConversationPartners(ids)); // ORW-212: who the player is talking to holds the room (calm presence)
+  commands.setSceneSink((ids, kind, about, eventId) => session.noteConversationPartners(ids, kind, about, eventId)); // ORW-212: who the player is talking to holds the room (calm presence)
+  commands.setFoldedSceneSink((ids, kind, about, eventId, aloneAtScene) => session.noteFoldedSceneKind(ids, kind, about, eventId, aloneAtScene)); // ORW-1604: a display-recorded scene's kind arrives with its fold: that is where it makes the talk private
   commands.setDiaryVisitSink(() => session.noteDiaryVisit(engine.events)); // ORW-668 (0210 C2): the house sees the player go to the Diary Room (no content crosses: the sink takes none)
   // ADR 0006: someone who has turned in for the night neither witnesses nor overhears a player scene.
   commands.setAwakeProvider(() => session.awakeIds());
@@ -137,6 +139,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // mirroring formCampaigns/advanceCampaign/campaignTilt — self-gated by the session's own campaign flag.
   commands.setPlayerTalkNote((withIds, kind, named, parties) => session.notePlayerTalk(withIds, kind, named, parties));
   commands.setPlayerCampaignFold((target, holder) => session.foldPlayerCampaignMove(target, holder));
+  commands.setPlayerFeudPitch((holder, about, direction, witnesses, parties, wear) => session.notePlayerFeudPitch(holder, about, direction, witnesses, parties, wear)); // ORW-1611 slice 2
   // #1419 — the player-side social-fatigue fold: a recorded scene's INITIATOR moves the needle
   // ASYMMETRICALLY when sleep-deprived (WARMING folds dampened, SOURING amplified — "harder to scheme
   // if you aren't sleeping"). Reads the session's Vault-free rest-deficit valence; returns {1,1} (a
@@ -484,7 +487,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
     });
     return id;
   });
-  const deps = { player: outward.player, admin: outward.admin, summary: outward.summary, commands, session, beatSeqNow: (): number => session.beatSeqNow() };
+  const deps = { player: outward.player, admin: outward.admin, summary: outward.summary, commands, session, beatSeqNow: (): number => session.beatSeqNow(), resolveFactId: (id: string): string => outward.visible.resolveOpaqueId(id, PLAYER) };
   // B58/audit E5: the admin's inspectable state mirrors the LIVE session's public facts (week,
   // phase, roles-only roster) — refreshed on every persisted mutation, never a never-updated stub.
   const syncAdmin = (): void => {
@@ -589,7 +592,8 @@ function importSnapshot(sb: UserSandbox, snap: SessionSnapshot): void {
   // first delta a resumed session serves (keyed on the resumed token) slices its tail instead of looping
   // on full-refresh. (`restore` clears the ring; events arrive only above, after it.)
   sb.session.seedDeltaBaseline();
-  sb.session.armRestoredMeetTheCast(); // ORW-800: an old save in the toast with no introduction record arms now (after the relationship layer is back)
+  sb.session.baselineRestoredJurySeats(); // ORW-1609 review: an old save's seated jurors are a jury-gossip baseline from the moment it loads, before any commit seats a newcomer
+    sb.session.armRestoredMeetTheCast(); // ORW-800: an old save in the toast with no introduction record arms now (after the relationship layer is back)
 }
 
 export class GameSessionRegistry {
