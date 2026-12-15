@@ -16,4 +16,10 @@ describe("ORW-1603 pure rules", () => {
     expect(partnerGoesWith({ toPuller: 0.8, toPlayer: 0.4 })).toBe(true);
     expect(partnerGoesWith({ toPuller: 0.55, toPlayer: 0.55 })).toBe(false); // the talk under way tips a tie to staying
   });
+  it("slice 3: the player's words asking them to stay tip a close case to staying, bounded: a partner far closer to the asker still goes", () => {
+    expect(partnerGoesWith({ toPuller: 0.7, toPlayer: 0.55 })).toBe(true);
+    expect(partnerGoesWith({ toPuller: 0.7, toPlayer: 0.55, askedToStay: true })).toBe(false);
+    expect(partnerGoesWith({ toPuller: 0.95, toPlayer: 0.4, askedToStay: true })).toBe(true);
+    expect(partnerGoesWith({ toPuller: 0.55, toPlayer: 0.55, askedToStay: true })).toBe(false); // ties still stay
+  });
 });
