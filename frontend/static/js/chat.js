@@ -1628,6 +1628,15 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // fetch. Dormant when the flag is off (byte-identical SSE path preserved).
       // ORW-44 S2 (Ryne: "drop it" - WebSocket only): the game build has NO SSE send path. Make sure the socket is up first (waits out an in-flight reconnect, forces one upgrade attempt for a
       // pre-game / per-tab-pending fallback); if it cannot be, the turn is refused below with a clear message instead of silently POSTing /api/chat_stream.
+      // ORW-1587: a flushed outbox send that is refused before it left the device goes back into the durable queue (retry cap, then 'Not delivered' + Retry), never into the composer.
+      const _requeueQueuedLine = _requeueOutboxItem;   // (an alias: the #891 source pin finds the SSE catch's own requeue call first)
+      const _keepQueuedSend = () => {
+        if (!_queuedClientMsgId) return false;
+        try {
+          if (!_requeueQueuedLine(_clientMsgId, msg, _userMsgEl, streamSessionId)) _markSendFailedById(_clientMsgId, msg, _userMsgEl, streamSessionId);
+          return true;
+        } catch (_) { return false; }
+      };
       const _wsOnlySend = _wsOnlyTransport();  // the operator's ORWELL_WS_TRANSPORT=0 rollback keeps the old SSE path
       if (_wsOnlySend && streamSessionId && !_wsChatActive()) {
         // ORW-406 slice 2: a socket that WAS live and is reconnecting (a release, a wifi hop) is waited out quietly (~45 s; the bubble reads "sending…", never an error); a page that never went live keeps the 8 s verdict.
@@ -1711,8 +1720,10 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
             }
           }
 
+          // ── ORW-1587: a QUEUED line (a flushed outbox send) refused before it left (the socket was not up yet after a reload) is not the player's composer text: keep it queued (capped, dedupe-armed) instead of bouncing it into the message box. ──
+          const _keptQueued = _keepQueuedSend();
           // ── Pre-stream refusal (stale-beat / forbidden / not-bound) — release the in-flight record so a later reload can't resurrect a turn the player already saw fail. Auto-retry is the only hold — once it's a client-visible refusal, drop the durable copy. ──
-          try { _outboxReleaseInflightSend(_clientMsgId); } catch (_) {}
+          if (!_keptQueued) { try { _outboxReleaseInflightSend(_clientMsgId); } catch (_) {} }
           _wsResetRound();
           if (clearResponseTimeout) clearResponseTimeout();
           try { if (spinner) spinner.destroy(); } catch (_) {}
@@ -1721,10 +1732,12 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
 
           // ── #1878: restore composer text + visible notice when auto-retry failed or wasn't stale-beat ──
           // The player's text was in _finalMsgWithInject. Restore the composer so they don't have to retype.
-          try {
-            const msgEl = document.getElementById('message');
-            if (msgEl) msgEl.value = _finalMsgWithInject;
-          } catch (_) {}
+          if (!_keptQueued) {
+            try {
+              const msgEl = document.getElementById('message');
+              if (msgEl) msgEl.value = _finalMsgWithInject;
+            } catch (_) {}
+          }
 
           try { await softReloadHistory(streamSessionId); } catch (_) {}
           return;
@@ -1733,11 +1746,14 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
 
       if (_wsOnlySend) {
         // ORW-44 S2: the live connection is down and could not be brought up. Refuse the send cleanly: nothing was sent, so give the text back, drop the optimistic bubble and say why.
-        try { _outboxReleaseInflightSend(_clientMsgId); } catch (_) {}
+        // ORW-1587: a queued line stays queued (its bubble kept); only a composer send gives its text back.
+        const _keptQueuedWs = _keepQueuedSend();
+        if (!_keptQueuedWs) { try { _outboxReleaseInflightSend(_clientMsgId); } catch (_) {} }
         if (clearResponseTimeout) clearResponseTimeout();
         try { if (spinner) spinner.destroy(); } catch (_) {}
         if (chatState._streamSessionId === streamSessionId) chatState._streamSessionId = null;
         try { if (holder) holder.remove(); } catch (_) {}
+        if (_keptQueuedWs) return;
         try { if (_userMsgEl) _userMsgEl.remove(); } catch (_) {}
         try { const msgEl = document.getElementById('message'); if (msgEl) msgEl.value = _finalMsgWithInject; } catch (_) {}
         try { uiModule.showToast('This network blocks the live connection Orwell needs to play. Your message is back in the box - try again on another network.', 7000); } catch (_) {}
