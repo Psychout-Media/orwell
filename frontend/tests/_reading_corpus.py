@@ -129,6 +129,15 @@ SOCIAL_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1541_socia
 SOCIAL_KINDS = {"confront", "accuse-tie", "confide", "expose", "trade"}
 
 
+NEAR_MISS_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1300_near_misses.json")
+
+
+def near_miss_rows() -> list:
+    """ORW-1300: a small separate set (not part of the pinned 200): near misses that must commit nothing, plus a few plain controls that must commit."""
+    with open(NEAR_MISS_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
 def social_rows() -> list:
     """ORW-1541: the labelled social-act rows (confront, accuse-tie, confide, expose, trade, a proposed alliance) and the near misses that must not read as them."""
     with open(SOCIAL_PATH, encoding="utf-8") as fh:

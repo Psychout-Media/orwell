@@ -25,34 +25,15 @@ def test_direct_applied_is_bound_before_the_round_loop():
 
 
 @pytest.mark.parametrize("text", ["Nice to meet you all, my name is Ryne.", "Cheese and coffee, you are my kind of people", "I dont really want to pick yet, I would rather wait"])
-def test_talk_with_nothing_to_ground_never_spends_a_call(text):
-    assert af.can_commit_nothing(af.clean_text(text), ROOMS, CTX) is True
+def test_talk_with_nothing_to_ground_is_still_read_by_the_model(text):
+    """ORW-1300 (TC-3.12): the no-call pre-filters (cue, ungrounded) are gone, so no pattern decides a message is not an act: the round is made, and the model's noAction commits nothing."""
     calls = []
 
     async def call(**k):
         calls.append(k)
-        return []
+        return [{"name": "noAction", "arguments": {}}]
     d = asyncio.run(af.decide(text, ROOMS, ctx=CTX, fence="", call=call))
-    assert calls == [] and d["outcome"] in ("skipped:ungrounded", "skipped:no-cue")
-
-
-@pytest.mark.parametrize("text", ["I head to the kitchen", "let's look for Levi", "going to bedroom A", "I go outside to the yard"])
-def test_a_message_that_grounds_a_room_or_a_person_still_gets_the_call(text):
-    assert af.can_commit_nothing(af.clean_text(text), ROOMS, CTX) is False
-
-
-def test_an_offered_step_answer_or_sleep_keeps_the_call():
-    ctx = dict(CTX, pending_kind="deal-offer")
-    assert af.can_commit_nothing("yes", ROOMS, ctx) is False
-    ctx = dict(CTX, sleep_ok=True)
-    assert af.can_commit_nothing("I am going to bed now", ROOMS, ctx) is False
-    assert af.can_commit_nothing("Hello everyone", ROOMS, ctx) is True
-
-
-def test_the_prefilter_never_skips_what_the_validator_could_commit():
-    """By construction: for every text the validator could commit a move/bed/search for (a room or name in the words), the filter keeps the call."""
-    for room, words in (("kitchen", "the kitchen"), ("backyard", "the yard"), ("bathroom", "the toilet"), ("lounge", "the lounge"), ("bedroom-b", "bedroom B")):
-        assert af.can_commit_nothing("I go to " + words, ROOMS, CTX) is False, room
+    assert len(calls) == 1 and d["outcome"] == "noAction" and d["acts"] == []
 
 
 class _Eng:
@@ -125,6 +106,8 @@ def test_scheduled_flow_is_reported_but_never_changes_the_driver(led):
     assert led.scheduled_flow_belts({"auto-record-scene": 1, "forced-advance:stall": 1}) == []  # nothing that replaces a player act or a narrator call is ever scheduled flow
 
 
-def test_a_bed_claim_in_the_room_the_player_stands_in_keeps_the_call_only_in_a_bedroom():
-    assert af.can_commit_nothing("I claim a bed in this room", ROOMS, dict(CTX, here="bedroom-b")) is False
-    assert af.can_commit_nothing("I claim a bed in this room", ROOMS, dict(CTX, here="living-room")) is True  # a move there is already-there, a bed needs a bedroom
+def test_a_bed_claim_in_the_room_the_player_stands_in_is_grounded_only_in_a_bedroom():
+    """ORW-1300: the ungrounded pre-filter is gone; the validator's own id check still decides what the model's call may commit ('this room' grounds a bed only in a bedroom the player stands in)."""
+    claim = [{"name": "claimBed", "arguments": {"room": "bedroom-b", "kind": "any"}}]
+    assert af.validate_calls(claim, text="I claim a bed in this room", rooms=ROOMS, ctx=dict(CTX, here="bedroom-b")) == [("claimBed", {"room": "bedroom-b", "kind": "any"})]
+    assert af.validate_calls(claim, text="I claim a bed in this room", rooms=ROOMS, ctx=dict(CTX, here="living-room")) == []

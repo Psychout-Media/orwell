@@ -89,9 +89,11 @@ CASES = [
     ("acted-direct-only", "acted", "I head to the kitchen.", [{"name": "moveTo", "args": {"rooms": ["kitchen"]}}], False),
     ("acted-plus-narrator-tool", "acted", "I walk over to the dining room.", [{"name": "moveTo", "args": {"rooms": ["dining-room"]}}], True),
     ("noAction", "noAction", "I wonder what is going on in the kitchen right now.", [], False),
-    ("skipped-no-cue", "skipped:no-cue", "Nice to meet you all.", None, False),
-    ("skipped-ungrounded", "skipped:ungrounded", "Hello everyone, how is the day going?", None, False),
-    ("prefilter-skip", "skipped:ooc", "ooc: brb one minute", None, False),
+    # ORW-1300: no cue, ungrounded or ooc pre-filter: these now go to the model round, which answers noAction; only a message that is EMPTY once the asides are stripped is skipped
+    ("no-cue-is-read", "noAction", "Nice to meet you all.", [], False),
+    ("ungrounded-is-read", "noAction", "Hello everyone, how is the day going?", [], False),
+    ("ooc-is-read", "noAction", "ooc: brb one minute", [], False),
+    ("aside-only-skip", "skipped:empty", "((brb one minute))", None, False),
 ]
 
 

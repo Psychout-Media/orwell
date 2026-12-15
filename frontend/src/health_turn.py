@@ -17,6 +17,15 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 HEALTH_USER = "orwell-health-check"
+# ORW-1593: owners that are not a player and never have a game or endpoints (the update's health turn, and the internal/system stamps the app gives its own calls).
+# Their turns must not count as soft failures. None / "" are NOT here: with auth off that is the real player.
+SYNTHETIC_OWNERS = frozenset({HEALTH_USER, "internal-tool", "api", "demo", "system"})
+
+
+def is_synthetic_owner(owner) -> bool:
+    return isinstance(owner, str) and owner in SYNTHETIC_OWNERS
+
+
 REPLY = "This is the update health check."
 _canned: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("orwell_health_canned", default=None)
 
