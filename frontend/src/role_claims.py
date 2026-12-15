@@ -99,6 +99,7 @@ _CUES: "list[tuple]" = [  # (role, regex, bind, gap[, dash_ok])
 ]
 
 # ballots — a READOUT of the secret ballot, judged only against the ENGINE's revealed-ballot count (unit-level, no binding)
+_BALLOT_LABEL_RE = re.compile(r"^(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|next|last|final|another)\s+(?:ballot|vote)\s*[.:!…]*$", re.IGNORECASE)  # ORW-735
 _BALLOT_RE = re.compile(
     r"\b(?:votes?|ballots?)\s+(?:for|to\s+evict)\b|\bvote\s+to\s+evict\b|\b(?:last|final|next|first|second|third)\s+(?:vote|ballot)\b|"
     r"\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen)\s+votes?\b|"
@@ -428,6 +429,12 @@ def screen_role_units(text: str, sig: dict, carry: Optional[dict] = None):
             if not unit.strip():
                 if orig:
                     kept.append(orig)
+                continue
+            if phase.startswith(_BALLOT_PHASES) and sig.get("evictionBallots") == 0 and _BALLOT_LABEL_RE.match(unit.strip(" \t*_\"\u201c\u201d")):
+                # ORW-735 (W2-11): the bare ordinal that introduced a readout ("First ballot.") goes with the readout the engine had not revealed yet; alone it is a label with no ballot
+                stripped.append({"unit": orig, "roles": ["ballot"], "reason": "ballot label before the engine revealed any ballot"})
+                drop_closers = True
+                quote_dropped = (orig.count('"') % 2 == 1) or (orig.count("\u201c") > orig.count("\u201d"))
                 continue
             drop_closers = False
             inst = cue_instances(unit, phase)
