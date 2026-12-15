@@ -452,8 +452,11 @@ def is_search_order(text: str, who: str) -> bool:
 
 
 # ── validation of what the model answered ─────────────────────────────────────────────────────
-def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
-    """[(tool, args)] to commit, in order; [] means commit nothing (noAction, any doubt, any invalid call, a tool not offered this turn)."""
+def validate_calls(calls, *, text: str, rooms, ctx: dict, words: bool = True) -> list:
+    """[(tool, args)] to commit, in order; [] means commit nothing (noAction, any doubt, any invalid call, a tool not offered this turn).
+    ORW-1649 `words=False` (the reading's acts, Coordinator ruling option A): FACTS only, nothing checked against the player's words. A room must be a real room of the house, a houseguest must be on the
+    roster, sleep is last, a step answer stands alone; the room-in-the-words, the search-order and the invitation-refusal word checks, and the room word-order check, are off. The reading's own precision
+    is the gate there (measured on the dev near-miss set), not a pattern on the words. The forced round (`decide`) keeps `words=True`."""
     if not isinstance(calls, list) or not calls:
         return []
     o = offered(ctx)
@@ -469,9 +472,9 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
             who = str(args.get("who") or "").strip()[:60]
             people = [str(x) for x in (ctx.get("people") or [])]
             match = next((x for x in people if who and (who.lower() == x.lower() or who.lower() == x.split()[0].lower())), None)
-            if not o["search"] or not match or not re.search(r"(?<![\w'])" + re.escape(match.split()[0].lower()) + r"(?![\w'])", strip_quotes(text).lower()):
-                return []  # a search names a houseguest who is in the house AND in the player's own words
-            if not is_search_order(text, match):
+            if not o["search"] or not match or (words and not re.search(r"(?<![\w'])" + re.escape(match.split()[0].lower()) + r"(?![\w'])", strip_quotes(text).lower())):
+                return []  # a search names a houseguest who is in the house AND (forced round) in the player's own words
+            if words and not is_search_order(text, match):
                 continue  # ORW-1135: and the words are an order to look for them (or a where-is), not a question about them: this call is dropped, the move or bed call beside it still stands
             out.append(("search", {"who": match}))
         elif name == "moveTo":
@@ -480,7 +483,7 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
                 return []
             for rm in route:
                 room = str(rm or "").strip().lower()
-                if room not in present or not (grounded_strict(room, text, ctx.get("room_names")) or (grounded_ctx(room, text, ctx) and (room not in BEDROOMS or room == ctx.get("here")))):
+                if room not in present or (words and not (grounded_strict(room, text, ctx.get("room_names")) or (grounded_ctx(room, text, ctx) and (room not in BEDROOMS or room == ctx.get("here"))))):
                     return []
                 if out and out[-1] == ("moveTo", {"room": room}):
                     continue
@@ -493,7 +496,7 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
             out.append(("claimBed", {"room": room, "kind": kind}))
         elif name == "followInvite":
             inv = ctx.get("invite")
-            if not o["follow"] or not isinstance(inv, dict) or accept_vetoed(text, ctx):
+            if not o["follow"] or not isinstance(inv, dict) or (words and accept_vetoed(text, ctx)):
                 return []
             out.append(("followInvite", {"id": inv["id"], "room": inv.get("room"), "source": inv.get("source")}))
         elif name == "turnIn":
@@ -527,11 +530,12 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
         return []  # sleep is always the last thing the player did
     here = ctx.get("here")
     out = [a for a in out if not (a[0] == "moveTo" and a[1]["room"] == here)]  # already there: no act (the engine would no-op it)
-    moves = [a["room"] for t, a in out if t == "moveTo"]
-    named = rooms_named(text, ctx.get("room_names"))
-    idx = [named.index(r) for r in moves if r in named]
-    if idx != sorted(idx):
-        return []  # the moves must follow the order the words name the rooms
+    if words:
+        moves = [a["room"] for t, a in out if t == "moveTo"]
+        named = rooms_named(text, ctx.get("room_names"))
+        idx = [named.index(r) for r in moves if r in named]
+        if idx != sorted(idx):
+            return []  # the moves must follow the order the words name the rooms
     return out[:MAX_ACTS]
 
 
@@ -895,7 +899,8 @@ def calls_from_reading(proposals: Any, *, ctx: dict, roster: dict) -> list:
 
 
 def decide_from_reading(text: str, rooms, *, ctx: dict, proposals: Any, roster: dict) -> dict:
-    """ORW-1649: act-first's decision taken from the turn's ONE reading (no model call). Same skips, the same accept_intent and the same validators as `decide`; the calls come from `calls_from_reading`.
+    """ORW-1649: act-first's decision taken from the turn's ONE reading (no model call). Same skips and accept_intent as `decide`; the calls come from `calls_from_reading` and are checked on FACTS only
+    (`validate_calls(words=False)`: real rooms, roster houseguests, sleep last; `ctx['sleep_ok']` is the board alone on this path).
     Returns {"acts", "outcome", "latencyMs", "source": "reading"}; outcome acted | noAction | skipped:<reason>. Never raises."""
     why = nothing_to_read(text)
     if why is None and ctx.get("pending_kind") and ctx.get("pending_kind") not in (WATCH_STEP, *COMP_KINDS, "deal-offer"):
@@ -910,7 +915,7 @@ def decide_from_reading(text: str, rooms, *, ctx: dict, proposals: Any, roster: 
         return {"acts": [], "outcome": f"skipped:{why}", "latencyMs": 0.0, "source": "reading"}
     try:
         calls = calls_from_reading(proposals, ctx=ctx, roster=roster)
-        acts = validate_calls(calls, text=clean_text(text), rooms=rooms, ctx=ctx)
+        acts = validate_calls(calls, text=clean_text(text), rooms=rooms, ctx=ctx, words=False)  # ORW-1649 option A: facts only
     except Exception as e:  # failsoft-ok: act-first-fail-soft - a malformed reading commits nothing; the ordinary path runs
         logger.warning("[orwell] act-first from the reading failed (fail-soft): %s", type(e).__name__)
         acts = []

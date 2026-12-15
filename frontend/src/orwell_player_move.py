@@ -884,6 +884,7 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
             roster = {str(h.get("id")): str(h.get("name")) for h in ((state or {}).get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name")
                       and str(h.get("status") or "active") == "active"} if isinstance(state, dict) else {}
             ctx.setdefault("roster", roster)
+            ctx["sleep_ok"] = bool(_bedtime_board_allows(status))  # ORW-1649 option A: the board only; whether the words mean sleep is the reading's read, not a pattern
             d = af.decide_from_reading(text, _HOUSE_ROOMS, ctx=ctx, proposals=reading.get("proposals"), roster=roster)
             try:
                 from src import orwell_sync_ledger as _led

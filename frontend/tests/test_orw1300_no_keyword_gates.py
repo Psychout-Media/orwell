@@ -109,29 +109,14 @@ def test_1184_the_reading_alone_moves_the_player_whatever_the_wording(_on):
     assert ok is True and _on == ["kitchen"]
 
 
-def test_1186_the_reading_alone_starts_a_search(_on):
-    ok, eng = _dispose("I'm off looking for Kai", [P("search", ids=["hg1"])])
+def test_1186_the_reading_alone_starts_a_search_with_no_cue_word_in_the_words(_on):
+    ok, eng = _dispose("somebody get me Kai", [P("search", ids=["hg1"])])
     assert ok is True and any("I look for Kai Lorn" in c[0] for c in eng.calls)
 
 
-def test_1186_since_orw1649_a_search_the_words_do_not_order_is_dropped_by_the_search_order_check(_on):
-    # ORW-1649 (Coordinator ruling): the reading's own commits go through act-first's validators too, so "somebody get me Kai" (no order the search-order check knows) commits nothing here and the
-    # ordinary paths run. A known cost against the ORW-1186 row; the search-order check's own follow-on owns it.
-    ok, eng = _dispose("somebody get me Kai", [P("search", ids=["hg1"])])
-    assert ok is False and not any("I look for" in c[0] for c in eng.calls)
-
-
-def test_1187_the_reading_alone_turns_the_player_in(_on):
-    ok, _ = _dispose("ok, I'm going to sleep now", [P("bed")], Eng("night"))
-    assert ok is True and af.take_stash("u")["pending"] == [("turnIn", {})]
-
-
-def test_1187_since_orw1649_a_sleep_the_bed_check_does_not_read_is_dropped(_on):
-    # ORW-1649 (Coordinator ruling): the bed check (bed-intent, kept until its follow-on) now also guards the reading's own turnIn, so a sleep said with no bed words commits nothing here. Known cost
-    # against the ORW-1187 row; the bed-intent follow-on owns it.
+def test_1187_the_reading_alone_turns_the_player_in_when_the_words_have_no_bed_pattern(_on):
     ok, _ = _dispose("shutting my eyes until morning", [P("bed")], Eng("night"))
-    st = af.take_stash("u")
-    assert ok is False and not (st and st.get("pending"))
+    assert ok is True and af.take_stash("u")["pending"] == [("turnIn", {})]
 
 
 def test_fail_soft_a_failed_reading_leaves_the_turn_to_the_ordinary_path(_on):

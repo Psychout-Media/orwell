@@ -1,8 +1,12 @@
 """ORW-1649: act-first takes its answer from the turn's ONE reading call; the second serial model round before the narrator goes.
 
-On a turn the reading read, `act_first_before_narrator` builds act-first's tool calls from the reading's proposals and runs them through the same validators (`validate_calls`: a room named in the
-player's own words, a houseguest on the roster and named, sleep last, the search-order check) and the same engine commit. Its own forced model round (`act_first.decide`) is not awaited. A turn
-with no reading, or one whose reading did not come back, keeps today's floor (the forced round). Stubbed model and engine; roles only; no real model is called."""
+On a turn the reading read, `act_first_before_narrator` builds act-first's tool calls from the reading's proposals and checks them on FACTS only (Coordinator ruling, option A: `validate_calls(words=False)`:
+a real room of the house, a houseguest on the roster, sleep last, the board), then the same engine commit. The reading's own commits (`reading_dispose.checked_acts`) take the same fact checks. Nothing is
+checked against the player's words on either path: what the player meant is the reading's read. Its own forced model round (`act_first.decide`) is not awaited. A turn with no reading, or one whose
+reading failed (other than a timeout), keeps today's floor (the forced round); a timed-out reading goes straight to the engine's text parser.
+
+THE GATE for near-misses ("I slept badly", "I'm not going anywhere") is the reading's precision on the dev near-miss set (`reading-nearmiss-requested`): bed wrong commits must be 0. Here the reading reads them
+as talk / other and nothing is committed. Stubbed model and engine; roles only; no real model is called."""
 import asyncio
 import importlib
 import inspect
@@ -143,21 +147,28 @@ def test_talk_beside_a_move_does_not_cancel_the_move(env):
     assert owned is True and env == ["kitchen"] and spy.seen == []
 
 
-# ── (3) near-misses: the reading is wrong the way a keyword would be; only the validators drop it ───────────────────────────────
+# ── (3) near-misses: the reading reads them as talk / other, and nothing is committed (the precision is the reading's; the dev near-miss set is the gate) ──────────
 @pytest.mark.parametrize("text,props", [
-    ("I slept badly", [P("bed")]),                                      # "slept": a past night, not a sleep now (the bed check of the board / the player's words drops it)
-    ("I'm not going anywhere", [P("move", room="kitchen")]),            # no room in the words: the room check drops it
-    ("the kitchen smells awful from here", [P("move", room="backyard")]),  # a room the words never name
-    ("where does Kai sleep?", [P("search", ids=["hg1"])]),              # a question about a houseguest is never a search order
-    ("did you find Kai earlier?", [P("search", ids=["hg1"])]),
-    ("I'm off to bed in the kitchen", [P("bed"), P("move", room="kitchen")]),  # sleep is always the last act
+    ("I slept badly", [P("talk")]),
+    ("I slept badly", [P("other")]),
+    ("I'm not going anywhere", [P("talk")]),
+    ("I'm not going anywhere", [P("other")]),
 ])
-def test_near_misses_commit_nothing_even_when_the_reading_is_wrong(env, text, props):
-    owned, eng, spy = _turn(text, props, eng=Eng("night"))  # night: the board allows a bed, so only the checks on the words drop a wrong one
+def test_near_misses_the_reading_reads_as_talk_or_other_commit_nothing(env, text, props):
+    owned, eng, spy = _turn(text, props, eng=Eng("night"))
     assert owned is False and spy.seen == [] and env == []
-    assert not any("look for" in c[0] for c in eng.calls)
     st = af.take_stash(U)
     assert st is not None and st["done"] == [] and st["pending"] == []
+
+
+def test_sleep_is_always_the_last_act(env):
+    owned, _eng, spy = _turn("bed, then the kitchen", [P("bed"), P("move", room="kitchen")], eng=Eng("night"))
+    assert owned is False and spy.seen == [] and env == []
+
+
+def test_a_bed_the_board_does_not_allow_is_dropped_on_the_act_first_path(env):
+    owned, _eng, spy = _turn("ok I'm going to sleep now", [P("bed")], eng=Eng("afternoon"))
+    assert owned is False and spy.seen == [] and af.take_stash(U)["pending"] == []
 
 
 def test_a_search_for_someone_not_on_the_roster_is_dropped(env):
@@ -271,24 +282,36 @@ def _both(text, props, *, tod="night"):
 
 
 @pytest.mark.parametrize("text,props", [
-    ("I slept badly", [P("bed")]),                          # row 118: how they slept is no bed
-    ("I'm not going anywhere", [P("move", room="kitchen")]),
+    ("I slept badly", [P("talk")]),          # row 118: how they slept is no bed; the reading reads it so (the dev near-miss set is the gate)
+    ("I'm not going anywhere", [P("other")]),
 ])
-def test_near_misses_commit_nothing_on_either_path(env, text, props):
+def test_near_misses_read_as_talk_or_other_commit_nothing_on_either_path(env, text, props):
     owned, af_owned, eng, st = _both(text, props)
     assert owned is False and af_owned is False and env == []
     assert not (st and (st.get("done") or st.get("pending")))
 
 
-def test_checked_acts_drops_a_bed_the_words_do_not_say_and_a_room_they_do_not_name():
+def test_checked_acts_checks_facts_never_the_players_words():
     kw = dict(here="living-room", names=None, roster=ROSTER)
-    assert rd.checked_acts([("turnIn", {})], text="I slept badly", sleep_ok=False, **kw) is False
-    assert rd.checked_acts([("moveTo", {"room": "kitchen"})], text="I'm not going anywhere", **kw) is False
-    assert rd.checked_acts([("moveTo", {"room": "kitchen"})], text="I head to the kitchen", **kw) is True
-    assert rd.checked_acts([("moveTo", {"room": "kitchen"}), ("turnIn", {})], text="kitchen, then bed", sleep_ok=True, **kw) is True
-    assert rd.checked_acts([("turnIn", {}), ("moveTo", {"room": "kitchen"})], text="bed, then the kitchen", sleep_ok=True, **kw) is False  # sleep is last
-    assert rd.checked_acts([("moveTo", {"room": "backyard"})], text="I'll go find some company", company="backyard", **kw) is True  # the engine's choice of room
-    assert rd.checked_acts([("nap", {"hours": 2.0})], text="I take a nap for a couple of hours", nap_ok=True, **kw) is True
+    assert rd.checked_acts([("moveTo", {"room": "kitchen"})], text="I go grab a snack from the fridge", **kw) is True  # ORW-1347: a room by meaning stands
+    assert rd.checked_acts([("search", {"who": "Kai Lorn"})], text="somebody get me Kai", **kw) is True  # ORW-1186
+    assert rd.checked_acts([("turnIn", {})], text="shutting my eyes until morning", **kw) is True  # ORW-1187 (the board was applied before)
+    assert rd.checked_acts([("moveTo", {"room": "kitchen"}), ("turnIn", {})], text="x", **kw) is True
+    assert rd.checked_acts([("turnIn", {}), ("moveTo", {"room": "kitchen"})], text="x", **kw) is False  # sleep is last
+    assert rd.checked_acts([("moveTo", {"room": "the-moon"})], text="x", **kw) is False  # not a room of the house
+    assert rd.checked_acts([("search", {"who": "Nobody Known"})], text="x", **kw) is False  # not on the roster
+    assert rd.checked_acts([("moveTo", {"room": "backyard"})], text="x", company="backyard", **kw) is True
+    assert rd.checked_acts([("nap", {"hours": 2.0})], text="x", **kw) is True
+
+
+def test_a_room_by_meaning_commits_on_the_dispose_path(env):
+    owned, _af_owned, _eng, _st = _both("I go grab a snack from the fridge", [P("move", room="kitchen")])
+    assert owned is True and env == ["kitchen"]
+
+
+def test_a_room_by_meaning_commits_on_the_act_first_path(env):
+    owned, af_owned, _eng, _st = _both("the fridge, then out by the pool", [P("move", room="kitchen"), P("move", room="lounge")])
+    assert owned is False and af_owned is True and env == ["kitchen", "lounge"]
 
 
 @pytest.mark.parametrize("text,props,check", [

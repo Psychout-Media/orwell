@@ -233,15 +233,15 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str], company: Op
     return acts
 
 
-#: ORW-1649: the acts this module commits itself that act-first's validators can check (follow / followInvite / escort have their own engine checks).
+#: ORW-1649: the acts this module commits itself that act-first's fact checks cover (follow / followInvite / escort have their own engine checks).
 _CHECKED = frozenset({"moveTo", "search", "turnIn", "nap"})
 
 
-def checked_acts(acts: list, *, text: Any, here: Optional[str], names: Any, roster: dict, pending_kind: str = "", sleep_ok: bool = False, nap_ok: bool = False, company: Optional[str] = None) -> bool:
-    """ORW-1649: True when every move, search and bed the reading would commit passes act-first's own validators (`act_first.validate_calls`): the room named in the player's words, the houseguest on the
-    roster and named, the search an order (not a question about them), sleep only when the words say it now (`sleep_ok`, the bed check; for a daytime nap `nap_ok`, the nap or bed check) and always last, the rooms in the order the words name them.
-    The board was already applied (a turnIn here is a night the board allows; a nap a day it allows). A walk to where the company is (a nameless search) is the engine's choice of room, not the player's
-    words, and is not room-checked. False on any drop: the caller then commits nothing and the ordinary paths run. Never raises (an error is a drop)."""
+def checked_acts(acts: list, *, text: Any, here: Optional[str], names: Any, roster: dict, pending_kind: str = "", company: Optional[str] = None) -> bool:
+    """ORW-1649 (Coordinator ruling, option A): True when every move, search and bed the reading would commit passes act-first's FACT checks (`act_first.validate_calls(words=False)`): a real room of the
+    house, a houseguest on the roster, sleep always last, nothing a binding card holds. Nothing is checked against the player's words: what they meant is the reading's read (ORW-1347 rooms by meaning
+    stand), and its precision is measured on the dev near-miss set. The board was already applied (a turnIn here is a night it allows; a nap a day it allows). A walk to where the company is (a nameless
+    search) is the engine's own choice of room. False on any drop: the caller commits nothing and the ordinary paths run. Never raises (an error is a drop)."""
     try:
         from src import act_first as af
         calls: list = []
@@ -255,14 +255,13 @@ def checked_acts(acts: list, *, text: Any, here: Optional[str], names: Any, rost
             elif tool == "search":
                 calls.append({"name": "search", "arguments": {"who": args.get("who")}})
                 want.append(("search", args.get("who")))
-            else:  # turnIn or nap: both are the player going to sleep now
+            else:  # turnIn or nap: the player going to sleep now (the board already allowed it)
                 calls.append({"name": "turnIn", "arguments": {}})
                 want.append(("turnIn", None))
         if not calls:
             return True
-        napping = any(t == "nap" for t, _a in acts)
-        ctx = {"pending_kind": pending_kind or None, "here": here, "people": list(roster.values()), "room_names": names, "sleep_ok": bool(nap_ok if napping else sleep_ok)}
-        got = af.validate_calls(calls, text=af.clean_text(text), rooms=list(_house_rooms()), ctx=ctx)
+        ctx = {"pending_kind": pending_kind or None, "here": here, "people": list(roster.values()), "room_names": names, "sleep_ok": True}
+        got = af.validate_calls(calls, text=af.clean_text(text), rooms=list(_house_rooms()), ctx=ctx, words=False)
         return [(t, a.get("room") if t == "moveTo" else a.get("who") if t == "search" else None) for t, a in got] == want
     except Exception as exc:  # failsoft-ok: a check that cannot run commits nothing; the ordinary paths run
         logger.warning("[reading-dispose] act checks failed (fail-soft): %s", type(exc).__name__)
@@ -745,16 +744,15 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
                 return False
         from routes import chat_helpers as _ch
         names = _season_room_names(user) or _ch.room_names_of(wa)
-        from src.agent_loop import _player_means_bed_now, _player_means_nap
         nameless = any(isinstance(p, dict) and p.get("kind") == "search" and not ((p.get("targets") or {}).get("ids")) for p in res.get("proposals") or [])
         if not checked_acts(acts, text=text, here=here, names=names, roster=roster, pending_kind=(pend.get("kind") or "").strip() if isinstance(pend, dict) else "",
-                            sleep_ok=_player_means_bed_now(text, user), nap_ok=_player_means_nap(text) or _player_means_bed_now(text, user), company=company_room(wa) if nameless else None):
+                            company=company_room(wa) if nameless else None):
             try:
                 from src import orwell_sync_ledger as _led
                 _led.note_counter(user, "reading-dispose-check-dropped", 1)
             except Exception:  # failsoft-ok: telemetry only
                 pass
-            logger.info("[reading-dispose] act-first checks dropped %s: the ordinary paths run", [a[0] for a in acts])  # no content
+            logger.info("[reading-dispose] act-first fact checks dropped %s: the ordinary paths run", [a[0] for a in acts])  # no content
             return False
         await pm.commit_acts(acts, text=text, user=user, client_msg_id=client_msg_id, engine=engine, here=here, names=names, ctx={"roster": roster},
                              previous_reply=previous_reply, outcome="reading")
