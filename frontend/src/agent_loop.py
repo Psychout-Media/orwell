@@ -8103,10 +8103,13 @@ def _count_spoken_for(text: str, owner, player_msg, state=None, in_quote: bool =
         return
     try:
         from src import engine_read_cache, player_voice_guard as _pvg
-        _st = engine_read_cache.peek("getGameState", owner, fields=("started",))
+        _st = engine_read_cache.peek("getGameState", owner, fields=("started", "house"))
         if not isinstance(_st, dict) or not _st.get("started"):
             return
-        found = _pvg.spoken_for(text, player_msg, _pvg.PlayerVoiceState(), in_quote=in_quote)
+        # ORW-1618: the same cast the promoted `player-voice` rule reads from the snapshot's house list, so both judge a name alike
+        from src import one_check as _oc
+        _cast = _oc._names(_st.get("house"))
+        found = _pvg.spoken_for(text, player_msg, _pvg.PlayerVoiceState(), in_quote=in_quote, cast=_cast or None)
         if found:
             _note_belt(owner, "player-spoken-for", len(found))
     except Exception:  # failsoft-ok: telemetry must never hurt the turn
