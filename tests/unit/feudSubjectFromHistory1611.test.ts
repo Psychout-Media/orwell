@@ -15,10 +15,15 @@ describe("the feud subject comes from the pair's own history first (ORW-1611)", 
   });
 
   it("on played seasons a pair that clashed in front of the player quarrels about THAT clash; a pair with no history keeps its routines", async () => {
-    let fromHistory = 0, fromRoutines = 0;
-    for (const seed of [8, 11, 3, 5, 2]) {
+    let fromHistory = 0, fromRoutines = 0, played = 0;
+    // ORW-1645 pattern: play seasons in a fixed order until BOTH kinds of feud have shown, count only what a season reaches, and fail only on "never reached" at the bound.
+    // (A hard-picked seed list broke every time a gameplay change reseeded the played houses.)
+    const SEEDS = [8, 11, 3, 5, 2, 1, 4, 6, 7, 9, 10, 12, 13, 14, 15, 16], BOUND = 14;
+    for (const seed of SEEDS) {
+      if ((fromHistory > 0 && fromRoutines > 0) || played >= BOUND) break;
       let sess: Any;
       await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 8, onStep: (s) => { sess = s; } });
+      played++;
       const events = sess.record.events() as Any[];
       for (const [key, r] of Object.entries((sess.live.choreFeuds ?? {}) as Record<string, { subject?: string; fromHistory?: true; picks?: string[] }>)) {
         const [a, b] = key.split("|");
@@ -33,7 +38,7 @@ describe("the feud subject comes from the pair's own history first (ORW-1611)", 
         }
       }
     }
-    expect(fromHistory, "some feud is about an earlier clash the player saw").toBeGreaterThan(0);
-    expect(fromRoutines, "a pair with no history still gets a routine subject").toBeGreaterThan(0);
+    expect(fromHistory, `some feud is about an earlier clash the player saw (never reached in ${played} seasons)`).toBeGreaterThan(0);
+    expect(fromRoutines, `a pair with no history still gets a routine subject (never reached in ${played} seasons)`).toBeGreaterThan(0);
   }, 1_800_000);
 });
