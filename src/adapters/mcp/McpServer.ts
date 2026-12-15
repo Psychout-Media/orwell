@@ -42,6 +42,8 @@ export interface McpDeps {
   session: GameSession;
   /** A29 - the closed-set beatSeq now (optional: test harnesses that never wire it get no token echo). */
   beatSeqNow?: () => number;
+  /** ORW-1624: the engine id behind a projected (opaque) fact id, for the tools that cite one (confront, exposeSecret, tradeSecret). Absent: ids pass through unchanged. */
+  resolveFactId?: (id: string) => string;
 }
 
 /**
@@ -550,6 +552,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       return;
     case "recordToastsShown":
       if (!Array.isArray(args["names"]) || args["names"].length > 20 || !args["names"].every(isStr)) refuse("names", "at most 20 houseguest display names"); // ORW-1573
+      if (args["phase"] !== undefined && args["phase"] !== "draft" && args["phase"] !== "final") refuse("phase", "draft or final"); // ORW-1616
       return;
     case "recordNarrationUse":
       // ORW-510: shape guard only (one string); the engine bounds and reads it.
@@ -736,6 +739,13 @@ export class McpServer {
       if (out) throw new EngineRefusal(`${name}: ${out.message}`);
     }
     requireShape(name, args); // E31: deliberate 400s with field names, never a 500 from a blind cast
+    if (this.channel === "player" && typeof args["factId"] === "string" && this.deps.resolveFactId) args = { ...args, factId: this.deps.resolveFactId(args["factId"] as string) }; // ORW-1624: the player holds opaque fact ids
+    if (this.channel === "player" && name === "makeDeal" && this.deps.resolveFactId) { // ORW-1624: the deal's own secrets carry the fact id one level down (`leverage`, `tradedSecret`)
+      for (const key of ["leverage", "tradedSecret"] as const) {
+        const o = args[key];
+        if (o && typeof o === "object" && typeof (o as Record<string, unknown>)["factId"] === "string") args = { ...args, [key]: { ...(o as Record<string, unknown>), factId: this.deps.resolveFactId((o as Record<string, unknown>)["factId"] as string) } };
+      }
+    }
     switch (name) {
       case "createCharacter":
         return this.deps.session.createCharacter(args as unknown as CreateCharacterReq);

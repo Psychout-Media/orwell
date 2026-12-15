@@ -11,6 +11,8 @@ import re
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("presence_wall_count_only")  # ORW-1288: these pin the streaming screen's own behaviour (the rule in count mode); the rule is live by default
+
 from _chunk_invariance import run_round
 from _chunk_invariance_corpus import CORPUS
 

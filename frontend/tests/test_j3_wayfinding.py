@@ -63,9 +63,11 @@ def test_premiere_shows_no_progress_count_or_still_to_meet_checklist():
     body = _fn_body(src, "renderPremiere")
     assert "met + \" of \" + total + \" met\"" not in body, "the X-of-15 counter must be gone"
     assert "Still to meet:" not in body, "the still-to-meet checklist must be gone"
-    # the count/left elements are emptied/hidden, not populated (they stay in the DOM but carry no tracker)
+    # the count element is emptied (it stays in the DOM but carries no tracker); the left line carries ONLY the player's own
+    # arrival-queue place while they wait outside (ORW-1639, the engine's entrance counts), never a met count or a list
     assert 'countEl.textContent = ""' in body
-    assert "leftEl.hidden = true" in body
+    assert 'leftEl.textContent = queue || ""; leftEl.hidden = !queue;' in body
+    assert "met" not in body[body.index("const leftEl"):body.index("leftEl.hidden = !queue")]
 
 
 def test_premiere_progress_shown_throughout_the_premiere_not_gated_on_complete():

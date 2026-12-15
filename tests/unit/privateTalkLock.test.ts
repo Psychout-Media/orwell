@@ -33,7 +33,7 @@ async function privateTalk(seed: number, user: string) {
   const a = npcs[0]!;
   for (const id of npcs) put(sess, id, id === a ? room : "backyard");
   for (const r of sess.live.routines?.[a] ?? []) r.strength = 0.2; // no hard slot: the partner is not pulled by a routine (that case has its own test)
-  sess.noteConversationPartners([a]);
+  sess.noteConversationPartners([a], "strategy");
   expect(sess.live.talkHold, "the talk is granted").toMatchObject({ npc: a, private: true, room });
   sess.settleWorld({ messageId: "m1", worldFirst: true });
   return { mcp, sess, me, npcs, a, room: room as Room, others: npcs.filter((x: string) => x !== a) };

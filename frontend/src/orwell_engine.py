@@ -653,11 +653,11 @@ def mutation_count(user: str | None = None) -> int:
     return _MUTATION_COUNT.get(user or "", 0)
 
 
-def _note_ledger_write(user: str | None, name: str, res) -> None:
+def _note_ledger_write(user: str | None, name: str, res, keyed: bool = False) -> None:
     """ORW-435: tell the sync ledger an FE-dispatched write landed (it decides whether it bumped beatSeq and whether it falls between turns)."""
     try:
         from src import orwell_sync_ledger as _led
-        _led.note_engine_write(user, name, res)
+        _led.note_engine_write(user, name, res, keyed=keyed)
     except Exception:  # failsoft-ok: ledger bookkeeping is observability-only; the write itself already succeeded
         pass
 
@@ -686,6 +686,10 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
     we strip the payload to timing metadata only (the seal prevents the Vault leak through the
     I/O tap described in R-VLT-5: docs/audits/2026-07-22-full-repo-audit-backlog.md).
     """
+    from src import shadow_extract as _shadow  # ORW-1299: inside a shadow scope an extractor's write is counted, never sent
+    _shadowed = _shadow.intercept(name, args, user)
+    if _shadowed is not None:
+        return _shadowed
     import time as _t
     from src import log_rings as _rings
     t0 = _t.monotonic()
@@ -709,7 +713,7 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
             if name not in engine_read_cache.PURE_READS:
                 # Deliberate trade-off (review of #2743): a write that TIMED OUT or failed client-side is NOT counted, although the engine may have applied it. Counting it would hide a real
                 # dropped fold behind a write that never landed; not counting errs toward the louder alarm (a false `sync:dropped-fold` that the ORW-439 beatLog explanation then classifies).
-                _note_ledger_write(user, name, res)  # ORW-435: the seam every FE-owned player-channel write passes through (`_admin_call` has its own, for the admin channel)
+                _note_ledger_write(user, name, res, keyed=bool(isinstance(args, dict) and args.get("idempotencyKey")))  # ORW-435: the seam every FE-owned player-channel write passes through (ORW-1608: `keyed` = the call carried an idempotencyKey) (`_admin_call` has its own, for the admin channel)
         finally:
             if name not in engine_read_cache.PURE_READS:
                 # ...and again once it has landed OR FAILED: a write that timed out client-side may still have been applied by the engine
@@ -2045,9 +2049,13 @@ async def record_narration_use(text: str, user: str | None = None) -> dict:
     return await _call("recordNarrationUse", {"text": text}, user=user)
 
 
-async def record_toasts_shown(names: list, user: str | None = None) -> dict:
-    """ORW-1573: the houseguests the shown reply gave a champagne toast to (``recordToastsShown``). The engine decides who counts; answers ``{recorded}``."""
-    return await _call("recordToastsShown", {"names": list(names)}, user=user)
+async def record_toasts_shown(names: list, user: str | None = None, phase: str = "final") -> dict:
+    """ORW-1573: the houseguests the shown reply gave a champagne toast to (``recordToastsShown``). The engine decides who counts; answers ``{recorded}`` (and ``retracted`` when a final reading
+    lets go of houseguests a draft reading held back, ORW-1616). ``phase`` is ``draft`` for a reply that may still change, ``final`` (the default) for the one the player was shown."""
+    args: dict = {"names": list(names)}
+    if phase == "draft":
+        args["phase"] = "draft"
+    return await _call("recordToastsShown", args, user=user)
 
 
 async def record_held_assurance(from_id: str, kind: str, with_ids: list | None = None, user: str | None = None) -> dict:
@@ -2137,11 +2145,10 @@ async def search_for_houseguest(name: str, max_legs: int | None = None, expected
 
 
 async def move_houseguest(houseguest_id: str, room: str, user: str | None = None):
-    """ADR 0009 — RECORD a NARRATED NPC relocation: the engine moves houseguest ``houseguest_id`` into
-    ``room`` in the OPEN occupancy (so the board agrees with the prose — no visible historic conflict),
-    never the calibration-neutral baseline, and only for a LEGAL move. Returns the HouseguestMoveResult
-    ``{status: moved|noop|illegal, whereabouts}``. The FE records this from the narration (the
-    ``_auto_move_npc`` belt); the player's own movement stays ``move_to``. Vault-free."""
+    """ADR 0009 — an ENGINE-AUTHORIZED NPC relocation: the engine moves houseguest ``houseguest_id`` into
+    ``room`` in the OPEN occupancy (so the board agrees with the scene), never the calibration-neutral baseline,
+    and only for a LEGAL move. Returns the HouseguestMoveResult ``{status: moved|noop|illegal, whereabouts}``.
+    Nothing moves a houseguest from the narration any more (ORW-1288); the player's own movement stays ``move_to``. Vault-free."""
     return await _call("moveHouseguest", {"id": houseguest_id, "room": room}, user=user)
 
 

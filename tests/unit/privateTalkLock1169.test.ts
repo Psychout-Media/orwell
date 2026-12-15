@@ -45,13 +45,13 @@ function oneToOne(): { s: GameSessionAdapter; here: Room; val: string; valName: 
 describe("ORW-1169: a one-to-one talk holds the partner", () => {
   it("a recorded scene with one partner alone in the room holds them and the whereabouts say so", () => {
     const { s, val } = oneToOne();
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     expect(liveOf(s).talkHold).toMatchObject({ npc: val, private: true });
     expect(s.whereabouts()!.privateTalk?.with.id).toBe(val);
   });
   it("the belt cannot walk the partner out mid-talk; another houseguest CAN walk in, and the whereabouts say who can hear (ORW-1523)", () => {
     const { s, val, others, here, dest } = oneToOne();
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     expect(s.recordHouseguestMove(val as never, dest).status).toBe("illegal");
     expect(s.recordHouseguestMove(others[0] as never, here).status).toBe("moved");
     expect(s.occupancy()!.get(val as never)).toBe(here);
@@ -59,14 +59,14 @@ describe("ORW-1169: a one-to-one talk holds the partner", () => {
   });
   it("the movement tick keeps the partner in the room", () => {
     const { s, val, here } = oneToOne();
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     for (let i = 0; i < 25; i++) s.presenceTick();
     expect(s.occupancy()!.get(val as never)).toBe(here);
   });
   it("two houseguests in the room begins no private talk", () => {
     const { s, val, others, here } = oneToOne();
     (s.occupancy()! as unknown as Map<string, Room>).set(others[0]!, here);
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     expect(liveOf(s).talkHold).toBeUndefined();
     expect(s.whereabouts()!.privateTalk).toBeUndefined();
   });
@@ -75,7 +75,7 @@ describe("ORW-1169: a one-to-one talk holds the partner", () => {
 describe("ORW-1194: a private talk ends when the partner has left the room", () => {
   it("whoever moved them, the player is not told they are still talking privately, and the partner is not pulled back", () => {
     const { s, val, here, dest } = oneToOne();
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     expect(s.whereabouts()!.privateTalk).toBeDefined();
     (s.occupancy() as unknown as Map<string, Room>).set(val, dest);
     expect(s.whereabouts()!.privateTalk).toBeUndefined();
@@ -88,7 +88,7 @@ describe("ORW-1194: a private talk ends when the partner has left the room", () 
 describe("ORW-1169: a named invite takes the invited along, who may decline", () => {
   it("'want to come?' with a destination moves the partner with the player, and the talk goes with them", () => {
     const { s, val, valName, dest, here } = oneToOne();
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     (s as unknown as { talkAloneConsent: () => boolean }).talkAloneConsent = () => true;
     const r = s.resolvePlayerMove({ text: `I go to the ${roomDisplayName(dest)}, want to come?` });
     const pm = r.playerMove as { to?: string; came?: string[]; declined?: string[] };
@@ -100,7 +100,7 @@ describe("ORW-1169: a named invite takes the invited along, who may decline", ()
   });
   it("a partner who declines stays, and the move says who declined", () => {
     const { s, val, valName, dest, here } = oneToOne();
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     (s as unknown as { talkAloneConsent: () => boolean }).talkAloneConsent = () => false;
     const r = s.resolvePlayerMove({ text: `I go to the ${roomDisplayName(dest)}, want to come?` });
     const pm = r.playerMove as { to?: string; came?: string[]; declined?: string[] };
@@ -112,7 +112,7 @@ describe("ORW-1169: a named invite takes the invited along, who may decline", ()
   });
   it("a plain move with no invite leaves the partner behind and the talk ends", () => {
     const { s, val, valName, dest } = oneToOne();
-    s.noteConversationPartners([val as never]);
+    s.noteConversationPartners([val as never], "strategy");
     const r = s.resolvePlayerMove({ text: `I head to the ${roomDisplayName(dest)}.` });
     const pm = r.playerMove as { stayed?: string[]; came?: string[] };
     expect(pm.stayed).toEqual([valName]);

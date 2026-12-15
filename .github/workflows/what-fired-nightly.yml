@@ -101,7 +101,7 @@ jobs:
         run: |
           lim=""
           if [ -n "${{ inputs.ablate_max }}" ]; then lim="--ablate-max ${{ inputs.ablate_max }}"; fi
-          npx tsx scripts/what-fired.ts ablate --trace-dir tmp/wf/traces --ablate-seeds longest:3 --shard ${{ matrix.shard }}/12 $lim --out tmp/wf/ablate-${{ matrix.shard }}
+          npx tsx scripts/what-fired.ts ablate --trace-dir tmp/wf/traces --ablate-seeds longest:3+early+tie --shard ${{ matrix.shard }}/12 $lim --out tmp/wf/ablate-${{ matrix.shard }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wf-ablate-${{ matrix.shard }}
