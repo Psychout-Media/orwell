@@ -85,7 +85,7 @@ def test_move_belts_list_themed_names_only_with_a_theme(monkeypatch):
         sent["sys"] = k["messages"][0]["content"]
         return ""
     monkeypatch.setattr(llm_core, "llm_call_async", spy)
-    asyncio.run(al._move_player_extract("n", "u", "http://x", "m", {}, "orw466-owner"))
+    asyncio.run(al._move_npc_extract("n", "u", [{"id": "npc:1", "name": "A"}], "http://x", "m", {}, "orw466-owner"))
     assert "bedroom-a (this season: the Coral Reef Room)" in sent["sys"]
 
 
@@ -131,7 +131,7 @@ def test_move_prefilter_hears_a_themed_destination(monkeypatch):
     assert al._themed_move_signal(line, "orw466-sig") and al._themed_move_signal("he returns to the coral reef", "orw466-sig")
     assert not al._themed_move_signal(line, "orw466-none")  # no theme: nothing new
     src = open(al.__file__, encoding="utf-8").read()
-    assert "or _themed_move_signal(_last_user_for_move, owner)" in src and src.count("or _themed_move_signal(_turn_narration_visible, owner)") == 2
+    assert "or _themed_move_signal(_last_user_for_move, owner)" not in src and src.count("or _themed_move_signal(_turn_narration_visible, owner)") == 1  # ORW-1248: the player-move belt is gone; the houseguests' belt keeps the narration half
 
 
 def test_player_just_moved_clause_uses_the_themed_names():
