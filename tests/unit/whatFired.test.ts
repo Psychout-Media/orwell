@@ -207,6 +207,12 @@ describe("the nightly wiring", () => {
     const seeds = /\n {8}seed: \[([\d, ]+)\]/.exec(wf)![1]!.split(",").map(Number);
     for (const s of ACTIVE_SEEDS) expect(seeds).toContain(s);
   });
+  it("ORW-1602: a branch dispatch never cancels main's run (the concurrency group is keyed on the ref, and a main run is never cancelled)", () => {
+    const c = /\nconcurrency:\n {2}group: (.+)\n {2}cancel-in-progress: (.+)\n/.exec(wf);
+    expect(c, "a top-level concurrency block").not.toBeNull();
+    expect(c![1]).toContain("${{ github.ref }}");
+    expect(c![2]).toBe("${{ github.ref != 'refs/heads/main' }}");
+  });
   it("calls no model and reads no secret", () => {
     expect(wf).not.toMatch(/secrets\.(?!GITHUB_TOKEN)/);
     expect(wf).not.toMatch(/OPENROUTER|ANTHROPIC|API_KEY/);

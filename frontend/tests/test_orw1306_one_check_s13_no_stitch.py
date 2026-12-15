@@ -43,7 +43,7 @@ def _settings(monkeypatch, one_check=True, no_stitch=True):
 def test_the_setting_is_off_by_default_and_inert_without_the_check(monkeypatch):
     from src import agent_loop as al
     from src import settings as st
-    assert "game_one_check_no_stitch" not in st.DEFAULT_SETTINGS  # ORW-1306: unset, it follows the deployment
+    assert "game_one_check_no_stitch" in st.DEFAULT_SETTINGS and st.DEFAULT_SETTINGS["game_one_check_no_stitch"] is None  # ORW-1306: listed (the settings route ignores unlisted keys); unset follows the deployment
     _settings(monkeypatch, one_check=False, no_stitch=True)
     assert not al.one_check_no_stitch("game")
     _settings(monkeypatch, one_check=True, no_stitch=True)

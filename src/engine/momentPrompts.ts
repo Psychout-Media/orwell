@@ -2365,6 +2365,8 @@ function withoutConfrontMisfire(base: string): string {
 /** ORW-1328 (TC-7.4): the levers the reading call decides, which the front end takes out of the narrator's request (`NARRATOR_READING_OWNED_TOOLS` in frontend/src/agent_tools.py; a test pins the two lists as one). */
 export const READING_OWNED_LEVERS = [
   "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
+  "runCompetition", "submitDecision", // ORW-1248 (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
+  "recordInteraction", // ORW-1248 (step 3, slice 6): the reading records the player's words with who was there, and the after-reply scene belt covers the rest
   "makeDeal", "callInFavor", "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",
 ] as const;
 
@@ -2372,7 +2374,7 @@ export const READING_OWNED_LEVERS = [
 const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/until you have CALLED for\nit and received it: runCompetition[\s\S]*?to resolve\nthe beat\./, "until the game has handed it to you."],
   [/  · runCompetition only PREVIEWS the winner — it locks NOTHING in\.[\s\S]*?and it may well be someone else\./, [
-    "  · runCompetition only PREVIEWS the winner — it locks NOTHING in. A result is official, and a new week exists, only",
+    "  · A result is official, and a new week exists, only",
     "    when the game hands it to you: voice that ONE beat, then let the day be played (a `day-break` is the night passing).",
     "    NEVER announce a new Head of Household, new nominees, or ANY next-week result — ABOVE ALL the PLAYER winning —",
     "    before the game has handed it to you.",
@@ -2388,6 +2390,8 @@ const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/; askToTalkAlone gives it; askForPrivacy asks others out\./, "."],
   [/`day-break` or `turnIn` result/, "`day-break` or bedtime result"],
   [/heads to bed \(turnIn\)/, "heads to bed"],
+  [/decision card's confirm: present the choice and WAIT \(submitDecision refuses them\); never narrate past\nit\. Only comp-intent \/ comp-round and deal-offer answers may be submitted, if unambiguous; never invent\na choice from ambiguous prose\./, "decision card's confirm: present the choice and WAIT; never narrate past\nit. Never invent a choice from ambiguous prose."],
+  [/\n    NEVER submitDecision a confirmed self-evict yourself off their line — only the player's own explicit confirmation binds it\./, "\n    Never treat their line as the confirmation — only the player's own explicit confirmation binds it."],
 ];
 
 /** The rules those passages carried that still bind a narrator with no such lever (no phantom board claim, nothing said about why or whether something was true). */

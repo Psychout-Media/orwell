@@ -111,6 +111,13 @@ def faithfulness_mode() -> str:
         return env_mode.strip().lower()
     # 3) the default — ACTIVE (owner ruling 2026-07-13): the judge ships on. Only a truly-unset config
     #    reaches here; an explicit setting/env value above still wins (including an explicit off).
+    #    ORW-1309 (TC-4.9): on a NON-production deployment the judge runs in SHADOW (it logs, it corrects nothing), so a dev season measures what the one check missed; production keeps ACTIVE.
+    try:
+        from src.orwell_image_spend import is_prod
+        if not is_prod():
+            return "shadow"
+    except Exception:  # failsoft-ok: no deployment marker read means the shipped default
+        pass
     return "active"
 
 
