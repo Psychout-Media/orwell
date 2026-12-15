@@ -82,7 +82,7 @@ def _drive(monkeypatch, *, tools, scene=SCENE, user_msg="I call out Contestant A
         return False
 
     monkeypatch.setattr(al, "_auto_record_scene", fake_record)
-    for n in ("_auto_record_deal", "_auto_confide", "_auto_expose_secret", "_auto_trade_secret"):
+    for n in ("_auto_confide", "_auto_expose_secret", "_auto_trade_secret"):
         monkeypatch.setattr(al, n, _noop)
     monkeypatch.setattr(al, "_note_belt", lambda *a, **k: None)
 

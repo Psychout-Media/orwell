@@ -5,7 +5,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { resolvePending } from "../../features/support/answerPending";
 
 /**
- * A22 - NPCs may approach the player during the Day-1 social morning AFTER the toast (ORWELL_MORNING_APPROACH, default OFF), never during the entrances or the toast.
+ * A22 - NPCs may approach the player during the Day-1 social morning AFTER the toast (ORWELL_MORNING_APPROACH, default ON; this file pins every switch off with pinFlagsOff and turns it on where it checks the new behaviour), never during the entrances or the toast.
  * OFF => the approach gate is the first resolved ceremony beat only (byte-identical). Roles only.
  */
 interface Live { hoh?: string; champagneCircle?: string; premiereEntrance?: { stage: string } }
@@ -42,7 +42,7 @@ function approachesInMorning(flag: boolean): { parked: number; approaches: numbe
 }
 
 describe("A22 - NPC approaches in the Day-1 social morning", () => {
-  it("OFF (default): no NPC approach before the first ceremony beat, on any seed", () => {
+  it("OFF (pinned off by this file; the shipped default is ON): no NPC approach before the first ceremony beat, on any seed", () => {
     const r = approachesInMorning(false);
     expect(r.parked, "the morning state was reached").toBeGreaterThan(20);
     expect(r.approaches).toBe(0);

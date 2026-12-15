@@ -48,7 +48,7 @@ describe("R4-03 — player-facing reads name houseguests, never echo raw ids or 
     expect(raw.content).toContain("· more or less#754");
 
     // The PLAYER-FACING read names the houseguests and drops the slug noise.
-    const known = sb.player.getVisibleState().knowledge.find((k) => k.factId === "rumor-x")!;
+    const known = sb.player.getVisibleState().knowledge.find((k) => k.content.includes(nameA) && k.content.includes(nameB))!; // ORW-1624: the projected factId is opaque, so it is found by what it says
     expect(known.content).toContain(nameA);
     expect(known.content).toContain(nameB);
     expect(known.content).not.toMatch(/npc:\d/);
@@ -64,7 +64,7 @@ describe("R4-03 — player-facing reads name houseguests, never echo raw ids or 
       { content: `you caught overheard:offscreen:alliance:1:594987875 in the lounge`, factId: "slug-y" },
       "witnessed",
     );
-    const known = sb.player.getVisibleState().knowledge.find((k) => k.factId === "slug-y")!;
+    const known = sb.player.getVisibleState().knowledge.find((k) => k.content.includes("in the lounge"))!; // ORW-1624: ids are opaque outward
     expect(known.content).not.toMatch(/overheard:|offscreen:/);
     expect(known.content).not.toMatch(/\bnpc:\d/);
   });
@@ -87,10 +87,11 @@ describe("R4-03 — player-facing reads name houseguests, never echo raw ids or 
       const { sb, orch, user } = liveSandbox(seed);
       for (let t = 0; t < 60; t++) {
         orch.advance(user, "offscreen-tick");
-        const rumor = sb.engine.knowledge.knownTo(PLAYER).find((f) => f.pathway.startsWith("told-by:"));
+        const heldRaw = sb.engine.knowledge.knownTo(PLAYER);
+        const rumor = heldRaw.find((f) => f.pathway.startsWith("told-by:"));
         if (!rumor) continue;
         // The raw belief still names ids (the diffusion content is built from them).
-        const known = sb.player.getVisibleState().knowledge.find((k) => k.factId === rumor.factId);
+        const known = sb.player.getVisibleState().knowledge[heldRaw.indexOf(rumor)]; // ORW-1624: the projection keeps the order; its ids are opaque
         expect(known, "the landed rumor appears in the player-facing read").toBeTruthy();
         // No raw id and no drift suffix reaches the narrator's context / the log.
         expect(known!.content).not.toMatch(/\bnpc:\d/);
