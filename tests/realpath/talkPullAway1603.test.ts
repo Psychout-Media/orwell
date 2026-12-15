@@ -2,13 +2,12 @@ import { describe, it, expect } from "vitest";
 import { PLAYER } from "../../src/domain/ids";
 import { nextMilestone } from "../../src/engine/daySchedule";
 import { type Stop, playUntil } from "./playedSeason";
-import { NotReached } from "../support/firstSeedWhere";
+import { NotReached, firstSeedWhere } from "../support/firstSeedWhere";
 
 /**
  * ORW-1603 (ORW-1535 slice 2): the houseguest who broke in on the player's private word may take the partner away; the partner goes only if their own bond to the one who asked beats their bond to the player
  * (ORWELL_TALK_PULL_AWAY, default ON). Played season, the eviction day, as the player through the player's channel only (see talkBreakIn1535.test.ts). Roles only.
  */
-const SEEDS = [1, 5, 6, 8, 9];
 const evictionMorning = (s: Stop): boolean => {
   const g = s.sess.getGameState() as { daySchedule?: { due: boolean }; pending?: unknown };
   const noms = (s.sess.ceremony?.nominees ?? []) as string[];
@@ -19,8 +18,8 @@ const evictionMorning = (s: Stop): boolean => {
 
 interface Pull { partner: string; intruder: string; pull: "went" | "stayed"; view: { npc: string; breaksInOn?: string; pull?: string }; roomBefore: string; partnerAfter: string; intruderAfter: string; playerAfter: string; holdAfter: unknown; edgeBefore: number; edgeAfter: number; leavesTold: boolean }
 
-async function play(seed: number, on: boolean): Promise<{ at: Stop; pulls: Pull[]; breakIns: number } | null> {
-  const at = await playUntil(seed, evictionMorning, { user: `wf-${seed}`, maxMessages: 400, setup: (sess: any) => { if (!on) sess.setTalkPullAwayEnabled(false); } }).catch((e) => { if (e instanceof NotReached) return null; throw e; }); // a seed whose season never reaches the eviction morning is not a case
+async function play(seed: number, on: boolean, user = `wf-${seed}`): Promise<{ at: Stop; pulls: Pull[]; breakIns: number } | null> {
+  const at = await playUntil(seed, evictionMorning, { user, maxMessages: 400, setup: (sess: any) => { if (!on) sess.setTalkPullAwayEnabled(false); } }).catch((e) => { if (e instanceof NotReached) return null; throw e; }); // a seed whose season never reaches the eviction morning is not a case
   if (!at) return null;
   const noms = at.sess.ceremony.nominees as string[];
   const others = (at.sess.livingIds() as string[]).filter((id) => id !== PLAYER && !noms.includes(id) && id !== at.sess.ceremony.hoh);
@@ -51,38 +50,42 @@ async function play(seed: number, on: boolean): Promise<{ at: Stop; pulls: Pull[
   return { at, pulls, breakIns };
 }
 
-describe("a houseguest who broke in takes the partner away, if the partner agrees (played season)", () => {
-  it("flag ON: where someone took the partner, both left the player's room together, the talk is over, the player was told and saw it; where the partner stayed, the asker's read cooled", async () => {
-    let went = 0, stayed = 0;
-    for (const seed of SEEDS) {
-      const r = await play(seed, true);
-      if (!r) continue;
-      const { at, pulls } = r;
-      for (const p of pulls) {
-        expect(p.view.breaksInOn).toBe(at.sess.nameOf(p.partner));
-        if (p.pull === "went") {
-          went++;
-          expect(p.partnerAfter, "the partner is no longer in the player's room").not.toBe(p.playerAfter);
-          expect(p.intruderAfter, "they went together: one place at a time").toBe(p.partnerAfter);
-          expect(p.holdAfter, "the private talk is over, not silently continued").toBeUndefined();
-          expect(p.leavesTold, "a witnessed event says who left with whom").toBe(true);
-        } else {
-          stayed++;
-          expect(p.partnerAfter, "the partner stayed in the player's room").toBe(p.playerAfter);
-          expect(p.leavesTold).toBe(false);
-          expect(p.edgeAfter, "the asker's read of the partner cooled").toBeLessThan(p.edgeBefore);
-        }
-      }
-      expect(JSON.stringify(at.sess.getGameState())).not.toMatch(/boldness|brokenIn|urgency|talkPull/);
-    }
-    expect(went + stayed, "somewhere across the seeds a break-in tried to take the partner away").toBeGreaterThan(0);
-    expect(went, "and at least one partner went").toBeGreaterThan(0);
-  }, 1_800_000);
+/** The checks each pull must pass, whichever branch it took. */
+function check(at: Stop, p: Pull): void {
+  expect(p.view.breaksInOn).toBe(at.sess.nameOf(p.partner));
+  if (p.pull === "went") {
+    expect(p.partnerAfter, "the partner is no longer in the player's room").not.toBe(p.playerAfter);
+    expect(p.intruderAfter, "they went together: one place at a time").toBe(p.partnerAfter);
+    expect(p.holdAfter, "the private talk is over, not silently continued").toBeUndefined();
+    expect(p.leavesTold, "a witnessed event says who left with whom").toBe(true);
+  } else {
+    expect(p.partnerAfter, "the partner stayed in the player's room").toBe(p.playerAfter);
+    expect(p.leavesTold).toBe(false);
+    expect(p.edgeAfter, "the asker's read of the partner cooled").toBeLessThan(p.edgeBefore);
+  }
+  expect(JSON.stringify(at.sess.getGameState())).not.toMatch(/boldness|brokenIn|urgency|talkPull/);
+}
 
-  it("flag OFF: a break-in never moves the partner (as slice 1)", async () => {
-    for (const seed of SEEDS) {
-      const r = await play(seed, false);
-      expect(r?.pulls ?? []).toEqual([]);
-    }
-  }, 1_800_000);
+describe("a houseguest who broke in takes the partner away, if the partner agrees (played season)", () => {
+  // ORW-1645: no fixed seed list. Seasons are scanned (seeds 1.. in order) until BOTH branches have shown (a partner went, a partner stayed); a season that never reaches the eviction morning is skipped.
+  // Bound (stated, not unbounded): at most 14 seasons or 25 minutes of scanning; a miss fails naming what was missing.
+  const shown: Array<{ seed: number; pull: "went" | "stayed" }> = [];
+  const found = { went: 0, stayed: 0 };
+  it("flag ON: a partner who went left with the asker and the talk is over; a partner who stayed stayed, and the asker's read cooled (both shown in played seasons)", async () => {
+    await firstSeedWhere(async (seed, sandbox) => {
+      const r = await play(seed, true, sandbox);
+      if (!r) throw new NotReached(`seed ${seed}: no eviction morning`);
+      for (const p of r.pulls) { check(r.at, p); found[p.pull]++; shown.push({ seed, pull: p.pull }); }
+      return found.went > 0 && found.stayed > 0 ? seed : undefined;
+    }, { from: 1, to: 40, sandbox: (s) => `wf-${s}`, what: "a break-in whose asker took the partner away (went) and one whose partner stayed", wide: { maxSeasons: 14, budgetMs: 1_500_000, reason: "a pull needs a break-in (rare) whose asker is bonded to the partner and worried; both branches are needed, and each season offers a handful of break-ins at most" } });
+    console.log("ORW-1603 seeds that showed each branch:", JSON.stringify(shown));
+    expect(found.went).toBeGreaterThan(0);
+    expect(found.stayed).toBeGreaterThan(0);
+  }, 2_400_000);
+
+  it("flag OFF: on the seasons where a pull showed, a break-in never moves the partner (as slice 1)", async () => {
+    const seeds = [...new Set(shown.map((x) => x.seed))];
+    expect(seeds.length, "the flag-on test ran first").toBeGreaterThan(0);
+    for (const seed of seeds) expect((await play(seed, false))?.pulls ?? []).toEqual([]);
+  }, 900_000);
 });
