@@ -45,8 +45,8 @@ export const MIN_BIPOC = 4;
 
 /**
  * LGBTQ+ representation floor: at least this many houseguests with a non-straight orientation (owner: ≥ 2).
- * ≈13% of a 15-cast — realistic for a young-skewing reality cast (Gallup: ~7% of U.S. adults overall, but
- * ~20%+ among the Gen-Z/Millennial ages a BB cast draws from), and the minimum the §4/§5 disclosure
+ * ≈13% of a 15-cast — below what the age-rate roll expects (ORW-1499, LGBTQ_RATE_* below: Gallup 2025, 9% of U.S.
+ * adults overall, 23% under 30), so it only lifts an unlucky cast, and the minimum the §4/§5 disclosure
  * scenarios need (BOTH an out and a private queer houseguest). Kept at 2 under the 2026-06-23 amendment.
  */
 export const MIN_QUEER = 2;
@@ -219,6 +219,42 @@ export const ORIENTATIONS: readonly OrientationSpec[] = [
 export const QUEER_ORIENTATIONS: readonly OrientationSpec[] = ORIENTATIONS.filter((o) => o.queer);
 
 /**
+ * ORW-1499 — the REAL U.S. rates the engine's own orientation roll uses, by age. The engine decides, on its own
+ * seeded sub-stream (`${seed}:diversity:orientation-rate`), whether each houseguest is straight or not: each one is
+ * rolled once, in cast order, against the rate for their (final) age. Only a houseguest the roll allows can hold a
+ * non-straight orientation (a model's proposal of one is accepted only for such a houseguest); MIN_QUEER still
+ * lifts a cast that rolls fewer than two.
+ *
+ * SOURCE: Gallup, "LGBTQ+ Identification in U.S. Holds" (2025 data, published 2026-02-16):
+ * https://news.gallup.com/poll/702206/lgbtq-identification-holds.aspx
+ *  - 9% of U.S. adults overall identify as LGBTQ+;
+ *  - under 30: 23%;
+ *  - 30 to 49: 10%;
+ *  - 50 and older: 3% or less.
+ * Gallup's figure counts transgender identity as well as orientation, so as an orientation-only rate it is a
+ * slight UPPER BOUND (the bias is toward more non-straight houseguests, not fewer). With the engine's own age mix
+ * these give about 2.5 non-straight houseguests per 15-person cast (about 17%), consistent with MIN_QUEER = 2.
+ */
+export const LGBTQ_RATE_UNDER_30 = 0.23;
+export const LGBTQ_RATE_30_TO_49 = 0.10;
+export const LGBTQ_RATE_50_PLUS_UPPER_BOUND = 0.03;
+
+/** The rate of a non-straight orientation for an age (Gallup's bands, which differ from AGE_BANDS above). */
+export function nonStraightRateForAge(age: number): number {
+  if (age < 30) return LGBTQ_RATE_UNDER_30;
+  if (age < 50) return LGBTQ_RATE_30_TO_49;
+  return LGBTQ_RATE_50_PLUS_UPPER_BOUND;
+}
+
+/**
+ * Which non-straight word the engine deals to a houseguest the roll allows (relative weights; the ORW-1428 deal's
+ * non-straight weights, kept). "gay" stands for both same-gender words and is fitted to the gender presentation.
+ */
+export const NON_STRAIGHT_LABEL_WEIGHTS: ReadonlyArray<readonly [Orientation, number]> = [
+  ["gay", 0.08], ["bisexual", 0.07], ["queer", 0.02], ["pansexual", 0.03],
+];
+
+/**
  * DISCLOSURE is character-driven (§4): of the queer houseguests, roughly this fraction are PUBLICLY OUT
  * (a public facet the house knows); the rest hold it PRIVATELY (a Vault-sealed attribute reaching the
  * player only via a 0002 pathway). A seeded per-houseguest roll against this probability decides, so it
@@ -235,7 +271,8 @@ export const PUBLICLY_OUT_PROB = 0.6;
  *    is rare, so the realism comes from the WEIGHTS, not from constant up-repair.
  *  • Gender: MIN_PER_BINARY_GENDER(6)+6 = 12 ≤ 15, leaving 3 free (incl. ≤MAX_NONBINARY(1) nonbinary).
  *  • Age: 3 bands × MIN_PER_AGE_BAND(2) = 6 ≤ 15 — the remaining 9 skew young as before.
- *  • LGBTQ+: MIN_QUEER(2) ≤ 15 trivially; 5 queer orientations give variety.
+ *  • LGBTQ+: MIN_QUEER(2) ≤ 15 trivially; 5 queer orientations give variety. The age-rate roll (ORW-1499)
+ *    expects about 2.5 per cast, so the floor lifts only the casts that roll 0 or 1.
  * The weighted deal, the floors, and L28's caps are JOINTLY satisfiable on a 15-cast with margin to spare.
  */
 export const SATISFIABILITY_NOTE = "weighted deal + floors + caps jointly satisfiable on a 15-cast with margin (see SATISFIABILITY_MARGIN)";
