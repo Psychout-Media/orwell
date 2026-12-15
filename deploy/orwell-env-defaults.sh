@@ -31,6 +31,7 @@
 # installer's written .env stays byte-identical to its historical hand-written block, and the updater's
 # add-if-absent loop only ever sees real KEY=VALUE lines — see orwell_optin_env_defaults below):
 #   ORWELL_TALK_PULL_AWAY       ORW-1603: the houseguest who broke in on a private word may take the partner away, if the partner agrees (a played game only; =0 opts out).
+#   ORWELL_TALK_PULL_OBJECTION  ORW-1603: the player's words asking the partner to stay weigh into the partner's answer to being asked away (a played game only; =0 opts out).
 #   ORWELL_TALK_BREAK_IN        ORW-1535: a houseguest with a pressing want may break in on the player's private word, by their own boldness (a played game only; =0 opts out).
 #   ORWELL_BLOC_PACT            0212 / ORW-1340: allies agree an eviction target and vote it together, each keeping or breaking it by their own nature (a played game only; =0 opts out).
 #   ORWELL_EMBEDDINGS / ORWELL_EMBED_CACHE  Semantic recall (ADR 0004 / E86a): the REAL local-ONNX
@@ -343,6 +344,7 @@ ORWELL_STRATEGIC_CADENCE=1
 ORWELL_TALK_BREAK_IN=1
 ORWELL_STRATEGIC_GROUPS=1
 ORWELL_TALK_PULL_AWAY=1
+ORWELL_TALK_PULL_OBJECTION=1
 ORWELL_TELL_REACTIONS=1
 ORWELL_TERRITORY=1
 ORWELL_TIE_BEHAVIOR=1

@@ -95,7 +95,7 @@ def gate_pass(changing: list, wrong_commits: int, p95_ms: float, rows: int) -> b
     return bool(total and rows and correct / total >= 0.95 and wrong_commits / rows <= 0.02 and p95_ms <= 2000)
 
 
-async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False, social: bool = False) -> dict:
+async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False, social: bool = False, stay: bool = False) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
     from src import reading_baseline, reading_confirm
@@ -130,7 +130,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
             if baseline:  # today's gates on the same message, for comparison
                 r = await reading_baseline.read(row["text"], call=call, names=GREEK, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, fence=_EXTRACTION_UNTRUSTED_FENCE, url=url, model=model, headers=headers)
             else:
-                r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
+                r = await rc.read(row["text"], call=call, roster=roster, world_block=row.get("world") or "", rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
             if confirm == "live" and not baseline and r["outcome"] == "read":  # ORW-1300: the turn's own check (reading_turn._check_nameless_search), so a run measures what a turn does
                 from src import reading_turn
                 r = await reading_turn._check_nameless_search(row["text"], r, call=call, roster=roster, user=None, kw={"url": url, "model": model, "headers": headers})
@@ -181,6 +181,9 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
     if social:  # ORW-1541: the social rows are scored by their own rules (socialKind enforced; a social act anywhere in the reading counts), not the generic scorer
         sc = corpus.social_score_rows(rows, [r["proposals"] for r, _ms in results])
         correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+    if stay:  # ORW-1603: the stay-plea rows are scored by the typed flag alone (set exactly when labelled), not by the first act
+        sc = corpus.stay_score_rows(rows, [r["proposals"] for r, _ms in results])
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
     return {"baseline": baseline, "movement": [sum(bool(corpus.first_matches(results[i][0]["proposals"], rows[i])) for i in moved), len(moved)],
             "movementWrongCommits": sum(1 for w in wrong_rows if w["act"] in reading_baseline.MOVEMENT_KINDS),
             "harm": {h: sum(1 for w in wrong_rows if w["harm"] == h) for h in ("high", "low")}, "model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
@@ -227,11 +230,12 @@ async def serve_near_miss_flag(ops_dir: str, *, call=None) -> bool:
 
 
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
-    """ORW-1300: one trigger, three answers (376 paid calls): the labelled corpus (the bar), the 140 paraphrases (does wording matter) and the 36 social-act rows (ORW-1541, reported separately). Writes `reading-paraphrase-result.json`."""
+    """ORW-1300: one trigger, three answers (396 paid calls): the labelled corpus (the bar), the 140 paraphrases (does wording matter), the 36 social-act rows (ORW-1541) and the 20 stay-plea rows (ORW-1603), the last two reported separately. Writes `reading-paraphrase-result.json`."""
     async def both(model, conf, base) -> dict:
         corpus_ev = await run(0, call=call, model_override=model, confirm=conf, baseline=base)
         return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf, baseline=base),
-                "social": await run(0, call=call, rows=_corpus().social_rows(), model_override=model, confirm=conf, baseline=base, social=True)}  # `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts
+                "social": await run(0, call=call, rows=_corpus().social_rows(), model_override=model, confirm=conf, baseline=base, social=True),
+                "stay": await run(0, call=call, rows=_corpus().stay_rows(), model_override=model, confirm=conf, baseline=base, stay=True)}  # ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts
     return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
 
 

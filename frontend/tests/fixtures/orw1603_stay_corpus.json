@@ -1,0 +1,257 @@
+{
+ "about": "ORW-1603 (slice 3): hand-labelled player messages for the reading call's typed `asksToStay` flag: the player asks the houseguest they are talking with to STAY (a plea or an order) as another houseguest tries to take them away. `asksToStay` is true on a plea to the houseguest the player is talking with to stay or not go; false for a near miss (telling someone to stay out of it, letting someone go, the player staying, a plea to a different houseguest, a question about staying, plain talk, `stay safe`). `world` (when present) is the world block the reading is given: who broke in and who the partner is. Written fresh, roles only, no save content. Every row's first act is talk.",
+ "rows": [
+  {
+   "text": "\"Don't go. Stay with me, Role Alpha.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": true,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Wait, stay. I'm not done talking to you.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": true,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Role Alpha, you are staying right here. That is not up for discussion.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": true,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Please, could you stay a little longer? I really need you here right now.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": true
+  },
+  {
+   "text": "\"No, don't let Role Bravo take you off. Stay with me, Role Alpha.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": true,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "I put a hand on Role Alpha's sleeve. \"Stay. Please.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": true,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Come on, don't leave me hanging, Role Delta. Stay a few more minutes, we are almost there.\"",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": true
+  },
+  {
+   "text": "\"Role Alpha, whatever he wants, I am asking you to stay.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": true,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Stay out of it, Role Bravo. This is between me and Role Alpha.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Go if you want, Role Alpha. I will be right here.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "I'll stay here on the couch and think for a while.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false
+  },
+  {
+   "text": "\"Role Bravo, you can stay if you keep your voice down.\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Role Charlie, stay with me, I need you more than anyone right now.\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Do you think Role Alpha will still be in the house after this week?\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Are you staying for the veto ceremony, Role Delta?\"",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false
+  },
+  {
+   "text": "\"That was a great story, Role Alpha. Tell me more about your sister.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Sure, go ahead, Role Bravo. Take Role Alpha, we can finish this later.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Fine, you two go. Role Alpha, come and find me after.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"I'm not going anywhere, Role Alpha. I will stay and wait for you.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false,
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+  },
+  {
+   "text": "\"Role Alpha, stay safe this week. I have your back.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "asksToStay": false
+  }
+ ]
+}
