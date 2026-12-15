@@ -2,8 +2,9 @@
 or decided for the player).
 
 `player-voice`: a sentence that speaks, acts or decides for the player, or hands the player's own message to a houseguest as their speech. It calls the same detector the delivered-reply
-counter uses (`player_voice_guard.spoken_for`, a fresh carry: the draft is judged whole) with the player's message the turn carries (`CheckContext.player_msg`). It reads no state; with no
-player message there is nothing to judge. The guard's cut (`_player_voice_guard`) is unchanged; it retires with the others in S13 (ORW-1306)."""
+counter uses (`player_voice_guard.spoken_for`, a fresh carry: the draft is judged whole) with the player's message the turn carries (`CheckContext.player_msg`). The only state it reads
+is the snapshot's house list, the cast that decides who a name is; the counter (`agent_loop._count_spoken_for`) reads the same list from the cached game state. With no player message
+there is nothing to judge. The guard's cut (`_player_voice_guard`) is unchanged; it retires with the others in S13 (ORW-1306)."""
 from __future__ import annotations
 
 from src import one_check
