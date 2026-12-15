@@ -29,6 +29,10 @@ the wall + the guarantee.
 NONBINARY (ORW-1471): the prompt gives the model the real age-specific rates, not an allowance. The ENGINE decides
 whether a cast has a nonbinary houseguest and who, on its own seeded sub-stream (src/engine/diversity.ts); a
 proposal of nonbinary is accepted only for a houseguest the engine's roll allows.
+
+ORIENTATION (ORW-1499): the same shape. The prompt quotes Gallup's real LGBTQ+ rates by age; the ENGINE rolls each
+houseguest's orientation on them on its own seeded sub-stream, accepts a proposed non-straight word only for a
+houseguest the roll allows, and lets the floor (MIN_QUEER) lift a cast that rolls fewer than two.
 """
 from __future__ import annotations
 
@@ -74,6 +78,14 @@ _NONBINARY_PCT_UNDER_30 = 3.0
 _NONBINARY_OR_TRANS_PCT_30_TO_49_UPPER_BOUND = 1.6
 _NONBINARY_OR_TRANS_PCT_50_PLUS_UPPER_BOUND = 0.3
 
+# ORW-1499: the real U.S. LGBTQ+ rates by age the prompt quotes (mirrors LGBTQ_RATE_* in src/engine/diversityConstants.ts, which is
+# the authority: the engine rolls each houseguest's orientation on them). Source: Gallup, 2025 data, published 2026-02-16 -
+# https://news.gallup.com/poll/702206/lgbtq-identification-holds.aspx
+_LGBTQ_PCT_OVERALL = 9
+_LGBTQ_PCT_UNDER_30 = 23
+_LGBTQ_PCT_30_TO_49 = 10
+_LGBTQ_PCT_50_PLUS_UPPER_BOUND = 3
+
 # ORW-1471: the model call is retried with backoff before the engine's deal stands. Small and local on purpose: another lane (ORW-1470)
 # is building a shared retry helper (frontend/src/orwell_retry_policy.py); this module should adopt it when it lands.
 _IDENTITY_MAX_ATTEMPTS = 3          # the first call plus two retries
@@ -108,9 +120,16 @@ _SYSTEM = (
     "MATCH REAL U.S. POPULATION RATES across the WHOLE cast — race/ethnicity, gender, sex, and sexuality: "
     "the cast should be majority non-BIPOC but with a realistic minority of Black, Hispanic/Latino, Asian, "
     "and other heritages (about 40% BIPOC overall); roughly balanced men and women; mostly straight with a "
-    "realistic LGBTQ+ minority (a young reality cast skews a bit queerer than the national average); and a "
+    "realistic LGBTQ+ minority at the rate for each person's age (below); and a "
     "spread of ages (mostly 20s-30s with a genuine handful in their 40s+). Do NOT make a monochrome or quota "
     "cast — make it look like a real American crew.\n"
+    # ORW-1499: the real orientation rates by age (the engine rolls on these; a proposal is a word, not a vote).
+    f"SEXUALITY follows real U.S. rates by age (Gallup, 2025): {_LGBTQ_PCT_OVERALL:g}% of adults overall are LGBTQ+; "
+    f"{_LGBTQ_PCT_UNDER_30:g}% of adults under 30, {_LGBTQ_PCT_30_TO_49:g}% at ages 30 to 49, and "
+    f"{_LGBTQ_PCT_50_PLUS_UPPER_BOUND:g}% or less at 50 and older. So in a 15-person cast about 2 or 3 houseguests "
+    "are not straight, mostly the younger ones; everyone else is \"straight\". The engine makes the final call from "
+    "its own seeded roll of these rates: a non-straight orientation is accepted only for a houseguest the roll "
+    "allows, and for one the roll allows your word (gay, lesbian, bisexual, queer, pansexual) is kept.\n"
     # ORW-1471: the real rates, not an allowance (an allowance reads as a target: 10 of 11 saved casts had a nonbinary houseguest).
     f"NONBINARY is rare and MOST CASTS HAVE NONE. Real U.S. rates (Pew Research Center, 2022): about "
     f"{_NONBINARY_PCT_UNDER_30:g}% of adults under 30 are nonbinary; at ages 30 to 49 at most "
