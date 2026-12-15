@@ -87,6 +87,8 @@ export interface SeasonRecord {
   stalledAt?: string;
   divergedAt?: number;
   eventTypes: Record<string, number>;
+  /** ORW-1611 review: the events the season recorded (the total; `eventTypes` also carries marker rows such as feud-recur, which are not extra events). Absent in an older record. */
+  eventCount?: number;
   houseLifeActions: Record<string, number>;
   eventFields: Record<string, number>;
   /** state keys (live.<key> / top-level <key>) that were non-empty at any sample */
@@ -552,6 +554,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   };
 
   rec.stopped = "cap";
+  let roomWas: { me: string; here: Set<string> } | null = null, hourWas: number | null = null, roomChanges = 0, gameHours = 0;
   for (; msg < maxMessages && !finished; msg++) {
     await must("noteMessage", { messageId: `m${msg}` }, msg);
     if (opts.saveDir && msg % 10 === 0) await new Promise<void>((r) => setImmediate(r)); // the durable store syncs in the background: let it, or its files pile up in a loop that never yields
@@ -577,6 +580,15 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const out = !!sess().live?.evictionOrder?.includes(sess().house?.player?.id);
     if (out && rec.playerOutWeek === undefined) rec.playerOutWeek = week;
     while (stampedUpTo < evs.length) stamp[stampedUpTo++] = { msg, week, out };
+    { // ORW-1243 (TC-2.3, acceptance 4): entrances and exits of the player's room, and the game hours they happened over; counts only, read off the presence map whatever path moved people
+      const me = sess().house?.player?.id, pres = sess().presence as Map<string, string> | undefined, h = sess().inGameAbsHour?.() as number | undefined;
+      if (me !== undefined && pres) {
+        const here = new Set<string>([...pres].filter(([id, r]) => id !== me && r === pres.get(me)).map(([id]) => id));
+        if (roomWas !== null && roomWas.me === pres.get(me)) for (const id of new Set([...here, ...roomWas.here])) if (here.has(id) !== roomWas.here.has(id)) roomChanges++;
+        roomWas = { me: pres.get(me) as string, here };
+      }
+      if (h !== undefined) { if (hourWas !== null && h > hourWas && !out) gameHours += h - hourWas; hourWas = h; } // hours count only while the player is in the house: after an eviction their room changes stop, so spectator hours would dilute the rate
+    }
     const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]), ...(trackView ? { nv: narratorView } : {}) };
     if (msg % sampleEvery === 0) row.st = sampleState();
     rec.trace.push(row);
@@ -605,11 +617,14 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   }
   if (finished) rec.stopped = "finished";
   rec.milestones = milestonesOf(sess().snapshot()?.live ?? {}, finished ? await read("seasonRetrospective", {}) : null, rt.registry.sandboxFor(user).engine.knowledge.knownTo("player" as never));
+  rec.milestones = { ...rec.milestones, "player-room changes": roomChanges, "game hours played": Math.round(gameHours) };
   await opts.after?.({ sess: sess(), engine: rt.registry.sandboxFor(user).engine, call });
   rec.finished = finished; rec.messages = msg; rec.week = week;
   const evs = events();
+  rec.eventCount = evs.length;
   for (const e of evs) {
     rec.eventTypes[e.type] = (rec.eventTypes[e.type] ?? 0) + 1;
+    if (e.feud) rec.eventTypes[`feud-${e.feud}`] = (rec.eventTypes[`feud-${e.feud}`] ?? 0) + 1; // ORW-1611 (ORW-48): a chore feud back on its sore point, and its boiling-over
     for (const f of Object.keys(e)) rec.eventFields[f] = (rec.eventFields[f] ?? 0) + 1;
     if (e.houseLife) {
       const a = String(e.houseLife.action);

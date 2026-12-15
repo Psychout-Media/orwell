@@ -627,7 +627,7 @@ export interface LiveSeasonState {
   houseThemeDef?: import("./data/houseThemes").HouseTheme;
   /** ORW-466: the player's recent seasons' house themes (most recent first, bounded), so this season draws a different one. Carried across a confirmed restart. */
   priorHouseThemes?: string[];
-  premiereEntrance?: { order: string[]; playerPos: number; arrived: number; stage: "entrances" | "toast" | "done"; spoke: string[]; /** ORW-1573: houseguests a delivered reply showed toasting before the engine released them (append-only); they are never released afterwards. */ toastShown?: string[]; /** ORW-653 / 0205: the houseguests officially introduced at the circle (the player's own id once their slot has come up); append-only. Present only when the meet-the-cast circle is armed. */ introduced?: string[]; /** ORW-997: how many toast speakers the latest release handed over (a release may carry several batches); absent = the old fixed batch. */ lastRelease?: number; /** ORW-1130: houseguests the player already spoke with before the circle (a recorded scene); their toast is not a first introduction. Append-only. */ spokeWithPlayer?: string[]; /** ORW-1140: arrivals a delivered reply has named while the entrances ran (append-only); the circle is not called while a committed arrival is still unnamed. Present only once a narrator echo has been seen. */ voicedArrivals?: string[]; /** ORW-1140: how many times the call to the circle was held for an unvoiced arrival (bounded, so a narrator that never names someone cannot stall the premiere). */ circleHolds?: number; /** ORW-1524: the absolute game minute of production's next release (an arrival, or the call to the circle). Played games with the clock running only. */ nextAt?: number };
+  premiereEntrance?: { order: string[]; playerPos: number; arrived: number; stage: "entrances" | "toast" | "done"; spoke: string[]; /** ORW-1573: houseguests a delivered reply showed toasting before the engine released them (append-only); they are never released afterwards. */ toastShown?: string[]; /** ORW-1616: houseguests held back from the release by a DRAFT reading only: NOT in `toastShown` (so they neither close the circle nor count as introduced) and not told (no event, no introduction) until the shown reply confirms them (they join `toastShown`) or does not (they are let go and toast at their own release). */ toastDraft?: string[]; /** ORW-1616: who was in the room when each held toast was voiced (the witnesses the player's shown reply had), kept so a late arrival never learns it */ toastDraftSeen?: Record<string, string[]>; /** ORW-653 / 0205: the houseguests officially introduced at the circle (the player's own id once their slot has come up); append-only. Present only when the meet-the-cast circle is armed. */ introduced?: string[]; /** ORW-997: how many toast speakers the latest release handed over (a release may carry several batches); absent = the old fixed batch. */ lastRelease?: number; /** ORW-1130: houseguests the player already spoke with before the circle (a recorded scene); their toast is not a first introduction. Append-only. */ spokeWithPlayer?: string[]; /** ORW-1140: arrivals a delivered reply has named while the entrances ran (append-only); the circle is not called while a committed arrival is still unnamed. Present only once a narrator echo has been seen. */ voicedArrivals?: string[]; /** ORW-1140: how many times the call to the circle was held for an unvoiced arrival (bounded, so a narrator that never names someone cannot stall the premiere). */ circleHolds?: number; /** ORW-1524: the absolute game minute of production's next release (an arrival, or the call to the circle). Played games with the clock running only. */ nextAt?: number };
   /** ORW-654 / 0206 (`ORWELL_HOUSE_TOUR`): the self-guided tour, armed when a person starts playing during the premiere. `seen` = the rooms the player has stepped into (append-only; the first entry into each is the one-time room card). Absent when the flag is off or the game is headless (byte-identical). */
   houseTour?: import("./houseTour").HouseTourState;
   /** The player's declared intent for the upcoming competition (B46); consumed when it resolves. */
@@ -933,6 +933,13 @@ export interface LiveSeasonState {
   juryFromEvent?: number;
   /** ORW-745: the juror-player's jury-house pacing record. Absent until first used, so a save without it is byte-identical. `seen` is append-only (juror id -> the beat that first showed their arrival). */
   juryPacing?: { talkDay?: number; talksUsed?: number; seen?: Record<string, number>; digest?: { from: number; to: number; seq: number; day: number }; /** ORW-1390: the day's juror who came over, and the beat that showed it. */ approach?: { day: number; seq: number; who: EntityId } };
+  /**
+   * ORW-1609 (0129 jury gossip): `seatedAt` = each NPC juror's event-record length when they took their seat (stamped once; dropped if they return to the house), `told` = the newcomers who have
+   * already brought their news to the jury house (or have none to bring: the first juror, who had nobody to tell), `baseline` = the jurors already seated when a save from before jury
+   * gossip was loaded (they never tell and are not caught up: their true seat is unknown). Played games with `ORWELL_JURY_HOUSE` on only (from the first commit of the game); absent
+   * otherwise, so a headless state is byte-identical.
+   */
+  juryGossip?: { seatedAt: Record<EntityId, number>; told: EntityId[]; baseline?: EntityId[]; /** ORW-1609 review: how many facts each seated juror held before any juror could tell them anything (their own house reads are the first `heldAt` of their knowledge, which only grows) */ heldAt?: Record<EntityId, number> };
   weekDigests?: WeekDigest[];
   finaleInterview?: { stance: ExitStance; message?: string };
   /**
@@ -1090,7 +1097,7 @@ export interface LiveSeasonState {
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-48: chore quarrels by pair (sorted ids joined with "|"): how many, and how many of them the player saw. Engine-only; a played game only. */
-  choreFeuds?: Record<string, { n: number; seen: number; /** what it is about, kept so a repeat is the same sore point */ subject?: string; /** the one that was heard through the house has happened */ blown?: true }>;
+  choreFeuds?: Record<string, { n: number; seen: number; /** what it is about, kept so a repeat is the same sore point */ subject?: string; /** ORW-1611 review: each side's routine behind it (its key; "" for none) and the first clash's room, so the line can use a side's authored words once the player knows that routine (`subject` never carries them) */ picks?: string[]; place?: string; /** the one that was heard through the house has happened */ blown?: true; /** ORW-1611 slice 2: the step at the last clash (read from the clashes and the pair's reads; engine-only, never projected) */ step?: number; /** ORW-1611 (12-14 ruling): the subject was written from the pair's own earlier clash, slight or betrayal on record (no routine picks then) */ fromHistory?: true }>;
   /** ORW-47: waking hours each houseguest with a stake in the player has gone without seeing them (`at` = the last hour counted). Engine-only; a played game only. */
   scarce?: { at: number; hours: Record<string, number>; /** the last in-game day somebody said it out loud */ toldDay?: number };
   /** ORW-821: how heavy today has been for each houseguest (0..1); gone at the wake. Engine-only; a played game only. */
@@ -1110,7 +1117,9 @@ export interface LiveSeasonState {
   appointments?: Array<{ entry: string; npc: string; room: string; hour: number; /** set once the houseguest has reached the room */ there?: true }>;
   /** ORW-1313: invitations that ended without the player coming, waiting to be handed to the narrator once (engine-only, played games only). */
   invitationBroke?: Array<{ npc: string; why: "pulled-away" | "room-unavailable" | "lapsed" }>;
-  talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the hold came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true; /** ORW-1523: the game hour the talk began. */ since?: number; /** ORW-1523: who has walked in on it: `left` / `listening` gave it room (since `at`), `stayed` did not; no answer = not asked. */ joined?: Record<string, { at: number; answer?: "left" | "stayed" | "listening" }> };
+  talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the hold came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true; /** ORW-1523: the game hour the talk began. */ since?: number; /** ORW-1523: who has walked in on it: `left` / `listening` gave it room (since `at`), `stayed` did not; no answer = not asked. ORW-1604: `drawnIn` = the partner drew them into the talk (an ally). */ joined?: Record<string, { at: number; answer?: "left" | "stayed" | "listening"; drawnIn?: true }>; /** ORW-1604: the recorded scene kind that made it private (absent: an ask made it, read as strategy). */ topic?: string; /** ORW-1604: who the talk's recorded scenes were about (engine-only, never projected). */ about?: string[] };
+  /** ORW-1604 (engine-only, persisted, chat-side): the recent recorded player scenes by event id, with who they were with and the room and game hour they were shown in, so a fold that lands later (even after a restart) can tell whether the talk is still going on. The last few only. */
+  scenesShown?: Array<{ eventId: string; partners: string[]; room: string; hour: number }>;
   /** ORW-727b (engine-only, persisted, played games only): a houseguest's OWN ask for a private word, standing until the hour it lapses; the player accepts it through the same lever (the room, when the houseguest has one in mind). */
   talkAsk?: { npc: string; until: number; /** ORW-1174: the room they have in mind (a new HOH's own room); the player's yes goes there unless they name another. */ room?: string };
   /** ORW-701 (engine-only, persisted): the running sequence that keeps every aimed-at-player record's id unique. Only ever grows. */
@@ -4243,7 +4252,7 @@ function playSecretVeto(s: LiveSeasonState, ctx: SeasonCtx, holder: EntityId, op
 function playedSecretVetoReplacement(s: LiveSeasonState, ctx: SeasonCtx, holder: EntityId, staying: EntityId, options: EntityId[]): EntityId {
   const hoh = s.hoh!;
   // The breakdown is filed as the secret-veto kind; the HOH's stated reason is a replacement's, as for any replacement they name.
-  return npcReplacementPick(s, ctx, holder, options, staying, (w) => { recordWhy(s, hoh, { ...w, kind: "secret-veto-replacement" }); noteStatedReason(s, ctx, hoh, w); });
+  return npcReplacementPick(s, ctx, holder, options, staying, (w) => { recordWhy(s, hoh, { ...w, kind: "secret-veto-replacement" }); noteStatedReason(s, ctx, hoh, w); }, true);
 }
 
 /** The pre-ORW-581 secret-veto read (threat, paranoia, memory), kept for headless sims so their seeded seasons stay byte-identical. */
@@ -4358,14 +4367,15 @@ function npcVetoSave(s: LiveSeasonState, ctx: SeasonCtx): EntityId | undefined {
 
 /** The NPC HOH's replacement read (shared by the one-beat resolution, the staged ceremony and, in a played game, the secret-veto replacement; no rng).
  *  `remaining` is the nominee left on the block (the veto's other nominee unless given); `why` is where the reason is recorded. */
-function npcReplacementPick(s: LiveSeasonState, ctx: SeasonCtx, saved: EntityId, options: EntityId[], remaining: EntityId = otherNominee(s, saved), why: WhySink = reasonSinkFor(s, ctx, s.hoh!)): EntityId {
+function npcReplacementPick(s: LiveSeasonState, ctx: SeasonCtx, saved: EntityId, options: EntityId[], remaining: EntityId = otherNominee(s, saved), why: WhySink = reasonSinkFor(s, ctx, s.hoh!), secretVeto = false): EntityId {
   return replacementPick(s.hoh!, remaining, options, s.active, ctx.rel, {
     blocs: currentBlocs(s, ctx),
     mood: ctx.emotionalOf?.(s.hoh!) ?? 0.5, paranoiaMult: ctx.paranoiaMult,
     style: ctx.nominationStyleOf?.(s.hoh!),
     target: s.nominationTarget,
     ...(ctx.campaignPushFor ? { campaignPush: (t: EntityId) => ctx.campaignPushFor!(t, s.hoh!) } : {}),
-    ...(ctx.memoryTiltFor ? { memoryPush: (t: EntityId) => ctx.memoryTiltFor!(t, s.hoh!) } : {}),
+    // ORW-1631: the secret-veto replacement reads the ledger through the ORWELL_ENDGAME_MEMORY provider (the same tilt, bounded [-1, 1]; switch off => no memory term there); every other replacement keeps the generic memory read.
+    ...((secretVeto ? ctx.endgameMemoryFor : ctx.memoryTiltFor) ? { memoryPush: (t: EntityId) => (secretVeto ? ctx.endgameMemoryFor! : ctx.memoryTiltFor!)(t, s.hoh!) } : {}),
     ...(ctx.moodTiltFor ? { moodPush: (t: EntityId) => ctx.moodTiltFor!(t, s.hoh!) } : {}),
     ...(ctx.drivePushFor ? { drivePush: (t: EntityId) => ctx.drivePushFor!(t, s.hoh!) } : {}),
     ...(ctx.beliefTiltFor ? { beliefPush: (t: EntityId) => ctx.beliefTiltFor!(t, s.hoh!) } : {}),

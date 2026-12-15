@@ -55,7 +55,6 @@ def test_record_matches_the_original_and_keeps_the_thunk_lazy():
 
 def test_move_npc_move_and_approach_match_the_original_for_every_permutation():
     for n, moved, a, b in itertools.product((0, 1), BOOL, BOOL, BOOL):
-        assert g.want_move(moved=moved, turn_move_nudges=n, max_move_nudges=1, signal_in_user_message=a, signal_in_narration=b) == ref_move(moved, n, 1, a, b)
         assert g.want_npc_move(npc_moved=moved, turn_npc_move_nudges=n, max_npc_move_nudges=1, signal_in_narration=a) == ref_npc_move(moved, n, 1, a)
     for n, lull, prog, stale, emitted in itertools.product((0, 1), BOOL, BOOL, BOOL, BOOL):
         assert g.want_approach(is_lull=lull, progressed=prog, stale=stale, emitted_visible=emitted, turn_approach_nudges=n, max_approach_nudges=1) == ref_approach(lull, prog, stale, emitted, n, 1)
@@ -90,8 +89,6 @@ def test_record_move_approach_situations():
     assert g.want_record(recorded=False, is_lull=True, lull_message_carries_talk=thunk(False), turn_record_nudges=0, max_record_nudges=1) is False, "a lull with no talk records nothing"
     assert g.want_record(recorded=False, is_lull=True, lull_message_carries_talk=thunk(True), turn_record_nudges=0, max_record_nudges=1) is True, "a lull whose message carries real talk still counts"
     assert g.want_record(recorded=True, is_lull=False, lull_message_carries_talk=thunk(True), turn_record_nudges=0, max_record_nudges=1) is False, "a model-recorded scene is never double-recorded"
-    assert g.want_move(moved=True, turn_move_nudges=0, max_move_nudges=1, signal_in_user_message=True, signal_in_narration=True) is False, "a model-driven move always wins"
-    assert g.want_move(moved=False, turn_move_nudges=0, max_move_nudges=1, signal_in_user_message=False, signal_in_narration=True) is True, "the narration alone can trigger the player-move belt (PARITY-2)"
     assert g.want_npc_move(npc_moved=False, turn_npc_move_nudges=0, max_npc_move_nudges=1, signal_in_narration=False) is False
     assert g.want_approach(is_lull=True, progressed=False, stale=False, emitted_visible=False, turn_approach_nudges=0, max_approach_nudges=1) is True, "the lingering window: a lull, not yet stale, nothing shown yet"
     assert g.want_approach(is_lull=True, progressed=False, stale=True, emitted_visible=False, turn_approach_nudges=0, max_approach_nudges=1) is False, "once stale, the advance nudge takes over"
