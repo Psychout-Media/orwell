@@ -19,7 +19,7 @@ from routes.prefs_routes import _load_for_user, _save_for_user
 logger = logging.getLogger(__name__)
 
 
-def _maybe_cascade_calendar_event(task) -> None:
+async def _maybe_cascade_calendar_event(task) -> None:
     """Delete the linked calendar event when a cookbook_serve task is
     removed. Two lookup strategies:
 
@@ -37,11 +37,9 @@ def _maybe_cascade_calendar_event(task) -> None:
     if not task or task.task_type != "action" or task.action != "cookbook_serve":
         return
 
-    import httpx
-    from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
-    headers = {INTERNAL_TOOL_HEADER: INTERNAL_TOOL_TOKEN}
-    if task.owner:
-        headers["X-Orwell-Owner"] = task.owner
+    # ORW-179: in process (no HTTP loopback, no token, no owner header); acts for the task's owner.
+    from src.tool_implementations import in_process_client  # the checked wrapper: an owner-less task on a build without accounts is a system call, not a refused one
+    owner = task.owner or None
 
     # Strategy 1: explicit UID marker in prompt.
     event_uid = ""
@@ -53,12 +51,11 @@ def _maybe_cascade_calendar_event(task) -> None:
         except Exception:
             pass
 
-    def _try_delete(uid: str) -> bool:
+    async def _try_delete(uid: str) -> bool:
         try:
-            with httpx.Client(timeout=10) as client:
-                r = client.delete(
+            async with in_process_client(owner=owner, timeout=10, system=not owner) as client:
+                r = await client.delete(
                     f"{internal_api_base()}/api/calendar/events/{uid}",
-                    headers=headers,
                 )
                 if r.status_code >= 400:
                     logger.info(
@@ -72,7 +69,7 @@ def _maybe_cascade_calendar_event(task) -> None:
             return False
 
     if event_uid:
-        _try_delete(event_uid)
+        await _try_delete(event_uid)
         return
 
     # Strategy 2: scan the Cookbook calendar for matching summaries.
@@ -80,9 +77,9 @@ def _maybe_cascade_calendar_event(task) -> None:
     if not task.name:
         return
     try:
-        with httpx.Client(timeout=10) as client:
+        async with in_process_client(owner=owner, timeout=10, system=not owner) as client:
             # Find the Cookbook calendar.
-            cal_r = client.get(f"{internal_api_base()}/api/calendar/calendars", headers=headers)
+            cal_r = await client.get(f"{internal_api_base()}/api/calendar/calendars")
             if cal_r.status_code >= 400:
                 return
             cals = (cal_r.json() or {}).get("calendars", [])
@@ -98,10 +95,9 @@ def _maybe_cascade_calendar_event(task) -> None:
             now = _dt.now(_tz.utc)
             start = (now - _td(days=30)).isoformat()
             end = (now + _td(days=365)).isoformat()
-            ev_r = client.get(
+            ev_r = await client.get(
                 f"{internal_api_base()}/api/calendar/events",
                 params={"start": start, "end": end, "calendar": cal_href},
-                headers=headers,
             )
             if ev_r.status_code >= 400:
                 return
@@ -122,7 +118,7 @@ def _maybe_cascade_calendar_event(task) -> None:
                 if uid:
                     uids_to_delete.add(uid)
             for uid in uids_to_delete:
-                _try_delete(uid)
+                await _try_delete(uid)
             if uids_to_delete:
                 logger.info(
                     f"task delete: cascade matched {len(uids_to_delete)} calendar event(s) "
@@ -418,21 +414,21 @@ def setup_task_routes(task_scheduler) -> APIRouter:
     # API. See review CRIT-C.
     _ADMIN_ONLY_ACTIONS = {"run_local", "run_script", "ssh_command"}
 
-    def _is_admin(user: str | None) -> bool:
+    def _is_admin(request: Request, user: str | None) -> bool:
+        # ORW-179 / ORW-1613: a tool-layer in-process call is admin-equivalent only when it acts for
+        # no account or for an admin (core.middleware.is_internal_tool_request; never in the game build).
+        from core.middleware import is_internal_tool_request
+        if is_internal_tool_request(request):
+            return True
         if not user:
             return False
-        # In-process tool-loopback marker — AuthMiddleware validated
-        # the internal token + loopback client before stamping this,
-        # so treat as admin-equivalent.
-        if user == "internal-tool":
-            return True
         try:
             # Reuse the process-level AuthManager singleton (issue #966) rather
             # than constructing a fresh one (re-reads auth.json/sessions.json)
             # per admin check. No request is in scope here, so use the cached
             # request-free instance.
             from src.auth_helpers import shared_auth_manager
-            auth = shared_auth_manager()
+            auth = shared_auth_manager(fresh=True)
             if not auth.is_configured:
                 # Unconfigured single-user deploy: trust the local owner.
                 return True
@@ -466,7 +462,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         # Block shell-executing action types for non-admins. action_run_local
         # uses subprocess.run(shell=True) and ssh_command / run_script run
         # arbitrary commands.
-        if req.task_type == "action" and req.action in _ADMIN_ONLY_ACTIONS and not _is_admin(user):
+        if req.task_type == "action" and req.action in _ADMIN_ONLY_ACTIONS and not _is_admin(request, user):
             raise HTTPException(403, f"Action '{req.action}' requires admin privileges")
         if req.trigger_type == "schedule" and not req.schedule:
             raise HTTPException(400, "Schedule is required for schedule-triggered tasks")
@@ -678,7 +674,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
                 task.task_type = req.task_type
             if req.action is not None:
                 # Same admin-only gate as create — see CRIT-C.
-                if req.action in _ADMIN_ONLY_ACTIONS and not _is_admin(user):
+                if req.action in _ADMIN_ONLY_ACTIONS and not _is_admin(request, user):
                     raise HTTPException(403, f"Action '{req.action}' requires admin privileges")
                 task.action = req.action
             if req.output_target is not None:
@@ -760,7 +756,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
             # in the schedule modal). If so, delete the calendar event
             # too so the calendar doesn't end up holding a phantom event
             # for a task that no longer exists.
-            _maybe_cascade_calendar_event(task)
+            await _maybe_cascade_calendar_event(task)
             db.delete(task)
             db.commit()
             return {"ok": True}
@@ -1004,7 +1000,7 @@ def setup_task_routes(task_scheduler) -> APIRouter:
         return {"actions": [
             {"name": name, "description": desc}
             for name, desc in BUILTIN_ACTION_INFO.items()
-            if name not in _ADMIN_ONLY_ACTIONS or _is_admin(user)
+            if name not in _ADMIN_ONLY_ACTIONS or _is_admin(request, user)
         ]}
 
     @router.get("/meta/events")

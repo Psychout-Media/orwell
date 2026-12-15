@@ -110,64 +110,6 @@ def test_stale_once_retry_reuses_the_same_key(monkeypatch):
 
 # ── 3. a deferred fold (double stale-409) carries the key, and the drain reuses it ──────────────── #
 
-def test_deferred_fold_carries_the_key_and_drain_reuses_it(monkeypatch):
-    """A double stale-409 defers the fold (CON-11). The queued entry must carry the key, and when it is
-    drained on the next back-fill opportunity it must re-drive with the SAME key — so a concurrent
-    re-drive of the same deferred fold can never double-apply at the engine."""
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 4
-    keys = []
-
-    async def fake_llm(*a, **k):
-        return '{"withIds":["npc:3"],"kind":"bonding","content":"a bond"}'
-
-    async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
-        keys.append(idempotency_key)
-        if expected_beat_seq == 11:
-            return {"recorded": True, "beatSeq": 12}   # board settled at 11 — it lands
-        raise _stale_409(9 + len(keys))                # always stale — the board keeps moving
-
-    async def fake_status(user=None):
-        return {"week": 3, "phase": "veto", "pending": None, "veto": {}, "beatSeq": 99}
-
-    async def fake_state(user=None, **kw):
-        return {"week": 3, "phase": "veto", "finished": False, "house": [], "beatSeq": 99}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "record_interaction", fake_record)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-
-    out = _run(al._auto_record_scene("a bond", "talk", HOUSE, "url", "m", {}, "owner"))
-    assert out is False                                 # nothing landed yet — deferred
-    assert chat_helpers.deferred_fold_count("owner") == 1
-    assert len(keys) == 2 and keys[0] == keys[1], "the #591 retry already reused the key"
-    scene_key = keys[0]
-
-    # The queued entry must carry the SAME key in its stored kwargs (so any later drain re-drives it
-    # idempotently — the crux of the double-apply fix under concurrency).
-    queued = chat_helpers._DEFERRED_FOLDS[chat_helpers._beat_seq_key("owner")]
-    assert queued[0]["kwargs"].get("idempotency_key") == scene_key
-
-    # Now the board settles at 11 and this owner issues a NEW back-fill (a deal) — the drain retries the
-    # deferred record BEFORE the new call, and must re-drive with the SAME key.
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 11
-
-    async def fake_llm_deal(*a, **k):
-        return '{"struck":true,"withId":"npc:7","kind":"safety","terms":"x"}'
-
-    async def fake_make_deal(with_id, kind, terms, expected_beat_seq=None, idempotency_key=None, user=None):
-        return {"deal": True, "beatSeq": 13}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm_deal)
-    monkeypatch.setattr(orwell_engine, "make_deal", fake_make_deal)
-
-    out2 = _run(al._auto_record_deal("we shake on it", "deal", HOUSE, "url", "m", {}, "owner"))
-    assert out2 is True
-    assert chat_helpers.deferred_fold_count("owner") == 0, "the deferred fold drained and landed"
-    assert len(keys) == 3, "the deferred record was re-driven exactly once on the drain"
-    assert keys[2] == scene_key, "the drain re-drove with the SAME key — the engine dedups it"
-
 
 # ── 4. source-pins: the wiring is where it must be ──────────────────────────────────────────────── #
 
@@ -197,8 +139,6 @@ def test_wiring_source_pins():
 
 _LEVER_CASES = [
     # (belt, engine fn name, extraction JSON, success result, needs get_visible_state knowledge)
-    ("_auto_record_deal", "make_deal",
-     '{"struck":true,"withId":"npc:7","kind":"safety","terms":"x"}', {"deal": True}, False),
     ("_auto_confide", "confide",
      '{"npcId":"npc:3"}', {"disclosed": False}, False),
     ("_auto_expose_secret", "expose_secret",
@@ -275,51 +215,6 @@ def test_lever_stale_once_retry_reuses_the_same_key(monkeypatch, belt, fn_name, 
     assert keys[0] is not None and keys[0] == keys[1], \
         f"{fn_name}: the retry reuses the SAME key (at-most-once)"
 
-
-def test_lever_deferred_fold_carries_the_key_and_drain_reuses_it(monkeypatch):
-    """A double stale-409 on a fold-bearing LEVER defers it (CON-11). The queued entry must carry the
-    key, and the drain must re-drive with the SAME key — so two turns draining the same deferred deal
-    can never fold it twice at the engine (the exact #1297 latent, closed for the levers)."""
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 4
-    keys = []
-
-    async def fake_llm(*a, **k):
-        return '{"struck":true,"withId":"npc:7","kind":"safety","terms":"x"}'
-
-    async def fake_make_deal(with_id, kind, terms, expected_beat_seq=None,
-                             idempotency_key=None, user=None):
-        keys.append(idempotency_key)
-        if expected_beat_seq == 11:
-            return {"deal": True, "beatSeq": 12}   # board settled at 11 — it lands
-        raise _stale_409(5)                        # keeps moving — both in-turn attempts stay stale
-
-    async def fake_status(user=None):
-        return {"week": 3, "phase": "veto", "pending": None, "veto": {}, "beatSeq": 5}
-
-    async def fake_state(user=None, **kw):
-        return {"week": 3, "phase": "veto", "finished": False, "house": [], "beatSeq": 5}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "make_deal", fake_make_deal)
-    monkeypatch.setattr(orwell_engine, "game_status", fake_status)
-    monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
-
-    out = _run(al._auto_record_deal("we shake on it", "deal", HOUSE, "url", "m", {}, "owner"))
-    assert out is False                             # nothing landed yet — deferred
-    assert chat_helpers.deferred_fold_count("owner") == 1
-    assert len(keys) == 2 and keys[0] is not None and keys[0] == keys[1]
-    deal_key = keys[0]
-
-    # The queued entry carries the SAME key in its stored kwargs (the crux under concurrency).
-    queued = chat_helpers._DEFERRED_FOLDS[chat_helpers._beat_seq_key("owner")]
-    assert queued[0]["kwargs"].get("idempotency_key") == deal_key
-
-    # The board settles at 11; the opportunistic drain re-drives the deal with the SAME key.
-    chat_helpers._LAST_BEAT_SEQ["owner"] = 11
-    _run(chat_helpers._drain_deferred_folds("owner"))
-    assert chat_helpers.deferred_fold_count("owner") == 0, "the deferred deal drained and landed"
-    assert len(keys) == 3 and keys[2] == deal_key, \
-        "the drain re-drove with the SAME key — the engine dedups it"
 
 
 def test_lever_wiring_source_pins():

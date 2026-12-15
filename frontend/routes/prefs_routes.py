@@ -1,4 +1,5 @@
 """User preferences API — per-user key/value store backed by a JSON file."""
+import copy
 import json
 import os
 from typing import Optional
@@ -8,14 +9,27 @@ from src.auth_helpers import get_current_user
 PREFS_FILE = os.path.join("data", "user_prefs.json")
 
 
+#: ORW-1594: the parsed file, keyed by (path, mtime_ns, size). `get_user_setting` reads prefs on the event loop (the canon judge, every turn), and a full read of
+#: this file on a starved disk held the loop for seconds (dev 12-10). A stat is enough to tell the file has not changed; an outside writer (a reset script) changes it.
+_CACHE: dict = {"key": None, "data": {}}
+
+
 def _load():
-    """Load the raw prefs file (internal use only)."""
+    """Load the raw prefs file (internal use only). A deep copy of the cached parse while the file is unchanged."""
     try:
-        with open(PREFS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, dict) else {}
-    except (FileNotFoundError, json.JSONDecodeError):
+        st = os.stat(PREFS_FILE)
+    except FileNotFoundError:
+        _CACHE["key"], _CACHE["data"] = None, {}
         return {}
+    key = (PREFS_FILE, st.st_mtime_ns, st.st_size)
+    if _CACHE["key"] != key:
+        try:
+            with open(PREFS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {}
+        _CACHE["key"], _CACHE["data"] = key, (data if isinstance(data, dict) else {})
+    return copy.deepcopy(_CACHE["data"])
 
 
 def _save(prefs):
