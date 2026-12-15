@@ -102,17 +102,19 @@ const norm = (x: string): string => x.toLowerCase().replace(/^the\s+/, "").repla
 export function acceptHouseThemeDraft(raw: unknown, opts: { avoidNames?: readonly string[]; avoidIds?: readonly string[]; freshShare?: number } = {}): HouseThemeAcceptance {
   const rejected: Record<string, number> = {};
   const no = (rule: string): HouseThemeAcceptance => { rejected[rule] = (rejected[rule] ?? 0) + 1; return { accepted: false, rejected, fallback: "library" }; };
-  const d = raw as { name?: unknown; pitch?: unknown; rooms?: Record<string, { name?: unknown; look?: unknown } | undefined> } | null;
+  const d = raw as { name?: unknown; pitch?: unknown; rooms?: Record<string, { name?: unknown; look?: unknown; card?: unknown } | undefined> } | null;
   if (!d || typeof d !== "object" || typeof d.name !== "string" || typeof d.pitch !== "string" || !d.rooms || typeof d.rooms !== "object") return no("shape");
   if (d.pitch.length < 20 || d.pitch.length > 300 || d.name.trim().length < 3 || d.name.length > 60) return no("length");
-  const rooms = {} as Record<Room, { name: string; look: string }>;
+  const rooms = {} as Record<Room, { name: string; look: string; card?: string }>;
   for (const r of HOUSE_ROOMS) {
     // ORW-711: a draft written before the landing existed has no landing; the library lends one (picked from the draft's own name, so it is reproducible) rather than refusing a whole house.
     const x = d.rooms[r] ?? (r === "landing" ? HOUSE_THEMES[hashSeed(String(d.name)) % HOUSE_THEMES.length]!.rooms.landing : undefined);
     if (!x || typeof x.name !== "string" || typeof x.look !== "string") return no("shape");
     const name = x.name.trim(); const look = x.look.trim();
     if (name.length < 3 || name.length > 48 || look.length < 20 || look.length > 280) return no("length");
-    rooms[r] = { name, look: matchBedLayout(r, look) }; // ORW-1161: a bedroom's look never contradicts its beds
+    const written = acceptRoomCard(r, (x as { card?: unknown }).card); // ORW-1568: the room's own written card; a refused card is dropped (counted), the house still stands
+    if (written.refused) rejected["card"] = (rejected["card"] ?? 0) + 1;
+    rooms[r] = { name, look: matchBedLayout(r, look), ...(written.card ? { card: written.card } : {}) }; // ORW-1161: a bedroom's look never contradicts its beds
   }
   const names = HOUSE_ROOMS.map((r) => norm(rooms[r].name));
   if (new Set(names).size !== names.length) return no("unique-in-house");
@@ -141,7 +143,7 @@ export function matchBedLayout(room: Room, look: string): string {
   const spec = BEDROOM_LAYOUT.find((b) => b.room === room);
   if (!spec) return look;
   const beds = spec.singles + spec.doubles;
-  const counted = new RegExp(`\\b${COUNT}\\s+((?:[a-z-]+\\s+){0,3}?)(beds|bunks|cots)\\b(?!\\s+for\\b)`, "gi");
+  const counted = new RegExp(`\\b${COUNT}(?!\\s+of\\b)\\s+((?:[a-z-]+\\s+){0,3}?)(beds|bunks|cots)\\b(?!\\s+for\\b)`, "gi"); // "one of the beds" is prose, not a count (ORW-1568 review)
   const forN = new RegExp(`\\b(beds|bunks|cots)\\s+for\\s+${COUNT}\\b`, "gi");
   const out = look
     .replace(counted, (all: string, n: string, adjectives: string, noun: string) => {
@@ -176,6 +178,22 @@ export function roomNamesFor(themeId?: string): Partial<Record<Room, string>> | 
 /** The one-line look of `room` this season, for the narrator; undefined without a theme. */
 export function roomLook(room: Room, themeId?: string): string | undefined {
   return houseTheme(themeId)?.rooms[room]?.look;
+}
+
+/** ORW-1568: the room's own written card in this season's house (authored with the house), or undefined (a library house, or a card the writer left out or that was refused). */
+export function roomCardText(room: Room, themeId?: string): string | undefined {
+  return houseTheme(themeId)?.rooms[room]?.card;
+}
+
+/** ORW-1568: the card's bounds - a few sentences, no number (the room card is number-free) and no people named. */
+export const ROOM_CARD_CHARS = { min: 60, max: 600 } as const;
+/** ORW-1568: read one room's written card: trimmed and in bounds, with no digit; a bedroom's bed count is kept true to the layout. Undefined when there is none or it is refused (the house still stands). */
+export function acceptRoomCard(room: Room, raw: unknown): { card?: string; refused?: true } {
+  if (raw === undefined || raw === null || raw === "") return {};
+  if (typeof raw !== "string") return { refused: true };
+  const card = raw.trim().replace(/\s+/g, " ");
+  if (card.length < ROOM_CARD_CHARS.min || card.length > ROOM_CARD_CHARS.max || /\d/.test(card)) return { refused: true };
+  return { card: matchBedLayout(room, card) };
 }
 
 /** Generic last words a player may drop ("the coral reef" for "the Coral Reef Room"). Never stripped from the Diary Room, so it always reads as the Diary Room. */

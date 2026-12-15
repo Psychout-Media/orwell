@@ -66,6 +66,7 @@ describe("the tour: the houseguests gather in the common area, a few wander", ()
     for (const seed of [2, 4, 6, 8, 10, 12]) {
       const s = start(seed);
       toEveryoneIn(s);
+      s.noteMessage({ messageId: "w1" }); s.noteMessage({ messageId: "w2" }); // ORW-1568: they walk to where they stand (2 game minutes a room), so ten game minutes go by first
       const w = where(s);
       const everyone = s.getGameState().house.filter((h) => h.id !== "player");
       const rooms = new Map<string, string>();
