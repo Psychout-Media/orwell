@@ -14,7 +14,7 @@ def test_the_flag_is_initialised_once_per_turn_with_the_reply_buffer():
 
 
 def test_both_final_saves_set_the_flag_right_after_saving():
-    calls = [m.start() for m in re.finditer(r"_saved_id = save_assistant_response\(", SRC)]
+    calls = [m.start() for m in re.finditer(r"_saved_id = await asyncio\.to_thread\(save_assistant_response,", SRC)]
     assert len(calls) == 2, "expected the chat-mode and agent-mode final saves"
     for c in calls:
         tail = SRC[c:c + 3000]
@@ -25,4 +25,4 @@ def test_both_final_saves_set_the_flag_right_after_saving():
 def test_both_disconnect_saves_skip_a_turn_already_saved():
     assert 'if full_response and not _final_saved:\n                        logger.info("Client disconnected mid-stream (chat mode)' in SRC
     assert 'if full_response and not _final_saved:\n                            logger.info("Client disconnected mid-stream for session %s, saving partial response' in SRC
-    assert SRC.count("save_stopped_partial(") == 2 and SRC.count("not _final_saved") == 2
+    assert SRC.count("save_stopped_partial(") == 2 and SRC.count("if full_response and not _final_saved:") == 2  # ORW-1616: the stop path's toast read also checks the flag; this pins the two disconnect saves

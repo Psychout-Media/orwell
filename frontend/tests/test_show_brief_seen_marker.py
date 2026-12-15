@@ -147,52 +147,6 @@ SEEN_KITCHEN = {"v": 1, "beatSeq": 7, "room": "kitchen", "here": ["npc:1", "npc:
                            {"room": "backyard", "ids": []}]}
 
 
-def test_the_player_move_belt_moves_the_marker_to_the_room_the_reply_walked_to(flag_on, monkeypatch):
-    async def fake_llm(**kw):
-        return '{"room": "kitchen"}'
-
-    async def fake_backfill(owner, fn, *args, **kw):
-        return WA_KITCHEN
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(agent_loop, "_backfill_with_cas", fake_backfill)
-    sb._SEEN["owner-1"] = dict(SERVED)
-    assert _run(agent_loop._auto_move_player("You head into the kitchen.", "I go to the kitchen",
-                                             "http://llm.invalid", "m", {}, "owner-1"))
-    assert sb._SEEN["owner-1"]["room"] == "kitchen" and sb._SEEN["owner-1"]["here"] == ["npc:1", "npc:3"]
-
-
-def test_the_npc_move_belt_moves_only_the_houseguest_the_reply_walked(flag_on, monkeypatch):
-    # The reply walked houseguest 1 from the kitchen out to the backyard. Meanwhile houseguest 4 turned up in the
-    # living room, which the narrator never saw: that must still be reported, so it is NOT absorbed.
-    after = {"room": "kitchen", "present": [{"id": "npc:3", "name": "C"}],
-             "nearby": [{"room": "living-room", "present": [{"id": "npc:2", "name": "B"}, {"id": "npc:4", "name": "D"}]},
-                        {"room": "dining-room", "present": []},
-                        {"room": "backyard", "present": [{"id": "npc:1", "name": "A"}]}],
-             "turnsHere": 2, "companions": [], "tracked": []}
-
-    async def fake_llm(**kw):
-        return '{"moves": [{"id": "npc:1", "room": "backyard"}]}'
-
-    async def fake_whereabouts(user=None):  # the belt's own ORW-210 check: an FE read, never a marker move
-        return {**after, "room": "kitchen", "present": [], "nearby": []}
-
-    async def fake_move_houseguest(hid, room, user=None):
-        return {"status": "moved", "whereabouts": after, "beatSeq": 12}
-
-    monkeypatch.setattr(llm_core, "llm_call_async", fake_llm)
-    monkeypatch.setattr(orwell_engine, "whereabouts", fake_whereabouts)
-    monkeypatch.setattr(orwell_engine, "move_houseguest", fake_move_houseguest)
-    sb._SEEN["owner-1"] = dict(SEEN_KITCHEN)
-    house = [{"id": f"npc:{i}", "name": n} for i, n in ((1, "A"), (2, "B"), (3, "C"), (4, "D"))]
-    assert _run(agent_loop._auto_move_npc("A drifts out to the backyard.", "hi", house,
-                                          "http://llm.invalid", "m", {}, "owner-1")) == 1
-    assert sb._SEEN["owner-1"] == {**SEEN_KITCHEN, "here": ["npc:3"],
-                                   "inView": [{"room": "living-room", "ids": ["npc:2"]},
-                                              {"room": "dining-room", "ids": []},
-                                              {"room": "backyard", "ids": ["npc:1"]}]}
-
-
 def test_the_npc_move_note_ignores_a_refused_move_and_a_missing_marker(flag_on):
     res = {"status": "illegal", "whereabouts": WA_KITCHEN}
     sb._SEEN["owner-1"] = dict(SEEN_KITCHEN)

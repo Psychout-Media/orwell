@@ -26,7 +26,7 @@ def test_the_ordinary_headers_still_pass():
     assert {"content-type", "authorization", "x-requested-with", "x-tz-offset"} <= set(allowed)
 
 
-def test_the_server_side_loopback_callers_are_unaffected():
-    # the in-process tools send the token server-side (not subject to CORS): the constants are intact
-    from core.middleware import INTERNAL_TOOL_HEADER, INTERNAL_TOOL_TOKEN
-    assert INTERNAL_TOOL_HEADER and INTERNAL_TOOL_TOKEN
+def test_the_loopback_credential_is_gone_altogether():
+    # ORW-179 (the real fix): the tools call the app in process (core.internal_call); no token constant remains
+    from core import middleware
+    assert not hasattr(middleware, "INTERNAL_TOOL_HEADER") and not hasattr(middleware, "INTERNAL_TOOL_TOKEN")

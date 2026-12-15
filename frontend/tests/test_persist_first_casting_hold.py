@@ -46,7 +46,7 @@ def test_user_message_persists_before_game_framing_in_build_chat_context():
     BEFORE it awaits `apply_game_framing` — so a turn that later wedges in the framing / tool phase
     has already written the player's text."""
     body = inspect.getsource(chat_helpers.build_chat_context)
-    persist_at = body.index("add_user_message(")
+    persist_at = body.index("asyncio.to_thread(add_user_message,")  # ORW-1594: persisted in a thread, still awaited before the framing
     framing_at = body.index("apply_game_framing(")
     assert persist_at < framing_at, (
         "the user message must persist BEFORE the game-framing await — a hold engaged later in the "

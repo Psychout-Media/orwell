@@ -463,10 +463,8 @@ def test_over_a_real_server_with_base_http_middleware_around_it_the_client_gets_
     w.app.add_middleware(Pass)                                                   # inner
     w.app.add_middleware(RequestLimitMiddleware, limit=LIMIT, ceiling=5)        # the limit
     w.app.add_middleware(Pass)                                                   # outer
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
+    from _ports import free_port  # ORW-1606: a held port, not a probe closed before the server binds
+    port = free_port()
     server = uvicorn.Server(uvicorn.Config(w.app, host="127.0.0.1", port=port, log_level="error"))
     th = threading.Thread(target=server.run, daemon=True)
     th.start()
