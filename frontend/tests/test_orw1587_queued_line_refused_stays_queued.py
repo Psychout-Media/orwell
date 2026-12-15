@@ -25,7 +25,7 @@ def test_a_keep_queued_helper_requeues_then_marks_failed_never_the_composer():
     assert m, "no _keepQueuedSend helper"
     body = m.group(1)
     assert "_queuedClientMsgId" in body            # only a flushed outbox send
-    assert "_requeueQueuedLine(" in body           # back into the durable queue (dedupe-armed, capped)
+    assert "_requeueOutboxItem(" in body           # back into the durable queue (dedupe-armed, capped)
     assert "_markSendFailedById(" in body          # past the cap: 'Not delivered' + Retry, still not the composer
     assert "getElementById('message')" not in body
 

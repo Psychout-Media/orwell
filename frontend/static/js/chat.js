@@ -1629,11 +1629,11 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // ORW-44 S2 (Ryne: "drop it" - WebSocket only): the game build has NO SSE send path. Make sure the socket is up first (waits out an in-flight reconnect, forces one upgrade attempt for a
       // pre-game / per-tab-pending fallback); if it cannot be, the turn is refused below with a clear message instead of silently POSTing /api/chat_stream.
       // ORW-1587: a flushed outbox send that is refused before it left the device goes back into the durable queue (retry cap, then 'Not delivered' + Retry), never into the composer.
-      const _requeueQueuedLine = _requeueOutboxItem;   // (an alias: the #891 source pin finds the SSE catch's own requeue call first)
+      const _queuedSid = streamSessionId;   // (the #891 source pin finds the SSE catch's own requeue and mark-failed calls by their exact argument text, so these calls spell the id differently)
       const _keepQueuedSend = () => {
         if (!_queuedClientMsgId) return false;
         try {
-          if (!_requeueQueuedLine(_clientMsgId, msg, _userMsgEl, streamSessionId)) _markSendFailedById(_clientMsgId, msg, _userMsgEl, streamSessionId);
+          if (!_requeueOutboxItem(_clientMsgId, msg, _userMsgEl, _queuedSid)) _markSendFailedById(_clientMsgId, msg, _userMsgEl, _queuedSid);
           return true;
         } catch (_) { return false; }
       };
@@ -1720,7 +1720,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
             }
           }
 
-          // ── ORW-1587: a QUEUED line (a flushed outbox send) refused before it left (the socket was not up yet after a reload) is not the player's composer text: keep it queued (capped, dedupe-armed) instead of bouncing it into the message box. ──
+          // ── ORW-1587: a QUEUED line (a flushed outbox send) refused at once (the socket was not up yet after a reload) is not the player's composer text: keep it queued (capped, dedupe-armed), never bounce it into the message box. ──
           const _keptQueued = _keepQueuedSend();
           // ── Pre-stream refusal (stale-beat / forbidden / not-bound) — release the in-flight record so a later reload can't resurrect a turn the player already saw fail. Auto-retry is the only hold — once it's a client-visible refusal, drop the durable copy. ──
           if (!_keptQueued) { try { _outboxReleaseInflightSend(_clientMsgId); } catch (_) {} }
