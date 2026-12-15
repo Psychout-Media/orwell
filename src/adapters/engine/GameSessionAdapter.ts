@@ -1511,6 +1511,7 @@ export class GameSessionAdapter implements GameSession {
       this.tetherMark(req.withIds.map((x) => String(x) as EntityId).filter((id) => living.has(id)), this.playerTurnNo - 1);
     }
     this.advanceClockPerConversation();
+    this.settlePendingPull(); // ORW-1603 slice 3: a break-in's ask of the partner that the player did not answer in words, answered once this message's own movement has settled (the two leave together)
     if (req.worldFirst === true) { const h1 = this.inGameAbsHour(); this.worldFirstMinutes = worldFirstHour0 !== undefined && h1 !== undefined ? Math.max(0, Math.round((h1 - worldFirstHour0) * 60)) : 0; } // S1: what this message cost, for `settleWorld`
     // ORW-1524: production releases whatever this message's game minutes made due (an arrival, the call to the circle). The player sees it in this turn's reply, so the send-time roster is read again.
     // The release and the message's own step are ONE commit: one message moves the board by one beat (the release rig holds that).
@@ -2823,6 +2824,9 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-1603 (ORW-1535 slice 2): the one who broke in may take the partner away, if the partner agrees. `ORWELL_TALK_PULL_AWAY`, default ON; `=0` leaves the talk going after a break-in, as slice 1 did. */
   private talkPullAwayEnabled = flagDefaultOn("ORWELL_TALK_PULL_AWAY");
   setTalkPullAwayEnabled(on: boolean): void { this.talkPullAwayEnabled = on; }
+  /** ORW-1603 slice 3: the player's words asking the partner to stay weigh into the partner's answer, and the answer waits for them. `ORWELL_TALK_PULL_OBJECTION`, default ON; `=0` answers at once, as slice 2. */
+  private talkObjectionEnabled = flagDefaultOn("ORWELL_TALK_PULL_OBJECTION");
+  setTalkObjectionEnabled(on: boolean): void { this.talkObjectionEnabled = on; }
   setBlocPactEnabled(on: boolean): void { this.blocPactEnabled = on; }
   private blocPactsOn(): boolean { return this.blocPactEnabled && this.live?.playedGame === true; }
   private pactLedger(): PactLedger { return this.live?.blocPacts ? PactLedger.fromJSON(this.live.blocPacts) : new PactLedger(); }
@@ -9656,6 +9660,11 @@ export class GameSessionAdapter implements GameSession {
     if (here === undefined) return null;
     const finish = (r: AskForPrivacyResult): AskForPrivacyResult => { r.beatSeq = this.beatSeqNow(); return idemKey ? this.rememberFoldIdempotent(idemKey, r) : r; };
     if (this.houseEventInSession()) return finish({ outcome: "gathered", answers: [] });
+    if (req.stay === true) { // ORW-1603 slice 3: the player asks the partner to stay (the reading's `asksToStay`); weighs only while the partner is being asked to go, and only once
+      const o = this.pullObjection();
+      this.persist();
+      return finish(o ? { outcome: "asked", answers: [{ id: o.id, name: o.name, left: o.went }] } : { outcome: "nobody", answers: [] });
+    }
     const h = this.talkHoldNow();
     const partner = h && h.npc !== PLAYER ? h.npc : null;
     const present = this.companionsOfPlayer(here).filter((id) => id !== partner);
@@ -10587,6 +10596,8 @@ export class GameSessionAdapter implements GameSession {
   }
   /** ORW-727b: keep a held houseguest where they agreed to be on the player-facing map `next` the movement tick just drew; keep out only whom `roomKeptFrom` says, and keep a listener near. A no-op with no hold. */
   private enforceTalkHold(next: Map<EntityId, Room>, exempt?: ReadonlySet<EntityId>): void {
+    const w = this.pullWalk; // ORW-1603: the two who left together stay together for the rest of the beat they left on (the movement tick does not part them)
+    if (w && w.turn === this.playerTurnNo) for (const id of w.ids) next.set(id, w.room);
     const h = this.talkHoldNow();
     if (!h) return;
     if (h.npc !== PLAYER && !exempt?.has(h.npc)) next.set(h.npc, h.room); // S5: a partner whose routine takes them is let go (the minute step only) // ORW-1167: the player alone holds only the room closed
@@ -16411,7 +16422,7 @@ export class GameSessionAdapter implements GameSession {
    * ORW-1603 (slice 2): a houseguest bonded to the partner who reads the talk as a threat to that bond may try to take the partner away; the partner goes only if their own bond to the one who asked beats their bond to the player
    * (`ORWELL_TALK_PULL_AWAY`, default ON). Returns "went" (both left together, the talk is over) or "stayed" (the asker's read of the partner cools, hidden), or undefined when no pull was tried.
    */
-  private noteBreakIn(id: EntityId): "went" | "stayed" | undefined {
+  private noteBreakIn(id: EntityId): "went" | "stayed" | "asked" | undefined {
     const hold = this.live?.talkHold;
     if (!hold || !hold.private) return undefined;
     hold.brokenIn = id;
@@ -16419,25 +16430,71 @@ export class GameSessionAdapter implements GameSession {
     this.onPlayerEvent?.(`${this.nameOf(id)} broke in on the player's private talk with ${this.nameOf(partner)}`, [PLAYER, partner, id], "house-event");
     if (!this.talkPullAwayEnabled) return undefined;
     const slot = Math.floor(this.absHour() / TALK_WALK_IN.slotHours);
-    const key = (tag: string): number => ((hashSeed(`${this.gameSeed ?? ""}:${tag}:${id}:${partner}:${slot}`) % 1000) / 1000 - 0.5) * TALK_PULL_AWAY.jitter;
     const c = this.agendaCharacterOf(id);
     const toPartner = this.rel.edge(id, partner), toPlayer = this.rel.edge(id, PLAYER);
-    if (!pullsPartnerAway({ bondToPartner: (toPartner.affinity + toPartner.trust) / 2, threatFromPlayer: toPlayer.threat, affinityToPlayer: toPlayer.affinity, boldness: boldnessOf(c?.archetype, c?.strategyStyle) }, key("talk-pull"))) return undefined;
+    if (!pullsPartnerAway({ bondToPartner: (toPartner.affinity + toPartner.trust) / 2, threatFromPlayer: toPlayer.threat, affinityToPlayer: toPlayer.affinity, boldness: boldnessOf(c?.archetype, c?.strategyStyle) }, this.pullJitter("talk-pull", id, partner, slot))) return undefined;
+    // ORW-1603 slice 3: the partner does not answer in the same breath: the player may say a word first (the reading of their next message, `askForPrivacy {stay}`). The partner stays put through that turn; with no word the
+    // answer comes at the start of the turn after (`settlePendingPull`). One place at a time: nobody moves until the engine has decided.
+    if (this.talkObjectionEnabled) { hold.pullTry = { by: id, turn: this.playerTurnNo }; return "asked"; }
+    return this.resolvePull(id, partner, false);
+  }
+  /** ORW-1603: the pair that just left together, kept together for the beat they left on (memory-only: a restart forgets it and they simply wander on). */
+  private pullWalk: { ids: EntityId[]; room: Room; turn: number } | null = null;
+  /** ORW-1603: a keyed jitter for the pull's own decisions, per pair and quarter hour. No shared rng. */
+  private pullJitter(tag: string, id: EntityId, partner: EntityId, slot: number): number {
+    return ((hashSeed(`${this.gameSeed ?? ""}:${tag}:${id}:${partner}:${slot}`) % 1000) / 1000 - 0.5) * TALK_PULL_AWAY.jitter;
+  }
+  /**
+   * ORW-1603: the partner's answer to being asked to go with the one who broke in: their own reads of the asker and of the player decide (the stronger bond wins, a talk under way and, slice 3, the player's own
+   * words asking them to stay each weigh for staying; ties stay). Hidden; only the outcome is told. "went": both leave together, the talk is over. "stayed": the asker's read of the partner cools.
+   */
+  private resolvePull(id: EntityId, partner: EntityId, objected: boolean): "went" | "stayed" {
+    const live = this.live!;
+    const slot = Math.floor(this.absHour() / TALK_WALK_IN.slotHours);
+    delete live.talkHold?.pullTry;
     const here = this.presence?.get(PLAYER);
     const dest = here === undefined ? undefined : this.pullAwayRoom(here, id, partner, slot);
     const pe = this.rel.edge(partner, id), pp = this.rel.edge(partner, PLAYER);
-    if (dest === undefined || !partnerGoesWith({ toPuller: (pe.affinity + pe.trust) / 2, toPlayer: (pp.affinity + pp.trust) / 2 }, key("talk-pull-go"))) {
+    const goes = dest !== undefined && partnerGoesWith({ toPuller: (pe.affinity + pe.trust) / 2, toPlayer: (pp.affinity + pp.trust) / 2, askedToStay: objected }, this.pullJitter("talk-pull-go", id, partner, slot));
+    live.pullSettled = { by: id, partner, went: goes, turn: this.playerTurnNo };
+    if (!goes) {
       // They stay: the one who asked notes it (a hidden fold, no number to the player).
       this.rel.applyImpactDirected(id, partner, { affinity: -0.03 }, new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:talk-pull-refused:${id}:${partner}:${slot}`)));
       return "stayed";
     }
     // They go: the talk is over (a held private word ends when its partner leaves), both walk out together (the engine moves them, one place at a time), and the player, who was there, sees it.
-    delete this.live!.talkHold;
+    delete live.talkHold;
     this.convoTether.delete(partner);
     this.withdrawApproach(id);
-    for (const who of [partner, id]) if (!this.engineMoveNpc(who, dest, { category: "routine-personality", source: "approach" }, { base: true, atOnce: true })) this.applyNpcMove(who, dest, true);
-    this.onPlayerEvent?.(`${this.nameOf(id)} took ${this.nameOf(partner)} away from the player's private talk: the two left the ${roomDisplayName(here!)} together for the ${roomDisplayName(dest)}`, [PLAYER, partner, id], "house-event");
+    for (const who of [partner, id]) this.supersedeQueued(who, "pull-away"); // a walk either of them had waiting is overtaken: they leave together
+    for (const who of [partner, id]) if (!this.engineMoveNpc(who, dest!, { category: "routine-personality", source: "approach" }, { base: true, atOnce: true })) this.applyNpcMove(who, dest!, true);
+    this.pullWalk = { ids: [partner, id], room: dest!, turn: this.playerTurnNo };
+    this.onPlayerEvent?.(`${this.nameOf(id)} took ${this.nameOf(partner)} away from the player's private talk: the two left the ${roomDisplayName(here!)} together for the ${roomDisplayName(dest!)}`, [PLAYER, partner, id], "house-event");
     return "went";
+  }
+  /** ORW-1603 slice 3: the start of a player turn two or more after the ask: no word came, so the partner answers on their own reads. */
+  private settlePendingPull(): void {
+    const t = this.live?.talkHold?.pullTry;
+    if (!t || this.playerTurnNo < t.turn + 2) return;
+    this.resolvePull(t.by as EntityId, this.live!.talkHold!.npc as EntityId, false);
+  }
+  /** ORW-1603 slice 3: the player's words asking the partner to stay, read from their message (never by keyword: the reading call's `asksToStay`). Counts only on the turn right after the ask. Returns the answer, or undefined. */
+  private pullObjection(): { id: EntityId; name: string; went: boolean } | undefined {
+    const live = this.live;
+    const t = live?.talkHold?.pullTry;
+    if (!live || !t || !this.talkObjectionEnabled || this.playerTurnNo !== t.turn + 1) return undefined;
+    const partner = live.talkHold!.npc as EntityId;
+    const went = this.resolvePull(t.by as EntityId, partner, true) === "went";
+    return { id: partner, name: this.nameOf(partner), went };
+  }
+  /** ORW-1603: the break-in's ask of the partner, for the narrator: still waiting for the partner's answer ("asked"), or what they answered this turn ("went" / "stayed"). Names only. */
+  private takeAwayView(): { by: string; partner: string; state: "asked" | "went" | "stayed" } | undefined {
+    const live = this.live;
+    if (!live || live.playedGame !== true) return undefined;
+    const t = live.talkHold?.pullTry;
+    if (t) return { by: this.nameOf(t.by as EntityId), partner: this.nameOf(live.talkHold!.npc as EntityId), state: "asked" };
+    const d = live.pullSettled;
+    return d && d.turn === this.playerTurnNo ? { by: this.nameOf(d.by as EntityId), partner: this.nameOf(d.partner as EntityId), state: d.went ? "went" : "stayed" } : undefined;
   }
   /** ORW-1603: where the two go: a room next to the player's that both may enter, one nobody else is in when there is one; a keyed pick, no shared draw. */
   private pullAwayRoom(here: Room, id: EntityId, partner: EntityId, slot: number): Room | undefined {
@@ -17090,10 +17147,10 @@ export class GameSessionAdapter implements GameSession {
       const ids = this.house.npcs.map((n) => n.id).filter((id) => !evicted.has(id) && (!awake || awake.has(id)));
       const hit = this.desireApproach(ids);
       if (hit) { const aimedSay = this.live.goalApproaches?.[hit.npc]?.say; const aimedGoal = this.live.goalApproaches?.[hit.npc]?.goalId; const breakPartner = hit.breakIn ? this.live.talkHold?.npc : undefined; this.noteApproach(hit.npc, hit.desire, hit.capped, hit.q);
-        const pull = hit.breakIn && !hit.capped ? this.noteBreakIn(hit.npc) : undefined;
+        if (hit.breakIn && !hit.capped) this.noteBreakIn(hit.npc);
         if (!hit.capped) this.markAimedShown(hit.npc, aimedGoal);
         if (hit.capped && this.live.playedGame === true) this.live.approachHeld = true; // ORW-443: narration-only - the view tells the narrator nobody new steps up this turn
-        if (!hit.capped) { this.live.interruption = { npc: hit.npc, desire: hit.desire, atHour: this.live.nightDepth ?? WAKE_HOUR, ...(breakPartner !== undefined ? { breaksInOn: breakPartner } : {}), ...(pull !== undefined ? { pull } : {}) };
+        if (!hit.capped) { this.live.interruption = { npc: hit.npc, desire: hit.desire, atHour: this.live.nightDepth ?? WAKE_HOUR, ...(breakPartner !== undefined ? { breaksInOn: breakPartner } : {}) };
           if (aimedSay && this.claimsToPlayerOn()) this.live.interruption.say = aimedSay; // ORW-611 follow-up: told when the view for this framing is built (the houseguest is with the player)
           const said = this.volunteerOrientation(hit.npc); if (said) this.live.interruption.tells = said; } }
     }
@@ -20096,6 +20153,7 @@ export class GameSessionAdapter implements GameSession {
     for (const p of plans) {
       if (p.place === "diary-room" || !where.has(p.actor)) continue;
       if (s.playedGame === true && this.bedroomLocked(p.place)) continue; // ORW-1524
+      if (this.pullWalk?.turn === this.playerTurnNo && this.pullWalk.ids.includes(p.actor)) continue; // ORW-1603: the two who left together are not walked apart by the house's own plans this beat
       if (partnersNow.has(p.actor) && p.place !== presence.get(p.actor)) continue; // S5 (TC-2.6): with the setting on a planned walk never takes the player's conversation partner out of the room; only a routine's hard slot in the minute step (or production) does
       if ((p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id) && !approachAllowed(p)) continue;
       if (this.minuteMapOn() && p.place !== presence.get(p.actor) && this.holdsForRoomRate(p.actor, p.place, { category: classifyPlan(p), source: "plan-walk" })) continue; // S4: a planned walk into or out of the player's room waits when the room has had its two in ten messages
@@ -28803,7 +28861,8 @@ export class GameSessionAdapter implements GameSession {
       ...(playerDossier !== undefined ? { playerDossier } : {}),
       // 0118: the telegraphed day schedule (present only when the per-conversation clock is live).
       ...(daySchedule ? { daySchedule } : {}),
-      ...(this.desireClockEnabled && this.live?.interruption ? { interruption: { npc: this.nameOf(this.live.interruption.npc), desire: this.live.interruption.desire, ...(this.live.interruption.tells ? { tells: this.live.interruption.tells } : {}), ...(this.live.interruption.breaksInOn !== undefined ? { breaksInOn: this.nameOf(this.live.interruption.breaksInOn as EntityId) } : {}), ...(this.live.interruption.pull !== undefined ? { pull: this.live.interruption.pull } : {}) } } : {}), // A8: an NPC is cutting into the conversation (names only)
+      ...(this.desireClockEnabled && this.live?.interruption ? { interruption: { npc: this.nameOf(this.live.interruption.npc), desire: this.live.interruption.desire, ...(this.live.interruption.tells ? { tells: this.live.interruption.tells } : {}), ...(this.live.interruption.breaksInOn !== undefined ? { breaksInOn: this.nameOf(this.live.interruption.breaksInOn as EntityId) } : {}) } } : {}), // A8: an NPC is cutting into the conversation (names only)
+      ...(this.takeAwayView() ? { takeAway: this.takeAwayView()! } : {}), // ORW-1603
       ...(this.desireClockEnabled && this.live?.approachHeld ? { approachHeld: true as const } : {}), // ORW-443: the #2736 cap withheld an approach this turn (Vault-free boolean)
     };
   }
