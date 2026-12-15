@@ -1,12 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { playSeason } from "../support/whatFired/player";
 import { PLAYER } from "../../src/domain/ids";
+import { firstSeedWhere } from "../support/firstSeedWhere";
 
 /**
  * ORW-1566: ORW-959 (a leverage demand on the player sours only once it was VOICED; the player's own words to the holder after hearing it are an answer) reached through a
  * PLAYED season (the scripted talking player of the nightly report, no model, seeded) and the player-channel levers a front end calls. Nothing is written to the live state:
  * the player walks to the holder (`searchForHouseguest`, follow), the narrator's prompt is built (`getMomentPrompt`), the reply that names the holder is delivered
  * (`noteReplyDelivered`), and on a later message the player refuses in words (`recordInteraction`). Roles only.
+ *
+ * ORW-1645: the demand is the houseguests', so the seasons are scanned with no hint; a season where no blunt demand lands on the player (or the player never reaches its holder) is skipped.
  */
 interface Play { id: string; holder: string; target: string; manner: string; status: string; voicedDay?: number }
 const openOnPlayer = (sess: any): Play | undefined => (sess.live?.leveragePlays as Play[] | undefined)?.find((p) => p.target === PLAYER && p.holder !== PLAYER && p.manner === "blunt" && p.status === "open" && p.voicedDay === undefined);
@@ -14,16 +17,16 @@ const openOnPlayer = (sess: any): Play | undefined => (sess.live?.leveragePlays 
 describe("ORW-959 REAL PATH: a demand is voiced, then answered", () => {
   it("a demand the narrator was handed and the reply named is voiced; the player's refusal on a later message closes it as answered", async () => {
     const tried: string[] = [];
-    let done: { seed: number; voicedBefore: boolean; prompt: string; play: Play } | undefined;
-    for (const seed of [2, 3, 4, 5, 6]) {
+    const found = await firstSeedWhere(async (seed, sandbox) => {
       let stage: string = "look";
       let play: Play | undefined, voicedBefore = true, prompt = "";
       await playSeason({
-        user: `orw1566-lev-${seed}`, seed, maxMessages: 400,
+        user: sandbox, seed, maxMessages: 400,
         watch: async ({ sess, call, msg }) => {
           if (stage === "look") {
             const p = openOnPlayer(sess);
             if (!p) return false;
+            if (sess.gameStatus().phase === "premiere") return false; // ORW-1645: the player takes it up once the arrivals are over (the premiere's own prompt carries no per-houseguest knowledge block); the demand is open for days
             await call("searchForHouseguest", { name: p.holder, follow: true }); // the player goes to them, as a player would
             await call("noteMessage", { messageId: `orw1566-a${msg}` });
             if (sess.presence.get(p.holder) !== sess.presence.get(PLAYER)) return false; // not together: try again on a later message (the demand is open for days)
@@ -42,13 +45,14 @@ describe("ORW-959 REAL PATH: a demand is voiced, then answered", () => {
         },
       });
       tried.push(`${seed}:${stage}`);
-      if (stage === "end") { done = { seed, voicedBefore, prompt, play: play! }; break; }
-    }
+      return stage === "end" ? { seed, voicedBefore, prompt, play: play! } : undefined;
+    }, { from: 1, to: 12, sandbox: (s) => `orw1566-lev-${s}`, what: "a blunt demand on the player, voiced and then answered", wide: { maxSeasons: 8, budgetMs: 1_200_000, reason: "a blunt demand on the player is the houseguests' own and comes in some seasons only (the old fixed sample was five seasons)" } });
+    const done: { seed: number; voicedBefore: boolean; prompt: string; play: Play } | undefined = found.at;
     expect(done, `a demand on the player was voiced and answered in a played season (seeds tried ${tried.join(" ")})`).toBeDefined();
     expect(done!.voicedBefore, "before the reply it had not been heard").toBe(false);
     expect(done!.prompt).toContain("leansOnYou (blunt)");
     const p = done!.play;
     expect(p.voicedDay, "the delivered reply that named the holder voiced it").toBeDefined();
     expect(p.status, "the player's own refusal closes it, never silence").toBe("answered");
-  }, 900_000);
+  }, 1_800_000);
 });
