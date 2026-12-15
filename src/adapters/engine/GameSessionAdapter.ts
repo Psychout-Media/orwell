@@ -9562,6 +9562,7 @@ export class GameSessionAdapter implements GameSession {
         // one entrance per stretch, whether it lands now or the room-rate check queues it (engineMoveNpc then returns false, and the move arrives at the next settle)
         entered = true;
         if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) out.push({ id, from, to: h.room });
+        else if (!this.deferredRoomMoves.some((d) => d.id === id)) keep.push(id); // ORW-1629: refused outright (a summons, a closed door), not queued: the visitor waits for the next stretch instead of being forgotten
       }
       hold.deferred = keep;
     }
