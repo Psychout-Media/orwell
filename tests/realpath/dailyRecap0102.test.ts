@@ -4,10 +4,11 @@ import { PLAYER } from "../../src/domain/ids";
 import type { DailyRecapView } from "../../src/ports/GameSession";
 import { playUntil, learned, bedtimeNow, type Stop, firstStop, wfScan } from "./playedSeason";
 import type { PlayOpts } from "../support/whatFired/player";
+import { firstSeedWhere } from "../support/firstSeedWhere";
 
 /**
  * 0102 (PO review 2026-06-27 redesign, #884) - the DAILY "day in review" recap, fired at the player's own bedtime (`turnIn`, ADR 0006), in a PLAYED season (ORW-810: before, the
- * session was wired by hand and every rumor was planted). The season is played by the scripted talking player (seed 3 unless a test says otherwise); each test stops at the first
+ * session was wired by hand and every rumor was planted). The season is played by the scripted talking player (seed 3 unless a test says otherwise; the recaps a season makes are scanned for with no hint, ORW-1645); each test stops at the first
  * moment the state it needs exists in play and the player then acts through the MCP channel (turnIn, dailyRecap, diaryRoom), or it reads the recaps the season itself made at each
  * bedtime. Roles only.
  */
@@ -30,16 +31,22 @@ function unsurfaced(s: Stop): string[] {
   const hidden = [...s.engine.events.queryAll().filter((e) => e.hidden && !e.witnessSet.includes(PLAYER)).map((e) => String(e.content)), ...s.engine.vault.readHidden().map((r) => r.content)];
   return [...npcOnly, ...npcOnly.map((c: string) => tidy(s, c)), ...hidden].filter((c) => c.trim().length > 0);
 }
-/** Every recap the season made at its own bedtimes, read as each one is materialized; stops when `done` says so. */
-async function recapsUntil(seed: number, done: (recaps: DailyRecapView[]) => boolean, act?: (s: Stop) => Promise<void>): Promise<DailyRecapView[]> {
-  const recaps: DailyRecapView[] = [];
-  await playUntil(seed, async (s) => {
-    if (act) await act(s);
-    const r = s.sess.dailyRecap() as DailyRecapView | null;
-    if (r && r.day !== recaps[recaps.length - 1]?.day) recaps.push(r);
-    return done(recaps);
-  }, { user: `wf-${seed}` });
-  return recaps;
+/**
+ * Every recap a season made at its own bedtimes, read as each one is materialized, in the first season where `done` comes to hold (ORW-1645: which recaps a season carries is
+ * the houseguests' doing, so the seasons are scanned with no hint; a season that never gets there is skipped). `act` is the player's own move on each message of that season.
+ */
+async function recapsUntil(what: string, done: (recaps: DailyRecapView[]) => boolean, act?: (s: Stop) => Promise<void>): Promise<{ recaps: DailyRecapView[]; at: Stop }> {
+  const found = await firstSeedWhere(async (seed, sandbox) => {
+    const recaps: DailyRecapView[] = [];
+    const at = await playUntil(seed, async (s) => {
+      if (act) await act(s);
+      const r = s.sess.dailyRecap() as DailyRecapView | null;
+      if (r && r.day !== recaps[recaps.length - 1]?.day) recaps.push(r);
+      return done(recaps);
+    }, { user: sandbox });
+    return { recaps, at };
+  }, wfScan([], what));
+  return found.at;
 }
 /** A player who only sends messages through the premiere (no advance, no talk): the premiere night falls before anyone has told them anything. */
 const QUIET: Omit<Partial<PlayOpts>, "seed" | "watch"> = {
@@ -79,10 +86,10 @@ describe("0102 - dailyRecap is advertised and dispatches through the player chan
 
 describe("0102 - the recap is stitched from witnessed + already-surfaced material only", () => {
   it("the first bedtime's recap is day 1, with the witnessed highlights of the day's real beats", async () => {
-    const [first] = await recapsUntil(SEED, (rs) => rs.length >= 1);
+    const { recaps: [first] } = await recapsUntil("a first bedtime recap", (rs) => rs.length >= 1);
     expect(first!.day).toBe(1);
     expect(first!.highlights.length).toBeGreaterThan(0);
-  }, 120_000);
+  }, 1_200_000);
 
   it("gossip the player was told today appears; what only the houseguests hold, hidden scenes and the Vault never do", async () => {
     const at = await firstStop((s) => bedtimeNow(s) && sinceLastRecap(s).length > 0 && unsurfaced(s).length > 0, wfScan(SEED));
@@ -117,30 +124,30 @@ describe("0102 - the cliffhanger teases an in-motion thread but commits to no ou
   }, 120_000);
 
   it("a hook, when present, never asserts a future result", async () => {
-    const recaps = await recapsUntil(SEED, (rs) => rs.filter((r) => r.hook).length >= 3);
+    const { recaps } = await recapsUntil("three recaps with a hook", (rs) => rs.filter((r) => r.hook).length >= 3);
     for (const r of recaps.filter((x) => x.hook)) {
       const framing = r.hook!.framing.toLowerCase();
       for (const banned of ["wins hoh", "will win", "evicted", "goes home", "nominated", "will be"]) expect(framing).not.toContain(banned);
       expect(typeof r.hook!.thread).toBe("string");
     }
-  }, 120_000);
+  }, 1_200_000);
 
   it("ORW-517: every hook is in the player's own first person, for a rumor heard and for a deal on borrowed time (Ryne, card 29)", async () => {
     const first = (t: string) => /\b(I|my|me)\b/.test(t) && !/\b(you|your|yours|the player)\b/i.test(t);
     const kinds = (rs: DailyRecapView[]) => new Set(rs.flatMap((r) => (r.hook ? [r.hook.thread.split(":")[0]] : [])));
     // The player strikes a deal and leaves its term unspoken (a vague deal is on borrowed time): the player's own act, through the channel, accepted or refused by the houseguest.
-    let dealt = false;
+    const dealt = new WeakSet<object>(); // per played season
     const strike = async (s: Stop): Promise<void> => {
-      if (dealt || !s.sess.getGameState().started || s.sess.getGameState().phase === "premiere") return;
+      if (dealt.has(s.sess) || !s.sess.getGameState().started || s.sess.getGameState().phase === "premiere") return;
       for (const npc of s.sess.livingIds().filter((id: string) => id !== PLAYER)) {
         const d = await s.call("makeDeal", { with: npc, kind: "safety", terms: "we look out for each other", term: { vague: true } });
-        if (d?.id) { dealt = true; return; }
+        if (d?.id) { dealt.add(s.sess); return; }
       }
     };
-    const recaps = await recapsUntil(SEED, (rs) => kinds(rs).has("surfaced") && kinds(rs).has("deal"), strike);
-    expect(dealt).toBe(true);
+    const { recaps, at } = await recapsUntil("a rumor hook and a vague-deal hook", (rs) => kinds(rs).has("surfaced") && kinds(rs).has("deal"), strike);
+    expect(dealt.has(at.sess)).toBe(true);
     for (const r of recaps.filter((x) => x.hook)) expect(first(r.hook!.framing), r.hook!.framing).toBe(true);
-  }, 300_000);
+  }, 1_200_000);
 });
 
 describe("0102 - the recap augments play and is reproducible", () => {
@@ -163,7 +170,7 @@ describe("0102 - the recap augments play and is reproducible", () => {
   }, 120_000);
 
   it("the day advances and the next day's recap never repeats the prior day's content", async () => {
-    const recaps = await recapsUntil(SEED, (rs) => rs.length >= 2 && rs.slice(1).some((r, i) => r.surfaced.length > 0 && rs[i]!.surfaced.length > 0));
+    const { recaps } = await recapsUntil("two consecutive recaps that both surface gossip", (rs) => rs.length >= 2 && rs.slice(1).some((r, i) => r.surfaced.length > 0 && rs[i]!.surfaced.length > 0));
     let pairs = 0;
     for (let i = 1; i < recaps.length; i++) {
       const [prev, next] = [recaps[i - 1]!, recaps[i]!];
@@ -173,5 +180,5 @@ describe("0102 - the recap augments play and is reproducible", () => {
       for (const line of next.surfaced) expect(prev.surfaced, `day ${next.day} repeats day ${prev.day}`).not.toContain(line);
     }
     expect(pairs).toBeGreaterThan(0);
-  }, 120_000);
+  }, 1_200_000);
 });

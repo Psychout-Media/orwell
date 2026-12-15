@@ -108,6 +108,15 @@ def overseer_mode() -> str:
         return "shadow" if raw.strip().lower() in _TRUTHY else "off"
     # 5) the default — ACTIVE (owner ruling 2026-07-13): ship the rule-table overseer (lever fixed by rule, model only explains) on
     #    by default. Only a truly-unset config reaches here; every explicit dial above still wins.
+    #    ORW-1310 (TC-4.10): on a non-production deployment the unset default is SHADOW (it logs the levers it would pull and pulls none), the same dev-measurement switch the
+    #    after-reply extractors use (`shadow_extract.enabled`: follows ORWELL_DEPLOYMENT, an explicit setting wins), so a dev season reads what the overseer would have done.
+    #    Production is unchanged (active). ships-off: production keeps the overseer until a dev season reads zero unhandled levers (the removal slice).
+    try:
+        from src import shadow_extract as _sx
+        if _sx.enabled():
+            return "shadow"
+    except Exception:  # failsoft-ok: the shipped default stands
+        pass
     return "active"
 
 

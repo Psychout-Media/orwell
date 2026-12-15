@@ -1565,6 +1565,12 @@ async def do_manage_settings(content: str, owner: Optional[str] = None) -> Dict:
                 return value if isinstance(value, bool) else str(value).strip().lower() in ("true", "on", "yes", "1", "enable", "enabled")
             if isinstance(default, int):
                 return int(value)
+            if default is None and isinstance(value, str):  # ORW-1629: a nullable switch (None = follow the deployment) saved as "true"/"false"/"on"/"off" is the boolean, or the save reports success and changes nothing
+                word = value.strip().lower()
+                if word in ("true", "on", "yes", "1", "enable", "enabled"):
+                    return True
+                if word in ("false", "off", "no", "0", "disable", "disabled"):
+                    return False
             return value
 
         def _model_slug(value: str) -> str:

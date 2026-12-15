@@ -3748,11 +3748,26 @@ function startOrwellApp() {
 
   function handleSubmit(e) {
     if (e) e.preventDefault();
-    // Debounce: prevent double-submit while a request is being initiated
-    if (_submitting) return;
-    _submitting = true;
-    // Release after a short delay (stream start sets its own isStreaming guard)
-    setTimeout(() => { _submitting = false; }, 300);
+    // Debounce: prevent a double SEND of the same line (Enter and a click together) while a request is being initiated. ORW-1589: it held every submit
+    // for 300 ms, so a Stop (an empty composer while a reply is being written) armed it too, and a line sent within 300 ms of pressing Stop, or of the
+    // line before it, was dropped without a word (the line stayed in the box, nothing went out). Now only a submit that carries a line (or files) arms
+    // it, and it holds back that same line and an EMPTY submit: the send clears the box at once, so the click half of an Enter-and-click double send
+    // arrives empty and would otherwise reach the Stop branch and cancel the reply just sent (review of #4331). A Stop arms nothing, so the next line goes.
+    const _submitBox = document.getElementById('message');
+    const _submitLine = _submitBox ? _submitBox.value.trim() : '';
+    // A file-only submit is keyed by its files too (review of #4331): two different files sent inside 300 ms are two sends, not one double send (the same files sent twice reach the
+    // second submit with the list already emptied, which the empty branch below holds back).
+    let _submitText = _submitLine;
+    if (_hasAttachments()) { try { _submitText += '\u0000' + JSON.stringify(fileHandlerModule.getPendingInfo ? fileHandlerModule.getPendingInfo() : []); } catch (_) {} }
+    if (!_submitLine && !_hasAttachments()) {
+      if (_submitting) return;
+    } else {
+      if (_submitting && _submitting.text === _submitText) return;
+      const _mark = { text: _submitText };
+      _submitting = _mark;
+      // Release after a short delay (stream start sets its own isStreaming guard)
+      setTimeout(() => { if (_submitting === _mark) _submitting = false; }, 300);
+    }
 
     // Compare mode: route submit to compare handler (same message to all panes)
     if (compareModule && compareModule.isActive()) {

@@ -209,6 +209,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_JURY_HOUSE',             key: 'juryHouse',              parser: 'defaultOn' },
   // ORW-745 (0129 leftovers): the juror-player's jury house paced like the show - a few talks a day, news when a juror arrives, a catch-up on the public ceremonies since the player left. ON by default; `=0` restores unlimited askJuror and no news, byte-identical.
   { envKey: 'ORWELL_JURY_HOUSE_PACING', key: 'juryHousePacing', parser: 'defaultOn' },
+  // ORW-1609 (0129): the jury roundtable - before the finale vote each NPC juror's read leans a little toward how the jurors they talk to see the finalists. ON by default; `=0` restores the finale vote without it, byte-identical.
+  { envKey: 'ORWELL_JURY_ROUNDTABLE', key: 'juryRoundtable', parser: 'defaultOn' },
   // B26-jury layer. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_JURY_MEMORY', key: 'juryMemory', parser: 'defaultOn' },
   // 0202 / ORW-645: leverage in two registers - a houseguest who holds a secret about someone may lean on them blunt (an explicit demand) or sneaky (quiet pressure), or simply keep it; the player can lean either way too (a `manner` on makeDeal's leverage). Played games only. ON by default; `=0` turns it off, byte-identical.
