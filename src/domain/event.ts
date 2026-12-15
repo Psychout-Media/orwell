@@ -32,6 +32,8 @@ export interface GameEvent {
   sceneParties?: readonly EntityId[];
   /** ORW-745: one knock-out round of a competition (the crown is its own beat), so a ceremony catch-up can leave the rounds out. Never projected. Absent on every other event. */
   compRound?: true;
+  /** ORW-1611 (ORW-48): a chore feud's step: `recur` = a pair back on its sore point, `blowup` = the time it was heard through the house. ENGINE-ONLY (the what-fired report counts it); never projected. Absent on every other event. */
+  feud?: "recur" | "blowup";
   /** Content before any hidden-element / player-subject / scheme-target enrichment. Nothing player-facing reads it. */
   baseContent?: string;
   /**
