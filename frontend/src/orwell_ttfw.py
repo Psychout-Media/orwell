@@ -172,13 +172,44 @@ def _trim_jsonl(path: str) -> None:
     os.replace(tmp, path)
 
 
+#: ORW-1640: the whole-reply time (message to the whole reply handed to the client) past which ONE turn is flagged slow (30 s: dev whole_ms p95 26.6 s over 238 turns, 12-14, rounded up to the next 5 s); the setting ``game_slow_turn_ms`` overrides it.
+SLOW_TURN_MS_DEFAULT = 30_000
+
+
+def slow_turn_ms() -> int:
+    """ORW-1640: the slow-turn bound in ms, from the setting ``game_slow_turn_ms`` (a positive number), else ``SLOW_TURN_MS_DEFAULT``. Never raises."""
+    try:
+        from src.settings import get_setting
+        v = get_setting("game_slow_turn_ms", SLOW_TURN_MS_DEFAULT)
+        v = int(v)
+        return v if v > 0 else SLOW_TURN_MS_DEFAULT
+    except Exception:  # failsoft-ok: the default bound
+        return SLOW_TURN_MS_DEFAULT
+
+
+def _note_slow(line: dict) -> bool:
+    """ORW-1640: a turn whose whole reply took longer than the bound is one counted soft failure, ``turn:slow`` (WARN line plus a RED health event on /admin/status), with the split
+    (``pre_ms`` before the agent loop, ``ttfw_ms`` to the first word, ``whole_ms``). Times and a session hash only. True when it was flagged. Never raises."""
+    try:
+        whole, bound = line.get("whole_ms"), slow_turn_ms()
+        if not isinstance(whole, int) or whole <= bound:
+            return False
+        from src import log_rings
+        log_rings.record_soft_failure("turn:slow", f"whole reply took {whole} ms (bound {bound} ms)", corrected=None,
+                                      whole_ms=whole, ttfw_ms=line.get("ttfw_ms"), pre_ms=line.get("pre_ms"), sid=line.get("sid"))
+        return True
+    except Exception:  # failsoft-ok: instrumentation must never touch the turn
+        return False
+
+
 def end_turn(rec: Optional[TurnRecord], token: Any = None) -> Optional[dict]:
-    """Write the turn line (ring + JSONL) if the turn was narrated. Never raises."""
+    """Write the turn line (ring + JSONL) if the turn was narrated, and flag it when it was slow (ORW-1640). Never raises."""
     line = None
     try:
         if rec is not None and rec.t_first_word is not None:
             rec.whole_reply()  # ORW-1276: the stream is over; the whole reply is out
             line = rec.line()
+            _note_slow(line)
             with _LOCK:
                 _RING.append(line)
             try:

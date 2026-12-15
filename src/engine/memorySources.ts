@@ -18,8 +18,8 @@ export const DECISION_SOURCES: Readonly<Record<StrategicDecision, readonly Memor
   evictionVote: ["dealsOf", "tieVotePushFor", "campaignTiltFor", "memoryTiltFor", "beliefTiltFor", "assuranceVoteFor", "moodTiltFor", "feelingKeepFor", "speechTiltFor"],
   // The NPC HOH's `nominationPlan(...)` call in `advanceBeat` case "nominations".
   hohNominations: ["campaignPushFor", "tieNomPushFor", "memoryTiltFor", "beliefTiltFor", "assuranceProtects", "pitchTiltFor", "dealNomPushFor", "moodTiltFor", "drivePushFor", "feelingKeepFor", "couplePushFor", "standingPushFor"], // ORW-694 B1-9: the house's informal leader (0173 status)
-  // The NPC HOH's replacement pick (`replacementPick(...)`). ORW-639: it also reads the deal / pre-show-tie / lobbying / kept-assurance terms the nominations read (`nominationOnlyTerms`, ORWELL_REPLACEMENT_TERMS).
-  replacementNominee: ["campaignPushFor", "memoryTiltFor", "beliefTiltFor", "moodTiltFor", "drivePushFor", "feelingKeepFor", "dealNomPushFor", "tieNomPushFor", "pitchTiltFor", "assuranceProtects", "couplePushFor", "standingPushFor"],
+  // The NPC HOH's replacement pick (`replacementPick(...)`). ORW-639: it also reads the deal / pre-show-tie / lobbying / kept-assurance terms the nominations read (`nominationOnlyTerms`, ORWELL_REPLACEMENT_TERMS). ORW-1631: the secret-veto call of this helper swaps its generic memory read for `endgameMemoryFor` (the ORWELL_ENDGAME_MEMORY switch).
+  replacementNominee: ["campaignPushFor", "memoryTiltFor", "endgameMemoryFor", "beliefTiltFor", "moodTiltFor", "drivePushFor", "feelingKeepFor", "dealNomPushFor", "tieNomPushFor", "pitchTiltFor", "assuranceProtects", "couplePushFor", "standingPushFor"],
   // The NPC veto holder's save (`chooseVetoSave(...)`): campaign bias + (B7 M1, ORWELL_VETO_MEMORY) one combined memory/belief/deal bias.
   vetoSave: ["campaignPushFor", "vetoMemoryFor", "moodVetoFor", "drivePushFor", "promiseVetoFor"], // ORW-586 slice 4: a kept veto promise (`promiseVetoFor`)
   // The NPC Houseguest's-Choice holder's sixth-player pick (`resolveVetoDraw` -> `chooseStrongestBond`): strongest bond + (B7 M4b, ORWELL_HC_MEMORY) the same combined memory/belief/deal read.

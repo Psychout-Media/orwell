@@ -1523,10 +1523,17 @@ export interface RecordOpenLedgerResult {
 /** ORW-1573: FE write-back - the houseguests (public display names) the delivered reply showed giving their own champagne toast. */
 export interface RecordToastsShownReq {
   names: string[];
+  /**
+   * ORW-1616: `draft` is a reading of a reply that may still change (the narrator's own advanceGame comes before the one check and before a Stop): the houseguests are held back from the release, but nothing is told yet.
+   * `final` (the default) is the reply the player was actually shown: a houseguest still held from a draft is told now if they are in `names`, and let go again (released later, toasting once) if they are not.
+   */
+  phase?: "draft" | "final";
 }
 export interface RecordToastsShownResult {
-  /** How many were newly recorded (already released or recorded ones count nothing). */
+  /** How many were newly recorded (already released or recorded ones count nothing). A draft counts the houseguests newly held back. */
   recorded: number;
+  /** ORW-1616: how many held-back houseguests a final reading let go because the shown reply does not hold their toast. */
+  retracted?: number;
 }
 
 export interface RecordNarrationUseReq {
@@ -1587,7 +1594,7 @@ export interface ShowBriefView {
   beatSeq: number;
   /** chars / 4.1 (the K6 estimator). */
   tokens: number;
-  sections: Array<{ id: "header" | "now" | "changed" | "established" | "canon" | "threads" | "open" | "used"; tokens: number }>;
+  sections: Array<{ id: "header" | "now" | "changed" | "established" | "canon" | "threads" | "open" | "used" | "shape"; tokens: number }>;
 }
 
 export interface MomentPromptView {
@@ -2361,6 +2368,8 @@ export interface PremiereIntrosView {
     playerToast?: "later" | "now" | "done";
     /** ORW-368: toast speakers (the player's slot included) still to be released AFTER the latest batch, from the engine's done list. The toast is over only when this reaches 0 and the stage reads done. Toast stage only. */
     toastRemaining?: number;
+    /** ORW-1616: how many houseguests a draft reading holds back from the release, waiting for the shown reply to confirm or let them go (a count only). */
+    draftHeld?: number;
     /** ORW-1129: the latest release follows straight on from the player's own toast slot, so the player's last message was their toast (or their pass); the room answers it first. Toast stage only. */
     playerJustToasted?: true;
     /** ORW-997: set only on a narration view when the caller (`getMomentPrompt` with `entranceVoiced`) reports that an earlier reply already voiced what this view shows (the latest arrival, or the latest toast batch). */
@@ -2606,7 +2615,7 @@ export interface WhereaboutsView {
    * ORW-1169: the player is in a one-to-one talk with this houseguest. Not locked (ORW-1523): `others` are the houseguests who have walked in and can hear; `asked` is what the houseguest in the talk asked of one
    * who walked in, and whether that one left. Absent otherwise.
    */
-  privateTalk?: { with: NamedRef; others?: NamedRef[]; asked?: Array<{ name: string; left: boolean }> };
+  privateTalk?: { with: NamedRef; others?: NamedRef[]; asked?: Array<{ name: string; left: boolean }>; /** ORW-1604: who walked in this turn and was drawn into the talk by the houseguest in it (names only; never why). */ drawnIn?: string[] };
   /** ORW-1167: the player went off alone and the engine holds this room closed (nobody approaches, walks in or is placed here) until they leave. Absent otherwise. */
   alone?: true;
   /**

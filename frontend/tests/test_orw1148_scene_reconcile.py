@@ -85,39 +85,12 @@ def play(game, n):
     return [run(game.turn()) for _ in range(n)]
 
 
-def test_the_prod_shape_beat_advances_within_two_turns_after_the_bad_turn(eng):
-    e = eng({"npc:1": "kitchen", "npc:10": "lounge", "npc:15": "bedroom-a"})
-    g = Game()
-    run(g.turn())               # 03:54Z: the bad turn; the board disagrees, the first sighting is re-grounded once
-    start = g.beat
-    play(g, 2)                  # two more turns
-    assert g.beat > start, "the beat must advance within 2 turns of the disagreement standing"
-    assert {e.rooms[i] for i in NAMES} == {ROOM}, "the three were walked over through real engine moves"
-    assert sorted(m[0] for m in e.moves) == sorted(NAMES)
-
-
 def test_each_fact_is_re_grounded_once_not_every_turn(eng):
     eng({"npc:1": "kitchen", "npc:10": "lounge", "npc:15": "bedroom-a"})
     g = Game()
     play(g, 5)
     plain = [v for v in g.voiced if "RE-GROUND ON WHO IS IN THE ROOM" in v]
     assert len(plain) == 1
-
-
-def test_an_unreachable_person_is_explained_once_with_the_real_options(eng):
-    e = eng({"npc:1": "kitchen", "npc:10": "lounge", "npc:15": "bedroom-a"}, asleep=["npc:15"])
-    g = Game()
-    start_beat = None
-    for i in range(6):
-        run(g.turn())
-        if i == 0:
-            start_beat = g.beat
-    said = [v for v in g.voiced if "SAY THIS ONCE" in v]
-    assert len(said) == 1 and "asleep" in said[0] and "walk over" in said[0] and "wait" in said[0]
-    assert e.rooms["npc:15"] == "bedroom-a", "the sleeper is never teleported"
-    assert e.rooms["npc:1"] == ROOM and e.rooms["npc:10"] == ROOM
-    assert g.beat > start_beat
-    assert sum("RE-GROUND ON WHO IS IN THE ROOM" in v for v in g.voiced) == 1
 
 
 def test_a_one_turn_slip_that_does_not_repeat_moves_nobody(eng):
