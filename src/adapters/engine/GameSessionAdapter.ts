@@ -149,6 +149,7 @@ import { decideDealConsent } from "../../engine/dealConsent";
 import { pairFooting } from "../../engine/pairFooting";
 import { withoutDealConsent } from "../../engine/dealPitch";
 import { sameJson } from "../../engine/jsonEqual";
+import { trackLive, LiveExportMissError, LIVE_EXPORT_CHECK_EVERY } from "../../engine/liveTracker";
 import { allianceOfferLine } from "../../engine/allianceOffer";
 import { offerStandsAfterRefusedCounter } from "../../engine/dealCounterStands";
 import { sumVals, whyOption, type WhySink } from "../../engine/decisionWhy";
@@ -1283,7 +1284,17 @@ export class GameSessionAdapter implements GameSession {
   private readonly foldIdempotency = new Map<string, unknown>();
   private static readonly FOLD_IDEMPOTENCY_MAX = 256;
   // The incremental weekly-loop state (0011); null until a game starts.
-  private live: LiveSeasonState | null = null;
+  private liveRaw: LiveSeasonState | null = null;
+  private liveProxy: LiveSeasonState | null = null;
+  /** ORW-1489: the top-level keys of the live loop that may have changed since the last export (see `liveTracker.ts`). */
+  private readonly liveDirty = new Set<string>();
+  private get live(): LiveSeasonState | null { return this.liveProxy; }
+  private set live(v: LiveSeasonState | null) {
+    this.liveRaw = v;
+    this.liveProxy = v ? trackLive(v, this.liveDirty) : null;
+    this.liveCloneCache.clear(); // a replaced loop shares nothing with the last export
+    this.liveDirty.clear();
+  }
   /** Save-on-mutation hook (0030); the registry wires it to persist the user's snapshot. */
   private onPersist?: () => void;
   /**
@@ -7489,7 +7500,7 @@ export class GameSessionAdapter implements GameSession {
       // (JSON round-trip) but shares the unchanged souls' clones by reference, so the export re-clones
       // only the souls touched this turn — not the whole, ever-growing history. See `soulCloneCache`.
       house: this.house ? this.cloneHouse(this.house) : null,
-      live: this.live ? this.cloneLiveShared(this.live) : null,
+      live: this.liveRaw ? this.cloneLiveShared(this.liveRaw) : null,
       deals: this.deals.serialize(),
       // 0171: the append-only favor ledger (accumulates, never thins). Absent when no favor was ever owed => byte-shaped as a pre-0171 save.
       ...(this.favors.all.length ? { favors: this.favors.serialize() } : {}),
@@ -7760,20 +7771,42 @@ export class GameSessionAdapter implements GameSession {
    * (the same contract the soul clones already rely on), so a shared clone is never written to.
    */
   private liveCloneCache = new Map<string, unknown>();
+  private liveExports = 0;
+  /** ORW-1489: a test seam (never an env flag): when on, every export runs the self-check and a miss throws a typed `LiveExportMissError`. */
+  private liveExportStrict = false;
+  setLiveExportStrict(on: boolean): void { this.liveExportStrict = on; }
+  /** ORW-1489: keys the periodic self-check found changed-but-unmarked (healed by re-cloning); empty when every writer is tracked. */
+  readonly liveExportFaults: string[] = [];
   private cloneLiveShared<T extends object>(live: T): T {
     const src = live as Record<string, unknown>;
     const out: Record<string, unknown> = {};
     const cache = this.liveCloneCache;
+    const dirty = this.liveDirty;
+    const strict = this.liveExportStrict;
+    const check = strict || this.liveExports++ % LIVE_EXPORT_CHECK_EVERY === 0;
+    const missed: string[] = [];
     for (const k of Object.keys(src)) {
       const v = src[k];
       const t = typeof v;
       if (t === "string" || t === "boolean" || (t === "number" && Number.isFinite(v as number))) { out[k] = v; continue; }
       const prev = cache.get(k);
-      if (prev !== undefined && sameJson(v, prev)) { out[k] = prev; continue; }
+      if (prev !== undefined) {
+        if (!dirty.has(k)) {
+          // ORW-1489: no writer touched this key since the last export - hand the previous clone out with no walk (the self-check, when due, proves it).
+          if (!check || sameJson(v, prev)) { out[k] = prev; continue; }
+          missed.push(k);
+        } else if (sameJson(v, prev)) { out[k] = prev; continue; }
+      }
       const c = fastClone(v);
       if (c === undefined) { cache.delete(k); continue; } // JSON: an undefined/function value is dropped
       cache.set(k, c);
       out[k] = c;
+    }
+    dirty.clear();
+    if (missed.length) {
+      for (const k of missed) if (this.liveExportFaults.length < 32) this.liveExportFaults.push(k); // capped: it is a diagnostic, not a log
+      console.warn(`[orwell] soft-fail live-export-miss keys=${missed.length}`); // a counted signal only (no key names or values): a writer bypassed the tracked live object and the export healed it
+      if (strict) throw new LiveExportMissError(missed);
     }
     return out as T;
   }
@@ -9404,7 +9437,13 @@ export class GameSessionAdapter implements GameSession {
    * lands after a restart decides the same way.
    */
   noteFoldedSceneKind(ids: readonly EntityId[], kind: string, about: readonly EntityId[], eventId: string, aloneAtScene: boolean): void {
-    if (!PRIVATE_TALK_TOPICS.has(kind)) return;
+    if (!PRIVATE_TALK_TOPICS.has(kind)) {
+      // ORW-1604: a casual scene inside a private talk still carries whom it was about (the display record sent none): the talk keeps its subject for whoever walks in
+      const only = ids.filter((i) => i !== PLAYER);
+      const inTalk = this.talkHoldNow();
+      if (about.length && only.length === 1 && inTalk?.private && inTalk.npc === only[0]) this.holdPrivateTalk(only, { about });
+      return;
+    }
     const partners = ids.filter((i) => i !== PLAYER);
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
@@ -9562,6 +9601,7 @@ export class GameSessionAdapter implements GameSession {
         // one entrance per stretch, whether it lands now or the room-rate check queues it (engineMoveNpc then returns false, and the move arrives at the next settle)
         entered = true;
         if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) out.push({ id, from, to: h.room });
+        else if (!this.deferredRoomMoves.some((d) => d.id === id)) keep.push(id); // ORW-1629: refused outright (a summons, a closed door), not queued: the visitor waits for the next stretch instead of being forgotten
       }
       hold.deferred = keep;
     }
@@ -9611,7 +9651,7 @@ export class GameSessionAdapter implements GameSession {
     const partner = h && h.npc !== PLAYER ? h.npc : null;
     const present = this.companionsOfPlayer(here).filter((id) => id !== partner);
     const talking = partner ? new Set<EntityId>() : this.conversationHold();
-    const asked = req.npcIds?.length ? present.filter((id) => req.npcIds!.includes(id)) : present.filter((id) => !talking.has(id));
+    const asked = req.npcIds?.length ? present.filter((id) => req.npcIds!.includes(id)) : present.filter((id) => !talking.has(id) && live.talkHold?.joined?.[id]?.drawnIn !== true); // ORW-1604: a houseguest the partner drew into the talk is part of it: a default ask does not send them away
     if (asked.length === 0) return finish({ outcome: "nobody", answers: [] });
     const answers = asked.map((id) => ({ id, answer: this.answerPrivacyAsk(id, PLAYER, here) }));
     const stayedHere = this.companionsOfPlayer(here);
