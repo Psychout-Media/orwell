@@ -11,7 +11,7 @@ import {
   AGE_BANDS, AGE_ELIGIBILITY_FLOOR, ageBandOf,
   BIPOC_ETHNICITIES, NON_BIPOC_ETHNICITIES, ALL_ETHNICITIES, MAX_PER_ETHNICITY,
   GENDER_PRESENTATIONS, MAX_NONBINARY, nonbinaryRateForAge,
-  ORIENTATIONS, QUEER_ORIENTATIONS, PUBLICLY_OUT_PROB,
+  ORIENTATIONS, QUEER_ORIENTATIONS, PUBLICLY_OUT_PROB, nonStraightRateForAge, NON_STRAIGHT_LABEL_WEIGHTS,
 } from "./diversityConstants";
 import type { EthnicityIdentity, GenderPresentation, Orientation } from "./diversityConstants";
 
@@ -126,8 +126,10 @@ interface Draft {
   ethnicity: EthnicityIdentity;
   genderPresentation: GenderPresentation;
   orientation: Orientation;
-  /** ORW-893: the orientation was a recognized model proposal (kept as proposed; only the seeded deal is fitted to gender). */
+  /** ORW-893: the orientation was a recognized model proposal (kept as proposed; only the seeded deal is fitted to gender). ORW-1499: set only when the proposal was accepted. */
   orientationProposed?: boolean;
+  /** ORW-1499: the model's proposed orientation (recognized), weighed against the age-rate roll at step 2.45. */
+  proposedOrientation?: Orientation;
   /** ORW-1471: the engine's own nonbinary roll (real age-specific rate) allows THIS houseguest to be nonbinary. */
   nbAllowed: boolean;
   /** True when the orientation is public (out); false when held privately (Vault-sealed). */
@@ -139,14 +141,12 @@ interface Draft {
   renamed?: string;
 }
 
-/** ORW-1428: the orientation weights of the seeded deal (descriptive only). gay stands for both same-gender words and is fitted to the gender presentation by `coherentOrientation`. */
-const ORIENTATION_WEIGHTS: ReadonlyArray<readonly [Orientation, number]> = [
-  ["straight", 0.8], ["gay", 0.08], ["bisexual", 0.07], ["queer", 0.02], ["pansexual", 0.03],
-];
-function pickOrientationWeighted(u: number): Orientation {
-  let acc = 0;
-  for (const [o, w] of ORIENTATION_WEIGHTS) { acc += w; if (u < acc) return o; }
-  return "straight";
+/** ORW-1499: the non-straight word for a houseguest the age-rate roll allows, from one uniform draw (descriptive only). gay stands for both same-gender words and is fitted to the gender presentation by `coherentOrientation`. */
+const NON_STRAIGHT_WEIGHT_TOTAL = NON_STRAIGHT_LABEL_WEIGHTS.reduce((s, [, w]) => s + w, 0);
+function pickNonStraightLabel(u: number): Orientation {
+  let r = u * NON_STRAIGHT_WEIGHT_TOTAL;
+  for (const [o, w] of NON_STRAIGHT_LABEL_WEIGHTS) { r -= w; if (r < 0) return o; }
+  return NON_STRAIGHT_LABEL_WEIGHTS[NON_STRAIGHT_LABEL_WEIGHTS.length - 1]![0];
 }
 /** gay/lesbian fitted to the gender presentation: a man is gay, a woman is lesbian, a nonbinary houseguest is queer. Every other orientation stands. */
 export function coherentOrientation(o: Orientation, g: GenderPresentation): Orientation {
@@ -267,16 +267,15 @@ export function generateDiversityLayer(
       ethUses.set(dealtEthnicity.heritage, Math.max(0, (ethUses.get(dealtEthnicity.heritage) ?? 1) - 1));
       ethUses.set(ethnicity.heritage, (ethUses.get(ethnicity.heritage) ?? 0) + 1);
     }
-    // Orientation: a recognized proposed orientation overrides the seeded pick (still drawn for isolation).
-    // ORW-1428: a weighted draw (about 80% straight) in place of a uniform one over six (five of them queer); one draw per NPC as before, and the MIN_QUEER repair below still lifts a small cast.
-    const dealtOrientation = pickOrientationWeighted(orRng.next());
-    const orientation = want && isKnownOrientation(want.orientation) ? want.orientation : dealtOrientation;
+    // Orientation is decided at step 2.45 (ORW-1499), once each age is final. The orientation stream's old per-NPC
+    // draw is still consumed here, unused, so the MIN_QUEER repair's draws (step 6) sit where they always did.
+    orRng.next();
     // Age: a proposed age at/above the eligibility floor overrides the seeded age (descriptive only — age
     // is NOT a competition/vote input, so this never perturbs the outcome stream; the age-band repair below
     // still guarantees the spread). Below the floor / absent ⇒ the seed-stable Character age stands.
     const age = want && typeof want.age === "number" && want.age >= AGE_ELIGIBILITY_FLOOR
       ? Math.floor(want.age) : n.character.age;
-    return { id: n.id, name: n.name, nameGender, age, ethnicity, genderPresentation, orientation, nbAllowed: false, out: true, ...(want && isKnownOrientation(want.orientation) ? { orientationProposed: true } : {}) };
+    return { id: n.id, name: n.name, nameGender, age, ethnicity, genderPresentation, orientation: "straight" as Orientation, nbAllowed: false, out: true, ...(want && isKnownOrientation(want.orientation) ? { proposedOrientation: want.orientation } : {}) };
   });
 
   // ── 2. Repair — BIPOC floor (swap non-BIPOC drafts up to BIPOC heritages, respecting the cap) ────
@@ -311,6 +310,27 @@ export function generateDiversityLayer(
       // A concrete in-band age (deterministic): the band floor + a seeded offset within the band.
       const span = Math.min(band.maxExclusive, 70) - band.min;
       donor.age = Math.max(AGE_ELIGIBILITY_FLOOR, band.min + ageRng.int(Math.max(1, span)));
+    }
+  }
+
+  // ── 2.45. Orientation — the ENGINE rolls who is not straight, from real rates by age (ORW-1499) ─────────────
+  // Gallup 2025 (`nonStraightRateForAge`, see diversityConstants.ts): 23% under 30, 10% at 30 to 49, 3% at 50+.
+  // Every houseguest is rolled exactly ONCE, in cast order, on a DEDICATED `${seed}:diversity:orientation-rate`
+  // sub-stream: two draws each (the roll, then the word), always both, so the stream reads the same with or without
+  // a proposal and no other stream's consumption changes here. A houseguest the roll does not allow is straight,
+  // whatever a model proposed. A houseguest the roll allows takes the model's proposed non-straight word when there
+  // is one (kept as proposed, ORW-893); otherwise, including a proposal of "straight", the engine deals the word
+  // (the same shape as ORW-1471's nonbinary roll: the roll decides whether, the model may say which).
+  const orRateRng = new SeededRandom(hashSeed(`${seed}:diversity:orientation-rate`));
+  for (const d of drafts) {
+    const allowed = orRateRng.next() < nonStraightRateForAge(d.age);
+    const dealtLabel = pickNonStraightLabel(orRateRng.next());
+    if (!allowed) { d.orientation = "straight"; continue; }
+    if (d.proposedOrientation !== undefined && isQueer(d.proposedOrientation)) {
+      d.orientation = d.proposedOrientation;
+      d.orientationProposed = true;
+    } else {
+      d.orientation = dealtLabel;
     }
   }
 
@@ -391,7 +411,12 @@ export function generateDiversityLayer(
   // ── 6. Repair — LGBTQ+ floor (queer orientations / nonbinary), counted across the cast ───────────
   const queerCount = () => drafts.filter((d) => countsQueer(d)).length;
   if (queerCount() < MIN_QUEER) {
-    for (const d of drafts) {
+    // ORW-1499: the lift goes to the houseguests with the highest rate first (under 30, then 30 to 49, then 50+;
+    // cast order within an age band), so the floor does not undo the age rates. One draw per lift, as before.
+    const byRate = drafts.map((d, i) => ({ d, i }))
+      .sort((a, b) => nonStraightRateForAge(b.d.age) - nonStraightRateForAge(a.d.age) || a.i - b.i)
+      .map((x) => x.d);
+    for (const d of byRate) {
       if (queerCount() >= MIN_QUEER) break;
       if (countsQueer(d)) continue;
       // Assign a seeded queer orientation (never nonbinary here — that's gender, repaired above).
