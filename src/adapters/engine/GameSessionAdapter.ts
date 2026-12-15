@@ -13778,6 +13778,9 @@ export class GameSessionAdapter implements GameSession {
       ...(carried ? { keepCharacter: false } : {}),
       ...(priorCastNames && priorCastNames.length ? { priorCastNames } : {}),
       ...(priorHouseThemes && priorHouseThemes.length ? { priorHouseThemes } : {}),
+      // ORW-509: the dead season's world picks must ride `effReq` too, or the registry's restart door (the live path) builds the next
+      // season in a fresh sandbox with NO world memory (only the standalone in-place restart below read `worldCarried`).
+      ...(worldCarried ? { avoidWorld: worldCarried } : {}),
       // 0104 (R4) — signal a SAME-CHARACTER return so the registry folds this user's notoriety into the
       // new cast's day-one reads. Derived from `keepCharacter` here because the line above strips it to
       // false (the fresh session has no prior house to carry from, so the flag would otherwise be lost).
@@ -16277,6 +16280,9 @@ export class GameSessionAdapter implements GameSession {
       // the calibration/golden harness ⇒ absent ⇒ the base 12-mechanic draw ⇒ byte-identical).
       ...(this.compMechanicsPlusEnabled ? { expandedComps: true as const } : {}),
       ...(this.compMechanicsPlusEnabled && this.compMechanicsMoreEnabled ? { moreComps: true as const } : {}),
+      // ORW-509: the previous seasons' mechanics (season memory), so this season's draw opens on the ones they never played. Only a
+      // carried/handed-in memory sets it (a confirmed restart or `avoidWorld`); a fresh install or a headless run has none => byte-identical.
+      ...(this.compMechanicsPlusEnabled && (this.worldAvoid.compMechanics?.length ?? 0) > 0 ? { priorCompMechanics: this.worldAvoid.compMechanics! } : {}),
       // 0127: blend a hybrid comp's secondary aptitude into its outcome — present ONLY when enabled (off in
       // the calibration/golden harness ⇒ absent ⇒ pure single-stat resolution ⇒ byte-identical).
       ...(this.compMixedEnabled ? { mixedComps: true as const } : {}),
@@ -17064,8 +17070,10 @@ export class GameSessionAdapter implements GameSession {
     }
     const house = houseThemeById(this.live?.houseTheme);
     const eventLines = (this.record?.events() ?? []).filter((e) => e.type === "house-event").map((e) => String(e.content).replace(/^Week \d+(, day \d+)?: /, ""));
+    const hist = this.live?.compHistory;
     return {
       compThemes: [...compThemes],
+      ...(hist && (hist.hoh.length + hist.veto.length) > 0 ? { compMechanics: [...hist.hoh, ...hist.veto] } : {}),
       allianceNames: this.alliances.all().map((a) => a.name),
       compThemeTitles: [...(this.live?.recentCompThemes ?? [])],
       ...(house ? { houseThemes: [house.id], houseRoomNames: HOUSE_ROOM_IDS.map((r) => house.rooms[r].name) } : {}),
@@ -17084,6 +17092,9 @@ export class GameSessionAdapter implements GameSession {
     return {
       compThemes: merge(now.compThemes, prev.compThemes, 160),
       compThemeTitles: merge(now.compThemeTitles, prev.compThemeTitles, 60),
+      // ORW-509: mechanics keep draw ORDER (oldest first) so the next season's rolling shuffle continues: older seasons' ids not
+      // replayed this season come first, then this season's draws (ids are per phase, so mixing the phases loses nothing).
+      compMechanics: ((): string[] => { const nowIds = now.compMechanics ?? []; const seen = new Set(nowIds); return [...(prev.compMechanics ?? []).filter((id) => !seen.has(id)), ...nowIds].slice(-120); })(),
       allianceNames: merge(now.allianceNames, prev.allianceNames),
       houseThemes: merge(now.houseThemes, prev.houseThemes, 24),
       houseRoomNames: merge(now.houseRoomNames, prev.houseRoomNames, 80),

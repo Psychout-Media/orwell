@@ -126,6 +126,19 @@ export function buildRows(seasons = 200): Row[] {
     return out;
   }));
   rows.push(measureChained("house theme WITH memory", "-", (s, prev) => [drawHouseTheme(s, prev)]));
+  // ORW-509: competition mechanics on the LIVE pool (12 + 18 + the 20 more, all three flags on as deployed), without and with the previous season's draws handed in
+  // (the confirmed restart carries them as `worldAvoid.compMechanics`; the draw continues its rolling shuffle from them).
+  const liveMechs = (seed: number, prior: string[]): string[] => {
+    const rng = new SeededRandom(seed);
+    const hist: Record<"hoh" | "veto", string[]> = { hoh: [], veto: [] };
+    for (let w = 1; w <= WEEKS; w++) for (const phase of ["hoh", "veto"] as const) {
+      if (phase === "veto" && w === WEEKS) continue;
+      hist[phase].push(drawCompetition(phase, w, rng, hist[phase], true, true, prior).id);
+    }
+    return [...hist.hoh, ...hist.veto];
+  };
+  rows.push(measure("competition mechanics (live pool)", "50", (s) => liveMechs(s, [])));
+  rows.push(measureChained("competition mechanics (live pool) WITH memory", "50", (s, prev) => liveMechs(s, prev)));
 
   // O8: curiosity needle (one a season).
   rows.push(measure("curiosity needle", "5", (s) => [composedCuriosityNeedle(s)]));

@@ -1529,6 +1529,12 @@ export interface SeasonCtx {
   /** ORW-530: also draw from the 20 more mechanics (needs `expandedComps`). */
   moreComps?: boolean;
   /**
+   * ORW-509 — season memory: the competition mechanic ids the previous season(s) on this install drew, oldest first. The
+   * expanded draw continues its rolling shuffle across the season boundary, so a new season opens on the mechanics the last
+   * one never played. Absent/empty ⇒ byte-identical (headless and seeded runs never pass it).
+   */
+  priorCompMechanics?: readonly string[];
+  /**
    * 0127 — blend a hybrid comp's SECONDARY aptitude into its outcome (a physical-with-a-puzzle-element
    * veto rewards the well-rounded houseguest). Absent/false ⇒ the pure single stat, byte-identical (the
    * seeded spine is unmoved). Wired live behind `ORWELL_COMP_MIXED`; the calibration/UAT/golden harness
@@ -1631,7 +1637,7 @@ export type DecisionInput =
 /** Draw this week's competition from the curated library (0042) — seeded, no immediate repeats.
  *  `ctx.expandedComps` (0126) folds in the extra mechanic pool; off ⇒ the base 12 (byte-identical). */
 const drawFor = (s: LiveSeasonState, phase: CompetitionPhase, rng: RandomnessSource, ctx: SeasonCtx): CompetitionDef =>
-  drawCompetition(phase, s.week, rng, s.compHistory?.[phase] ?? [], ctx.expandedComps, ctx.moreComps);
+  drawCompetition(phase, s.week, rng, s.compHistory?.[phase] ?? [], ctx.expandedComps, ctx.moreComps, ctx.priorCompMechanics);
 
 /** Record a resolved draw into the persisted history (0030) — what the NEXT draw must avoid. */
 function recordDraw(s: LiveSeasonState, phase: CompetitionPhase, def: CompetitionDef): void {

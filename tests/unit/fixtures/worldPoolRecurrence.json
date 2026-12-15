@@ -3,6 +3,8 @@
  "seasons": 60,
  "lists": {
   "competition mechanics": { "maxWithin": 0.0, "minAcross": 30, "maxNext": 0.91, "before200": { "within": 0, "across": 30, "next": 0.9015 } },
+  "competition mechanics (live pool)": { "maxWithin": 0.0, "minAcross": 50, "maxNext": 0.55, "before200": { "within": 0, "across": 50, "next": 0.5451 } },
+  "competition mechanics (live pool) WITH memory": { "maxWithin": 0.0, "minAcross": 50, "maxNext": 0.15, "before200": { "within": 0, "across": 50, "next": 0.5451 } },
   "competition names (themed)": { "maxWithin": 0.01, "minAcross": 1000, "maxNext": 0.03, "before200": { "within": 0.059, "across": 144, "next": 0.236 } },
   "competition themes (worlds)": { "maxWithin": 0.01, "minAcross": 80, "maxNext": 0.40, "before200": { "within": 0.268, "across": 24, "next": 0.828 } },
   "competition scene-setter + premise": { "maxWithin": 0.01, "minAcross": 1000, "maxNext": 0.03, "before200": { "within": 0, "across": 720, "next": 0.039 } },
@@ -29,7 +31,7 @@
   "tie natures (3 draws)": { "maxWithin": 0.2, "minAcross": 11, "maxNext": 0.4, "before200": { "within": 0.083, "across": 11, "next": 0.252 } }
  },
  "open": {
-  "competition mechanics (rules)": "Measurement-only ratchet (the ratchet entry above). The 30 mechanics (12 + 18; the opt-in 'more' library is not in the probe) are closed-set rules: stat weighting, eligibility and the staged trajectory (tests/unit/stagedTrajectoryNeutral.test.ts is a byte-identity guard). The picker is a rolling shuffle (no repeat inside a season), so a season uses 27 of 30 and consecutive seasons share about 90 percent by design; the flavour (names, worlds, premise, beats) is varied by the themed rows. Widening the rule set is a game-design call, ORW-509 follow-up.",
+  "competition mechanics (rules)": "Measurement-only ratchet (the ratchet entry above). The 30 mechanics (12 + 18; the opt-in 'more' library is not in the probe) are closed-set rules: stat weighting, eligibility and the staged trajectory (tests/unit/stagedTrajectoryNeutral.test.ts is a byte-identity guard). The picker is a rolling shuffle (no repeat inside a season), so a season uses 27 of 30 and consecutive seasons share about 90 percent by design; the flavour (names, worlds, premise, beats) is varied by the themed rows. Widening the rule set is a game-design call, ORW-509 follow-up. The deployed pool is 50 (the 'live pool' rows): 0.545 shared with the next season without memory; with the previous season's draws carried through a confirmed restart (worldAvoid.compMechanics) the rolling shuffle continues across the season boundary and the share falls to 0.148, the floor for 27 draws from 50 (27 - 23 unplayed = 4 must repeat).",
   "goodbye tones / exit stances / finale appeals": "closed-set rules keys (ORW-509 measurement only). Each is derived from state with no rng (tone from the sender's affinity, stance from how the eviction was recorded, appeal from the juror's read) and each carries an engine effect (jury lean, manner), so repeat is the rules working. The words around them are authored by the narrator. Floors pin the legal set so it cannot shrink; the finale appeal 'discredit-rival' is never the best appeal (measured: 3 of 4 reachable).",
   "confession deflection approaches": "6 approach keys the engine picks by character; the model voices the actual deflection words, so there is no stock line list to widen. Floor pins the six.",
   "house theme (id)": "24 library themes; no season memory input is wired to a front-end ledger yet. With memory the next-season share is 0.",

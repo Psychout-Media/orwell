@@ -94,6 +94,8 @@ export interface WorldAvoid {
   compThemes?: string[];
   /** Titles the writer authored for the previous season(s)' competitions. */
   compThemeTitles?: string[];
+  /** Competition mechanic ids the previous season(s) drew, oldest first (the expanded draw's rolling shuffle continues from them). */
+  compMechanics?: string[];
   /** Alliance names used by the previous season(s). */
   allianceNames?: string[];
   /** Room names of the previous season's house (a new authored house is refused when it reuses too many). */
