@@ -4688,14 +4688,6 @@ def _resolve_belt_endpoint(owner, fallback_url, fallback_model, fallback_headers
     way (once per turn), and on ANY miss fall back to the narration params so a belt still fires — the
     correction is never dropped, only its extraction moves to the cheap model."""
     try:
-        # ORW-1073: the update health-check turn is a synthetic user with no endpoints and a stub model; it never fires a belt, so its
-        # "unresolved" was a false RED once per restart on dev (prod showed 0 only because it checks nothing there).
-        from src.health_turn import HEALTH_USER
-        if owner == HEALTH_USER:
-            return fallback_url, fallback_model, fallback_headers
-    except Exception:  # failsoft-ok: the guard only silences a synthetic turn; a real owner falls through to the resolver
-        pass
-    try:
         from src.endpoint_resolver import resolve_endpoint
         url, model, headers = resolve_endpoint("utility", owner=owner)
         if url and model:
@@ -4711,7 +4703,16 @@ def _resolve_belt_endpoint(owner, fallback_url, fallback_model, fallback_headers
 
 def _belt_endpoint_soft_fail(owner, err) -> None:
     """ORW-1073: the belts fell back to the narration model. One counted soft failure (the shared #1599 recorder: a WARN line first, then the admin
-    status page), corrected by the fallback itself. Never raises."""
+    status page), corrected by the fallback itself. Never raises.
+    ORW-1073 / ORW-1593: a synthetic owner (the update health turn, the app's internal/system stamps) has no endpoints of its own, so its miss is not counted; it
+    still resolves the utility tier like anyone else, and only this report is skipped."""
+    try:
+        from src.health_turn import is_synthetic_owner
+        if is_synthetic_owner(owner):
+            logger.debug("[orwell] utility belt endpoint unresolved for synthetic owner %s (not counted)", owner)
+            return
+    except Exception:  # failsoft-ok: the guard only silences a synthetic turn; a real owner falls through to the report
+        pass
     try:
         from src import log_rings
         log_rings.record_soft_failure("belts:utility-unresolved", err, corrected="belts ran on the narration model (costlier extraction)", user=owner)
@@ -14669,6 +14670,7 @@ async def _stream_agent_loop_impl(
             # reads as "narrate the whole thing again" — the same guard every sibling re-prompt in this
             # block carries (see `test_source_pin_casting_finalize_force_reprompts_carry_the_same_gate`).
             if (_casting_finalized_this_turn and not _premiere_opener_refire_used and not _oc_no_stitch  # ORW-1306: no second generation; the held reply gets the plain line
+                    and not (_hold_arm and _hold_prose and one_check_no_stitch("game"))  # ORW-1629: the casting hand-off turn is not a game turn until the finalize arms the hold, so `_oc_no_stitch` was read off for it; asked as the game turn it has become
                     and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
                     and not (_visible_chars_at_finalize is not None
                              and len(full_response.strip()) > _visible_chars_at_finalize)):

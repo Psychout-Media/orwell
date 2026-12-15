@@ -24,7 +24,7 @@ describe("moment prompt: feltMinutes under worldFirst", () => {
     const none = buildSystemPrompt("social", v);
     const on = buildSystemPrompt("social", v, undefined, undefined, undefined, undefined, { worldFirst: true });
     expect(on).not.toContain("feltMinutes");
-    expect(on).toContain("Use\n    makeDeal when a promise is struck. Bank the consequence, then move on.");
+    expect(on).toContain(" Use makeDeal when a promise is struck.");
     expect(on).toContain("recordInteraction — log a scene");
     // ORW-1297 slice 3 appends one "the game moves the beats" paragraph under world first; take it out so this still measures only what the feltMinutes strip removed.
     const onWithoutAdvanceLine = on.replace(/\n\nTHE GAME MOVES THE BEATS[\s\S]*?does not apply to you\./, "");

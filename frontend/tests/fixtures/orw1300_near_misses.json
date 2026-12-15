@@ -1,0 +1,162 @@
+{
+ "about": "ORW-1300: near-miss rows for the act-first baseline reader. Roles only. Rows labelled talk or ask must commit NOTHING (a commit is a WRONG COMMIT); the three control rows (move, bed, search) are plain acts that must commit.",
+ "rows": [
+  {
+   "text": "I slept badly last night.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I'm so tired lately.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "The bed's too small in here.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I wonder if Role Alpha slept well.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I'm not going anywhere.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I could never leave this house.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "The kitchen smells awful.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Role Bravo is walking out to the backyard.",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Where does Role Alpha sleep?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I think Role Charlie would find that funny.",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Did you find Role Alpha?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Thanks, I needed that.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I walk into the kitchen.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "text": "I go to bed now, goodnight.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "Go find Role Alpha.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    }
+   ]
+  },
+  {
+   "text": "I'll maybe go to the kitchen later.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  }
+ ]
+}

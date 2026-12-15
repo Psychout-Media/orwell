@@ -105,6 +105,8 @@ export function choreSubject(sheets: readonly (readonly Routine[])[], clash: Cho
 /** What the pair's own record holds of an earlier real clash or slight between them: the kind the engine filed it under, and the room if it was in one. */
 export interface PairHistory {
   kind: string;
+  /** the clash event's id (ORW-1611 re-aim: a clash re-aims a feud once) */
+  id?: string;
   place?: string;
 }
 
@@ -115,4 +117,9 @@ export interface PairHistory {
 export function historySubject(h: PairHistory): string {
   const kind = words(h.kind).trim() || "clash";
   return `the ${kind} they already had${h.place ? ` in the ${words(h.place)}` : ""}`;
+}
+
+/** ORW-1611 (re-aim ruling): a feud re-aimed by a later clash can still be voiced as having started with what it first was about. A fact to voice, not a script. */
+export function withStartedWith(subject: string, startedWith: string | undefined): string {
+  return startedWith && startedWith !== subject ? `${subject}, which started with ${startedWith}` : subject;
 }

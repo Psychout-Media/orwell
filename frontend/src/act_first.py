@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any, Awaitable, Callable, Optional
 
-from src import gate_log
+from src import gate_log  # kept for accept_intent (see its note); ORW-1300 removed every other act_first gate
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,6 @@ def _timeout_s() -> float:
 
 # ── cheap, deterministic parts: what is never asked, what is plainly a room name ───────────────
 _QUOTED = re.compile(r'"[^"]*"|“[^”]*”|‘[^’]*’')
-_OOC = re.compile(r"^\s*(\(|\[|//|ooc\b|o\.o\.c|out of character|system:|/)", re.I)
 # A BROAD cue test: a message with none of these has nothing act-like in it, so no call is spent. It only ever widens what the model sees.
 _CUE = re.compile(
     r"\b(go|going|goes|went|gone|head|heading|walk|walking|run|running|step|stepping|move|moving|enter|entering|leave|leaving|left|wander|wandering|stroll|strolling|"
@@ -100,17 +99,11 @@ def clean_text(text: Any) -> str:
     return (m.group(1) if m else t).strip()
 
 
-@gate_log.logged("act-first-prefilter", fired=lambda r: r is None, reason=lambda r: r or "")
-def prefilter(text: Any) -> Optional[str]:
-    """Reason the model is not even asked ('empty', 'ooc'), else None."""
+def nothing_to_read(text: Any) -> Optional[str]:
+    """ORW-1300 (TC-3.12): 'empty' when there is nothing in the words to read (blank, or only an out-of-character aside that `clean_text` strips), else None.
+    It decides nothing about what the player MEANT: whether a message is an act, speech or out of character is the model's read (the reading call, then this round), never a pattern."""
     t = text if isinstance(text, str) else ""
-    if not t.strip():
-        return "empty"
-    if _OOC.search(t.strip()) and not re.match(r"^\s*/me\b", t, re.I) and not re.match(r"^\s*\(\(", t) and not re.match(r"^\s*\([^()]*\)\s*$", t):
-        return "ooc"
-    if not clean_text(t) or re.match(r"^\s*(ooc\b|o\.o\.c|out of character|system:|/)", clean_text(t), re.I):
-        return "ooc"
-    return None
+    return "empty" if not clean_text(t) else None
 
 
 def _forms(room: str, t: str, room_names=None) -> list:
@@ -168,124 +161,11 @@ def rooms_named(text: str, room_names=None) -> list:
     return [r for _, r in sorted(hits)]
 
 
-@gate_log.logged("act-first-no-cue")
-def has_cue(text: str, room_names=None) -> bool:
-    return bool(_CUE.search(strip_quotes(text))) or bool(rooms_named(text, room_names))
-
-
-# ── precision vetoes: the model proposes, plain words must also agree before a MOVE or a BED CLAIM is committed ────────────────
-# A miss costs a fallback (the after-reply belts still run); a wrong commit moves the player to a wrong room. So the model's move is committed only when no cue below says
-# the message is speech, a plan, a refusal, a question, a state, a past act, another person's move, a carried object, or an attempt.
+# Plain-word flags still read by other slots (the escort, private-talk and invitation reads, and the claim-commit belt). They only flag; the model's read (the reading call, then act-first's round) decides what the player meant.
 _NEG = re.compile(r"\b(let['’]?s not|lets not|let s not|let us not|don'?t|do not|won'?t|will not|not going|not gonna|never|refuse|refusing|stay(?:ing)? (?:out|put)|instead of|rather than|can'?t|cannot|no longer|without|ignore|forget|wasn'?t|didn'?t|nobody|nowhere|nope|no way|not heading|not leaving|stop myself|avoid)\b", re.I)
-_FUTURE = re.compile(r"\b(later|after|before|tomorrow|tonight|soon|eventually|once|when|until|at \d|\d ?(?:am|pm)|will|i'll|i think|i guess|i hope|would(?! like)|i'd(?! like| love)|should|might|maybe|about to|someday|plan to|thinking of|could|next (?:week|day|time)|in an hour|if)\b", re.I)
-_SPEECH = re.compile(r"\b(shout(?:ed|ing)?|yell(?:ed|ing)?|say|says|said|tell|told|type|typed|whisper(?:ed)?|ask(?:ed)?|text(?:ed)?|write|wrote|call(?:ed)?|scream(?:ed)?|announce|suggest|propose|invite|sing|sang|read|wave|wonder)\b", re.I)
 _SARC = re.compile(r"\b(oh sure|obviously|as if|yeah right|sarcas\w*|great idea|how helpful|that's helpful|/s|not\.|what a (?:time|great|lovely|perfect))\b|\bhelpful\b", re.I)
-_STATIVE = re.compile(r"\b(?:i'?m|i am|i was|i live|i sleep|i stay(?:ed)?|i belong|belong|i spend|i'?ve been|been|standing|sitting|waiting|already|my (?:bed)?room is|my bed is|is where)\b[^.!?]{0,25}\b(?:in|at|from)\b|\bright now\b|\bis in the\b|\bmy (?:bed)?room is\b", re.I)
-_PAST = re.compile(r"\b(went|walked|ran|got to|have gone|had gone|i'?ve gone|i have|i had|i did|on my way|i was|i see|i hear|i watch|i spot|i notice|i saw|brb|always|usually|often|a lot|every|most of|hang out|wanna be|want to be|need to be|have to|must|try|tried|trying|attempt|begin|began|start|started|move closer|turn(?:ed)? (?:to|toward))\b", re.I)
-_NOT_A_MOVE = re.compile(
-    r"\b(?:by|past|through|across|crazy|nuts|mad|wild|swimming|shopping|fishing)\b"
-    r"|\b(?:move|take|bring|carry|drag|pull|push|walk|lead|follow|show|send)\b\s+(?:the|a|my|his|her|their|them|him)\s|\b(?:drag|pull|push|send)\b\s+(?-i:[A-Z]\w+)\s|(?-i:[A-Z][a-z]+\s+(?:Lounge|Kitchen|Garden|Pool|Bath|Dining|Hall|Yard|Room))|(?-i:(?:Lounge|Kitchen|Garden|Pool|Bath|Dining|Hall|Yard)\s+[A-Z][a-z]+)"
-    r"|\bmeet\s+(?:me|us)\b|\bcome\s+(?:to|here|over)\b"  # ORW-1156: an invitation to someone else is not the player's move
-    r"|\bgo (?:and|to) (?:sit|eat|sleep|lie|lay)\b|\bgo (?:meet|visit|talk|look)\b"
-    r"|\b(?:what if|do i|should i|can i|may i|shall i|could i|am i)\b|\w+'s (?:room|bedroom|bed)\b|\b(?:want|need)\s+(?:the|a)\b|\bdown\b|\blook(?:ing)? around\b|\bi mean\b|\b(?:or|whichever|look(?:ing)? (?:in|for|at)|peek|glance|check|scan|point me|find)\b", re.I)
-_FIRSTPERSON = re.compile(r"^\W*(?:(?:ok(?:ay)?|yeah|yes|sure|so|well|alright|then|fine|now|and|but|hey|also|copy that|haha|lol|please|um+|uh+|hmm+|er)[\s,.!]+)*(?:i\b|i'|i’|let['’]?s|lets|let\s+s\b|let us|we\b|me\b|my\b|go\b|going\b|heading\b|head\b|walking\b|walk\b|run\b|off\b|move\b|dibs\b|claim\b|taking\b|take\b|grab\b|take me|lead me|bring me|enter\b|time to|\*|(?:back |over |out |up )?(?:to|into) the\b|(?:sneak|step|slip|wander|stroll|dash|sprint|tiptoe)\b)", re.I)
-_PLURAL_MOVE = re.compile(r"\b(and|then|,)\b", re.I)
-
-
-_MOTION_W = re.compile(r"\b(go|going|goes|head|heading|walk|walking|run|running|step|move|moving|enter|entering|leave|leaving|wander|stroll|slip|duck|sprint|dash|march|stomp|storm|sneak|tiptoe|join|meet|sit|stay|bed|bunk|claim|take|grab|dibs|checkout|check out|scout|follow|come|into|to)\b", re.I)
-_SPLIT = re.compile(r"(?<=[.!;\n])\s+|\s*[;/]\s*|,?\s+(?:and then|and|then|but|so)\s+|,\s+", re.I)
-_THIRD = re.compile(r"^\W*(?:she|he|they|you|it|dana|jake|everyone|nobody)\b|^\W*(?-i:[A-Z][a-z]+)\s+(?:goes|walks|heads|runs|says|said|is|was|will)\b", re.I)
-
-
-_TAG_Q = re.compile(r"[,.\s]+(?:ok(?:ay)?|k|right|yeah|yea|alright|please)\s*\?+\s*$", re.I)
-
-
-def strip_tag_question(text: str) -> str:
-    """ORW-1184: a closing tag ('..., ok?') asks for no answer; the statement before it is still the player's act. Only the trailing tag goes; a real question keeps its mark."""
-    return _TAG_Q.sub("", text or "") if "?" in (text or "") else (text or "")
-
-
-def clauses(text: str) -> list:
-    """The message split at sentence ends and conjunctions; a piece with no motion word joins the clause before it (so a second room in 'the kitchen and the backyard' keeps its verb)."""
-    t = strip_quotes(strip_tag_question(text)).replace('"', " ").replace("“", " ").replace("”", " ")
-    out: list = []
-    for c in _SPLIT.split(t):
-        c = (c or "").strip()
-        if not c:
-            continue
-        if out and not _MOTION_W.search(c):
-            out[-1] += " " + c
-        else:
-            out.append(c)
-    return out
-
-
-# ORW-1184b (prod 2026-11-28 replay): a "let's ...?" is a proposal, the player's own act said with a rising tone, not a question to answer.
-_PROPOSAL = re.compile(r"^\W*(?:(?:ok(?:ay)?|yeah|so|well|alright|hey|come on)[\s,.!]+)*(?:let['\u2019]?s|lets|let\s+s|let us)\b", re.I)
-
-
-def clause_vetoed(c: str, first: bool) -> bool:
-    if _PROPOSAL.search(c or ""):
-        c = c.replace("?", "")
-    if "?" in c:
-        return True
-    if first and not _FIRSTPERSON.search(c.strip()):
-        return True
-    if not first and _THIRD.search(c.strip()):
-        return True
-    return bool(_NEG.search(c) or _FUTURE.search(c) or _SPEECH.search(c) or _SARC.search(c) or _STATIVE.search(c) or _PAST.search(c) or _NOT_A_MOVE.search(c))
-
-
-@gate_log.logged("move-veto", msg_index=1, fired=lambda r: not r)
-def room_vetoed(room: str, text: str, ctx: dict) -> bool:
-    """True when the plain words do not let `room` be committed as the player's move: every clause that names the room must pass the vetoes, and one must name it."""
-    cl = clauses(text)
-    hit = [(i, c) for i, c in enumerate(cl) if grounded_ctx(room, c, ctx)]
-    if not hit:
-        return not grounded_ctx(room, text, ctx)
-    return any(clause_vetoed(c, i == 0) or not _MOTION_W.search(c) for i, c in hit)  # ORW-1156: a clause that names a room with no motion in it ('I like the kitchen') moves nobody
-
-
-@gate_log.logged("move-veto", fired=lambda r: not r)
-def move_vetoed(text: str) -> bool:
-    out = strip_quotes(strip_tag_question(text))
-    if "?" in out:
-        return True  # a question is not an act
-    if not _FIRSTPERSON.search(out.strip()):
-        return True  # the subject is not the player
-    return bool(_NEG.search(out) or _FUTURE.search(out) or _SPEECH.search(out) or _SARC.search(out) or _STATIVE.search(out) or _PAST.search(out) or _NOT_A_MOVE.search(out))
-
-
-_BED_VETO = re.compile(r"\b(?:make the bed|making|dana|jake|she|he|they|says?|said|type[ds]?|make my bed|any bedroom|master|if|might|maybe|later|wish|want to|would|could|should)\b", re.I)
-
-
-@gate_log.logged("bed-veto", fired=lambda r: not r)
-def bed_vetoed(text: str) -> bool:
-    out = strip_quotes(text)
-    return "?" in out or not _FIRSTPERSON.search(out.strip()) or bool(_NEG.search(out) or _BED_VETO.search(out) or _SARC.search(out) or _STATIVE.search(out) or re.search(r"\\bi mean\\b", out, re.I))
-
-
-_ADV_Q = re.compile(r"^\W*(?:who|what|where|when|why|how|which|is|are|do|does|can|could|should)\b", re.I)
-
-
-_SLEEP_CUE = re.compile(r"\b(bed|bedtime|goodnight|nite|gn|sleep|asleep|night|turn(?:ing)? in|lights|nap|rest|tired|exhausted)\b", re.I)
-
-
-# ORW-1187: the player's own plain sleep lines that open on the act itself, not on "I". A third-person line starts on the person, and _PLAIN_BLOCK / the negation veto still apply.
-_SLEEP_LEAD = re.compile(r"^\W*(?:(?:ok(?:ay)?|alright|well|so|right)[\s,.!]+)*(?:off\s+to\s+(?:bed|sleep)|(?:good\s*night|night\s*night|nighty\s*night|nite\s*nite|night|nite|gn)\b|bed\s*time|calling\s+it\s+a\s+night|call\s+it\s+a\s+night|sleepy\s+time)", re.I)
-
-
-@gate_log.logged("step-veto", fired=lambda r: not r)
-def step_vetoed(text: str, tool: str = "") -> bool:
-    """advance / turnIn: a question, a refusal or a worry is not the act; a sleep must be said outside any quotation."""
-    out = strip_quotes(text).strip()
-    if tool == "turnIn" and not _SLEEP_CUE.search(out):
-        return True
-    if tool == "turnIn":  # ORW-1156: the player's OWN act. A sleep word about someone else ("Rowan is asleep", "Rowan says good night") ends nobody's night
-        from src.claim_commit import _BARE_SLEEP
-        if not (_P1.search(out) or _BARE_SLEEP.match(out) or _SLEEP_LEAD.match(out) or re.match(r"^\W*time\s+for\s+(?:bed|sleep)\b", out, re.I)) or _PLAIN_BLOCK.search(out):
-            return True
-    return "?" in out or bool(_ADV_Q.search(out) or _NEG.search(out) or _SARC.search(out))
+_P1 = re.compile(r"^\W*(?:(?:ok(?:ay)?|yeah|yes|sure|so|well|alright|then|now|and|but|hey|also)[\s,.!]+)*(?:i\b|im\b|i['\u2019]m|i['\u2019]ll|ill\b|let['\u2019]?s|lets|let us|we\b|me\b|my\b|go\b|going\b|head|heading|walk|grab|take|pick|choose|chose|claim|check|time to|\*)", re.I)
+_HERE_STRICT = re.compile(r"\b(?:this (?:bed)?room|in here|right here|the room i['\u2019]?m in)\b", re.I)
 
 
 # ── ORW-1174: ACCEPT / FOLLOW an invitation ────────────────────────────────────────────────────────────────────────────────
@@ -414,7 +294,7 @@ def accept_vetoed(text: str, ctx: dict) -> bool:
     return any(h != inv.get("id") for h in _roster_hits(low, ctx.get("roster") or {}))
 
 
-@gate_log.logged("act-first-accept", fired=lambda r: r is not None)
+@gate_log.logged("act-first-accept", fired=lambda r: r is not None)  # ORW-1300: LEFT in place (owned by a follow-on): it commits only when an engine fact stands (an open invitation) and the words match a closed list of yes/go phrasings
 def accept_intent(text: str, ctx: dict) -> Optional[dict]:
     """{id, name, room, source} when the player's plain words say YES to the standing invitation (ctx['invite']): 'sure', 'yeah lets go', 'lead the way', 'I'll walk with you', 'follow Kai inside', 'go with Kai',
     'go join Kai', 'go upstairs with Kai'. None for anything else: no invitation standing, a refusal ('no thanks'), a hedge, a question, another houseguest, a long message. Deterministic; a doubt is None."""
@@ -537,7 +417,7 @@ def build_messages(text: str, rooms, *, fence: str, room_note: str = "", here: s
     ]
 
 
-# ── ORW-1135: a search is an ORDER to look for someone (or a where-is request), never a question about someone ─────────────
+# ── ORW-1135: a search is an ORDER (ORW-1300: LEFT in place as the id check on the model's own `search` call, not a gate on whether it is asked: a search walks the player, so a question about a person is never committed as one)  to look for someone (or a where-is request), never a question about someone ─────────────
 _SV = r"(?:look(?:ing)?\s+for|search(?:ing)?\s+for|find(?!\s+out)|seek|hunt(?:ing)?\s+for|track(?:ing)?\s+down|locate)"
 _INTRO = (r"(?:i|i'll|i\u2019ll|i'm|i\u2019m|i\s+am|i\s+will|i\s+want\s+to|i\s+wanna|i\s+need\s+to|i\s+have\s+to|i\s+gotta|i'd\s+like\s+to|i\s+would\s+like\s+to|let\s+me|let's|let\u2019s|lets|we\s+should|we\s+need\s+to|can\s+we|could\s+we|"
           r"can\s+you|could\s+you|please|go|now|ok(?:ay)?|ok,|so|time\s+to)")
@@ -644,12 +524,6 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
         return []  # sleep is always the last thing the player did
     here = ctx.get("here")
     out = [a for a in out if not (a[0] == "moveTo" and a[1]["room"] == here)]  # already there: no act (the engine would no-op it)
-    out = [a for a in out if not (a[0] == "moveTo" and room_vetoed(a[1]["room"], text, ctx))]  # a vetoed room drops that act only
-    if any(t == "claimBed" for t, _ in out) and bed_vetoed(text):
-        return []
-    for t_, _a in out:
-        if t_ in ("advance", "turnIn") and step_vetoed(text, t_):
-            return []
     moves = [a["room"] for t, a in out if t == "moveTo"]
     named = rooms_named(text, ctx.get("room_names"))
     idx = [named.index(r) for r in moves if r in named]
@@ -669,54 +543,6 @@ def blocked_precondition(act: tuple, blocked: list) -> Optional[str]:
             if tool in ("turnIn", "nap") and str(ba.get("room", "")).startswith("bedroom-"):
                 return f"the player could not reach {ba.get('room')}, where they were going to sleep"
     return None
-
-
-# ── ORW-1128: what the player PLAINLY says, read without the model ────────────────────────────────────────────────────────
-# Prod 2026-11-28: "I will grab a bed in Barrel" / "Lets check out barrel" / "Lets go look at the different bedrooms" all ended noAction, the story moved the player and the engine did not.
-# The model is asked first; when it says noAction (or the message never reaches it), these plain first-person patterns, which hold every veto that applies, still commit the move or the bed.
-_P1 = re.compile(r"^\W*(?:(?:ok(?:ay)?|yeah|yes|sure|so|well|alright|then|now|and|but|hey|also)[\s,.!]+)*(?:i\b|im\b|i['\u2019]m|i['\u2019]ll|ill\b|let['\u2019]?s|lets|let us|we\b|me\b|my\b|go\b|going\b|head|heading|walk|grab|take|pick|choose|chose|claim|check|time to|\*)", re.I)
-_PLAIN_BLOCK = re.compile(r"\b(?:should i|can i|do i|may i|am i|what if|is there|are there|where(?:'s| is)|dana|jake)\b|\b(?:don'?t|do not|won'?t|not going|never|refuse|instead of|rather than|rather not|can'?t|cannot|wait|but|except|unless)\b|\bi['\u2019]d\b", re.I)  # ORW-1135 gate: a hedge, a self-correction and a conditional are no plain words
-_WHEN = re.compile(r"\b(?:later|after|before|tomorrow|tonight|soon|eventually|once|until|when|if|at \d|\d ?(?:am|pm)|someday|plan to|about to|thinking of|next (?:week|day|time)|in an hour|could|should|might|wish|hope)\b", re.I)
-_GO_VERB = re.compile(r"\b(?:go|going|head|heading|walk|walking|look|check|see)\b", re.I)
-_BED_INTENT = re.compile(r"\b(?:grab|take|pick|choose|chose|claim|select|get|find|dibs on|sleep in|settle (?:in|on))\b[^.!?]{0,25}?\b(?:bed|beds|bunk|bunks)\b", re.I)
-_HERE_STRICT = re.compile(r"\b(?:this (?:bed)?room|in here|right here|the room i['\u2019]?m in)\b", re.I)
-_BEDROOMS_GENERIC = re.compile(r"\b(?:bedrooms|bunk ?rooms?|bunks|sleeping (?:area|quarters)|the beds)\b", re.I)
-_LOOK_VERB = re.compile(r"\b(?:look(?:ing)?|check(?:ing)?|see|explore|exploring|visit|tour|scout|go|going|head|heading|walk|walking|peek)\b", re.I)
-_VISIT = re.compile(r"\b(?:check(?:ing)? (?:out|in)|look(?:ing)? (?:at|in|into)|go(?:ing)? (?:and )?(?:see|look(?: at| in)?|check(?: out)?)|visit|explore|peek (?:in|into)|head(?:ing)? (?:to|into|over to)|go(?:ing)? (?:to|into)|walk(?:ing)? (?:to|into)|off to|over to)\b", re.I)
-
-
-@gate_log.logged("act-first-plain-acts")
-def plain_acts(text: str, rooms, ctx: dict) -> list:
-    """[(tool, args)] the player's plain first-person words commit without the model: a bed in a named bedroom or 'in here' (a move first when they stand elsewhere), a look at 'the bedrooms'
-    (a move to the first bedroom), a visit to a room said by its themed display name. [] when anything doubtful shows (a question, a refusal, speech, another person, nothing grounded)."""
-    t = clean_text(text)
-    out = strip_quotes(t).strip()
-    if not out or not _P1.search(out) or _PLAIN_BLOCK.search(out) or _SPEECH.search(out) or _SARC.search(out) or _STATIVE.search(out) or _NEG.search(out) or _PAST.search(out) or _WHEN.search(out):
-        return []
-    o = offered(ctx)
-    present = {str(r).lower() for r in rooms}
-    names = ctx.get("room_names")
-    here = ctx.get("here")
-    named = rooms_named(out, names)
-    named = [r for r in named if r not in BEDROOMS or grounded_strict(r, out, names)]  # a bare 'the bedroom' names no particular one
-    bednamed = [r for r in named if r in BEDROOMS and r in present]
-    kind = "single" if re.search(r"\bsingle\b", out, re.I) else "double" if re.search(r"\bdouble\b", out, re.I) else "any"
-    acts: list = []
-    first_bed = next((r for r in BEDROOMS if r in present), None)
-    if _BED_INTENT.search(out) and o["claimBed"]:
-        room = bednamed[0] if bednamed else (here if (here in BEDROOMS and _HERE_STRICT.search(out)) else None)
-        if room:
-            if room != here and o["moveTo"]:
-                acts.append(("moveTo", {"room": room}))
-            acts.append(("claimBed", {"room": room, "kind": kind}))
-        elif o["moveTo"] and first_bed and here not in BEDROOMS and not _HERE_STRICT.search(out) and _GO_VERB.search(out):
-            acts.append(("moveTo", {"room": first_bed}))  # 'go pick a bed': they walk to the bedrooms to choose
-    elif o["moveTo"] and _LOOK_VERB.search(out) and _BEDROOMS_GENERIC.search(out) and not bednamed and first_bed and here not in BEDROOMS:
-        acts.append(("moveTo", {"room": first_bed}))  # 'go look at the different bedrooms'
-    elif (o["moveTo"] and _VISIT.search(out) and len(named) == 1 and named[0] in present and named[0] != here
-          and not (grounded_strict if named[0] in BEDROOMS else grounded)(named[0], out, None)):  # only a room said by its THEMED name: a plain name ('the kitchen') is the model's call, and the engine's own parser backs it up. ORW-1081: the word "bedroom" in "the mirage bedroom" is no plain name of bedroom C
-        acts.append(("moveTo", {"room": named[0]}))
-    return acts[:MAX_ACTS]
 
 
 # ── ORW-1168: an ESCORT, read without the model ───────────────────────────────────────────────────────────────────────────
@@ -870,46 +696,6 @@ def private_talk_intent(text: str, ctx: dict) -> Optional[dict]:
     return {"id": who, "name": roster[who]}
 
 
-@gate_log.logged("search-cue")
-def search_cue(text: str, people) -> bool:
-    """The search cue: a houseguest in the house is named in the player's own words (the validator's own floor for a `search` act)."""
-    low = strip_quotes(text).lower()
-    for nm in people or []:
-        first = str(nm).split()[0].lower() if str(nm).split() else ""
-        if first and re.search(r"(?<![\w'])" + re.escape(first) + r"(?![\w'])", low) and is_search_order(text, str(nm)):  # ORW-1135: a question about them is not an order
-            return True
-    return False
-
-
-@gate_log.logged("act-first-ungrounded", fired=lambda r: not r)
-def can_commit_nothing(text: str, rooms, ctx: dict) -> bool:
-    """The no-call pre-filter (ORW-1014, prod 2026-11-28: 9 of 13 game-turn calls ended noAction at 680 to 1345 ms each). True when `validate_calls` would reject EVERY call the model could
-    make for this message, so the answer is noAction by construction and the 0.7 to 1.3 s call is not spent. It mirrors the validator, so it can never skip a real act:
-    a move or a bed claim needs a room the player's own words ground (`grounded_ctx`), a search needs an active houseguest's name in the words, a sleep needs a sleep word, and a step
-    answer (advance, comp, deal) has no such floor, so any of those offered keeps the call."""
-    o = offered(ctx)
-    gate_log.note_ctx(text, people=ctx.get("people"), rooms=rooms, here=ctx.get("here"), offered=o)  # ORW-1185/1186: the live roster and rooms beside the code, for an exact corpus
-    if o["advance"] or o["comp"] or o["deal"]:
-        return False
-    if o["follow"] and (accept_intent(text, ctx) or _CUE.search(strip_quotes(text))):
-        return False  # ORW-1174: an invitation stands and the words carry a yes-ish cue: the model reads it
-    if plain_acts(text, rooms, ctx):
-        return False  # ORW-1128: the plain words commit something even if the model says noAction
-    t = strip_quotes(text)
-    for r in rooms:
-        r = str(r).lower()
-        if (o["moveTo"] or o["claimBed"]) and grounded(r, text, ctx.get("room_names")):
-            return False
-        # 'in here' / 'this room' names the room the player is in: a move there is dropped as already-there, so only a bed claim in a bedroom they stand in can still commit
-        if o["claimBed"] and r in BEDROOMS and r == ctx.get("here") and _HERE_REF.search(t):
-            return False
-    if o["search"] and search_cue(t, ctx.get("people") or []):
-        return False
-    if o["turnIn"] and _SLEEP_CUE.search(t):
-        return False
-    return True
-
-
 # ── latency + outcome stats ───────────────────────────────────────────────────────────────────
 _LOCK = threading.Lock()
 _LAT: collections.deque = collections.deque(maxlen=500)
@@ -1046,23 +832,20 @@ def take_retry_memo(user, text, client_msg_id=None) -> Optional[dict]:
 
 # ── the round ─────────────────────────────────────────────────────────────────────────────────
 async def decide(text: str, rooms, *, ctx: dict, fence: str, room_note: str = "",
-                 call: Callable[..., Awaitable[list]], gates: bool = True, **call_kwargs) -> dict:
+                 call: Callable[..., Awaitable[list]], **call_kwargs) -> dict:
     """Run the act-first decision. ``call`` is ``llm_core.llm_tool_call_async`` (or a stub). Returns {"acts", "outcome", "latencyMs"}; never raises.
-    outcome: acted | noAction | skipped:<reason> | error | timeout. """
-    why = prefilter(text) if gates else None  # ORW-1300: gates=False (a turn the reading read) - the model round decides; the guessing checks stand down, a card decision still holds
+    outcome: acted | noAction | skipped:<reason> | error | timeout.
+    ORW-1300 (TC-3.12): no pattern gate decides whether the model is asked or what it answered. A message with words in it is read by the model round; the only skips are an empty message and a
+    binding card decision that is open (state, not a guess at meaning)."""
+    why = nothing_to_read(text)
     if why is None and ctx.get("pending_kind") and ctx.get("pending_kind") not in (WATCH_STEP, *COMP_KINDS, "deal-offer"):
         why = "pending"  # a binding card decision is open: the player's card owns it (never forced)
     o = offered(ctx)
-    base_only = not (o["turnIn"] or o["advance"] or o["comp"] or o["deal"])
     if why is None and o["follow"]:
-        ai = accept_intent(clean_text(text), ctx)  # ORW-1174: a plain yes to the invitation that stands commits without the model, as plain acts do
+        ai = accept_intent(clean_text(text), ctx)  # ORW-1174: a plain yes to the invitation that stands commits without the model (kept: see accept_intent)
         if ai:
             bump("acted")
             return {"acts": [("followInvite", {"id": ai["id"], "room": ai.get("room"), "source": ai.get("source")})], "outcome": "acted", "latencyMs": 0.0}
-    if gates and why is None and base_only and not has_cue(text, ctx.get("room_names")) and not plain_acts(text, rooms, ctx) and not (o["follow"] and _CUE.search(strip_quotes(text))):  # with a step open or sleep offered, every message is asked
-        why = "no-cue"
-    if gates and why is None and can_commit_nothing(clean_text(text), rooms, ctx):
-        why = "ungrounded"
     if why is not None:
         bump("skipped")
         return {"acts": [], "outcome": f"skipped:{why}", "latencyMs": 0.0}
@@ -1084,7 +867,5 @@ async def decide(text: str, rooms, *, ctx: dict, fence: str, room_note: str = ""
         with _LOCK:
             _LAT.append((time.monotonic() - t0) * 1000.0)
     acts = validate_calls(raw, text=text, rooms=rooms, ctx=ctx)
-    if not acts:
-        acts = plain_acts(text, rooms, ctx)  # ORW-1128: the model said noAction (or named a room the validator could not ground); the player's plain words still commit
     bump("acted" if acts else "noAction")
     return {"acts": acts, "outcome": "acted" if acts else "noAction", "latencyMs": (time.monotonic() - t0) * 1000.0}
