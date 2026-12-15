@@ -16,36 +16,28 @@ def _clean():
 
 
 def test_decorated_gates_log_and_keep_their_answers(caplog):
-    from src import act_first as af
+    """ORW-1300: the act_first intent gates are removed; the one measured gate left (bed-intent) still logs and keeps its answer."""
+    from src.agent_loop import _player_means_going_to_bed
     with caplog.at_level(logging.INFO, logger="src.gate_log"):
-        assert af.prefilter("I walk to the kitchen.") is None
-        assert af.prefilter("") == "empty"
-        assert af.bed_vetoed("Should I take a bed?") is True
+        assert _player_means_going_to_bed("I go to bed.") is True
+        assert _player_means_going_to_bed("Should I go to bed?") is False
     by = gate_log.stats()["byGate"]
-    assert by["act-first-prefilter"] == {"fired": 1, "skipped": 1}
-    assert by["bed-veto"] == {"fired": 0, "skipped": 1}
-    assert any("[gate] gate=act-first-prefilter decision=skip reason=empty" in r.message for r in caplog.records)
+    assert by["bed-intent"] == {"fired": 1, "skipped": 1}
+    assert any("[gate] gate=bed-intent decision=skip" in r.message for r in caplog.records)
 
 
 def test_a_message_counts_once_per_gate_and_is_never_stored():
-    from src import act_first as af
+    from src.agent_loop import _player_means_going_to_bed
     for _ in range(3):
-        af.prefilter("a secret sentence the log must not keep")
+        _player_means_going_to_bed("a secret sentence the log must not keep")
     s = json.dumps(gate_log.stats())
-    assert gate_log.stats()["byGate"]["act-first-prefilter"]["fired"] == 1
+    assert gate_log.stats()["byGate"]["bed-intent"]["skipped"] == 1
     assert "secret sentence" not in s and gate_log.code_of("a secret sentence the log must not keep") in s
-
-
-def test_search_cue_is_its_own_logged_gate():
-    from src import act_first as af
-    assert af.search_cue("Where is Rowan?", ["Rowan Role"]) is True
-    assert af.search_cue('She says "Rowan" is here.', ["Rowan Role"]) is False
-    assert gate_log.stats()["byGate"]["search-cue"] == {"fired": 1, "skipped": 1}
 
 
 def test_every_measured_gate_is_a_logged_gate():
     assert set(gc.GATE_ACTS) <= set(gate_log.GATES)
-    assert set(gc.gate_decisions("I go to the kitchen.")) == set(gc.GATE_ACTS)
+    assert set(gc.gate_decisions("I go to bed.")) == set(gc.GATE_ACTS)
 
 
 # ── the corpus ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -61,12 +53,12 @@ def test_miss_rate_counts_only_rows_with_the_gates_act():
     rows = [
         {"code": "a", "acts": ["sleep"], "gates": {"bed-intent": True}},
         {"code": "b", "acts": ["sleep"], "gates": {"bed-intent": False}},
-        {"code": "c", "acts": ["move"], "gates": {"bed-intent": False, "move-veto": True}},
+        {"code": "c", "acts": ["move"], "gates": {"bed-intent": False}},
         {"code": "d", "acts": [], "gates": {"bed-intent": False}},
     ]
     r = gc.miss_rates(rows)
     assert r["bed-intent"] == {"acts": ["sleep"], "positives": 2, "misses": 1, "missRate": 0.5}
-    assert r["move-veto"]["missRate"] == 0.0 and r["search-cue"]["missRate"] is None
+    assert set(r) == {"bed-intent"}  # ORW-1300: the act_first gates are removed, so only bed-intent is measured
 
 
 def test_row_for_holds_a_code_and_no_text():

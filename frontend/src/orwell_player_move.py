@@ -28,6 +28,13 @@ def engine_decided_this_message(user) -> bool:
     return (user or "") in _DECIDED
 
 
+def _synthetic_no_game(user: Optional[str], exc: BaseException) -> bool:
+    """ORW-1593: a synthetic owner (not a player) has no game, so the engine's no-game refusal is not a failure to count. Only that refusal: any other error for
+    a synthetic owner (a timeout, a code error) is still counted, and a named player's missing game always is."""
+    from src.health_turn import is_synthetic_owner
+    return is_synthetic_owner(user) and bool(getattr(exc, "no_game", False))
+
+
 async def resolve_player_move_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None,
                                               *, engine: Any = None, previous_reply: Optional[str] = None) -> Optional[dict]:
     """Resolve the player's own move from ``text`` in the engine. Returns the engine's ``playerMove`` dict ({from,to} or
@@ -62,6 +69,9 @@ async def resolve_player_move_before_narrator(text: Any, user: Optional[str], cl
         return move
     except Exception as exc:
         try:
+            if _synthetic_no_game(user, exc):
+                logger.debug("[orwell] intent-first move: no game for synthetic owner %s (not counted)", user)
+                return None
             from src import log_rings
             log_rings.record_soft_failure("player-move:resolve-failed", exc,
                                           corrected="the post-reply move belt stays the fallback", user=user)
@@ -363,6 +373,9 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         return res
     except Exception as exc:
         try:
+            if _synthetic_no_game(user, exc):
+                logger.debug("[orwell] zone join: no game for synthetic owner %s (not counted)", user)
+                return None
             from src import log_rings
             log_rings.record_soft_failure("zone-join:failed", exc, corrected="the zone stays where it was; the prompt states it as it is", user=user)
         except Exception:  # failsoft-ok: the recorder itself is down
@@ -542,7 +555,7 @@ async def follow_before_narrator(text: Any, user: Optional[str], client_msg_id: 
     try:
         _ON_THE_WAY.pop(user or "", None)  # a new message: last turn's walk is over
         from src import act_first as af
-        if not isinstance(text, str) or not text.strip() or af.prefilter(text):
+        if not isinstance(text, str) or not text.strip() or af.nothing_to_read(text):
             return False
         t = af.strip_quotes(af.clean_text(text))
         if not (af._CUE.search(t) or af._ACC_GO.search(t) or re.search(r"\blead\b|\bafter you\b", t, re.I)):
@@ -823,7 +836,7 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
 
 
 async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None,
-                                    previous_reply: Optional[str] = None, engine: Any = None, call: Any = None, gates: bool = True) -> bool:
+                                    previous_reply: Optional[str] = None, engine: Any = None, call: Any = None) -> bool:
     """Take resolvePlayerMove's slot when the act-first flag is on. ONE owner per message: ONE forced call over a closed toolset decides the player's acts; the engine commits
     the move / bed claim / search here (before the briefing is built); the sleep / advance / step-answer acts ride a stash to the agent loop (they go through the tool dispatcher);
     the engine's other text resolvers (who-told-you, meeting call, own-bed walk) still run, with the move and bed text parses switched off. Returns True when act-first owned the
@@ -878,7 +891,7 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
             kw = {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
         else:
             kw = {}
-        d = await af.decide(text, _HOUSE_ROOMS, ctx=ctx, fence=_EXTRACTION_UNTRUSTED_FENCE, room_note=_themed_rooms_note(names), call=call, gates=gates, **kw)
+        d = await af.decide(text, _HOUSE_ROOMS, ctx=ctx, fence=_EXTRACTION_UNTRUSTED_FENCE, room_note=_themed_rooms_note(names), call=call, **kw)
         outcome = d["outcome"].split(":")[0]
         if d["outcome"] in ("error", "timeout") or d["outcome"] == "skipped:pending":
             return False  # the forced round failed / a card decision is open: the ordinary parser, once

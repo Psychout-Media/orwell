@@ -103,12 +103,12 @@ def test_talking_only_premiere_to_day_two_under_a_misbehaving_narrator(house):
     _turn(house, "This is a lovely place.", "Heads nod all round.", act=NOACTION)
     assert _read(house, "whereabouts")["room"] == room, "the player moved without asking"
 
-    # A themed room name the act-first round answers noAction to, with a narrator that calls nothing: the player still goes there, and a bed claimed there lands.
+    # A themed room name the act-first round calls moveTo for (ORW-1300: no plain-words floor commits it when the model says noAction; the model, or the reading by meaning, decides), with a narrator that calls nothing: the player goes there, and a bed claimed there lands.
     themed = (_read(house, "whereabouts").get("roomNames") or {}).get("bedroom-c")
     assert themed, "this season has no themed bedroom name"
-    _turn(house, f"Let's check out {themed}.", "You set off.", act=NOACTION)
+    _turn(house, f"Let's check out {themed}.", "You set off.", act=[{"name": "moveTo", "args": {"rooms": ["bedroom-c"]}}])
     assert _read(house, "whereabouts")["room"] == "bedroom-c", "the player said where they were going and stayed put"
-    _turn(house, "I'll grab a bed in here.", "You drop your bag.", act=NOACTION)
+    _turn(house, "I'll grab a bed in here.", "You drop your bag.", act=[{"name": "claimBed", "args": {"room": "bedroom-c", "kind": "any"}}])
     assert _read(house, "whereabouts").get("playerBedRoom") == "bedroom-c", "the player's bed claim did not land"
 
     # The first night ends because the player says so.
