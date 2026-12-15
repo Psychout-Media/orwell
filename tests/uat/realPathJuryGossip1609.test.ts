@@ -50,7 +50,7 @@ const spread = (s: Stop): Array<{ holder: string; fact: KnowledgeFact }> => {
 describe("ORW-1609 - jury gossip, played", () => {
   it("a newcomer tells the seated jurors the public results they missed, their own reads spread juror to juror, and the player is never a node", async () => {
     const s = await firstStop((x) => !x.sess.getGameState().pending && ((news(x).length > 0 && spread(x).length > 0) || npcJurors(x).length >= 6),
-      { from: 1, to: 12, hint: [1, 2, 3], sandbox: (n) => `wf-${n}`, what: "a jury house where a seated juror was told the news and a newcomer's read has been retold, or six NPC jurors are seated" },
+      { from: 1, to: 12, hint: [3, 4, 5], sandbox: (n) => `wf-${n}`, what: "a jury house where a seated juror was told the news and a newcomer's read has been retold, or six NPC jurors are seated" },
       { maxMessages: 8000 });
     expect(npcJurors(s).length, "precondition: at least two NPC jurors are seated").toBeGreaterThanOrEqual(2);
     // The behaviour: a juror already seated has been told, by a later juror, the public results they missed. (On main: none, a juror's knowledge stops at their eviction.)

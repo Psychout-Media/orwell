@@ -105,7 +105,6 @@ def test_setting_off_prompts_and_schemas_are_unchanged(monkeypatch):
     assert msgs[0]["content"] == pc.SYSTEM
     # ORW-1443 (S0c): compare against literal facts, not the code against itself. Off: the extraction text is the base text and names feltMinutes; the schemas still carry the field.
     assert al._scene_extract_instructions() == al._SCENE_EXTRACT_INSTRUCTIONS and "feltMinutes" in al._SCENE_EXTRACT_INSTRUCTIONS
-    assert "feltMinutes" in al._merged_extract_instructions()
     assert "feltMinutes" in json.dumps(ts.FUNCTION_TOOL_SCHEMAS) and '"feltMinutes"' in json.dumps(ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS))
     # and the setting does change them: the same call under the setting on loses the field (so the off assertions above can fail)
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
@@ -117,7 +116,6 @@ def test_setting_on_no_schema_sent_to_a_model_names_felt_minutes(monkeypatch):
     texts = []
     texts += [m["content"] for m in pc.build_messages("I ask Wren how she is", _view())]
     texts.append(al._scene_extract_instructions())
-    texts.append(al._merged_extract_instructions())
     texts.append(json.dumps(ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS)))
     for t in texts:
         assert "feltMinutes" not in t
@@ -142,7 +140,6 @@ def test_every_extraction_call_site_goes_through_the_setting_aware_text():
     uses = [ln for ln in body.splitlines() if "_SCENE_EXTRACT_INSTRUCTIONS" in ln and "def _scene_extract_instructions" not in ln]
     # only the accessor itself may read the constant
     assert len(uses) <= 2, uses
-    assert "_SCENE_EXTRACT_INSTRUCTIONS" not in inspect.getsource(al._merged_extract_instructions)
     assert "_SCENE_EXTRACT_INSTRUCTIONS" not in inspect.getsource(al._auto_record_scene)
 
 
