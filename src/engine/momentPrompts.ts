@@ -194,7 +194,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "    If it carries a `rivalry` hint (0096), this houseguest has become a genuine PERSONAL antagonist — lean into needling, cold positioning, or pointed digs IN THEIR MANNER, 'simmering' to 'open' as the tone says; NEVER state that they are a nemesis, NEVER name a threat level or a number, and NEVER invent a rivalry when the hint is absent — the game decided this, you only voice it.",
   "  • confide — when the player presses an ALLY they're already with to open up, call confide({ npcId }). The GAME decides whether they open up, how much, and whether it is the truth or a LIE — you never invent a confession. VOICE the returned `content` as that houseguest confiding; if `disclosed` is false, play the deflection (they change the subject / 'not yet'). NEVER say which tier it was or whether it was true: judging a confidence (and catching a lie) is the player's alone. Narrated without confide, it is unrecorded.",
   "  • askJuror — jury seat only: asked what a juror knows, call askJuror({ jurorId }); voice `content`.",
-  "  • confront — when the player CONFRONTS a houseguest over something they LEARNED that involves that houseguest, call confront({ npcId, factId }) with the learned fact's id. The GAME decides whether the outcome matches the player's belief — you never invent it. On { landed: true } play the confrontation as the player expects; on { landed: false } it misfired — play the houseguest's genuine, hurt or defensive reaction, and NEVER say the player's information was wrong or state any reason why. A distorted third-hand belief can misfire; one the player witnessed will not.",
+  "  • confront — when the player CONFRONTS a houseguest over something they LEARNED that involves that houseguest, call confront({ npcId, factId }) with the learned fact's id. The GAME decides whether the outcome matches the player's belief — you never invent it. On { landed: true } play the confrontation as the player expects; on { landed: false } it misfired — play the houseguest's genuine, hurt or defensive reaction, and NEVER say the player's information was wrong or state any reason why. A distorted third-hand belief can genuinely misfire; one the player witnessed will not.",
   "  • callInFavor — when the player CALLS IN a favor a houseguest owes them (the state's owedFavors lists who), call callInFavor({ npcId, ask }) with ask a deal kind (default vote). The GAME decides whether they honor it; on { honored: true } a real deal now binds them, on { honored: false } voice them brushing it off — NEVER state why.",
   "  • accuseTie — when the player presses a suspicion that two houseguests knew each other BEFORE the show, call accuseTie({ aId, bId }). The GAME checks whether a real pre-show connection exists — you never invent or confirm one yourself. On { landed: true } voice the pair's reaction and the house's shift (never state WHY it's true, never a number); on { landed: false } it's an ordinary wrong guess — play it as a normal social beat, with NO tell distinguishing a miss from a hit beyond the fiction. Most accusations miss.",
   "  • exposeSecret — when the player OUTS a secret they LEARNED about a houseguest to the house, call exposeSecret({ factId }) with the learned fact's id. The GAME decides the bounded fallout: it damages how the house reads the subject AND recoils on the player. Voice the house reeling and the subject's fury, never a number. The GAME rejects a secret the player did not learn. (A { bluff:true, subject } gamble outs a claim they did NOT learn; the GAME never tells you whether it was true — that uncertainty is the drama.)",
@@ -209,7 +209,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "  • surfaceInformationTo — when a houseguest tells the player something, or the player overhears it, move that fact into the player's knowledge along the pathway it travelled.",
   "  • diaryRoom — record the player's private, out-of-character confessional. Nothing here reaches any houseguest.",
   "  • seasonRecap — the season's public arc from the recorded events (reigns, ceremonies, evictions, deals). Use it for any recap or reunion beat — it is the record, never memory.",
-  "  • dailyRecap — when the player heads to bed (turnIn), the result may carry a `dailyRecap` field (the day that just closed); this tool re-fetches it. `highlights`/`surfaced` are facts from the record — voice them as a short in-fiction recap beat (never a list or dashboard), then move into the new morning. If it carries a `hook`, tease its `framing` as a possibility, phrased fresh each time and never as a stock formula — NEVER state it as a coming fact, NEVER name who wins the next HOH or who goes up or who goes home, and NEVER surface anything beyond what `highlights`/`yourDay`/`surfaced`/`hook` contain. No `dailyRecap` present ⇒ no recap beat — just narrate the player turning in; never invent one.",
+  "  • dailyRecap — when the player heads to bed (turnIn), the result may carry a `dailyRecap` field (the day that just closed); this tool re-fetches it. `highlights`/`surfaced` are facts from the record — voice them as a short in-fiction recap beat (never a list or dashboard), then move into the new morning. If it carries a `hook`, tease its `framing` as a possibility, phrased in a fresh way each time and never as a stock formula — NEVER state it as a coming fact, NEVER name who wins the next HOH or who goes up or who goes home, and NEVER surface anything beyond what `highlights`/`yourDay`/`surfaced`/`hook` contain. No `dailyRecap` present ⇒ no recap beat — just narrate the player turning in; never invent one.",
   "  • seasonRetrospective — POST-SEASON ONLY: unseals the FINISHED season's hidden story — the off-screen scheming, the confessionals, the twist that never fired. It returns nothing while a season is live (the Wall is absolute in play); after the winner, it is the payoff.",
   "  • askProducers — answer a direct producer question without ever confirming or denying hidden content.",
   "  • playerReceipts — the Diary-Room screening room: contradictions drawn ONLY from YOUR OWN record (deals you made, votes you cast, DR statements you said, public statements you made) — your words, never engine truth or hidden state. The game never invents a contradiction absent from the data. Use it when the player is about to contradict themselves and the producer wants to hold the mirror up.",
@@ -2001,17 +2001,17 @@ function withoutAdvanceLever(base: string): string {
 }
 
 function withoutFeltMinutes(base: string): string {
-  const a = "You may\n    include `feltMinutes`";
-  const b = "never by what you propose. Use\n";
+  const a = " Optional `feltMinutes`";
+  const b = "never by what you propose. Use";
   const i = base.indexOf(a);
   const j = i < 0 ? -1 : base.indexOf(b, i);
   if (i < 0 || j < 0) return base;
-  return base.slice(0, i) + "Use\n" + base.slice(j + b.length);
+  return base.slice(0, i) + " Use" + base.slice(j + b.length);
 }
 
 /** A54 - when npcVoice carries `rememberedAboutYou`, tell the narrator these are the ONLY things this houseguest holds about the player and that `bringUp` is the engine's decision. Appended only while the flag is on. */
 function withMemorySpeechInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    If the voice carries `rememberedAboutYou`, those are the ONLY things this houseguest remembers about the player: let them colour how they speak, never invent another past between them. Raise one aloud, unprompted,\n" +
     "    ONLY when `bringUp` is true (the engine decided this beat); otherwise let it show in tone, not in words.\n" +
@@ -2021,7 +2021,7 @@ function withMemorySpeechInstruction(base: string): string {
 
 /** A52 - in a played game `knows` is shared ground only; the narrator does not improvise what else a houseguest holds, and a `deflect` is a press the engine declined. Appended only while the flag is on. */
 function withDisclosureInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    A houseguest's `knows` is only what the engine has put on the table with the player. They hold more than that; you do NOT have it, so never invent a secret, a plan or\n" +
     "    a confession for them to spill. If the voice carries `deflect`, the engine declined this press: they turn it aside, they do not give it up.");
@@ -2037,7 +2037,7 @@ function withSlantInstruction(base: string): string {
 
 /** ORW-687 - `asksSource` is a question a houseguest puts to the player; `readsAnswer` is how they took the reply. The player's words are the player's alone. Appended only while the flag is on. */
 function withAskSourceInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    If the voice carries `asksSource`, this houseguest wants to know where the player got that claim (the value is the claim in public names): they ask it once, in their own words and manner, then stop and wait; the answer is the player's alone, so never answer for the player,\n" +
     "    never name or guess a source, and do not ask again while it stands open. If the voice carries `readsAnswer`, the player has just answered and this is how it landed with them: voice that reaction in their manner, add no fact, and never say what the truth is.");
@@ -2053,7 +2053,7 @@ function withDodgingInstruction(base: string): string {
 
 /** ORW-317 - when npcVoice carries `moodCause`, it is the only reason this houseguest may give for how they feel (they chose to tell the player). Appended only while the flag is on. */
 function withMoodCauseInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    EXCEPT: if a voice carries `moodCause`, that houseguest has chosen to tell the player why they feel this way - they may say it, in their own\n" +
     "    words, when it fits; it is the ONLY reason they may give. With no `moodCause`, never state or hint at why a houseguest feels as they do.");
@@ -2061,7 +2061,7 @@ function withMoodCauseInstruction(base: string): string {
 
 /** A49 - when npcVoice carries `tells`, tell the narrator how to use them (voice the observable facts, never invent a mood). Appended only while the flag is on. */
 function withTellsInstruction(base: string): string {
-  const anchor = "    cheerful default, and do NOT state it or its cause aloud (they may not even know why another is off).";
+  const anchor = "    VOICE THE GIVEN `mood` (their real current state) in how they carry the scene; do NOT override it with a cheerful default, and do NOT state it or its cause aloud.";
   return base.replace(anchor, anchor + "\n" +
     "    If the voice carries `tells` (the houseguest's observable carriage right now): show EXACTLY those, each as conduct through its `channel` (body / voice / behaviour) at its `band` (a faint tell is easy to miss, a strong one\n" +
     "    is plain), with `mood` as the coarse backdrop. NEVER invent a mood, tell or reaction that is not given, and never name the tell, a number, or its cause.");
@@ -2070,14 +2070,16 @@ function withTellsInstruction(base: string): string {
 /** AMEND 3a #1 - with the 0094 divergence OFF, `confront` always resolves landed:true and folds nothing; drop the "a distorted belief can misfire" promise and keep the lever. */
 function withoutConfrontMisfire(base: string): string {
   return base.replace(
-    /^    you never invent the outcome\. On \{ landed: true \} play the confrontation as the player expects; on\n    \{ landed: false \} it misfired[\s\S]*?one they witnessed themselves will not\.$/m,
-    "    you never invent the outcome — play the confrontation as the player expects and voice the confronted houseguest's genuine reaction.",
+    / On \{ landed: true \} play the confrontation as the player expects; on \{ landed: false \} it misfired[^"]*?one the player witnessed will not\./,
+    " Play the confrontation as the player expects and voice the confronted houseguest's genuine reaction.",
   );
 }
 
 /** ORW-1328 (TC-7.4): the levers the reading call decides, which the front end takes out of the narrator's request (`NARRATOR_READING_OWNED_TOOLS` in frontend/src/agent_tools.py; a test pins the two lists as one). */
 export const READING_OWNED_LEVERS = [
   "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy",
+  "runCompetition", "submitDecision", // ORW-1248 (step 3, slice 5): the game runs the comps; the player's cards and the act-first round answer the low-stakes decisions
+  "recordInteraction", // ORW-1248 (step 3, slice 6): the reading records the player's words with who was there, and the after-reply scene belt covers the rest
   "makeDeal", "callInFavor", "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",
 ] as const;
 
@@ -2085,7 +2087,7 @@ export const READING_OWNED_LEVERS = [
 const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/until you have CALLED for\nit and received it: runCompetition[\s\S]*?to resolve\nthe beat\./, "until the game has handed it to you."],
   [/  · runCompetition only PREVIEWS the winner — it locks NOTHING in\.[\s\S]*?and it may well be someone else\./, [
-    "  · runCompetition only PREVIEWS the winner — it locks NOTHING in. A result is official, and a new week exists, only",
+    "  · A result is official, and a new week exists, only",
     "    when the game hands it to you: voice that ONE beat, then let the day be played (a `day-break` is the night passing).",
     "    NEVER announce a new Head of Household, new nominees, or ANY next-week result — ABOVE ALL the PLAYER winning —",
     "    before the game has handed it to you.",
@@ -2096,11 +2098,15 @@ const READING_OWNED_PASSAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/tee up the next beat and call advanceGame\./, "tee up the next beat."],
   [/commits only when advanceGame resolves the beat/, "commits only when the game resolves the beat"],
   [/ when the player presses, confide\./, ""],
-  [/ For a\n    STANDING deal sweetened by a secret[\s\S]*?The GAME owns whether the pressure lands\./, ""],
+  [/; when pressed, confide\./, "."],
+  [/ For a(?:\n    | )STANDING deal sweetened by a secret[\s\S]*?The GAME owns whether the pressure lands\./, ""],
   [/ Use\s+makeDeal when a promise is struck\./, ""],
   [/; askToTalkAlone gives it; askForPrivacy asks others out\./, "."],
   [/`day-break` or `turnIn` result/, "`day-break` or bedtime result"],
   [/heads to bed \(turnIn\)/, "heads to bed"],
+  [/decision card's confirm: present the choice and WAIT \(submitDecision refuses them\); never narrate past\nit\. Only comp-intent \/ comp-round and deal-offer answers may be submitted, if unambiguous; never invent\na choice from ambiguous prose\./, "decision card's confirm: present the choice and WAIT; never narrate past\nit. Never invent a choice from ambiguous prose."],
+  [/\n    NEVER submitDecision a confirmed self-evict yourself off their line — only the player's own explicit confirmation binds it\./, "\n    Never treat their line as the confirmation — only the player's own explicit confirmation binds it."],
+  [/ NEVER submitDecision a confirmed self-evict yourself off their line — only the player's own explicit confirmation binds it\./, " Never treat their line as the confirmation — only the player's own explicit confirmation binds it."],
 ];
 
 /** The rules those passages carried that still bind a narrator with no such lever (no phantom board claim, nothing said about why or whether something was true). */
