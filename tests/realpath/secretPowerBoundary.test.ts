@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { PLAYER_TOOLS, PLAYER_AGENT_LEVERS } from "../../src/surfaces/tools/registry";
 import { PLAYER } from "../../src/domain/ids";
+import { playerOutReason } from "../../src/engine/inHouse";
+import { duplicateLiveDeal } from "../../src/engine/dealLegality";
 import type { ExposeResult, TradeResult } from "../../src/ports/GameSession";
 import { playUntil, firstStop, learned, wfScan, type Stop } from "./playedSeason";
-import { firstSeedWhere } from "../support/firstSeedWhere";
 
 /**
  * Features 0093 + 0099 - the BOUNDARY test (the four-place wiring gate). The static gates MISS a missing McpServer dispatch (#4): a lever wired in the port + adapter + registry but
@@ -62,14 +63,12 @@ describe("0093/0099 - the levers DISPATCH through the player channel on a secret
   }, 1_200_000);
 
   it("makeDeal dispatches WITH a leverage descriptor on the learned secret (the optional secret rides the existing tool)", async () => {
-    // ORW-892: whether the partner agrees to the deal is their own read of the player, so the scan picks a season where the deal forms; the claim is that the leverage descriptor rides the tool and the deal still forms
-    const f = await firstSeedWhere(async (seed) => {
-      const { at, subject, factId } = await secretLearned(seed);
-      // Leverage is about the deal PARTNER (the subject of the held secret).
-      const res = (await at.call("makeDeal", { with: subject, kind: "safety", terms: "keep me safe", leverage: { factId } })) as { id?: string } | null;
-      return res && res.id ? res : undefined;
-    }, wfScan([5, 4, 3], "a played season where the learned secret's subject agrees to a safety deal"));
-    expect(f.at.id).toBeTruthy(); // the deal still forms (additive); leverage colored it
+    // ORW-892: whether the partner agrees to the deal is their own read of the player, so the deal is asserted, not scanned for. The precondition (the ORW-1198 way: the old seeds first) is that the player is still in the house, no open safety deal with that houseguest already stands this week (the engine refuses a duplicate, `already-live`; the season's own play can have made one), and that the season reaches a learned secret about a living houseguest while the player is still in the house (an evicted player cannot make deals)
+    const found = await firstStop((s) => { const f = aboutLiving(s); return playerOutReason(s.sess.live) === undefined && f !== undefined && duplicateLiveDeal(s.sess.deals.all, "safety", PLAYER, f.subject!, s.sess.live.week) === undefined; }, wfScan([5, 4, 3], "the player, still in the house, learned a fact about a living houseguest with whom they have no open safety deal this week"));
+    const { at, subject, factId } = await onView(found);
+    // Leverage is about the deal PARTNER (the subject of the held secret).
+    const res = (await at.call("makeDeal", { with: subject, kind: "safety", terms: "keep me safe", leverage: { factId } })) as { id?: string } | null;
+    expect(res?.id).toBeTruthy(); // the deal still forms (additive); leverage colored it
   }, 600_000);
 
   it("the arg-guard refuses a malformed call with a 400-shaped field error, never a 500", async () => {
