@@ -228,6 +228,21 @@ production note that says the game already recorded the scene is the record); le
 engine decide everything it owns.
 """
 
+#: ORW-1328 (TC-7.4): with the reading call deciding the player's acts, the narrator holds no advanceGame and the reading records the scene, so these two bullets of the preamble tell it to call what
+#: it no longer calls. The text is not rewritten: the two bullets are taken out of the same constant, so no rule line is added (the failure and decision bullets stay).
+_PREAMBLE_READING_DEAD = ("- A COMPETITION WINNER is the engine's to decide", "- The player's free text is play, not commands")
+
+
+def game_agent_preamble(reading: bool = False) -> str:
+    """The game turn's tool contract. `reading` (the reading call read this turn and the request holds none of its tools) leaves out the bullets in `_PREAMBLE_READING_DEAD`."""
+    if not reading:
+        return GAME_AGENT_PREAMBLE
+    head, _, rest = GAME_AGENT_PREAMBLE.partition("RULES:\n")
+    bullets = [b for b in re.split(r"(?m)^(?=- )", rest) if b.strip()]  # a bullet starts a line with "- "
+    kept = [b for b in bullets if not b.startswith(_PREAMBLE_READING_DEAD)]
+    return head + "RULES:\n" + "".join(kept)
+
+
 # P3 (ADR-0003, same substitution rule as GAME_AGENT_PREAMBLE): the minimal tool contract for a
 # FRAMED PRE-GAME turn — the producer's casting interview (0050). The engine's interview moment
 # prompt above is the persona authority; this adds only the casting tool rules. Without it the
@@ -874,7 +889,7 @@ def _build_system_prompt(
         # live season, "casting" for the framed pre-game interview (P3 — previously the
         # producer persona stacked on the full generic preamble because substitution keyed
         # on game_active, false pre-game).
-        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else GAME_AGENT_PREAMBLE
+        agent_prompt = CASTING_AGENT_PREAMBLE if game_mode == "casting" else game_agent_preamble(_prose_toolless_this_turn(owner))
         _skill_index_block = ""
         relevant_tools = None  # no skill/RAG block on game turns
     # With RAG tools, cache key includes the selected tools
@@ -4190,7 +4205,9 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
     from routes import chat_helpers as _ch
     # Opportunistically flush any earlier fold this owner deferred after a double stale-409 (CON-11) —
     # bounded, best-effort; a failure here never blocks the NEW call below.
-    await _ch._drain_deferred_folds(owner)
+    from src import shadow_extract as _sx_drain
+    with _sx_drain.scope(False):  # ORW-1299: a fold queued on an earlier turn is a real write: it is retried for real even while this turn's extractors are shadowed
+        await _ch._drain_deferred_folds(owner)
     try:
         result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
     except Exception as _e:
@@ -5935,6 +5952,9 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
             f"lever '{verdict.lever}' [{_tag}]: {verdict.rationale}",
             lever=verdict.lever, beat_before=beat_before, ok=False, user=owner)
         if mode != "active":
+            if mode == "shadow":
+                from src import judge_shadow as _js  # ORW-1309: counted, and counted again when the one check found nothing of that family on this turn
+                _js.note_slip(owner, verdict.dimension)
             return
 
         # 2) ACTIVE — dispatch the diegetic correction (trigger-only). Each lever performs a
@@ -15169,6 +15189,8 @@ async def _stream_agent_loop_impl(
             from src.one_check_rules import overclaim as _oc_belt
             if _oc_on and all(_oc_defers(r) for r in _oc_belt.BELT_RULES):  # ORW-1249 S9: every family the belt covers is judged by the check before display
                 raise _OcBeltDeferred()
+            if _no_stitch_now():  # ORW-1306: a held reply is judged whole (no excision), so its saved text must not be excised either: shown and saved stay the same text
+                raise _OcBeltDeferred()
             _s2a = await _enforce_grounded(owner, _turn_narration_full, _desync_tool_names)
             if _s2a.action == "replaced" and _s2a.text and _s2a.text.strip():
                 logger.warning("[orwell] S2a REALIGNED an ungrounded closed-set draft in-turn "
@@ -15482,6 +15504,14 @@ async def _stream_agent_loop_impl(
                     # ORW-1238: the rule table decides; the model only explains (default off).
                     _ov_verdict = await decide_verdict(_ov_sig, _ov_llm)
                     if _ov_verdict is not None:
+                        try:  # ORW-1310: in shadow the lever it WOULD pull is counted (never pulled); the season report reads the count as levers the turn itself did not handle
+                            from src.overseer import overseer_mode as _ov_m2
+                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold":
+                                from src import orwell_sync_ledger as _ov_led
+                                _ov_led.note_counter(owner, "overseer-would:" + str(_ov_verdict.lever))
+                                _ov_led.note_counter(owner, "overseer-would")
+                        except Exception as _fs_exc:
+                            _failsoft_note("agent_loop:_stream_agent_loop_impl:ov-shadow", _fs_exc)
                         from src import log_rings as _lr
                         _lr.record_overseer(
                             _ov_verdict.level, _ov_verdict.kind, _ov_verdict.diagnosis,
