@@ -11,6 +11,9 @@ stated default. EXCLUDED, never offered: meeting-answer and every card-only deci
 Rules: the model decides (no keyword gate narrows what it may call; a broad cue test only saves a call on messages with nothing act-like in them); uncertain means
 noAction, never a question; the player's text rides in the untrusted-input fence and is DATA; every id is validated against the present set and every room must be
 named in the player's own words; any doubt, invalid id or error commits nothing and falls soft to today's path; every call's latency is recorded.
+
+ORW-1649: on a turn the reading call read (`reading_turn.turn_was_read`), act-first makes NO model call of its own: `decide_from_reading` turns the reading's proposals into the same tool calls and the
+same validators decide. The forced round (`decide`) runs only when the reading did not run or did not come back (the floor), and for the test-set baseline (`reading_baseline`).
 """
 from __future__ import annotations
 
@@ -161,7 +164,7 @@ def rooms_named(text: str, room_names=None) -> list:
     return [r for _, r in sorted(hits)]
 
 
-# Plain-word flags still read by other slots (the escort, private-talk and invitation reads, and the claim-commit belt). They only flag; the model's read (the reading call, then act-first's round) decides what the player meant.
+# Plain-word flags still read by other slots (the escort, private-talk and invitation reads, and the claim-commit belt). They only flag; the model's read (the reading call; act-first's round only on a turn the reading did not read) decides what the player meant.
 _NEG = re.compile(r"\b(let['’]?s not|lets not|let s not|let us not|don'?t|do not|won'?t|will not|not going|not gonna|never|refuse|refusing|stay(?:ing)? (?:out|put)|instead of|rather than|can'?t|cannot|no longer|without|ignore|forget|wasn'?t|didn'?t|nobody|nowhere|nope|no way|not heading|not leaving|stop myself|avoid)\b", re.I)
 _SARC = re.compile(r"\b(oh sure|obviously|as if|yeah right|sarcas\w*|great idea|how helpful|that's helpful|/s|not\.|what a (?:time|great|lovely|perfect))\b|\bhelpful\b", re.I)
 _P1 = re.compile(r"^\W*(?:(?:ok(?:ay)?|yeah|yes|sure|so|well|alright|then|now|and|but|hey|also)[\s,.!]+)*(?:i\b|im\b|i['\u2019]m|i['\u2019]ll|ill\b|let['\u2019]?s|lets|let us|we\b|me\b|my\b|go\b|going\b|head|heading|walk|grab|take|pick|choose|chose|claim|check|time to|\*)", re.I)
@@ -449,8 +452,11 @@ def is_search_order(text: str, who: str) -> bool:
 
 
 # ── validation of what the model answered ─────────────────────────────────────────────────────
-def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
-    """[(tool, args)] to commit, in order; [] means commit nothing (noAction, any doubt, any invalid call, a tool not offered this turn)."""
+def validate_calls(calls, *, text: str, rooms, ctx: dict, words: bool = True) -> list:
+    """[(tool, args)] to commit, in order; [] means commit nothing (noAction, any doubt, any invalid call, a tool not offered this turn).
+    ORW-1649 `words=False` (the reading's acts, Coordinator ruling option A): FACTS only, nothing checked against the player's words. A room must be a real room of the house, a houseguest must be on the
+    roster, sleep is last, a step answer stands alone; the room-in-the-words, the search-order and the invitation-refusal word checks, and the room word-order check, are off. The reading's own precision
+    is the gate there (measured on the dev near-miss set), not a pattern on the words. The forced round (`decide`) keeps `words=True`."""
     if not isinstance(calls, list) or not calls:
         return []
     o = offered(ctx)
@@ -466,9 +472,9 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
             who = str(args.get("who") or "").strip()[:60]
             people = [str(x) for x in (ctx.get("people") or [])]
             match = next((x for x in people if who and (who.lower() == x.lower() or who.lower() == x.split()[0].lower())), None)
-            if not o["search"] or not match or not re.search(r"(?<![\w'])" + re.escape(match.split()[0].lower()) + r"(?![\w'])", strip_quotes(text).lower()):
-                return []  # a search names a houseguest who is in the house AND in the player's own words
-            if not is_search_order(text, match):
+            if not o["search"] or not match or (words and not re.search(r"(?<![\w'])" + re.escape(match.split()[0].lower()) + r"(?![\w'])", strip_quotes(text).lower())):
+                return []  # a search names a houseguest who is in the house AND (forced round) in the player's own words
+            if words and not is_search_order(text, match):
                 continue  # ORW-1135: and the words are an order to look for them (or a where-is), not a question about them: this call is dropped, the move or bed call beside it still stands
             out.append(("search", {"who": match}))
         elif name == "moveTo":
@@ -477,7 +483,7 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
                 return []
             for rm in route:
                 room = str(rm or "").strip().lower()
-                if room not in present or not (grounded_strict(room, text, ctx.get("room_names")) or (grounded_ctx(room, text, ctx) and (room not in BEDROOMS or room == ctx.get("here")))):
+                if room not in present or (words and not (grounded_strict(room, text, ctx.get("room_names")) or (grounded_ctx(room, text, ctx) and (room not in BEDROOMS or room == ctx.get("here"))))):
                     return []
                 if out and out[-1] == ("moveTo", {"room": room}):
                     continue
@@ -485,12 +491,12 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
         elif name == "claimBed":
             room = str(args.get("room") or "").strip().lower()
             kind = args.get("kind") if args.get("kind") in ("single", "double") else "any"
-            if not o["claimBed"] or room not in BEDROOMS or room not in present or not (grounded_strict(room, text, ctx.get("room_names")) or grounded_ctx(room, text, ctx) and room == ctx.get("here")):
+            if not o["claimBed"] or room not in BEDROOMS or room not in present or (words and not (grounded_strict(room, text, ctx.get("room_names")) or grounded_ctx(room, text, ctx) and room == ctx.get("here"))):  # ORW-1651: from the reading, facts only (a real bedroom)
                 return []
             out.append(("claimBed", {"room": room, "kind": kind}))
         elif name == "followInvite":
             inv = ctx.get("invite")
-            if not o["follow"] or not isinstance(inv, dict) or accept_vetoed(text, ctx):
+            if not o["follow"] or not isinstance(inv, dict) or (words and accept_vetoed(text, ctx)):
                 return []
             out.append(("followInvite", {"id": inv["id"], "room": inv.get("room"), "source": inv.get("source")}))
         elif name == "turnIn":
@@ -524,11 +530,12 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict) -> list:
         return []  # sleep is always the last thing the player did
     here = ctx.get("here")
     out = [a for a in out if not (a[0] == "moveTo" and a[1]["room"] == here)]  # already there: no act (the engine would no-op it)
-    moves = [a["room"] for t, a in out if t == "moveTo"]
-    named = rooms_named(text, ctx.get("room_names"))
-    idx = [named.index(r) for r in moves if r in named]
-    if idx != sorted(idx):
-        return []  # the moves must follow the order the words name the rooms
+    if words:
+        moves = [a["room"] for t, a in out if t == "moveTo"]
+        named = rooms_named(text, ctx.get("room_names"))
+        idx = [named.index(r) for r in moves if r in named]
+        if idx != sorted(idx):
+            return []  # the moves must follow the order the words name the rooms
     return out[:MAX_ACTS]
 
 
@@ -699,7 +706,7 @@ def private_talk_intent(text: str, ctx: dict) -> Optional[dict]:
 # ── latency + outcome stats ───────────────────────────────────────────────────────────────────
 _LOCK = threading.Lock()
 _LAT: collections.deque = collections.deque(maxlen=500)
-_COUNTS = {"calls": 0, "acted": 0, "noAction": 0, "skipped": 0, "errors": 0, "timeouts": 0, "misses": 0}
+_COUNTS = {"calls": 0, "fromReading": 0, "acted": 0, "noAction": 0, "skipped": 0, "errors": 0, "timeouts": 0, "misses": 0}
 _COMMITTED = {k: 0 for k in KINDS}
 _BLOCKED = {k: 0 for k in KINDS}
 
@@ -763,6 +770,27 @@ def add_stash_notes(user, notes, done=()) -> list:
         d = {**d, "done": list(d.get("done") or []) + list(done), "notes": list(d.get("notes") or []) + list(notes), "at": time.monotonic()}
         _STASH[user or "default"] = d
         return list(d["notes"])
+
+
+def merge_stash_over(user, before: Optional[dict]) -> None:
+    """ORW-1629: a path that REPLACED this message's stash (a pitch's answer) keeps what `before` held: its done acts, pending actions (a queued nap), blocked acts and notes ride along with the new ones."""
+    if not before:
+        return
+    with _LOCK:
+        d = _STASH.get(user or "default")
+        if d is None:
+            _STASH[user or "default"] = {**before, "at": time.monotonic()}
+            return
+        _STASH[user or "default"] = {**d, "done": list(before.get("done") or []) + list(d.get("done") or []),
+                                     "pending": list(before.get("pending") or []) + list(d.get("pending") or []),
+                                     "blocked": list(before.get("blocked") or []) + list(d.get("blocked") or []),
+                                     "notes": list(before.get("notes") or []) + list(d.get("notes") or []), "at": time.monotonic()}
+
+
+def peek_stash(user) -> Optional[dict]:
+    with _LOCK:
+        d = _STASH.get(user or "default")
+        return dict(d) if d else None
 
 
 def take_stash(user) -> Optional[dict]:
@@ -848,3 +876,73 @@ async def decide(text: str, rooms, *, ctx: dict, fence: str, room_note: str = ""
     acts = validate_calls(raw, text=text, rooms=rooms, ctx=ctx)
     bump("acted" if acts else "noAction")
     return {"acts": acts, "outcome": "acted" if acts else "noAction", "latencyMs": (time.monotonic() - t0) * 1000.0}
+
+
+# ── ORW-1649: the act-first answer taken from the turn's ONE reading call (no second model round) ─────────────────────────────
+#: Reading kinds that are speech or a social act with its own door (`reading_dispose`, `summon_call`, the hang-out): they carry no act-first tool, and never cancel one beside them (a noAction would).
+_READING_NO_TOOL = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "ask-privacy", "listen-in", "interrupt", "call-over", "other"})
+
+
+def calls_from_reading(proposals: Any, *, ctx: dict, roster: dict) -> list:
+    """The act-first tool calls ({name, arguments}, the shape the forced round returns) that the reading's proposals amount to, in the order read. Pure; never raises.
+    move with a room -> moveTo; move after the houseguest whose invitation stands -> followInvite; move after another named houseguest, or search for ONE named houseguest -> search (the search-order check decides);
+    bed -> turnIn; claim-bed with a room -> claimBed; advance -> the lever the game is waiting on; an offerAnswer while a deal offer is the open step -> submitDecision. Everything else is no act here. The validators (`validate_calls`) then decide."""
+    o = offered(ctx)
+    inv = ctx.get("invite") if isinstance(ctx.get("invite"), dict) else None
+    out: list = []
+    for p in proposals if isinstance(proposals, list) else []:
+        if not isinstance(p, dict):
+            continue
+        kind = p.get("kind")
+        t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
+        ids = [i for i in dict.fromkeys(t.get("ids") or []) if isinstance(i, str) and i in roster]
+        room = t.get("room") if isinstance(t.get("room"), str) and t.get("room") else None
+        if o["deal"] and p.get("offerAnswer") in ("accept", "decline"):
+            out.append({"name": "submitDecision", "arguments": {"kind": ctx.get("pending_kind"), "vote": p["offerAnswer"]}})
+            continue
+        if kind == "move":
+            if o["follow"] and inv and (inv.get("id") in ids or (room and room == inv.get("room"))):
+                out.append({"name": "followInvite", "arguments": {}})
+            elif room:
+                out.append({"name": "moveTo", "arguments": {"rooms": [room]}})
+            elif len(ids) == 1:
+                out.append({"name": "search", "arguments": {"who": roster[ids[0]]}})
+        elif kind == "search":
+            if len(ids) == 1:
+                out.append({"name": "search", "arguments": {"who": roster[ids[0]]}})
+        elif kind == "bed":
+            out.append({"name": "turnIn", "arguments": {}})
+        elif kind == "claim-bed":  # ORW-1651: the player takes a bed in a bedroom the reading named by meaning; the room must be a real bedroom (`validate_calls`), the engine decides whether a bed is free
+            if room:
+                out.append({"name": "claimBed", "arguments": {"room": room, "kind": "any"}})
+        elif kind == "advance":
+            if o["advance"]:
+                out.append({"name": "advance", "arguments": {"lever": o["advance"][0]}})
+        # every other kind (speech, a social act, a call-over, other) has its own door, or none: no act-first tool
+    return out[:MAX_ACTS + 1]
+
+
+def decide_from_reading(text: str, rooms, *, ctx: dict, proposals: Any, roster: dict) -> dict:
+    """ORW-1649: act-first's decision taken from the turn's ONE reading (no model call). Same skips and accept_intent as `decide`; the calls come from `calls_from_reading` and are checked on FACTS only
+    (`validate_calls(words=False)`: real rooms, roster houseguests, sleep last; `ctx['sleep_ok']` is the board alone on this path).
+    Returns {"acts", "outcome", "latencyMs", "source": "reading"}; outcome acted | noAction | skipped:<reason>. Never raises."""
+    why = nothing_to_read(text)
+    if why is None and ctx.get("pending_kind") and ctx.get("pending_kind") not in (WATCH_STEP, *COMP_KINDS, "deal-offer"):
+        why = "pending"
+    if why is None and offered(ctx)["follow"]:
+        ai = accept_intent(clean_text(text), ctx)
+        if ai:
+            bump("acted")
+            return {"acts": [("followInvite", {"id": ai["id"], "room": ai.get("room"), "source": ai.get("source")})], "outcome": "acted", "latencyMs": 0.0, "source": "reading"}
+    if why is not None:
+        bump("skipped")
+        return {"acts": [], "outcome": f"skipped:{why}", "latencyMs": 0.0, "source": "reading"}
+    try:
+        calls = calls_from_reading(proposals, ctx=ctx, roster=roster)
+        acts = validate_calls(calls, text=clean_text(text), rooms=rooms, ctx=ctx, words=False)  # ORW-1649 option A: facts only
+    except Exception as e:  # failsoft-ok: act-first-fail-soft - a malformed reading commits nothing; the ordinary path runs
+        logger.warning("[orwell] act-first from the reading failed (fail-soft): %s", type(e).__name__)
+        acts = []
+    bump("fromReading")
+    bump("acted" if acts else "noAction")
+    return {"acts": acts, "outcome": "acted" if acts else "noAction", "latencyMs": 0.0, "source": "reading"}

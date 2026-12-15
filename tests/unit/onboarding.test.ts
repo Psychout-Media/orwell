@@ -36,7 +36,8 @@ describe("onboarding — createCharacter starts a game (the missing step past ac
 describe("onboarding — the Vault-free projection (no hidden houseguest detail crosses the wall)", () => {
   it("house cards carry the curated PUBLIC facets (B61) — and nothing hidden", () => {
     const s = new GameSessionAdapter();
-    s.createCharacter({ playerName: PLAYER_NAME, seed: 3 });
+    // ORW-1499: seed 9 (was 3). Under the age-rate orientation roll seed 3's first card is no longer publicly out; 9 is the first seed whose first card is.
+    s.createCharacter({ playerName: PLAYER_NAME, seed: 9 });
     const blob = JSON.stringify(s.getGameState().house);
     // The genuinely hidden layer never crosses: aptitudes, the soul, hidden elements.
     // NB: bare "physical"/"mental"/"social" are NOT banned — they are legitimate PUBLIC words

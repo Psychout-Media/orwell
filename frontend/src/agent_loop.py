@@ -6417,7 +6417,7 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         join_id = obj.get("join")
         if isinstance(join_id, str) and join_id in pitches:
             res = await _backfill_with_cas(owner, _oe.join_alliance, join_id, user=owner, defer_fold=True)
-            if isinstance(res, dict) and res.get("id") and not res.get("error"):
+            if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                 logger.info(f"[orwell] auto-joined alliance {join_id} user={owner}")
                 if isinstance(applied_out, list):
                     applied_out.append(join_id)
@@ -6428,10 +6428,10 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         if not _any and isinstance(inviter_id, str) and inviter_id in roster and inviter_id not in refused_join:
             # ORW-1178: the yes answered a houseguest's own invitation. The engine reads the alliance that houseguest is really in (or founds one with them); the narrated roster never decides it.
             res = await _backfill_with_cas(owner, _oe.join_alliance, "", user=owner, defer_fold=True, inviter=inviter_id)
-            if isinstance(res, dict) and res.get("id") and not res.get("error"):
+            if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                 logger.info(f"[orwell] auto-joined the inviter's alliance user={owner}")
                 if isinstance(applied_out, list):
-                    applied_out.append(res.get("id"))
+                    applied_out.append(res.get("id")) if res.get("id") else None
                 _any = True
             else:
                 logger.info(f"[orwell] auto-join inviter alliance: the engine declined - nothing recorded user={owner}")
@@ -6444,10 +6444,10 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
             if len(group_ids) >= 2:
                 group_label = form.get("name") if isinstance(form.get("name"), str) else ""
                 res = await _backfill_with_cas(owner, _oe.form_alliance, group_label.strip()[:60], group_ids, user=owner, defer_fold=True)
-                if isinstance(res, dict) and res.get("id") and not res.get("error"):
+                if isinstance(res, dict) and ((res.get("id") and not res.get("error")) or res.get("shadow") is True):  # ORW-1629: a shadowed write is one counted attempt, so the fallback branches below do not count a second and third one
                     logger.info(f"[orwell] auto-formed alliance with {len(group_ids)} houseguests user={owner}")
                     if isinstance(applied_out, list):
-                        applied_out.append(res.get("id"))
+                        applied_out.append(res.get("id")) if res.get("id") else None
                     _any = True
                 else:
                     logger.info(f"[orwell] auto-form alliance: the engine declined - nothing recorded user={owner}")
@@ -11146,6 +11146,7 @@ async def _stream_agent_loop_impl(
         _scrub_active = _is_live_game
     _turn_advance_nudges = 0
     _guardrail_reprompts = 0  # ORW-1433: soft re-prompts actually sent this turn (success-gated: a skipped nudge is not counted)
+    _scene_belt_repaired = False   # ORW-1310: the after-reply scene extractor recorded this turn's scene (so a 'propose-record' verdict was already handled)
     _turn_belt_recorded = False  # ORW-1295: the after-reply scene belt's record LANDED this turn (a refused or empty one leaves the late correctors free to record)
     _turn_record_nudges = 0
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
@@ -13411,7 +13412,7 @@ async def _stream_agent_loop_impl(
                         caps; telemetry is success-gated. Strictly one after another: each belt's engine write
                         carries the beat counter the previous one left, and a later belt reads what an earlier
                         one banked."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _scene_belt_repaired
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         nonlocal _want_confide, _want_expose, _want_trade
                         _touched = _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])
@@ -13458,13 +13459,13 @@ async def _stream_agent_loop_impl(
 
                     async def _bank_belt_chain_ordered(_touched, _touched_deal) -> None:
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
-                        nonlocal _turn_record_nudges, _turn_confide_nudges, _turn_belt_recorded
+                        nonlocal _turn_record_nudges, _turn_confide_nudges, _scene_belt_repaired, _turn_belt_recorded
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges
                         from src import shadow_extract as _sx
                         _sx_on = _sx.enabled()  # ORW-1299: the dev measurement; off in production
-                        if _sx_on:
+                        if _sx_on and _turn_narration_visible:  # ORW-1629: a reply the guards emptied was never shown: nothing to measure (and never the raw rounds)
                             _sx.note_turn(owner)
-                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration, _house,
+                            await _sx.read_turn(owner, _last_user_for_confide, _turn_narration_visible, _house,  # ORW-1629: what the player was shown, not the reasoning or the cut sentences
                                                 lambda **kw: _belt_llm(url=_belt_endpoint, model=_belt_model, headers=_belt_headers, temperature=0, max_tokens=1200, timeout=45,
                                                                        call_class="utility-extraction", user=_meter_user(owner), **kw))
                         # 0075: the player pressed an ally to open up but the model never called confide, so
@@ -13552,6 +13553,7 @@ async def _stream_agent_loop_impl(
                                 _turn_belt_recorded = True
                                 _note_belt(owner, "auto-record-scene")
                                 _note_counter(owner, "scene-record:recorded")
+                                _scene_belt_repaired = True
 
                     async def _bank_scene_consequences() -> None:
                         """Everything recorded after a narrated turn: the two side records (room canon, open ledger) and the
@@ -15690,7 +15692,7 @@ async def _stream_agent_loop_impl(
                     if _ov_verdict is not None:
                         try:  # ORW-1310: in shadow the lever it WOULD pull is counted (never pulled); the season report reads the count as levers the turn itself did not handle
                             from src.overseer import overseer_mode as _ov_m2
-                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold":
+                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold" and not (_ov_verdict.lever == "propose-record" and _scene_belt_repaired):
                                 from src import orwell_sync_ledger as _ov_led
                                 _ov_led.note_counter(owner, "overseer-would:" + str(_ov_verdict.lever))
                                 _ov_led.note_counter(owner, "overseer-would")

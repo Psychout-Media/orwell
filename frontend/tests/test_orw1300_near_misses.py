@@ -70,3 +70,27 @@ def test_the_ops_flag_runs_the_set_and_writes_the_result(monkeypatch, tmp_path):
     out = json.loads((tmp_path / run_mod.NEAR_MISS_RESULT).read_text())
     assert out["rate"] == 1.0 and out["wrongCommits"] == 0 and not (tmp_path / run_mod.NEAR_MISS_FLAG).exists()
     assert "walk into the kitchen" not in json.dumps(out)
+
+
+def test_the_reading_flag_also_scores_the_claim_bed_rows_and_the_baseline_flag_does_not(monkeypatch, tmp_path):
+    """ORW-1651: one dev trigger scores the near-miss set and the claim rows together; only the reading reader is asked for claims."""
+    async def near(**kw): return {"n": 1, "rate": 1.0, "wrongCommits": 0, "reader": kw["reader"]}
+    async def claims(**kw): return {"n": 18, "wrongCommits": 0}
+    monkeypatch.setattr(run_mod, "run_near_miss", near)
+    monkeypatch.setattr(run_mod, "run_claim_bed", claims)
+    (tmp_path / run_mod.NEAR_MISS_FLAG).write_text("reading")
+    assert asyncio.run(run_mod.serve_near_miss_flag(str(tmp_path))) is True
+    out = json.loads((tmp_path / run_mod.NEAR_MISS_RESULT).read_text())
+    assert out["reader"] == "reading" and out["claimBed"] == {"n": 18, "wrongCommits": 0}
+    (tmp_path / run_mod.NEAR_MISS_FLAG).write_text("")
+    assert asyncio.run(run_mod.serve_near_miss_flag(str(tmp_path))) is True
+    assert "claimBed" not in json.loads((tmp_path / run_mod.NEAR_MISS_RESULT).read_text())
+
+
+def test_the_move_rule_names_the_two_near_misses_the_dev_run_committed():
+    """ORW-1300: a place described, or another houseguest's walk, is no move (the dev run read both near-misses as a move). The rule is a meaning rule in the reading prompt, not a keyword gate; the dev near-miss run is the measure."""
+    from src import reading_call
+    text = " ".join(reading_call._SYSTEM.split()) if isinstance(reading_call._SYSTEM, str) else " ".join(reading_call._SYSTEM)
+    assert "Naming or describing a place" in text and "ANOTHER houseguest is going or has gone, is no move" in text
+    said = {r["text"] for r in corpus.near_miss_rows()}
+    assert any("smells awful" in x for x in said) and any("walking out to the backyard" in x for x in said)
