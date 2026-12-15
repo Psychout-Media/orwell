@@ -3,7 +3,6 @@ import { PLAYER_TOOLS, PLAYER_AGENT_LEVERS } from "../../src/surfaces/tools/regi
 import { PLAYER } from "../../src/domain/ids";
 import type { DailyRecapView } from "../../src/ports/GameSession";
 import { playUntil, learned, bedtimeNow, type Stop, firstStop, wfScan } from "./playedSeason";
-import { firstSeedWhere } from "../support/firstSeedWhere";
 import type { PlayOpts } from "../support/whatFired/player";
 import { firstSeedWhere } from "../support/firstSeedWhere";
 
