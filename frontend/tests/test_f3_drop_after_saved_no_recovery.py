@@ -148,8 +148,8 @@ def _stack():
         eng_log = open(os.path.join(engine_data, "engine.log"), "w"); stack.callback(eng_log.close)
         fe_log = open(os.path.join(fe_db_dir, "fe.log"), "w"); stack.callback(fe_log.close)
 
-        stub_port = _free_port()
-        stub = ThreadingHTTPServer(("127.0.0.1", stub_port), _StubHandler)
+        stub = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)  # ORW-1605: bind port 0, read the real port back
+        stub_port = stub.server_address[1]
         stack.callback(stub.shutdown)
         threading.Thread(target=stub.serve_forever, daemon=True).start()
 
