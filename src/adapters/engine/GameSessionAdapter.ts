@@ -9553,7 +9553,7 @@ export class GameSessionAdapter implements GameSession {
     const arriving = hold.since !== undefined && now - hold.since < TALK_WALK_IN.arriveHours;
     // ORW-1599: whoever the arrival window kept out comes in now, one at a time, by an ordinary entrance the pair sees (the same engine move a planned walk is). Only one entrance per stretch: a nosy drift-in waits its turn.
     let entered = false;
-    if (!arriving && hold.deferred?.length) {
+    if (!arriving && hold.deferred?.length && hold.brokenIn === undefined) { // ORW-1535: a talk already broken into (its one entrance, spent) does not also bring in a kept-out houseguest; they wait queued
       const tethered = this.tetheredIds();
       const keep: string[] = []; // a houseguest who cannot come in THIS stretch (asleep, away, a closed door, busy) waits for the next; only one who already joined or spoke outside is dropped
       const queue = [...hold.deferred];
@@ -9565,6 +9565,7 @@ export class GameSessionAdapter implements GameSession {
         if (from === undefined || !others.includes(id) || tethered.has(id) || this.roomAccessFor(h.room, id) !== "open") { keep.push(id); continue; }
         // one entrance per stretch, whether it lands now or the room-rate check queues it (engineMoveNpc then returns false, and the move arrives at the next settle)
         entered = true;
+        hold.deferredAt = now; // ORW-1535: this stretch's entrance is spent: no break-in in the same stretch
         if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) out.push({ id, from, to: h.room });
       }
       hold.deferred = keep;
@@ -16321,6 +16322,7 @@ export class GameSessionAdapter implements GameSession {
 
   /** ORW-1535: would `id` break in on the player's private word with `partner` now? Their boldness, how pressing their want is, and the threat they feel from either of the two; one keyed jitter per quarter hour on its own side stream. */
   private breaksInNow(id: EntityId, partner: EntityId, urgency: number): boolean {
+    if (this.live?.talkHold?.deferredAt === this.absHour()) return false; // ORW-1535: a kept-out houseguest just came in this stretch: one entrance per stretch
     const c = this.agendaCharacterOf(id);
     const jitter = ((hashSeed(`${this.gameSeed ?? ""}:talk-break-in:${id}:${partner}:${Math.floor(this.absHour() / TALK_WALK_IN.slotHours)}`) % 1000) / 1000 - 0.5) * TALK_BREAK_IN.jitter;
     return breaksIn({ urgency, threshold: DESIRE.threshold, boldness: boldnessOf(c?.archetype, c?.strategyStyle), threat: Math.max(this.rel.edge(id, PLAYER).threat, this.rel.edge(id, partner).threat) }, jitter);
