@@ -13,7 +13,9 @@ import { PLAYER } from "../../src/domain/ids";
  */
 export const FORCED_PLAN = { doubleEvictionAtActive: 8, doubleEvictionArmed: true, secretVetoStreak: 3, secretVetoArmed: false, battleBackAtJury: 1, battleBackArmed: true } as const;
 export interface Return { id: string; step: number; twist: boolean; event: boolean; inHouse: boolean }
-export interface Seen { reEvicted: string; first: number; second: number; returns: Return[]; unexplained: string[] }
+export interface Jury { jurorIds: string[]; seated: number; ballots?: number; finalJury?: string[] }
+/** One seat per juror (the Coordinator's 2026-12 realism ruling): a returnee rejoins the jury, never adds a second seat. */
+export interface Seen { reEvicted: string; first: number; second: number; returns: Return[]; unexplained: string[]; jury?: Jury }
 
 export function playToSecondEviction(seed: number, user: string): Seen | undefined {
   const sb = new GameSessionRegistry().sandboxFor(user);
@@ -27,7 +29,8 @@ export function playToSecondEviction(seed: number, user: string): Seen | undefin
   const unexplained: string[] = [];
   let order: string[] = [], fired = 0, evCount = 0, msgs = 0, finished = false;
   let found: Seen | undefined;
-  for (let m = 0; m < 40000 && !finished && !found; m++) {
+  let jury: Jury | undefined;
+  for (let m = 0; m < 40000 && !finished; m++) {
     const g = sess.getGameState();
     if (g.phase === "premiere" || !sess.live?.evictionOrder) sess.noteMessage({ messageId: `m${msgs++}` });
     const r = g.pending && g.pending.kind !== "ceremony-step" ? answerPending(g.pending) : undefined;
@@ -55,7 +58,15 @@ export function playToSecondEviction(seed: number, user: string): Seen | undefin
     // every eviction, read from the eviction order (review of #4340): the Final HOH's eviction at the Final 3 adds no vote record, so the vote record alone misses it
     found ??= watchEvictions(evictedAt, order, nowOrder, returns, unexplained, m);
     order = nowOrder;
+    // after the second eviction keep playing to the finale, reading the jury seats and the ballots as the season fixes them
+    if (found) {
+      const ids: string[] = [...(live.jurorIds ?? [])];
+      const fin = live.finale as { jury?: string[]; votes?: Record<string, string> } | undefined;
+      jury = { jurorIds: ids, seated: ids.length, ballots: fin?.votes ? Object.keys(fin.votes).length : jury?.ballots, finalJury: fin?.jury ?? jury?.finalJury };
+      if (!jury.finalJury && !finished) { found.jury = jury; continue; }
+    }
     if (unexplained.length) return { reEvicted: "", first: -1, second: m, returns, unexplained };
+    if (found) found.jury = jury;
   }
   return found;
 }

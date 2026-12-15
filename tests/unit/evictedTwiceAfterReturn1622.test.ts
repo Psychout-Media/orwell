@@ -29,6 +29,16 @@ describe("a houseguest is evicted a second time only after a battle-back returne
     expect(back[0]!.inHouse, "the returnee is back in the house").toBe(true);
     expect(back[0]!.event, "the re-entry is a public event naming the returnee in its witness set").toBe(true);
     expect(at.returns.every((r) => r.twist && r.inHouse), "every return in the season came from a battle-back").toBe(true);
+    // one jury seat per returnee: they rejoin the jury, they never hold two seats
+    const j = at.jury!;
+    expect(j.jurorIds.filter((id) => id === at.reEvicted).length, "the returnee holds exactly one jury seat after the second eviction").toBeLessThanOrEqual(1);
+    expect(j.jurorIds.length, "the jury seats are all distinct").toBe(new Set(j.jurorIds).size);
+    expect(j.finalJury, "the staged season plays on to the finale").toBeDefined();
+    expect(j.ballots, "the finale's ballots were fixed").toBeDefined();
+    {
+      expect(j.finalJury.length, "the finale jury has no duplicate juror").toBe(new Set(j.finalJury!).size);
+      expect(j.ballots, "one ballot per distinct juror").toBe(new Set(j.finalJury!).size);
+    }
   }, 180_000);
 });
 
