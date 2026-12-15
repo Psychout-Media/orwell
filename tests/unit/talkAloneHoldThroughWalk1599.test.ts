@@ -98,4 +98,25 @@ describe("ORW-1599: the private room holds only the two the moment they arrive",
     for (const s of saves) expect(s.others, "nobody else is in the room at any save of the ask").toEqual([]);
     expect(inRoom(sess, "bathroom")).toEqual([PLAYER, partner].sort());
   }, 120_000);
+
+  it("ORW-1629: a kept-out houseguest whose entrance is refused outright is not forgotten; they come in at a later stretch", async () => {
+    const { sess, npcs, partner, put } = await staged("orw1629-refused");
+    const room: Room = "bathroom";
+    const visitor = npcs[1]!;
+    put(PLAYER, room); put(partner, room);
+    for (const id of npcs.slice(1)) put(id, "living-room");
+    sess.noteConversationPartners([partner], "strategy");
+    expect(sess.live.talkHold).toMatchObject({ npc: partner, room, private: true });
+    sess.live.talkHold.until = sess.absHour() + 4;
+    sess.live.talkHold.since = sess.absHour() - (TALK_WALK_IN.arriveHours + 0.5); // the arrival window has passed
+    sess.live.talkHold.deferred = [visitor]; // kept out while the two arrived
+    const real = sess.engineMoveNpc.bind(sess);
+    let refuse = true;
+    sess.engineMoveNpc = (...a: unknown[]) => (refuse ? false : real(...a)); // refused outright (nothing queued), as a summons or a closed door does
+    sess.talkWalkInSweep();
+    expect(sess.live.talkHold.deferred, "the refused visitor still waits").toEqual([visitor]);
+    refuse = false;
+    const moves = sess.talkWalkInSweep();
+    expect(moves.some((m: { id: string }) => m.id === visitor), "at a later stretch the visitor comes in").toBe(true);
+  }, 120_000);
 });

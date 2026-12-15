@@ -319,7 +319,7 @@ def commit_plan(conflicts: "Iterable[Any]", user_text: str, *, rooms: Iterable[s
                 out.append(("claimBed", {"room": room, "kind": kind}))
         if "player-room" in facts and claimed_room_id and not any(t == "moveTo" for t, _ in out):
             present = {str(r).lower() for r in rooms}
-            if claimed_room_id in present and claimed_room_id != here and af.grounded_strict(claimed_room_id, asked, room_names) and not af.room_vetoed(claimed_room_id, asked, {"here": here, "room_names": room_names}):
+            if claimed_room_id in present and claimed_room_id != here and af.grounded_strict(claimed_room_id, asked, room_names):
                 out.append(("moveTo", {"room": claimed_room_id}))
         return out[:2]
     except Exception:  # failsoft-ok: no commit is the safe answer; the regenerate path stands
