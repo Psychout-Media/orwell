@@ -191,6 +191,11 @@ NEAR_MISS_FLAG = "reading-nearmiss-requested"
 NEAR_MISS_RESULT = "reading-nearmiss-result.json"
 
 
+async def run_claim_bed(*, call=None, model_override: str | None = None) -> dict:
+    """ORW-1651: score the claim-bed rows (tests/fixtures/orw1651_claim_bed.json: real claims and near misses) through the reading call; the usual result, whose `wrongCommits` must be 0 for claims. Row numbers only."""
+    return await run(0, call=call, rows=_corpus().claim_bed_rows(), model_override=model_override)
+
+
 async def run_near_miss(*, call=None, model_override: str | None = None, reader: str = "baseline") -> dict:
     """ORW-1300: score the small near-miss set (tests/fixtures/orw1300_near_misses.json) through the act-first baseline reader (`reader="baseline"`, the default) or the reading call (`reader="reading"`),
     with the corpus's own scoring. The numbers to read are `wrongCommits` (a commit on a row that must commit nothing, or the wrong act) and `rate` (correct share)."""

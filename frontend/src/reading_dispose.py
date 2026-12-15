@@ -224,6 +224,10 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str], company: Op
             acts.append(("search", {"who": roster[ids[0]]}))
         elif kind == "bed":
             acts.append(("turnIn", {}))
+        elif kind == "claim-bed":  # ORW-1651: a bed claimed in a bedroom the reading named; no room, no claim (the old paths)
+            if not room:
+                return None
+            acts.append(("claimBed", {"room": room, "kind": "any"}))
         elif kind == "call-over":
             continue  # ORW-1300: the summon rule's (`summon_call`), after the player's own act
         else:  # anything new: not this slice's
@@ -234,7 +238,7 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str], company: Op
 
 
 #: ORW-1649: the acts this module commits itself that act-first's fact checks cover (follow / followInvite / escort have their own engine checks).
-_CHECKED = frozenset({"moveTo", "search", "turnIn", "nap"})
+_CHECKED = frozenset({"moveTo", "search", "turnIn", "nap", "claimBed"})
 
 
 def checked_acts(acts: list, *, text: Any, here: Optional[str], names: Any, roster: dict, pending_kind: str = "", company: Optional[str] = None) -> bool:
@@ -255,6 +259,9 @@ def checked_acts(acts: list, *, text: Any, here: Optional[str], names: Any, rost
             elif tool == "search":
                 calls.append({"name": "search", "arguments": {"who": args.get("who")}})
                 want.append(("search", args.get("who")))
+            elif tool == "claimBed":  # ORW-1651: a real bedroom; whether a bed is free is the engine's own answer at the claim door
+                calls.append({"name": "claimBed", "arguments": {"room": args.get("room"), "kind": "any"}})
+                want.append(("claimBed", args.get("room")))
             else:  # turnIn or nap: the player going to sleep now (the board already allowed it)
                 calls.append({"name": "turnIn", "arguments": {}})
                 want.append(("turnIn", None))
@@ -262,7 +269,7 @@ def checked_acts(acts: list, *, text: Any, here: Optional[str], names: Any, rost
             return True
         ctx = {"pending_kind": pending_kind or None, "here": here, "people": list(roster.values()), "room_names": names, "sleep_ok": True}
         got = af.validate_calls(calls, text=af.clean_text(text), rooms=list(_house_rooms()), ctx=ctx, words=False)
-        return [(t, a.get("room") if t == "moveTo" else a.get("who") if t == "search" else None) for t, a in got] == want
+        return [(t, a.get("room") if t in ("moveTo", "claimBed") else a.get("who") if t == "search" else None) for t, a in got] == want
     except Exception as exc:  # failsoft-ok: a check that cannot run commits nothing; the ordinary paths run
         logger.warning("[reading-dispose] act checks failed (fail-soft): %s", type(exc).__name__)
         return False
