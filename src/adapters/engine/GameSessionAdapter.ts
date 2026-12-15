@@ -9410,11 +9410,13 @@ export class GameSessionAdapter implements GameSession {
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
     const cur = this.talkHoldNow();
-    if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
-    if (!aloneAtScene) return; // someone else heard it: it was never the two alone
+    // The scene must belong to THIS conversation, whether a talk is already going on or one would begin: a fold queued across turns from an earlier, ended talk must not add its subjects to (or renew) a later one with the
+    // same houseguest. So it was shown with this partner, in the room the two are in now, within the talk window.
     const shown = this.live.scenesShown?.find((x) => x.eventId === eventId);
     if (!shown || !shown.partners.includes(npc)) return;
     if (this.presence.get(PLAYER) !== shown.room || this.presence.get(npc) !== shown.room || this.absHour() - shown.hour > TALK_ALONE.sceneHours) return;
+    if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
+    if (!aloneAtScene) return; // someone else heard it: it was never the two alone
     this.holdPrivateTalk(partners, { topic: kind, about }); // begins only with the two alone in the room (the check inside)
   }
   /**
