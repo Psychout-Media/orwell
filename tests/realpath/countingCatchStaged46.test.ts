@@ -24,7 +24,7 @@ function playToCatch(seed: number, user: string): { seed: number; listener: stri
   let found: { listener: string; caught: string[]; keepVotes: number } | undefined;
   const watch = watchVoteTalk((st, talk) => {
     // Measured (40 seeds, up to 14 evictions each, 213 evictions with keep votes): no listener ever believed more keep claims than the count has keep votes, because no houseguest reaches the friend liking (VOTE_TALK.askAroundLiking, 0.7; the highest seen was 0.56) in this loop. So the catch that fires here is the public count ruling a keep claim OUT (keepVotes 0, voteCountRulesOut), which runs in the same evictionCountPublic step; the keep-count (overclaimedKeeps) catch has no staged real-play case, see the PR.
-    const hit = overclaims(st, talk).find((o) => o.caught.length > 0);
+    const hit = talk.tally.keepVotes === 0 ? overclaims(st, talk).find((o) => o.caught.length > 0) : undefined; // only the zero-keep catch is in scope (the keep-count catch has no staged case)
     if (hit) found = { listener: hit.listener, caught: hit.caught, keepVotes: talk.tally.keepVotes };
     return !!hit;
   });
@@ -46,6 +46,7 @@ describe("the public-count catch through a staged real season (ORW-46)", () => {
     // ORW-880: the seed is scanned (hint first), never re-pinned; the scan is bounded (ORW-967: at most 5 seasons), each season is a few seconds, so a failing run is bounded too.
     const { at } = firstSeedWhereSync((seed, user) => playToCatch(seed, user), { from: 1, to: 12, hint: HINT, sandbox: (seed) => `orw46-staged-${seed}`, what: "an eviction whose vote talk the public count catches (ORW-46)" });
     const lied = ((at.sess.live?.beliefs?.[at.listener] ?? []) as Array<{ kind: string; subject: string }>).filter((b) => b.kind === "lied-to-me").map((b) => b.subject);
+    expect(at.keepVotes, "the catch under test is the count ruling a keep claim out (no keep votes)").toBe(0);
     for (const claimant of at.caught) expect(lied, "the listener holds lied-to-me about each caught claimant").toContain(claimant);
   }, 120_000);
 });
