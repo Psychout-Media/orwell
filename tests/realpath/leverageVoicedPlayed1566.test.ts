@@ -27,8 +27,10 @@ describe("ORW-959 REAL PATH: a demand is voiced, then answered", () => {
             await call("searchForHouseguest", { name: p.holder, follow: true }); // the player goes to them, as a player would
             await call("noteMessage", { messageId: `orw1566-a${msg}` });
             if (sess.presence.get(p.holder) !== sess.presence.get(PLAYER)) return false; // not together: try again on a later message (the demand is open for days)
+            const built = JSON.stringify(await call("getMomentPrompt", {}));
+            if (!built.includes("leansOnYou (blunt)")) return false; // ORW-1646: the holder is asleep or out of earshot, so the narrator is not handed the demand: try again on a later message
             play = p;
-            prompt = JSON.stringify(await call("getMomentPrompt", {}));
+            prompt = built;
             voicedBefore = p.voicedDay !== undefined;
             await call("noteReplyDelivered", { text: `${sess.nameOf(p.holder)} leans in and makes the demand.` });
             stage = "refuse";
