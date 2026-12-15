@@ -8,6 +8,7 @@ The real orwellWs.js runs in Node against a stub WebSocket and a fake clock (no 
 """
 
 import os
+import re
 import shutil
 import subprocess
 
@@ -141,4 +142,7 @@ def test_the_refusal_wording_is_keyed_on_the_verdict():
     assert "lastFallback()" in chat, "the refusal reads the connection verdict"
     for kind in ("'no-answer'", "'not-ready'"):
         assert f"kind === {kind}" in chat, f"the refusal has wording for {kind}"
-    assert "_fb && _fb.opened" not in chat, "the wording must not key on an opened socket alone (a not-live answer opened too)"
+    # any spelling: the refusal wording block (from the verdict read to its toast) must not read `.opened` at all (a not-live answer opened too)
+    block = re.search(r"lastFallback\(\)(.*?)showToast\(_refusedNote", chat, re.S)
+    assert block, "the refusal wording block was not found"
+    assert not re.search(r"\.opened\b|\[['\"]opened['\"]\]", block.group(1)), "the wording must not key on an opened socket alone (a not-live answer opened too)"
