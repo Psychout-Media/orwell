@@ -25,12 +25,10 @@ import threading
 
 import pytest
 
-from _ports import free_port
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC = os.path.join(FRONTEND, "static")
 
-_PORT = free_port()  # ORW-414: a kernel-assigned free port per process (was a fixed default), so two browser tests can run at once
 
 PHONE = {"width": 390, "height": 844}
 DESKTOP = {"width": 1280, "height": 800}
@@ -48,11 +46,11 @@ def _static_server():
     class _Q(socketserver.TCPServer):
         allow_reuse_address = True
 
-    httpd = _Q(("127.0.0.1", _PORT), handler)
+    httpd = _Q(("127.0.0.1", 0), handler)  # ORW-1605: the kernel picks the port at bind (no look-up-then-rebind race)
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     try:
-        yield f"http://127.0.0.1:{_PORT}"
+        yield f"http://127.0.0.1:{httpd.server_address[1]}"
     finally:
         httpd.shutdown()
 
