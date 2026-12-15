@@ -18,14 +18,7 @@ from typing import Any, Iterable, Optional
 ACTS = ("sleep", "bed", "move", "search")
 # gate -> the acts it must let through. A gate that is not listed is logged but not measured here (plain-acts is positive-only; the belt nudge gates have no message).
 GATE_ACTS = {
-    "bed-intent": ("sleep",),
-    "act-first-prefilter": ACTS,
-    "act-first-no-cue": ACTS,
-    "act-first-ungrounded": ACTS,
-    "search-cue": ("search",),
-    "move-veto": ("move",),
-    "bed-veto": ("bed",),
-    "step-veto": ("sleep",),
+    "bed-intent": ("sleep",),  # ORW-1300: the act_first gates were removed; bed-intent is the one measured gate left
 }
 _TOOL_ACT = {"turnIn": "sleep", "nap": "sleep", "claimBed": "bed", "moveTo": "move", "searchForHouseguest": "search", "search": "search"}
 _CLAIM_ACT = {"claim-sleep": "sleep", "claim-bed": "bed"}
@@ -56,26 +49,9 @@ def acts_of_turn(tool_names: Iterable[str], narration: str = "", moved: bool = F
 
 
 def gate_decisions(text: str, *, rooms: Optional[Iterable[str]] = None, people: Optional[Iterable[str]] = None) -> "dict[str, bool]":
-    """Each measured gate's decision (True = lets the act through) on one message, from the current gate code. Offline and deterministic. Rooms default to the whole house; the people are
-    the capitalised words in the message (the closest a transcript without a roster gets to 'a houseguest is named')."""
-    from src import act_first as af
+    """Each measured gate's decision (True = lets the act through) on one message, from the current gate code. Offline and deterministic. (ORW-1300: bed-intent is the only gate left to measure; `rooms` and `people` stay for the corpus builder's signature.)"""
     from src.agent_loop import _player_means_going_to_bed
-    from src.house_rooms import HOUSE_ROOMS
-    rooms = list(rooms if rooms is not None else HOUSE_ROOMS)
-    people = list(people if people is not None else re.findall(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z]{2,})\b", text or ""))
-    ctx = {"here": None, "people": people, "room_names": None, "pending_kind": None, "sleep_ok": True}
-    clean = af.clean_text(text)
-    return {
-        "bed-intent": bool(_player_means_going_to_bed(text)),
-        "act-first-prefilter": af.prefilter(text) is None,
-        "act-first-no-cue": bool(af.has_cue(text)),
-        "act-first-ungrounded": not af.can_commit_nothing(clean, rooms, ctx),
-        "search-cue": bool(af.search_cue(clean, people)),
-        # ORW-1184b: the live move gate is the per-room clause veto (`room_vetoed`, applied to each moveTo in `apply_rules`); `move_vetoed` is no live caller's gate.
-        "move-veto": any(af.grounded_ctx(r, clean, ctx) and not af.room_vetoed(r, clean, ctx) for r in rooms),
-        "bed-veto": not af.bed_vetoed(clean),
-        "step-veto": not af.step_vetoed(clean, "turnIn"),
-    }
+    return {"bed-intent": bool(_player_means_going_to_bed(text))}
 
 
 def row_for(text: str, acts: Iterable[str], live_ctx: Optional[dict] = None, **kw) -> dict:

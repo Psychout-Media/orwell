@@ -70,9 +70,15 @@ def test_the_validator_commits_a_search_only_for_an_order_even_when_the_model_ca
     assert got == ([("search", {"who": "Dana Park"})] if order else [])
 
 
-def test_the_prefilter_spends_no_call_on_a_question_about_a_person():
-    assert af.can_commit_nothing("What does Dana think about all this?", ROOMS, CTX) is True
-    assert af.can_commit_nothing("Go find Dana", ROOMS, CTX) is False
+def test_a_question_about_a_person_still_reaches_the_model_and_its_search_call_is_dropped():
+    """ORW-1300: no pre-filter spends or saves the call (the model round is made); the id check on the model's own search call is what keeps a question from walking the player."""
+    seen = []
+
+    async def call(**k):
+        seen.append(1)
+        return [{"name": "search", "arguments": {"who": "Dana"}}]
+    d = asyncio.run(af.decide("What does Dana think about all this?", ROOMS, ctx=CTX, fence="", call=call))
+    assert seen and d["acts"] == []
 
 
 def test_the_search_cap_is_three_legs():
@@ -264,16 +270,3 @@ def test_a_dropped_search_leaves_the_move_beside_it_standing():
     calls = [{"name": "search", "arguments": {"who": "Dana"}}, {"name": "moveTo", "arguments": {"rooms": ["kitchen"]}}]
     got = af.validate_calls(calls, text="I go to the kitchen with Dana", rooms=ROOMS, ctx=dict(CTX, here="living-room"))
     assert got == [("moveTo", {"room": "kitchen"})]
-
-
-# ── replay gate: the plain-words fallback (ORW-1128) never commits a hedge, a self-correction or a conditional ──────────────────────────
-@pytest.mark.parametrize("said", [
-    "I'd rather not take a bed in bedroom C",
-    "I take a bed in bedroom A, no wait, C",
-    "I'd claim the bed in this room but it's too noisy",
-])
-def test_plain_words_do_not_commit_a_hedge(said):
-    import src.act_first as af
-    rooms = ["kitchen", "bedroom-a", "bedroom-b", "bedroom-c", "living-room"]
-    assert af.plain_acts(said, rooms, {"here": "bedroom-b", "room_names": {}}) == []
-    assert af.plain_acts("I take a bed in bedroom A", rooms, {"here": "bedroom-b", "room_names": {}}) != []  # positive control: a plain claim still commits

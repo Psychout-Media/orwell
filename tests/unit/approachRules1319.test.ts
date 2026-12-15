@@ -42,12 +42,13 @@ describe("never two approaches in a row without a player message (TC-6.2)", () =
   });
 });
 
-describe("nobody steps in on a private talk (TC-6.2)", () => {
-  it("the engine's approach picker returns nothing while a private talk is held, before it ranks anyone", () => {
+describe("nobody steps in on a private talk (TC-6.2), unless they break in (ORW-1535)", () => {
+  it("the engine's approach picker returns nothing while a private talk is held (flag off, the player alone, or already broken in once), before it ranks anyone", () => {
     const i = SRC.indexOf("private desireApproach(");
-    const head = SRC.slice(i, i + 6000);
-    const gate = head.indexOf("this.talkHoldNow()?.private) return null");
+    const head = SRC.slice(i, i + 8000);
+    const gate = head.indexOf("if (onPrivate && (!this.talkBreakInEnabled || onPrivate.npc === PLAYER || live.talkHold?.brokenIn !== undefined)) return null");
     expect(gate).toBeGreaterThan(0);
     expect(gate, "the gate comes before any ranking").toBeLessThan(head.indexOf("rankApproaches"));
+    expect(head.indexOf("this.breaksInNow(best.npc, onPrivate.npc, best.urgency)"), "on a private word only the most urgent want, and only one who would, breaks in").toBeGreaterThan(head.indexOf("rankApproaches"));
   });
 });
