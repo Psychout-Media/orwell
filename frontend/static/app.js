@@ -3754,8 +3754,12 @@ function startOrwellApp() {
     // it, and it holds back that same line and an EMPTY submit: the send clears the box at once, so the click half of an Enter-and-click double send
     // arrives empty and would otherwise reach the Stop branch and cancel the reply just sent (review of #4331). A Stop arms nothing, so the next line goes.
     const _submitBox = document.getElementById('message');
-    const _submitText = _submitBox ? _submitBox.value.trim() : '';
-    if (!_submitText && !_hasAttachments()) {
+    const _submitLine = _submitBox ? _submitBox.value.trim() : '';
+    // A file-only submit is keyed by its files too (review of #4331): two different files sent inside 300 ms are two sends, not one double send (the same files sent twice reach the
+    // second submit with the list already emptied, which the empty branch below holds back).
+    let _submitText = _submitLine;
+    if (_hasAttachments()) { try { _submitText += '\u0000' + JSON.stringify(fileHandlerModule.getPendingInfo ? fileHandlerModule.getPendingInfo() : []); } catch (_) {} }
+    if (!_submitLine && !_hasAttachments()) {
       if (_submitting) return;
     } else {
       if (_submitting && _submitting.text === _submitText) return;
