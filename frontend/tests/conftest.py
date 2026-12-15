@@ -278,6 +278,18 @@ def _reset_portrait_billing_breaker() -> None:
         orwell_provider_credit.reset()
         from src import orwell_provider_balance
         orwell_provider_balance.reset()
+        from src import orwell_provider_breaker  # ORW-1601: the authoring provider breaker and its parked houseguests
+        orwell_provider_breaker.reset()
+        from src import orwell_cast_authoring as _ca1601
+        _ca1601._PROVIDER_PARKED.clear()
+        _ca1601._AUTHORING_INFLIGHT.clear()  # an authoring claim a previous test never released holds its ids busy for the recovery loop
+        _t1601 = _ca1601._PROVIDER_RECOVERY_TASK  # the worker of a previous test sits on that test's closed loop
+        if _t1601 is not None and not _t1601.done():
+            try:
+                _t1601.cancel()
+            except Exception:  # failsoft-ok: test-hygiene (a closed loop)
+                pass
+        _ca1601._PROVIDER_RECOVERY_TASK = None
     except Exception:  # failsoft-ok: test-hygiene
         pass
     yield
@@ -796,6 +808,15 @@ def player_voice_count_only(monkeypatch):
 
 
 @pytest.fixture
+def presence_wall_count_only(monkeypatch):
+    """ORW-1288: the presence wall is a live rule of the one check by default (an absent houseguest put in the room, or a narrated entrance nobody called for, is written again). A test of the streaming
+    screen's own behaviour (the rule in count mode, the screen acting) starts from count mode, as before."""
+    from src import one_check
+    real = one_check.go_live_rules
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: tuple(r for r in real() if r != "presence-wall"))
+
+
+@pytest.fixture
 def knowledge_rules_count_only(monkeypatch):
     """ORW-1304: the knowledge wall, the invented-confession rule and the tell rule are live by default (a leak is rewritten). A test that models count mode against a promoted rule
     starts from count mode, as before; its own `_promote()` (the rule table) still promotes."""
@@ -825,3 +846,14 @@ def _orw1574_own_premiere_record(tmp_path_factory, monkeypatch):
     if ch is not None:
         ch._PREMIERE_RESTORED.clear()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _orw1627_forget_the_app_account_binding():
+    """ORW-1627: importing `app` binds its own account manager into `src.auth_helpers` for the whole process. A later test that builds its own manager on a temp path (the singleton tests, the
+    tool-security tests) must not be silently fed the app's store, so every test starts and ends with nothing bound."""
+    from src import auth_helpers
+    auth_helpers._LIVE_AUTH_MANAGER = None
+    yield
+    auth_helpers._LIVE_AUTH_MANAGER = None
+    auth_helpers._SHARED_AUTH_MANAGER = None

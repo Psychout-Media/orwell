@@ -33,7 +33,7 @@ Then("it is part of the player's knowledge, not the Vault", function (this: BbWo
   const ev = this.sandbox!.engine.events.query({ witnessedBy: PLAYER }).find((e) => e.id === this.sceneEventId)!;
   // Player-witnessed ⇒ not hidden ⇒ surfaces in the player's visible projection (0002).
   assert.equal(ev.hidden, false);
-  const visible = this.sandbox!.player.getVisibleState().visibleEvents.some((e) => e.id === this.sceneEventId);
+  const visible = this.sandbox!.player.getVisibleState().visibleEvents.some((e) => e.content === ev.content); // the id is an opaque digest outward (ORW-1624)
   assert.ok(visible, "the scene is in the player's visible projection");
 });
 
