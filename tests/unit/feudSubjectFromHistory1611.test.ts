@@ -16,7 +16,7 @@ describe("the feud subject comes from the pair's own history first (ORW-1611)", 
 
   it("on played seasons a pair that clashed in front of the player quarrels about THAT clash; a pair with no history keeps its routines", async () => {
     let fromHistory = 0, fromRoutines = 0;
-    for (const seed of [8, 11, 3, 5, 2]) {
+    for (const seed of [8, 11, 3, 5, 2, 1, 4, 6, 7]) { // ORW-1637: strategic groups reseeded the played houses; five seeds no longer reach a history feud, so more are tried
       let sess: Any;
       await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 8, onStep: (s) => { sess = s; } });
       const events = sess.record.events() as Any[];
