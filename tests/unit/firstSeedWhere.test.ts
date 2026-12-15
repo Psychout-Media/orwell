@@ -208,3 +208,19 @@ describe("ORW-880 firstSeedWhere", () => {
     });
   });
 });
+
+describe("ORW-1645: a scan with its seed order reversed", () => {
+  it("plays the range from the last seed down, with no hints, and fails naming how many seeds never reached the moment", async () => {
+    const keep = process.env.ORWELL_SEED_SCAN_REVERSE;
+    process.env.ORWELL_SEED_SCAN_REVERSE = "1";
+    try {
+      expect(seedOrder({ from: 1, to: 5, hint: [3, 9] })).toEqual([5, 4, 3, 2, 1]);
+      const played: number[] = [];
+      const r = await firstSeedWhere((s) => { played.push(s); return s <= 2 ? "here" : undefined; }, { from: 1, to: 6, sandbox: (s) => `x-${s}`, hint: 1, what: "a quiet morning" });
+      expect(r.seed).toBe(2);
+      expect(played).toEqual([6, 5, 4, 3, 2]);
+      await expect(firstSeedWhere(() => undefined, { from: 1, to: 3, sandbox: (s) => `x-${s}`, what: "a quiet morning" })).rejects.toThrow(/a quiet morning never reached in 3 seeds: no seed in 1\.\.3/);
+    } finally { if (keep === undefined) delete process.env.ORWELL_SEED_SCAN_REVERSE; else process.env.ORWELL_SEED_SCAN_REVERSE = keep; }
+  });
+});
+

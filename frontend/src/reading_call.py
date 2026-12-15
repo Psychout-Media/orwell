@@ -231,7 +231,7 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 w = p.get("weeks")
                 if isinstance(w, int) and not isinstance(w, bool) and 1 <= w <= 12:
                     item["weeks"] = w  # ORW-1583: the length the player named; the engine bounds it
-            if p.get("offerAnswer") in ("accept", "decline") and p["kind"] in ("pitch", "talk"):
+            if p.get("offerAnswer") in ("accept", "decline") and p.get("sure") is not False:  # any kind carries it (the schema says so: "I promise to keep it safe" answers an offer too); a guess never reaches the engine
                 item["offerAnswer"] = p["offerAnswer"]  # ORW-1248: the player answers a standing offer; the engine submits it (a closed word, never guessed)
             if p.get("asksToStay") is True and p.get("sure") is not False and p["kind"] in ("talk", "pitch", "ask", "other", "confide"):
                 item["asksToStay"] = True  # ORW-1603: the player asks their partner to stay; a typed flag the engine weighs (never a keyword read), kept only on a sure reading of speech
@@ -250,7 +250,7 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 item = {"kind": "talk", "targets": item["targets"], "words": item["words"], "pressed": item["pressed"], "unsure": item["kind"]}
             if item["kind"] == "pitch" and p.get("awaitsYes") is False and item.get("socialKind") != "join-alliance":
                 item = {"kind": "talk", "targets": item["targets"], "words": item["words"], "pressed": item["pressed"], **({"wait": item["wait"]} if "wait" in item else {})}
-                if p.get("offerAnswer") in ("accept", "decline"):
+                if p.get("offerAnswer") in ("accept", "decline") and p.get("sure") is not False:
                     item["offerAnswer"] = p["offerAnswer"]
                 if "wait" not in item and item.get("offerAnswer") is None:  # ORW-1248: a yes that answers a standing offer is an act, not a lead-in
                     lead_ins.append(item)

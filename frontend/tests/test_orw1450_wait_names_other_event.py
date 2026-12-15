@@ -8,7 +8,7 @@ from routes import chat_helpers as ch
 from src import orwell_engine
 
 NOT_NAMED = "NOT at the"
-RES = {"ok": True, "stopReason": "event-due", "minutes": 360, "beats": 8, "beatSeq": 9}
+RES = {"ok": True, "stopReason": "event-due", "minutes": 360, "spanWords": "six hours", "beats": 8, "beatSeq": 9}
 
 
 def _run(coro):
@@ -29,7 +29,7 @@ def _wait(monkeypatch, msg, nxt):
 def test_a_named_event_that_is_not_the_stopping_event_gets_the_line(monkeypatch):
     steer = _wait(monkeypatch, "wait until the veto ceremony", "veto competition")
     assert NOT_NAMED in steer and "veto ceremony" in steer and "stopped at the veto competition" in steer
-    assert "About 360 in-game minutes passed (6 hours)" in steer  # the elapsed time is still told
+    assert "About six hours passed (360 in-game minutes)" in steer  # the elapsed time is still told
 
 
 def test_the_engines_own_milestone_key_compares_the_same(monkeypatch):
