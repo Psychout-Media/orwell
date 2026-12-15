@@ -9496,7 +9496,9 @@ export class GameSessionAdapter implements GameSession {
     live.talkHold = cur ? { ...live.talkHold!, until, private: true } : { npc, room: here, until, private: true, scene: true as const, since: this.absHour() };
     // ORW-1604: what the talk is (the private kind of its latest such scene; a casual scene inside a private talk does not make it casual) and whom its scenes were about, for whoever walks in (engine-only)
     if (topic) live.talkHold.topic = topic;
-    if (about?.length) live.talkHold.about = [...new Set([...(live.talkHold.about ?? []), ...about])].slice(-6);
+    // ORW-1604 (change of subject): a scene that names someone is what the talk is about NOW. The talk follows its latest named subject(s) rather than piling them up, so the one it was about a while ago is no longer
+    // the one kept out, and the new one is. A scene that names no one leaves the subject as it was.
+    if (about?.length) live.talkHold.about = [...new Set(about)].slice(-6);
   }
   /** ORW-1169: who the player is in a one-to-one talk with now (a view; null when none), with what the partner asked of one who walked in, for this turn's reply. */
   private privateTalkView(): { with: NamedRef; room: string; asked: Array<{ name: string; left: boolean }>; drawnIn: string[] } | null {
@@ -9544,11 +9546,16 @@ export class GameSessionAdapter implements GameSession {
     const allied = (a: EntityId, b: EntityId): boolean => this.alliances.shared(a, b).some(knows) || this.deals.open().some((d) => d.parties.includes(a) && d.parties.includes(b) && d.parties.includes(partner));
     const mine = new Set([...this.alliances.forMember(partner), ...this.alliances.forMember(PLAYER)].map((a) => a.id));
     const e = this.rel.edge(partner, id);
+    // ORW-1604: an ALLY is also in the same bloc (the engine's own derived read, `detectBlocs`) or a high-trust bond: the holder's own (trust + affinity) / 2 of them at the bar where the engine forms an alliance.
+    const c = this.ctx();
+    const blocs = this.live ? detectBlocs({ rel: this.rel, active: this.live.active, ...(c.loyaltyOf ? { loyaltyOf: c.loyaltyOf } : {}), ...(c.allianceTie ? { tieBoost: c.allianceTie } : {}) }) : [];
+    const sameBloc = (a: EntityId, b: EntityId): boolean => blocs.some((x) => x.members.includes(a) && x.members.includes(b));
+    const trusts = (from: EntityId, to: EntityId): boolean => { const r = this.rel.edge(from, to); return (r.trust + r.affinity) / 2 >= RELATIONSHIP_CONSTANTS.thresholds.alliance; };
     return walkInTake({
       ...(hold.topic !== undefined ? { topic: hold.topic } : {}),
       isTarget: (hold.about ?? []).includes(id),
-      allyOfPartner: allied(id, partner),
-      allyOfPlayer: allied(id, PLAYER),
+      allyOfPartner: allied(id, partner) || sameBloc(id, partner) || trusts(partner, id),
+      allyOfPlayer: allied(id, PLAYER) || sameBloc(id, PLAYER) || trusts(id, PLAYER),
       partnerThreat: e.threat,
       partnerAffinity: e.affinity,
       partnerAgainst: (this.live?.agendas?.[partner]?.goals ?? []).some((g) => g.status === "active" && g.target === id && (g.kind === "get-them-out" || g.kind === "revenge" || g.kind === "long-con")),
@@ -10717,7 +10724,9 @@ export class GameSessionAdapter implements GameSession {
     this.notePairDeparture(priv ? [here, theirRoom] : [theirRoom], npc, dest);
     // ORW-836: the hold is written BEFORE the walk. The walk persists (the commit funnel runs the movement tick), and a hold written after it meant the tick seated others into the room the two were walking into.
     // ORW-1599: `since` is when the two ARRIVE (the walk's game minutes on), so the arrival window still stands at the walk's own save and the tick it may run.
-    const askedHold: NonNullable<typeof live.talkHold> = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv, since: priv && dest !== here ? now + walkMinutes(here, dest) / 60 : now };
+    // ORW-1604: the ask itself can name what the word is about (`req.about`): a living houseguest other than the two of them. That is the talk's subject from the start, before any scene of it names one.
+    const askedAbout = priv ? [...new Set(req.about ?? [])].filter((x): x is EntityId => typeof x === "string" && x !== PLAYER && x !== npc && this.isActiveNpc(x)).slice(0, 6) : [];
+    const askedHold: NonNullable<typeof live.talkHold> = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv, since: priv && dest !== here ? now + walkMinutes(here, dest) / 60 : now, ...(askedAbout.length ? { about: askedAbout } : {}) };
     live.talkHold = askedHold;
     // ORW-1599: the houseguest is placed BEFORE the player's walk. That walk persists, and in the live runtime the commit runs the movement tick right there; a houseguest still in
     // the old room then read as "the partner left" (ORW-1194), the hold was dropped mid-walk, and the tick seated others in the room the two were walking into.
