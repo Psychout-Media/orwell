@@ -36,7 +36,7 @@ describe("a houseguest is evicted a second time only after a battle-back returne
     expect(j.finalJury, "the staged season plays on to the finale").toBeDefined();
     expect(j.ballots, "the finale's ballots were fixed").toBeDefined();
     {
-      expect(j.finalJury.length, "the finale jury has no duplicate juror").toBe(new Set(j.finalJury!).size);
+      expect(j.finalJury!.length, "the finale jury has no duplicate juror").toBe(new Set(j.finalJury!).size);
       expect(j.ballots, "one ballot per distinct juror").toBe(new Set(j.finalJury!).size);
     }
   }, 180_000);
