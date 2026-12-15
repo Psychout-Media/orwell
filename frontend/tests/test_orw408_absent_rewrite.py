@@ -1,4 +1,7 @@
 """ORW-408: when the presence wall would cut a sentence (someone not in the room speaking), the reply is quietly redone once from what was shown instead; the wall still cuts a redo that is wrong again. Roles only."""
+import pytest
+
+pytestmark = pytest.mark.usefixtures("presence_wall_count_only")  # ORW-1288: these pin the streaming screen's own behaviour (the rule in count mode); the rule is live by default
 from test_a2_presence_wall import _house, _state
 from test_orw408_sentence_rewrite import CLEAN_A, TAIL, _drive, _rewrite_on  # noqa: F401
 

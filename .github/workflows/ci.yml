@@ -428,7 +428,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .wsmix
-          key: mix-season-v1-${{ matrix.seed }}-${{ hashFiles('src/**', 'tests/uat/**', 'tests/property/**', 'tests/calibration/**', 'tests/support/**', 'features/support/**', 'patches/**', 'package.json', 'package-lock.json', 'vitest.config.ts', 'vitest.sequencer.ts', 'tsconfig*.json', 'deploy/orwell-env-defaults.sh') }}
+          key: mix-season-v2-${{ matrix.seed }}-${{ hashFiles('src/**', 'tests/uat/**', 'tests/property/**', 'tests/calibration/**', 'tests/support/**', 'features/support/**', 'patches/**', 'package.json', 'package-lock.json', 'vitest.config.ts', 'vitest.sequencer.ts', 'tsconfig*.json', 'deploy/orwell-env-defaults.sh') }}
       - if: steps.played.outputs.cache-hit != 'true'
         run: npm ci
       - name: play season ${{ matrix.seed }}
@@ -436,6 +436,7 @@ jobs:
         env:
           WSMIX_SEEDS: ${{ matrix.seed }}
           WSMIX_OUT: .wsmix
+          WSMIX_REPLICAS: 2 # ORW-1630: each job plays two seasons of its seed (the guard's own game and one noise replica): whether the scripted player is still in by the late phase is luck, and four seasons left the late phase with about 100 scenes
         run: npm run test:heavy:season-mix
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

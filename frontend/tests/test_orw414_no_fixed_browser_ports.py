@@ -69,4 +69,5 @@ def test_free_port_is_free_and_not_repeated():
         assert port not in seen
         seen.add(port)
         with socket.socket() as s:
-            s.bind(("127.0.0.1", port))  # still bindable: nothing holds it
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # ORW-1606: the port is HELD by this process; a server that sets SO_REUSEADDR (as uvicorn, Node and the stdlib do) still binds it
+            s.bind(("127.0.0.1", port))

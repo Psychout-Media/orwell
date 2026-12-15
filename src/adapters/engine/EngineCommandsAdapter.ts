@@ -48,6 +48,9 @@ const MAX_FOLDS_PER_PAIR_PER_BEAT = 3;
 /** ORW-401: each further fold on an edge in one in-game window counts this fraction of the previous (1, 1/2, 1/4 ...). */
 const METER_RATIO = 0.5;
 
+/** ORW-1611 slice 2: the session's feud side-taking check (true when it applied the reaction). */
+export type FeudPitchSink = (holder: EntityId, about: EntityId, direction: string, witnesses: readonly EntityId[], parties: readonly EntityId[], wear: (from: EntityId, to: EntityId) => void) => boolean;
+
 export class EngineCommandsAdapter implements EngineCommands {
   /** Save-on-mutation hook (0030); the registry wires it to persist the user's snapshot. */
   private onPersist?: () => void;
@@ -58,8 +61,11 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** The live occupancy ground truth (0049); when unset, scenes are placeless (standalone — prior behavior). */
   private presenceProvider?: () => Occupancy | null;
   /** ORW-212: told the NPC partners of each recorded player scene (who the player is actually talking to). */
-  private sceneSink?: (partners: EntityId[]) => void;
-  setSceneSink(fn: (partners: EntityId[]) => void): void { this.sceneSink = fn; }
+  private sceneSink?: (partners: EntityId[], kind?: string, about?: EntityId[], eventId?: string) => void;
+  setSceneSink(fn: (partners: EntityId[], kind?: string, about?: EntityId[], eventId?: string) => void): void { this.sceneSink = fn; }
+  /** ORW-1604: told the kind of a scene recorded at display once its staged fold lands on it (`foldOnto`): that is where a strategy, alliance or gossip scene's kind is first known, so where it makes the talk private. */
+  private foldedSceneSink?: (partners: EntityId[], kind: string, about: EntityId[], eventId: string, aloneAtScene: boolean) => void;
+  setFoldedSceneSink(fn: (partners: EntityId[], kind: string, about: EntityId[], eventId: string, aloneAtScene: boolean) => void): void { this.foldedSceneSink = fn; }
   /** ORW-668 (0210 C2): told that the player went to the Diary Room. Carries NOTHING from the entry (no text, no subject): the wall holds by the signature. */
   private diaryVisitSink?: () => void;
   setDiaryVisitSink(fn: () => void): void { this.diaryVisitSink = fn; }
@@ -183,6 +189,13 @@ export class EngineCommandsAdapter implements EngineCommands {
     private readonly rel?: RelationshipModel,
     private readonly rng: RandomnessSource = new SeededRandom(1),
   ) {}
+
+  /**
+   * ORW-1611 slice 2: the player pitched one houseguest about another in a recorded scene (holder, about, direction, the scene's witnesses and the ones the player actually
+   * spoke with); the session decides whether it was a side taken in a feud, and calls `wear` on the edge it moves just before moving it (the played-game meter, ORW-1091).
+   */
+  private playerFeudPitch?: FeudPitchSink;
+  setPlayerFeudPitch(fn: FeudPitchSink): void { this.playerFeudPitch = fn; }
 
   /** Wire a persistence callback invoked after every state-mutating command (0030). */
   setOnPersist(fn: () => void): void {
@@ -437,10 +450,19 @@ export class EngineCommandsAdapter implements EngineCommands {
     // any phantom (different-room) witness, so a hot read can never form off a name the engine's own
     // occupancy places elsewhere. The session no-ops this outside the premiere, so it is free every other
     // turn. This is the reliable engagement signal that lets first power become reachable.
+    // ORW-1604: who the scene is about, when it names someone outside the talk (a pact's target, a statement's subject, a promise's subject, a third party a pitch is about); the session keeps it engine-only to tell
+    // who the talk must not be heard by
+    const sceneAbout = (talking: ReadonlySet<EntityId>): EntityId[] => [...new Set<EntityId>([req.pact?.target, req.statement?.about, req.statement?.object, req.statement?.tellsAbout, req.promise?.subject, ...(req.consequence?.aboutEdges ?? []).map((e) => e.about)].filter((x): x is EntityId => typeof x === "string" && x !== PLAYER && !talking.has(x) && isLiving(x)))];
     if (this.sceneSink && !foldedOnto) {
       const talking = new Set<EntityId>(namedWitnesses); talking.add(req.initiator); talking.delete(PLAYER);
       const ids = [...talking].filter(isLiving);
-      if (ids.length) this.sceneSink(ids);
+      if (ids.length) this.sceneSink(ids, req.kind, sceneAbout(talking), eventId);
+    }
+    if (this.foldedSceneSink && foldedOnto && req.kind) { // ORW-1604: the display record carried no kind, so the fold is where the talk's privacy is decided (privacy only: the display record already noted the partners)
+      const talking = new Set<EntityId>(foldedOnto.sceneParties ?? foldedOnto.witnessSet); talking.add(req.initiator); talking.delete(PLAYER);
+      const ids = [...talking].filter(isLiving);
+      // the session knows where and when that scene was shown; `aloneAtScene` is read from the stored event (it survives a restart): nobody but the two heard it
+      if (ids.length) this.foldedSceneSink(ids, req.kind, sceneAbout(talking), foldedOnto.id, foldedOnto.witnessSet.every((w) => w === PLAYER || talking.has(w)));
     }
     if (this.playerReadSink && !foldedOnto) {
       const partners = new Set<EntityId>(namedWitnesses);
@@ -579,6 +601,15 @@ export class EngineCommandsAdapter implements EngineCommands {
       if (this.playerCampaignFold && req.initiator === PLAYER) {
         for (const e of aboutEdges) {
           if (e.direction === "more-threatened" && moved.has(e.holder)) this.playerCampaignFold(e.about, e.holder);
+        }
+      }
+      // ORW-1611 slice 2: a side taken in a feud is seen by the other one, landed or not (the session gates it to a running feud the other one witnessed, with the holder one the player
+      // spoke with). One reaction per houseguest per scene (review of #4334: duplicates never stack), and the cool on their read of the player goes through the meter like every player edge.
+      if (this.playerFeudPitch && req.initiator === PLAYER) {
+        const reacted = new Set<EntityId>();
+        for (const e of aboutEdges) {
+          if (reacted.has(e.about)) continue;
+          if (this.playerFeudPitch(e.holder, e.about, e.direction, witnessSet, foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties, (from, to) => { this.wearMeter(from, to); })) reacted.add(e.about);
         }
       }
     }
