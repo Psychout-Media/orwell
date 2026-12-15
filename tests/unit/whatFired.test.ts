@@ -7,8 +7,8 @@ import { FEATURE_FLAGS } from "../../src/featureFlags";
 import { discoverFlags, discoverFeatures, commentsByFlag, tagsOf } from "../support/whatFired/discover";
 import { firstDifference, restartPoints, restartVerdict } from "../support/whatFired/compare";
 import { buildSummary, diffSummaries, renderMarkdown, assertClean, GUARD_REFERENCE, LOOP_REPEATS, type Inputs } from "../support/whatFired/report";
-import { phaseTable, UNREACHABLE_IN_SCRIPT } from "../support/whatFired/report";
-import { scrub, ALL_DEAL_KINDS, ACTIVE_SEEDS, type SeasonRecord, type TraceRow } from "../support/whatFired/player";
+import { phaseTable, UNREACHABLE_IN_SCRIPT, SCRIPT_STEPS, reachOf } from "../support/whatFired/report";
+import { scrub, ALL_DEAL_KINDS, ACTIVE_SEEDS, MEASURE_STEPS, type SeasonRecord, type TraceRow } from "../support/whatFired/player";
 
 /** ORW-729: the what-fired tool's own machinery under CI (the nightly itself never runs here). */
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -191,6 +191,13 @@ describe("what the report may print", () => {
 describe("the nightly wiring", () => {
   const wf = readFileSync(join(ROOT, ".github/workflows/what-fired-nightly.yml"), "utf8");
   const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  it("the diff baseline is the last SCHEDULED run: a hand dispatch on main (e.g. an ablate_max run) can never become the next night's previous report (ORW-1602 review)", () => {
+    const step = /- name: fetch the previous report\n([\s\S]*?)\n      - name:/.exec(wf)![1]!;
+    const lookup = step.split("\n").find((l) => /gh run list/.test(l))!;
+    expect(lookup).toMatch(/--event schedule\b/);
+    expect(lookup).toMatch(/--status completed\b/);
+  });
+
   it("runs only on a schedule or by hand: never on a pull request or a push (it must not double PR CI)", () => {
     const on = /\non:\n([\s\S]*?)\npermissions:/.exec(wf)![1]!;
     expect(on).toMatch(/schedule:/);
@@ -248,5 +255,28 @@ describe("ORW-1099: the report flags a deal kind the scripted player never got a
     expect(md1).toMatch(/ZERO: /);
     expect(md1.match(/ZERO: ([^\n]*)/)![1]).not.toContain("safety");
     expect(ALL_DEAL_KINDS).toHaveLength(10);
+  });
+});
+
+describe("ORW-1633 slice 3: for each ZERO flag the report says whether the script could reach it", () => {
+  const ablate = (zero: readonly string[]): Inputs["ablations"] => discoverFlags().map((f) => ({ envKey: f.envKey, seed: 1, fired: !zero.includes(f.envKey), divergedAt: 10, stopped: "diverged", messages: 11 }));
+  it("every scripted flag is a real flag and every step is one the measuring player counts; no flag is both scripted and unreachable", () => {
+    const known = new Set(discoverFlags().map((f) => f.envKey));
+    for (const [k, s] of Object.entries(SCRIPT_STEPS)) { expect(known.has(k), k).toBe(true); expect(UNREACHABLE_IN_SCRIPT[k], k).toBeUndefined(); for (const x of s.steps) expect(MEASURE_STEPS).toContain(x); }
+  });
+  it("the four front-end-only flags say so", () => {
+    for (const k of ["ORWELL_MEMORY_CALLBACKS", "ORWELL_GEN_COMPETITIONS", "ORWELL_NARRATION_USAGE", "ORWELL_ROOM_CANON"]) expect(reachOf(k, [])).toMatch(/^no: front-end only: /);
+  });
+  it("tells a step that ran and changed nothing from a moment that never came up, and prints it beside the ZERO", () => {
+    const seasons = [season(1, { steps: { doze: 2 } }), season(2, { steps: { doze: 1 } }), season(3)];
+    expect(reachOf("ORWELL_DOZE_BACK_TO_BED", seasons)).toBe("yes: going back to bed before the wake-up call; taken 3 times in 2 of 3 seasons and it changed nothing");
+    expect(reachOf("ORWELL_WALKIN_GROUPS", seasons)).toBe("yes, by walking in on a late talk; the moment never came up in these seasons");
+    expect(reachOf("ORWELL_SHOWRUNNER", seasons)).toBe("-");
+    const s = buildSummary(inputs({ seasons, ablations: ablate(["ORWELL_DOZE_BACK_TO_BED", "ORWELL_ROOM_CANON"]) }));
+    const md = renderMarkdown(s, diffSummaries(null, s));
+    expect(md).toContain("| can the script reach it |");
+    expect(md).toMatch(/`ORWELL_DOZE_BACK_TO_BED` .*\| yes: going back to bed before the wake-up call; taken 3 times/);
+    expect(md).toMatch(/`ORWELL_ROOM_CANON` .*\| no: front-end only: /);
+    expect(() => assertClean(md)).not.toThrow();
   });
 });

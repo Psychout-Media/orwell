@@ -141,6 +141,7 @@ import { claimText } from "../../engine/rumorMill";
 import { buildYourEdit, sceneMoment, weekMoments, weeksOfLog, type YourEditView } from "../../engine/yourEdit";
 import { rankApproaches, applyApproachCooldown, APPROACH_OWED } from "../../engine/conversation";
 import { HANGOUT, runHangOut, hangOutBedtime, hangOutPace, hangOutStopLine, minutesUntilClock, type HangOutResult } from "../../engine/hangOut";
+import { spanWords } from "../../engine/spanWords";
 import { CUNNING, LEAKY, SEEK, SPIN } from "../../engine/copresenceSpread";
 import { tieScenes, discretionCall, type PrivateTie, type DiscretionView } from "../../engine/discretion";
 import { desireFor, mostUrgent, urgency as desireUrgency, wantScale, desireForAction, goalDriven, streakHolds, nextStreak, DESIRE, type Candidate, type Desire } from "../../engine/desireClock";
@@ -1177,13 +1178,9 @@ const AGENDA_BEAT_TRIGGER: Partial<Record<string, AgendaTrigger>> = {
   "hoh-competition": "comp-result", "veto-competition": "comp-result",
 };
 
-/** ORW-477: a nap span in plain words ("about 20 minutes", "about an hour", "about 2 hours"), for the narrator's wake-up read. */
+/** ORW-477: a nap span in plain words, for the narrator's wake-up read (ORW-873: the one shared `spanWords`). */
 function napSpanWords(hours: number): string {
-  const mins = Math.max(1, Math.round(hours * 60 / 5) * 5);
-  if (mins < 60) return `${mins} minutes`;
-  if (mins === 60) return "an hour";
-  if (mins === 90) return "an hour and a half";
-  return mins % 60 === 0 ? `${mins / 60} hours` : `${Math.floor(mins / 60)} hours ${mins % 60} minutes`;
+  return spanWords(hours * 60);
 }
 
 /** ORW-1076: how warm the HOH's own read of the player (trust and affinity, averaged) must be to open the door to an uninvited knock. An ordinary stranger-neutral read clears it; a soured one does not. */
@@ -9407,16 +9404,24 @@ export class GameSessionAdapter implements GameSession {
    * lands after a restart decides the same way.
    */
   noteFoldedSceneKind(ids: readonly EntityId[], kind: string, about: readonly EntityId[], eventId: string, aloneAtScene: boolean): void {
-    if (!PRIVATE_TALK_TOPICS.has(kind)) return;
+    if (!PRIVATE_TALK_TOPICS.has(kind)) {
+      // ORW-1604: a casual scene inside a private talk still carries whom it was about (the display record sent none): the talk keeps its subject for whoever walks in
+      const only = ids.filter((i) => i !== PLAYER);
+      const inTalk = this.talkHoldNow();
+      if (about.length && only.length === 1 && inTalk?.private && inTalk.npc === only[0]) this.holdPrivateTalk(only, { about });
+      return;
+    }
     const partners = ids.filter((i) => i !== PLAYER);
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
     const cur = this.talkHoldNow();
-    if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
-    if (!aloneAtScene) return; // someone else heard it: it was never the two alone
+    // The scene must belong to THIS conversation, whether a talk is already going on or one would begin: a fold queued across turns from an earlier, ended talk must not add its subjects to (or renew) a later one with the
+    // same houseguest. So it was shown with this partner, in the room the two are in now, within the talk window.
     const shown = this.live.scenesShown?.find((x) => x.eventId === eventId);
     if (!shown || !shown.partners.includes(npc)) return;
     if (this.presence.get(PLAYER) !== shown.room || this.presence.get(npc) !== shown.room || this.absHour() - shown.hour > TALK_ALONE.sceneHours) return;
+    if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
+    if (!aloneAtScene) return; // someone else heard it: it was never the two alone
     this.holdPrivateTalk(partners, { topic: kind, about }); // begins only with the two alone in the room (the check inside)
   }
   /**
@@ -9563,6 +9568,7 @@ export class GameSessionAdapter implements GameSession {
         // one entrance per stretch, whether it lands now or the room-rate check queues it (engineMoveNpc then returns false, and the move arrives at the next settle)
         entered = true;
         if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) out.push({ id, from, to: h.room });
+        else if (!this.deferredRoomMoves.some((d) => d.id === id)) keep.push(id); // ORW-1629: refused outright (a summons, a closed door), not queued: the visitor waits for the next stretch instead of being forgotten
       }
       hold.deferred = keep;
     }
@@ -9612,7 +9618,7 @@ export class GameSessionAdapter implements GameSession {
     const partner = h && h.npc !== PLAYER ? h.npc : null;
     const present = this.companionsOfPlayer(here).filter((id) => id !== partner);
     const talking = partner ? new Set<EntityId>() : this.conversationHold();
-    const asked = req.npcIds?.length ? present.filter((id) => req.npcIds!.includes(id)) : present.filter((id) => !talking.has(id));
+    const asked = req.npcIds?.length ? present.filter((id) => req.npcIds!.includes(id)) : present.filter((id) => !talking.has(id) && live.talkHold?.joined?.[id]?.drawnIn !== true); // ORW-1604: a houseguest the partner drew into the talk is part of it: a default ask does not send them away
     if (asked.length === 0) return finish({ outcome: "nobody", answers: [] });
     const answers = asked.map((id) => ({ id, answer: this.answerPrivacyAsk(id, PLAYER, here) }));
     const stayedHere = this.companionsOfPlayer(here);
@@ -9938,6 +9944,8 @@ export class GameSessionAdapter implements GameSession {
   private walkInDone: string[] = [];
   /** ORW-473 amendment (0192): a talk among three or more (a night-owl trio, an ordinary gathering) is walked in on too. ON unless `ORWELL_WALKIN_GROUPS=0`; OFF => only a pair, byte-identical to before. */
   private walkInGroupsEnabled = flagDefaultOn("ORWELL_WALKIN_GROUPS");
+  /** ORW-1637: a strategic goal step may be a small group talk (the action's own max partners). ON unless `ORWELL_STRATEGIC_GROUPS=0`; played games only; OFF => a pair, byte-identical. */
+  private strategicGroupsEnabled = flagDefaultOn("ORWELL_STRATEGIC_GROUPS");
   private walkIn: { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: WalkInReaction; left?: true; slipped?: true }[] } | null = null;
   private walkInStamp(): { msg?: string } { const m = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1] : undefined; return m === undefined ? {} : { msg: m }; }
   private walkInThisTurn(): { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: WalkInReaction; left?: true; slipped?: true }[] } | null {
@@ -19018,6 +19026,9 @@ export class GameSessionAdapter implements GameSession {
   leveragePlayTick(knowledge: KnowledgeService): void {
     const s = this.live;
     if (!this.leveragePlaysEnabled || !s || s.playedGame !== true || !this.house) return;
+    // ORW-1646: houseguests who have only just met hold nothing over each other, so no one leans on anyone while the premiere runs. The tick simply waits (the day marker is not
+    // taken, nothing is dropped): the first tick after the premiere decides as it always did.
+    if (this.inPremiere()) return;
     const day = s.dayNumber ?? s.week;
     if (s.leveragePlaysDay === day) return;
     s.leveragePlaysDay = day;
@@ -19912,6 +19923,7 @@ export class GameSessionAdapter implements GameSession {
         ...(s.npcMindsAuthored?.culture?.rituals?.length ? { rituals: s.npcMindsAuthored.culture.rituals } : {}),
         ...(houseCulture ? { culture: houseCulture } : {}),
         ...(swingRead ? { swing: swingRead } : {}),
+        ...(!room && this.strategicGroupsEnabled && s.playedGame === true ? { groupTalks: true } : {}),
         ...(!room && habitsOf.get(id) ? { pairHabits: habitsOf.get(id)! } : {}),
         ...(!room && this.courtView(id, s.hoh) ? { court: this.courtView(id, s.hoh)! } : {}),
         ...(!room && this.nightOwlsEnabled && s.playedGame === true ? { nightOwl: { playerUp: playerUp } } : {}),
@@ -22853,6 +22865,14 @@ export class GameSessionAdapter implements GameSession {
           if (this.desireClockEnabled) {
             // A8: the NPC whose own desire clock has crossed its threshold approaches (no flat roll); recorded for the hours-based cooldown.
             const hit = approachOpen && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) ? this.desireApproach(awakeNpcs()) : null; // ORW-1319: a wait never raises a second approach on a player turn that already had one
+            // ORW-1647: before the first ceremony beat the desire clock has no want to act on (its "check-in" urge never reaches the threshold, and it waits for that beat), so the A22
+            // Day-1 social morning (approachOpen && !started) never yielded an approach with the desire clock on, as shipped. There the morning keeps the open hang-out's flat approach
+            // roll A22 was built with: never on a stated wait, never twice on one player turn, and only while the window is open.
+            if (!hit && approachOpen && !started && !statedWait && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) && r.next() < HANGOUT_APPROACH_P) {
+              const ids = awakeNpcs();
+              const top = ids.length > 0 ? rankApproaches(PLAYER, ids, this.rel, r, undefined, this.approachBiasHook(PLAYER), this.grudgeStanceHook(PLAYER))[0] : undefined;
+              if (top) { this.noteApproach(top.npc, "check-in"); delete live.approachHeld; return { npc: this.nameOf(top.npc), desire: "check-in" }; }
+            }
             if (!hit) return null;
             this.noteApproach(hit.npc, hit.desire, hit.capped, hit.q);
             if (hit.capped) { if (live.playedGame === true) live.approachHeld = true; return null; } // ORW-423: the want is spent (3 h cooldown), the player is not stopped; ORW-452: narration-only held flag, as the conversation tick
@@ -22934,7 +22954,7 @@ export class GameSessionAdapter implements GameSession {
         if (applied !== a) { clamp = { clamped: true, ...(typeof a === "number" && Number.isFinite(a) ? { maxBeatsAsked: a } : {}), maxBeatsApplied: applied }; this.noteInputRefusal("hangout-clamped"); }
       }
       return {
-        ok: true, stopReason: result.stopReason, beats: result.beats, minutes: result.minutes, stopLine, ...(clamp ?? {}),
+        ok: true, stopReason: result.stopReason, beats: result.beats, minutes: result.minutes, ...(result.minutes > 0 ? { spanWords: spanWords(result.minutes) } : {}), stopLine, ...(clamp ?? {}),
         ...(result.detail ? { detail: result.detail } : {}),
         ...(live.timeOfDay ? { timeOfDay: live.timeOfDay } : {}),
         beatSeq: this.beatSeq,

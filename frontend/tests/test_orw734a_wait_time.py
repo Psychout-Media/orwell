@@ -93,7 +93,8 @@ def test_the_engine_wrapper_sends_untilClock(monkeypatch):
 
 
 def test_the_narrator_is_told_the_elapsed_time_in_hours_and_minutes():
-    steer = ch._hang_out_steer({"ok": True, "stopReason": "max-beats", "minutes": 150})
-    assert "150 in-game minutes" in steer and "2 hours 30 minutes" in steer
-    assert "1 hour" in ch._hang_out_steer({"ok": True, "stopReason": "max-beats", "minutes": 60})
-    assert "45 in-game minutes" in ch._hang_out_steer({"ok": True, "stopReason": "max-beats", "minutes": 45})
+    # ORW-873: the words are the engine's (`spanWords` on the hangOut result); the steer tells them first, the minutes beside them
+    steer = ch._hang_out_steer({"ok": True, "stopReason": "max-beats", "minutes": 150, "spanWords": "two and a half hours"})
+    assert "About two and a half hours passed (150 in-game minutes)" in steer
+    assert "About an hour passed" in ch._hang_out_steer({"ok": True, "stopReason": "max-beats", "minutes": 60, "spanWords": "an hour"})
+    assert "45 in-game minutes" in ch._hang_out_steer({"ok": True, "stopReason": "max-beats", "minutes": 45, "spanWords": "45 minutes"})
