@@ -167,3 +167,52 @@ export function breaksIn(s: BreakInSheet, jitter = 0): boolean {
   const will = TALK_BREAK_IN.bold * clamp01(s.boldness) + TALK_BREAK_IN.press * press + TALK_BREAK_IN.stake * stake + jitter;
   return will >= TALK_BREAK_IN.bar;
 }
+
+/**
+ * ORW-1603 (ORW-1535 slice 2). A houseguest who has broken in on the player's private word may try to take the partner away ("can I borrow her a minute?"): they must be bonded to the partner AND read the talk as a
+ * threat to that bond (they fear the player, or do not like them). The partner then decides from their own reads of the two: the stronger bond wins, and a private word in progress weighs a little for staying.
+ * Pure: no state, no rng, no I/O; the caller passes keyed jitter from its own side streams. Nothing here is ever shown to the player.
+ */
+export const TALK_PULL_AWAY = {
+  /** Their will to pull must clear this. */
+  bar: 0.5,
+  bold: 0.25,
+  bond: 0.4,
+  fear: 0.4,
+  /** The mean affinity/trust at which a bond begins to count, and at which it is as close as it gets. */
+  bondFloor: 0.25,
+  bondFull: 0.75,
+  /** The weight of a private talk already under way, for the partner staying. */
+  talkWeight: 0.08,
+  jitter: 0.08,
+} as const;
+
+export interface PullAwaySheet {
+  /** How close the one who broke in is to the partner (their own read: mean of affinity and trust), 0..1. */
+  bondToPartner: number;
+  /** The threat they feel from the player, 0..1. */
+  threatFromPlayer: number;
+  /** How much they like the player, 0..1. */
+  affinityToPlayer: number;
+  boldness: number;
+}
+
+/** Does the one who broke in try to take the partner away? Needs a bond above the floor AND a worry about the talk; neither alone is enough. */
+export function pullsPartnerAway(s: PullAwaySheet, jitter = 0): boolean {
+  const bond = clamp01((clamp01(s.bondToPartner) - TALK_PULL_AWAY.bondFloor) / (TALK_PULL_AWAY.bondFull - TALK_PULL_AWAY.bondFloor)); // houseguests' reads of each other sit low: a bond starts at the floor and is as close as it gets at the full mark
+  const fear = Math.max(Math.max(0, clamp01(s.threatFromPlayer) - 0.5), Math.max(0, 0.5 - clamp01(s.affinityToPlayer))) * 2;
+  if (bond <= 0 || fear <= 0) return false;
+  return TALK_PULL_AWAY.bold * clamp01(s.boldness) + TALK_PULL_AWAY.bond * bond + TALK_PULL_AWAY.fear * fear + jitter >= TALK_PULL_AWAY.bar;
+}
+
+export interface PartnerChoiceSheet {
+  /** The partner's own read of the one who broke in (mean of affinity and trust), 0..1. */
+  toPuller: number;
+  /** The partner's own read of the player, 0..1. */
+  toPlayer: number;
+}
+
+/** Does the partner go with them? The stronger bond decides; the talk under way weighs a little for staying. */
+export function partnerGoesWith(s: PartnerChoiceSheet, jitter = 0): boolean {
+  return clamp01(s.toPuller) + jitter > clamp01(s.toPlayer) + TALK_PULL_AWAY.talkWeight;
+}
