@@ -14,6 +14,14 @@ BUNK = dict(NAMES, **{"bedroom-b": "the Bunk Room"})
 NOACT = [{"name": "noAction", "arguments": {}}]
 
 
+def MV(*rooms):
+    return [{"name": "moveTo", "arguments": {"rooms": list(rooms)}}]
+
+
+def CB(room, kind="any"):
+    return [{"name": "claimBed", "arguments": {"room": room, "kind": kind}}]
+
+
 def ctx(here="kitchen", names=NAMES):
     return {"here": here, "people": ["Levi Stone"], "room_names": names}
 
@@ -26,14 +34,15 @@ def run(text, calls, **kw):
 
 @pytest.mark.parametrize("text,room", [("Lets check out barrel", "bedroom-c"), ("lets go to the Barrel", "bedroom-c"), ("I will head to Blossom", "bedroom-a"),
                                        ("I am going into Press", "bedroom-b")])
-def test_a_room_said_by_its_display_name_moves_even_when_the_model_says_noAction(text, room):
-    d = run(text, NOACT, here="kitchen")
+def test_a_room_said_by_its_display_name_moves_when_the_model_calls_it(text, room):
+    """ORW-1300: the plain-words floor under a noAction is gone (a pattern no longer commits what the model did not); the model's own call on a themed name is grounded and commits."""
+    d = run(text, MV(room), here="kitchen")
     assert d["acts"] == [("moveTo", {"room": room})], d
 
 
 def test_the_bunk_room_resolves_by_its_display_name_spaced_or_not():
     for text in ("lets check out the bunk room", "lets check out the bunkroom"):
-        assert run(text, NOACT, names=BUNK)["acts"] == [("moveTo", {"room": "bedroom-b"})], text
+        assert run(text, MV("bedroom-b"), names=BUNK)["acts"] == [("moveTo", {"room": "bedroom-b"})], text
 
 
 def test_the_model_naming_the_themed_room_is_grounded():
@@ -43,19 +52,20 @@ def test_the_model_naming_the_themed_room_is_grounded():
 
 @pytest.mark.parametrize("text", ["I think I'll chose a bed in here", "I will grab a bed in Barrel"])
 def test_a_bed_in_the_room_they_stand_in_or_name_is_claimed(text):
-    d = run(text, NOACT, here="bedroom-c")
+    d = run(text, CB("bedroom-c"), here="bedroom-c")
     assert d["acts"] == [("claimBed", {"room": "bedroom-c", "kind": "any"})], d
 
 
 def test_a_bed_in_a_named_bedroom_from_elsewhere_moves_then_claims():
-    d = run("I will grab a bed in Barrel", NOACT, here="kitchen")
+    d = run("I will grab a bed in Barrel", MV("bedroom-c") + CB("bedroom-c"), here="kitchen")
     assert d["acts"] == [("moveTo", {"room": "bedroom-c"}), ("claimBed", {"room": "bedroom-c", "kind": "any"})]
 
 
 @pytest.mark.parametrize("text", ["Lets go look at the different bedrooms", "Im going to go pick a bed. Maybe the bunkroom?"])
-def test_going_to_look_at_the_bedrooms_actually_moves_to_a_bedroom(text):
-    d = run(text, NOACT, here="kitchen")
-    assert d["acts"] == [("moveTo", {"room": "bedroom-a"})], d
+def test_going_to_look_at_the_bedrooms_is_not_guessed_into_one_bedroom(text):
+    """ORW-1300: 'the bedrooms' names no one room, and no pattern picks one: act-first commits nothing (a room the words do not name is dropped) and the reading, which reads places by meaning, owns it."""
+    d = run(text, MV("bedroom-a"), here="kitchen")
+    assert d["acts"] == [], d
 
 
 @pytest.mark.parametrize("text", ["Should I check out barrel?", "I don't want to go to Barrel", "Dana says lets check out barrel", "Nice to meet you all, my name is Ryne."])
@@ -115,7 +125,7 @@ def test_noAction_hands_the_message_to_the_ordinary_parser(monkeypatch):
 def test_the_slot_reads_the_themed_names_from_this_turns_whereabouts(monkeypatch):
     """The turn's framing has not pinned the names yet when this slot runs: they come from the whereabouts it just read."""
     eng = _Eng(names=NAMES)
-    ok, moved = _slot("Lets check out barrel", NOACT, monkeypatch, eng)
+    ok, moved = _slot("Lets check out barrel", MV("bedroom-c"), monkeypatch, eng)
     assert ok is True and moved == ["bedroom-c"]
     assert eng.calls[0][2] == ["move", "bed"]
 
@@ -136,22 +146,19 @@ def test_move_tool_is_restored_when_act_first_committed_nothing(monkeypatch):
 def test_a_themed_bedroom_said_in_full_moves_on_noAction():
     # ORW-1081: the engine's names read "the mirage bedroom"; the word "bedroom" in it is not a plain name of bedroom C
     full = dict(NAMES, **{"bedroom-c": "the mirage bedroom"})
-    assert run("Let's check out the mirage bedroom.", NOACT, names=full)["acts"] == [("moveTo", {"room": "bedroom-c"})]
+    assert run("Let's check out the mirage bedroom.", MV("bedroom-c"), names=full)["acts"] == [("moveTo", {"room": "bedroom-c"})]
 
 
-def test_orw1300_gates_off_reaches_the_model_on_a_message_the_cue_check_skips():
-    """ORW-1300: gates=False (a turn the reading read) - the SAME context and message the cue check skips with gates on still reaches the model round; the gates flag is the only variable."""
+def test_orw1300_a_message_with_no_cue_still_reaches_the_model():
+    """ORW-1300: the cue check is gone: a message that names no room, person or act word is still read by the model round (its noAction commits nothing)."""
     seen = []
 
     async def call(**k):
         seen.append(1)
         return NOACT
 
-    text = "right then, time I got some rest"
-    skipped = asyncio.run(af.decide(text, ROOMS, ctx=ctx(), fence="", call=call))
-    assert skipped["outcome"].startswith("skipped") and not seen, skipped
-    open_ = asyncio.run(af.decide(text, ROOMS, ctx=ctx(), fence="", call=call, gates=False))
-    assert seen and not open_["outcome"].startswith("skipped"), open_
+    d = asyncio.run(af.decide("right then, time I got some rest", ROOMS, ctx=ctx(), fence="", call=call))
+    assert seen and d["outcome"] == "noAction", d
 
 
 def test_orw1300_a_sleep_offered_is_committed_from_the_model_round_with_the_gates_off():
@@ -159,5 +166,5 @@ def test_orw1300_a_sleep_offered_is_committed_from_the_model_round_with_the_gate
     async def call(**k):
         return [{"name": "turnIn", "arguments": {}}]
 
-    d = asyncio.run(af.decide("I am going to bed now, goodnight", ROOMS, ctx=dict(ctx(), sleep_ok=True), fence="", call=call, gates=False))
+    d = asyncio.run(af.decide("I am going to bed now, goodnight", ROOMS, ctx=dict(ctx(), sleep_ok=True), fence="", call=call))
     assert d["acts"] and d["acts"][0][0] == "turnIn", d
