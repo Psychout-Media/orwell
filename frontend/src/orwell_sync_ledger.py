@@ -71,6 +71,10 @@ logger = logging.getLogger(__name__)
 LEDGER_PATH = Path(DATA_DIR) / "orwell_sync_ledger.json"
 
 _LOCK = threading.Lock()
+#: ORW-1594: the ledger FILE has its own lock. `_LOCK` guards only the in-memory maps and is taken on the event loop (`turn_open` from the background
+#: portrait / card-repair ticks); a read or atomic rewrite of the file under `_LOCK` made one slow disk freeze the whole front end (dev 12-10: 10 to 135 s
+#: loop stalls held by `turn_open`). File I/O happens under `_FILE_LOCK` only, and never while `_LOCK` is held.
+_FILE_LOCK = threading.Lock()
 
 # Bounded retention: keep at most this many turn entries PER USER (drop oldest).
 _MAX_PER_USER = 200
@@ -736,6 +740,7 @@ def record_unledgered_turn(user: str | None, *, session: Any = None, reason: str
             entry["drivenBy"] = "error"  # ORW-1143: a turn that died is its own driver, never read as narrator / belt / none
         with _LOCK:
             _UNLEDGERED[k] = _UNLEDGERED.get(k, 0) + 1
+        with _FILE_LOCK:
             data = _load()
             bucket = data.get(k)
             bucket = bucket if isinstance(bucket, list) else []
@@ -805,8 +810,9 @@ def get_forced_choice_totals(user: str | None) -> dict[str, dict[str, int]]:
             e["honored"] += counts["honored"]
             e["ignored"] += counts["ignored"]
 
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(k)
+    with _LOCK:
         pending = {t: dict(c) for t, c in (_PENDING_FORCED.get(k) or {}).items()}
         parked_f = {t: dict(c) for t, c in (_PARKED_FORCED.get(k) or {}).items()}
     if isinstance(bucket, list):
@@ -1009,7 +1015,7 @@ def get_driver_totals(user: str | None) -> dict[str, Any]:
     ``beltDrivenTurns`` (a belt committed a change this turn), the split ``narratorOnly`` / ``beltOnly`` / ``both`` / ``none``, and the two rates
     (0..1, None with no turns). Recomputed from each row's tools and belts, so rows written before the field existed count too."""
     k = _key(user)
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(k)
     split = {"narrator": 0, "belt": 0, "both": 0, "none": 0, "plan": 0}
     n = af = flow = unl = pt = err = 0
@@ -1061,14 +1067,14 @@ def accuracy_report(user: str | None, session: str | None = None) -> dict:
     ``unvoicedEngineEventTurns`` (the existing 'not voiced' re-ground belts; the share voiced the same turn is NOT measured, because the number of engine events in the
     player's room is not recorded, so ``voicedRate`` says so); ``ttfwMedianMs`` from the timing file (all users: it is not recorded per user); ``unreadableRows``.
     Rows written before a field existed count as zero for it."""
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(_key(user))
     return _report_from_rows(bucket if isinstance(bucket, list) else [], session)
 
 
 def accuracy_reports_all() -> list[tuple[str, str, dict]]:
     """ORW-1252: ``(user, season session, report)`` for every user and season in the retained ledger, oldest user key first."""
-    with _LOCK:
+    with _FILE_LOCK:
         data = _load()
     return _acc.reports_all(data, _ttfw_path())
 
@@ -1085,8 +1091,9 @@ def get_belt_totals(user: str | None) -> dict[str, int]:
     was this session" read. Per-user scoped; a missing/corrupt store answers {}."""
     k = _key(user)
     totals: dict[str, int] = {}
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(k)
+    with _LOCK:
         pending = dict(_PENDING_BELTS.get(k) or {})
         parked_b = dict(_PARKED_BELTS.get(k) or {})
     if isinstance(bucket, list):
@@ -1381,7 +1388,7 @@ def record_turn(
                     reason += f" [engine bump causes: {_describe_causes(expl)}]"
                 _emit_dropped_fold(user, reason, beat_gap=gap, stale=entry["staleRejections"])
         try:
-            with _LOCK:
+            with _FILE_LOCK:
                 data = _load()
                 bucket = data.get(k)
                 if not isinstance(bucket, list):
@@ -1452,7 +1459,7 @@ def amend_cut_ledger(user: str | None, turn_tok: Any, rule: str, chars: int) -> 
         tok = str(turn_tok or "")
         if not tok.startswith("t") or not tok[1:].isdigit():
             return False
-        with _LOCK:
+        with _FILE_LOCK:
             data = _load()
             bucket = data.get(_key(user))
             if not isinstance(bucket, list) or not bucket or not isinstance(bucket[-1], dict):
@@ -1483,7 +1490,7 @@ def get_recent(user: str | None, limit: int = 50) -> list[dict]:
         n = 50
     if n <= 0:
         return []
-    with _LOCK:
+    with _FILE_LOCK:
         bucket = _load().get(_key(user))
     if not isinstance(bucket, list):
         return []
@@ -1577,6 +1584,7 @@ def clear(user: str | None) -> None:
         _PARKED_BELTS.pop(k, None)
         _PARKED_FORCED.pop(k, None)
         _LAST_BEAT_AFTER.pop(k, None)
+    with _FILE_LOCK:
         data = _load()
         if k in data:
             del data[k]
