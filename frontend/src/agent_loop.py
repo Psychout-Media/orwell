@@ -4688,14 +4688,6 @@ def _resolve_belt_endpoint(owner, fallback_url, fallback_model, fallback_headers
     way (once per turn), and on ANY miss fall back to the narration params so a belt still fires — the
     correction is never dropped, only its extraction moves to the cheap model."""
     try:
-        # ORW-1073: the update health-check turn is a synthetic user with no endpoints and a stub model; it never fires a belt, so its
-        # "unresolved" was a false RED once per restart on dev (prod showed 0 only because it checks nothing there).
-        from src.health_turn import HEALTH_USER
-        if owner == HEALTH_USER:
-            return fallback_url, fallback_model, fallback_headers
-    except Exception:  # failsoft-ok: the guard only silences a synthetic turn; a real owner falls through to the resolver
-        pass
-    try:
         from src.endpoint_resolver import resolve_endpoint
         url, model, headers = resolve_endpoint("utility", owner=owner)
         if url and model:
@@ -4711,7 +4703,16 @@ def _resolve_belt_endpoint(owner, fallback_url, fallback_model, fallback_headers
 
 def _belt_endpoint_soft_fail(owner, err) -> None:
     """ORW-1073: the belts fell back to the narration model. One counted soft failure (the shared #1599 recorder: a WARN line first, then the admin
-    status page), corrected by the fallback itself. Never raises."""
+    status page), corrected by the fallback itself. Never raises.
+    ORW-1073 / ORW-1593: a synthetic owner (the update health turn, the app's internal/system stamps) has no endpoints of its own, so its miss is not counted; it
+    still resolves the utility tier like anyone else, and only this report is skipped."""
+    try:
+        from src.health_turn import is_synthetic_owner
+        if is_synthetic_owner(owner):
+            logger.debug("[orwell] utility belt endpoint unresolved for synthetic owner %s (not counted)", owner)
+            return
+    except Exception:  # failsoft-ok: the guard only silences a synthetic turn; a real owner falls through to the report
+        pass
     try:
         from src import log_rings
         log_rings.record_soft_failure("belts:utility-unresolved", err, corrected="belts ran on the narration model (costlier extraction)", user=owner)
