@@ -1,6 +1,6 @@
 # 0129 — The jury house (living with the evicted: perspectives, Q&A, and an informed vote)
 
-> **Status:** 🏗️ **Partially built: slices 1–5** (roster projection, jurors voiced from their own knowledge, the `askJuror` lever, the informed `juror-vote` card — slice 4 confirmed as built, no regard shown (coordinator 2026-12-13, ORW-1609) — and jury gossip, ORW-1609) — see §9; the roundtable pending. Authored during the 0046 PO review (2026-07-13) (PO: "write
+> **Status:** 🏗️ **Partially built: slices 1–6** (roster projection, jurors voiced from their own knowledge, the `askJuror` lever, the informed `juror-vote` card — slice 4 confirmed as built, no regard shown (coordinator 2026-12-13, ORW-1609) — jury gossip and the jury roundtable, ORW-1609) — see §9; only the jurors-approach BDD scenario stays `@pending`. Authored during the 0046 PO review (2026-07-13) (PO: "write
 > the spec for this and build later again"). **Expands 0046** (player eviction & the juror's seat) and pairs
 > with its **ceremonies-as-broadcast** knowledge model. Today an evicted player on the jury watches a paced,
 > Vault-safe **broadcast** of the remaining weeks — *alone*. This spec adds the **jury house**: the other
@@ -56,7 +56,7 @@ carries into their 0037 finale vote. Losing stays engaging, and the vote stops b
 **Out:** the finale vote *mechanic* itself (0037 — unchanged; this feeds the player's read, it doesn't change
 the validated seam); the broadcast knowledge model (0046 — reused, not replaced); NPC-juror **vote formation**
 (the show's roundtable also moves *other* jurors' votes — that is **calibration-sensitive** and is called out
-as an **optional flagged sub-scope / deferred follow-on** in §4, not the core of this feature); changing how (ORW-618)
+as an **optional flagged sub-scope** in §4, not the core of this feature; built and shipped ON as slice 6, ORW-1609); changing how (ORW-618)
 NPCs are evicted (0045).
 
 ## 4. Design
@@ -83,8 +83,8 @@ NPCs are evicted (0045).
   projection + player-facing narration** that touches **no seeded state** — so it is **calibration-neutral by
   construction** (byte-identical seeded spine, like the 0125 projection). The **optional sub-scope** — letting
   the jury-house deliberation **nudge other jurors' finale votes** (a real BB roundtable effect) — *does* move
-  the seeded finale, so it ships **default-off** behind `ORWELL_JURY_ROUNDTABLE` with a `juryReach`/finale
-  re-check, or is deferred entirely. The core needs no flag. (ORW-618)
+  the seeded finale, so it sits behind `ORWELL_JURY_ROUNDTABLE` with a `juryReach`/finale
+  re-check. The core needs no flag. (ORW-618) *(Amended 2026-12-13, ORW-1609: built and shipped ON, gated on the re-check being in band; see §9 slice 6.)*
 - **Vault Wall.** Everything a juror can share is broadcast + their own pre-eviction memory + jury gossip — no
   live scheme, no confessional, no number crosses (canary-tested). The player's own jury-house talk has **no
   pathway back into the still-playing house** (the jurors are sequestered; nothing they say to the player
@@ -105,12 +105,12 @@ player asks a juror a question → narrator answers in that juror's voice, groun
 new evictee joins → jury-house picture updates (their fresh pre-eviction read + shared broadcast)
 the deliberation informs the player's 0037 finale juror vote (mechanic UNCHANGED)
 core = projection + narration ⇒ calibration-neutral (no seeded mutation);
-optional ORWELL_JURY_ROUNDTABLE (default off) = NPC-juror vote nudging (calibration-sensitive; juryReach re-check) — deferred
+ORWELL_JURY_ROUNDTABLE (built ORW-1609, default ON) = NPC-juror vote nudging (calibration-sensitive; juryReach re-check)
 ```
 
 ## 6. Definition of Done (when built)
 
-> **Status (AMEND 2026-12-13):** slices 1–4 are built and unit-tested (roster with bearing, jurors voiced from their own knowledge, `askJuror`, the finale juror-vote card). Slice 4 is confirmed as built, with no regard on the card (coordinator 2026-12-13, ORW-1609). Since built: rolling updates as new evictees arrive and the ceremony catch-up (ORW-745 / ORW-1390), and jury gossip (slice 5, ORW-1609). **Still @pending:** the jurors-approach scenario (ORW-1390's unit gate covers the approach). **Not built:** the roundtable (`ORWELL_JURY_ROUNDTABLE`, does not exist yet; ORW-1609). Boxes stay unticked until each item is verified in a live game. (ORW-745)
+> **Status (AMEND 2026-12-13):** slices 1–4 are built and unit-tested (roster with bearing, jurors voiced from their own knowledge, `askJuror`, the finale juror-vote card). Slice 4 is confirmed as built, with no regard on the card (coordinator 2026-12-13, ORW-1609). Since built: rolling updates as new evictees arrive and the ceremony catch-up (ORW-745 / ORW-1390), jury gossip (slice 5, ORW-1609), and the roundtable (`ORWELL_JURY_ROUNDTABLE`, slice 6, ORW-1609, default ON). **Still @pending:** the jurors-approach scenario (ORW-1390's unit gate covers the approach). Boxes stay unticked until each item is verified in a live game. (ORW-745)
 
 - [ ] **The jury is a room:** while a juror, the player sees the other jurors and can talk to any of them;
       jurors also approach the player.
@@ -124,7 +124,7 @@ optional ORWELL_JURY_ROUNDTABLE (default off) = NPC-juror vote nudging (calibrat
       player (extend the 0001 canary to the jury-house projection); jurors share only broadcast + own memory +
       jury gossip; no number crosses; the player's jury-house talk reaches no active houseguest.
 - [ ] **Calibration-neutral core:** the seeded spine (juryReach/gradient/UAT/golden) is **byte-identical**
-      (the core mutates no seeded state); any NPC-vote-nudging is behind default-off `ORWELL_JURY_ROUNDTABLE`.
+      (the core mutates no seeded state); the NPC-vote-nudging roundtable is behind `ORWELL_JURY_ROUNDTABLE`, shipped ON (slice 6, ORW-1609), and `=0` restores the finale byte-identical.
 - [ ] Seed-deterministic; name-agnostic (roles only — juror/evictee/finalist); restart mid-jury-house resumes
       (0030); `0129` added to `cucumber.cjs`; `npm test` green.
 
@@ -135,7 +135,7 @@ and hands the enriched read to **0037** (the finale juror vote, unchanged). Reus
 (each juror's shareable knowledge is already witness-bounded), the **0036/0049** social-approach seam (the
 Q&A), the recorded eviction **manner** (0037/0014), and **0038** belief/gossip (jurors hold biased,
 contradictory reads). Under **0001** (Vault Wall) and **0030** (restart), framed by **0018/momentPrompts**.
-The optional roundtable sub-scope touches the finale calibration (juryReach), hence its default-off flag.
+The roundtable sub-scope touches the finale calibration (juryReach), hence its own flag (`ORWELL_JURY_ROUNDTABLE`, shipped ON with the juryReach / finale re-check in band; slice 6, ORW-1609).
 
 ## 8. Implementer-ready (Definition of Ready) — when scheduled
 
@@ -153,12 +153,12 @@ The optional roundtable sub-scope touches the finale calibration (juryReach), he
   roster; hand off to 0037 at the finale.
 - FE: a jury-house social surface (reuse the live social-approach UI, scoped to jurors) + the Q&A path through
   the existing agent-tool social seam; the `_auto_record_scene` belt covers model under-call.
-- **Optional (deferred, flagged):** `ORWELL_JURY_ROUNDTABLE` — jury-house deliberation nudges NPC jurors' (ORW-618)
-  finale votes; default-off, `juryReach`/finale re-check; byte-identical off.
+- **Built (slice 6, ORW-1609):** `ORWELL_JURY_ROUNDTABLE` — jury-house deliberation nudges NPC jurors' (ORW-618)
+  finale votes; shipped ON, measured by the `juryReach`/finale re-check; byte-identical with `=0`.
 - **Tests:** `tests/unit/juryHouse.test.ts` (roster, per-juror shareable-knowledge bounding, the Vault canary,
   contradiction-between-jurors, restart-resume) + `docs/features/0129-*.feature` → `cucumber.cjs`.
 
-**Open decision (deferred to build time):** whether to ship the optional NPC-juror-vote roundtable effect at (ORW-825)
+**Decided (coordinator ruling 2026-12-13, ORW-1609): the roundtable ships, ON (§9 slice 6).** The original open decision was whether to ship the optional NPC-juror-vote roundtable effect at (ORW-825)
 all, or keep 0129 purely the player's *experience* (perspectives + Q&A + informed own-vote). Spec ships the
 experience as the core; the vote-nudging is flagged and optional.
 
@@ -177,7 +177,7 @@ read-only determinism). The existing 0100 `juryHouse.ts` is the grudge book (a d
 
 **Slice 5 (built, ORW-1609) — jury gossip: the broadcast and the newcomer's read reach the jurors' own sets.** A juror's knowledge no longer stops growing at their eviction. Once per new juror's arrival (inside the 0100 stretch; played games, under `ORWELL_JURY_HOUSE`, no new flag) the newcomer brings the house's news, like the show: (1) each juror already seated is told, through the newcomer (`told-by:<newcomer>`, a hidden juror-to-juror telling), the PUBLIC ceremony results they missed (the broadcast record between their own seat and the newcomer's; the most recent `JURY_GOSSIP.newsLines`; lineage `jury-news:<event>`, so each is held once). (2) The newcomer's own freshest house reads (`JURY_GOSSIP.readsPerArrival`; what they witnessed or were told before THEIR eviction; never the Diary Room class, a sealed ballot attribution, a reputation belief or another jury-house lineage) start spreading through the jury-house graph by retelling (0038 `diffuseGossip`: each hop less sure and drifting). This is the one way a juror learns what the house did after they left: from a later juror who was there, never from the live house directly. The player is never a node: a spread read reaches the player only when a juror chooses to say it (`askJuror`), which skips the public news (the player has the broadcast catch-up). No relationship fold, so no edge moves and the finale vote is untouched; its own seeded side stream `jury-gossip:<seed>:<stretch>`, the 0100 and 0189 streams unchanged. Each juror's seat is stamped once (`live.juryGossip.seatedAt`, the event-record length at the beat that seated them). A double eviction seats two newcomers by one beat and runs two stretches: both bring the news, one stretch each, in seat order and then eviction order, so the earlier one's reads spread too (Coordinator default, review of #4323; no rng picks a teller). The season's first juror has nobody to tell. A save from before jury gossip already has jurors seated and no record: those seats are a baseline (`live.juryGossip.baseline`) that never tells and is not caught up (their true seat is unknown); only a later arrival tells. The baseline is set when the save is LOADED (`baselineRestoredJurySeats`, from the jurors seated in the save), so a juror the first commit after the load seats is a newcomer who tells and hears (review of #4323/#4335). A newcomer's starting reads are only what they held before the jury house could tell them anything (`live.juryGossip.heldAt`, counted at their first stretch, before any telling in it), so in a double eviction the second newcomer starts their own reads, never what the first told them a stretch earlier. Played proof: `tests/uat/realPathJuryGossip1609.test.ts`; unit: `tests/unit/juryGossipArrivals1609.test.ts` (the double eviction, the pre-feature save, and every excluded class); BDD: the "rolling updates" scenario, which stops before the arrival and drives it in the When.
 
-**Still to come:** the roundtable (NPC vote nudging) behind `ORWELL_JURY_ROUNDTABLE` (ORW-618, ORW-1609); coordinator ruling 2026-12-13: build it and ship it on once the juryReach and finale re-check is in band, as its own PR after jury gossip.
+**Slice 6 (built, ORW-1609) — the jury roundtable (`ORWELL_JURY_ROUNDTABLE`, default ON; coordinator ruling 2026-12-13: ship it on once the juryReach and finale re-check is in band).** Before the finale vote the NPC jurors talk it out, like the show: each NPC juror's margin between the two finalists (their lean for one minus the other, the vote's own terms, before any talk) moves by `JURY_ROUNDTABLE.pull` of the mean margin of the jurors they actually talk to (the jury-house graph: symmetric affinity over `JURY_HOUSE.affinityEdge`), capped at `JURY_ROUNDTABLE.cap` — sized under a single grievance manner, so the room sharpens a read and never overrides how the game went for that juror (chosen from that bound, not fitted to any band). One round, every juror read from the same pre-talk margins (order-free); no rng, so the finale's draws are unchanged in number and order. The player-juror is neither moved nor a voice in the room (their read is their own, ADR 0003); a juror with no one they talk to is unmoved. The shift is a fifth named part (`roundtable`) of the hidden jury-vote WHY. This DOES move the seeded finale (the calibration-sensitive sub-scope of §4): `=0` restores the finale vote byte-identical, and the standard `juryReach` / gradient / UAT lanes now measure it ON. `roundtableNudges` in `liveSeason.ts`; gate `tests/unit/juryRoundtable1609.test.ts` + the BDD roundtable scenario.
 
 **HELD for Ryne (not built, default chosen):** whether a juror-player may skip/watch through the jury house or leave it (ORW-763)
 early. Default per his rulings: jurors are sequestered through the finale; there is no skip/watch for jurors.
