@@ -74,7 +74,7 @@ function check(at: Stop, p: Pull): void {
 
 describe("a houseguest who broke in takes the partner away, if the partner agrees (played season)", () => {
   // ORW-1645 / ORW-1198: no fixed seed list. A pull is a moment only the houseguests make (a break-in by one bonded to the partner, then the partner's own choice), so it is scanned for; a season that never reaches the
-  // eviction morning is skipped. ONE scan for any pull of either kind (hint 2, the default bound, sandbox `wf-<seed>`): a 'went' is rare (a few percent of seasons) and a scan that needs one stops being reachable when the
+  // eviction morning is skipped. ONE scan for any pull of either kind (hint 16 then 2, the default bound, sandbox `wf-<seed>`): a 'went' is rare (a few percent of seasons) and a scan that needs one stops being reachable when the
   // played seasons shift, so this file checks whichever kinds the season shows. The rare branch and the player's-words flip are proven in the unit lane, on a prepared close case driven through the same session code
   // (tests/unit/talkPullAwayWired1603.test.ts): went end to end (same other room, no hold left, the witnessed event, the narrator's takeAway), the same case going without the words and staying with them, and a partner never asked unmoved.
   const shown: number[] = [];
@@ -86,7 +86,7 @@ describe("a houseguest who broke in takes the partner away, if the partner agree
       if (r.pulls.length === 0) return undefined;
       for (const p of r.pulls) { check(r.at, p); kinds.add(p.pull); }
       return sd;
-    }, { from: 1, to: 60, hint: 2, sandbox: (sd) => `wf-${sd}`, what: "a break-in whose partner was asked to go with the asker and answered (went or stayed)" });
+    }, { from: 1, to: 60, hint: [16, 2], sandbox: (sd) => `wf-${sd}`, what: "a break-in whose partner was asked to go with the asker and answered (went or stayed)" });
     shown.push(found.seed);
     expect(kinds.size, "at least one pull was answered").toBeGreaterThan(0);
   }, 2_400_000);
