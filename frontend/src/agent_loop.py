@@ -4357,7 +4357,12 @@ def _settle_lock(owner, session_id) -> asyncio.Lock:
 async def begin_turn_locked(owner, session_id) -> bool:
     """ORW-1240: `fold_ledger.begin_turn` under the per-chat settle lock. A display settle still with the engine has marked its reply settled
     before the call; a message arriving meanwhile (a "Try again" of that reply, or a new one) must read the marks only once that settle has
-    committed or failed (a failed one clears its marks), or a re-tell would stage no fold for a consequence that never landed."""
+    committed or failed (a failed one clears its marks), or a re-tell would stage no fold for a consequence that never landed.
+    Two NEW messages on one game chat never overlap here, so this lock is not (and need not be) a whole-turn lock: in the game build a turn only
+    runs over the socket, and routes/ws_routes.py:919 starts it as `agent_runs.start(canonical, producer, queue=True)`; src/agent_runs.py:206
+    makes a queued run wait for the previous run's task to END before its generator begins, and build_chat_context (which calls this) runs inside
+    that generator (routes/chat_routes.py:811). The HTTP stream is refused in the game build (routes/chat_routes.py:2275, 426 ws-only) and
+    /api/chat refuses a started game before building any context (routes/chat_routes.py:907, 409)."""
     from src import fold_ledger as _fl
     async with _settle_lock(owner, session_id):
         return _fl.begin_turn(owner, session_id)

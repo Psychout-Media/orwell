@@ -42,6 +42,11 @@ def stack_short():
     yield from _boot("2")
 
 
+@pytest.fixture
+def stack_long():
+    yield from _boot("600")  # far longer than the test waits: only the player leaving can settle it in time
+
+
 def _engine(stack, name, args=None):
     r = _post_json(stack["engine"], "/player/call", {"name": name, "args": args or {}})
     assert "result" in r, f"{name} -> {r}"
@@ -105,5 +110,21 @@ def test_a_shown_scene_settles_when_its_window_ends_without_a_next_message(stack
         tail = _log(stack_short)[log_before:]
         assert tail.index("staged scene fold for deferred settle") < tail.index(_SETTLED)
         assert tail.count(_SETTLED) == 1, "the scene settles once"
+    finally:
+        STUB.utility_answer = None
+
+
+def test_a_shown_scene_settles_promptly_when_the_player_leaves(stack_long):
+    """The window is 600 s. The turn's socket closes when the turn is done (the driver's connection ends): that was the chat's only socket, so
+    after the short leave grace the player has left and the shown scene settles at once, without the window or a next message."""
+    try:
+        log_before = _one_shown_turn(stack_long, "o1240l")
+        left_at = time.time()
+        assert "staged scene fold for deferred settle" in _log(stack_long)[log_before:], "the scene belt staged no fold on the shown turn"
+        assert _wait_for(stack_long, log_before, _SETTLED, 20), \
+            "the player left but the shown scene's consequence did not reach the engine: " + _log(stack_long)[log_before:][-3000:]
+        assert time.time() - left_at < 20, "settled promptly, not at the end of the window"
+        time.sleep(2)
+        assert _log(stack_long)[log_before:].count(_SETTLED) == 1, "the scene settles once"
     finally:
         STUB.utility_answer = None
