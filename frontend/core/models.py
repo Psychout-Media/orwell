@@ -57,6 +57,27 @@ def public_metadata(metadata: Any) -> Any:
     return out
 
 
+# ORW-1654 - the per-message model tags are infrastructure details (which model/provider served a turn). In the game build only an admin (or the sole local user of an
+# unconfigured single-user install) reads them; a player's client gets rows without them. The client treats a missing tag as "no label" (it falls back to the session's model name).
+OPERATOR_METADATA_KEYS = frozenset({"model", "requested_model"})
+
+
+def viewer_metadata(metadata: Any, *, admin: bool) -> Any:
+    """`public_metadata` plus, for a non-admin viewer, the operator-only model tags removed. The ONE strip every player-facing history path shares; storage is never mutated.
+    The caller decides `admin` per request (`viewer_sees_operator_details`)."""
+    out = public_metadata(metadata)
+    if admin or not isinstance(out, dict) or not (OPERATOR_METADATA_KEYS & out.keys()):
+        return out
+    return {k: v for k, v in out.items() if k not in OPERATOR_METADATA_KEYS}
+
+
+def viewer_sees_operator_details(request: Any) -> bool:
+    """ORW-1653/1654: True when the viewer may see infrastructure details: the non-game build, an admin, or the sole local user of an unconfigured single-user install."""
+    from src.settings import game_build_enabled
+    from src.tool_security import owner_is_admin_or_single_user
+    return (not game_build_enabled()) or owner_is_admin_or_single_user(getattr(getattr(request, "state", None), "current_user", None))
+
+
 # Server-owned metadata keys a CLIENT may never write (they feed the admin forensic ledger): dropped from any client-supplied metadata merge.
 SERVER_OWNED_METADATA_KEYS = frozenset({"tool_events", "admin_engine_results"})
 
