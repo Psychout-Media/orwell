@@ -77,7 +77,7 @@ describe("a houseguest who broke in takes the partner away, if the partner agree
       if (!r) throw new NotReached(`seed ${seed}: no eviction morning`);
       for (const p of r.pulls) { check(r.at, p); found[p.pull]++; shown.push({ seed, pull: p.pull }); }
       return found.went > 0 && found.stayed > 0 ? seed : undefined;
-    }, { from: 1, to: 40, sandbox: (s) => `wf-${s}`, what: "a break-in whose asker took the partner away (went) and one whose partner stayed", wide: { maxSeasons: 14, budgetMs: 1_500_000, reason: "a pull needs a break-in (rare) whose asker is bonded to the partner and worried; both branches are needed, and each season offers a handful of break-ins at most" } });
+    }, { from: 1, to: 40, sandbox: (s) => `wf-${s}`, what: "a break-in whose asker took the partner away (went) and one whose partner stayed", wide: { maxSeasons: 30, budgetMs: 2_700_000, reason: "a pull needs a break-in (rare; 14 played seasons did not show both a went and a stayed once the other talk changes landed on main, the uncapped scan did) whose asker is bonded to the partner and worried; both branches are needed, and each season offers a handful of break-ins at most" } });
     console.log("ORW-1603 seeds that showed each branch:", JSON.stringify(shown));
     expect(found.went).toBeGreaterThan(0);
     expect(found.stayed).toBeGreaterThan(0);
