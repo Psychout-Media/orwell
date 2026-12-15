@@ -40,7 +40,7 @@ jobs:
           LEG: ${{ matrix.leg }}
         run: |
           set -u
-          files=$(printf '%s\n' tests/uat/realPathJuryGossip1609.test.ts | awk -v leg="$LEG" 'NR % 4 == leg')
+          files=$(printf '%s\n' tests/realpath/copresenceSeeking.test.ts | awk -v leg="$LEG" 'NR % 4 == leg')
           failed=""
           for f in $files; do
             if npx vitest run "$f" --testTimeout=3600000 > "$RUNNER_TEMP/out.txt" 2>&1; then echo "passed reversed: $f"
