@@ -216,7 +216,7 @@ _ALLOWED = {
     ("src/agent_loop.py", "_apply_mirror_ops"): 1,                  # mirrors cuts the callers recorded
     ("src/agent_loop.py", "_oc_pipeline"): 4,                       # ORW-1249: the rewrite through the same helpers; the scrubs and guards record inside themselves (ORW-1558: + the cast-speaker guard)
     ("src/agent_loop.py", "_guard_stream_chunk"): 2,                # delegates to _emit_guarded_scene, which records
-    ("src/agent_loop.py", "_stream_agent_loop_impl"): 32,           # the stream loop: leak scrubs record inside their own functions; mirrors follow recorded cuts; see test_the_stream_loops_cut_sites (ORW-1558: + the cast-speaker guard at its two stream sites and in the nested rewrite pipeline)
+    ("src/agent_loop.py", "_stream_agent_loop_impl"): 34,           # ORW-735: + the orphan-quote-closer mirror at its two stream sites (each records orphan-continuation); the stream loop: leak scrubs record inside their own functions; mirrors follow recorded cuts; see test_the_stream_loops_cut_sites (ORW-1558: + the cast-speaker guard at its two stream sites and in the nested rewrite pipeline)
     ("routes/chat_helpers.py", "_aside_claim_contradicts_board"): 1,  # a predicate
     ("routes/chat_helpers.py", "_narration_claims_outcome"): 1,     # a predicate
     ("routes/chat_helpers.py", "screen_role_claims"): 1,            # wrapper of screen_role_claims_ex (the caller records the units)
