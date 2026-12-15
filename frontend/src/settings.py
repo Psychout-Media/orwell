@@ -72,6 +72,7 @@ DEFAULT_SETTINGS = {
     # A saved file whose version is below this one has its list upgraded once (`_migrate_go_live_rules`): a list equal (as a set) to a list this repo once shipped as the default becomes
     # the current default; any other list was edited by hand and stands. The version is then written, so a list edited after the upgrade (the rollback) is never touched again.
     "game_one_check_go_live_rules_version": 2,
+    "game_slow_turn_ms": 30000,  # ORW-1640: a turn whose whole reply takes longer than this (ms) is flagged slow (turn:slow on /admin/status)
 
     # ORW-1306 (TC-4.7, one check S13, DARK): with the one check active, switch OFF the stitching and continuation machinery (orphan-continuation cut, replay guard, announcement tail, the
     # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
