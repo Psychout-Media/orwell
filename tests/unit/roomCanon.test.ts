@@ -147,7 +147,7 @@ describe("the Show Brief Canon section", () => {
     expect(g.recordRoomCanon({ roomId: other, feature: "a spare towel hangs by the door" }).accepted).toBe(true);
     const b = brief(g).showBrief!;
     if (r === "diary-room") { expect(b.text).not.toContain("4. CANON"); return; }
-    expect(b.sections.map((s) => s.id)).toEqual(["header", "now", "changed", "established", "canon"]);
+    expect(b.sections.map((s) => s.id).filter((id) => id !== "shape")).toEqual(["header", "now", "changed", "established", "canon"]);
     expect(b.text).toContain("4. CANON");
     expect(b.text).toContain("- a scuffed mug sits on the ledge");
     expect(b.text).not.toContain("spare towel");
@@ -158,7 +158,7 @@ describe("the Show Brief Canon section", () => {
     const g = played(13);
     const base = brief(g).showBrief!;
     expect(base.text).not.toContain("CANON");
-    expect(base.sections.map((s) => s.id)).toEqual(["header", "now", "changed", "established"]);
+    expect(base.sections.map((s) => s.id).filter((id) => id !== "shape")).toEqual(["header", "now", "changed", "established"]);
     const r = room(g);
     if (r !== "diary-room") {
       g.recordRoomCanon({ roomId: r, feature: "a scuffed mug sits on the ledge" });

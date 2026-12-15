@@ -48,31 +48,3 @@ def test_an_intent_to_go_moves(text):
     assert al._player_asked_to_move(text, NAMES), text
 
 
-def _run(monkeypatch, text, narration):
-    moves = []
-    from src import orwell_engine as oe
-    from src import agent_loop
-
-    async def fake_move(room, user=None, **k):
-        moves.append(room)
-        return {"ok": True}
-
-    async def fake_extract(*a, **k):
-        return '{"room":"bedroom-b"}'
-
-    monkeypatch.setattr(oe, "move_to", fake_move)
-    monkeypatch.setattr(agent_loop, "_move_player_extract", fake_extract)
-    monkeypatch.setattr(agent_loop, "_season_room_names", lambda owner: NAMES)
-    _drive(monkeypatch, text=text, scripts=[{"deltas": [narration]}], status={"started": True, "phase": "social", "timeOfDay": "evening", "pending": None})
-    return moves
-
-
-NARRATION = "You drift into the Palmetto Quarters with the others, the bunks dim, and someone sits down beside you."
-
-
-def test_the_live_case_leaves_the_player_where_they_are(monkeypatch):
-    assert _run(monkeypatch, "We were talking about the Palmetto room.", NARRATION) == []
-
-
-def test_a_player_who_says_they_go_is_still_followed(monkeypatch):
-    assert _run(monkeypatch, "I go to the Palmetto Quarters.", NARRATION) == ["bedroom-b"]

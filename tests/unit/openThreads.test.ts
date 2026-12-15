@@ -36,7 +36,7 @@ describe("the brief's OPEN THREADS section", () => {
     const g = played();
     const b = brief(g);
     expect(b.text).not.toContain("OPEN THREADS");
-    expect(b.sections.map((s) => s.id)).toEqual(["header", "now", "changed", "established"]);
+    expect(b.sections.map((s) => s.id).filter((id) => id !== "shape")).toEqual(["header", "now", "changed", "established"]);
   });
 
   it("a standing deal appears by kind and status, with no id, term or number", () => {
@@ -45,9 +45,9 @@ describe("the brief's OPEN THREADS section", () => {
     const other = partner(g);
     (g as unknown as Priv).deals.make([p, other], "safety", "SENTINEL-DEAL-TERMS-1", undefined, 1);
     const b = brief(g);
-    const sec = b.text.slice(b.text.indexOf("5. OPEN THREADS"));
+    const sec = b.text.slice(b.text.indexOf("5. OPEN THREADS")).split("\n\n8. THE WEEK'S SHAPE")[0]!; // section 8 (ORW-279) is judged by its own test
     expect(sec).toContain(`a deal with ${(g as unknown as Priv).nameOf(other)}: still standing`);
-    expect(b.sections.map((s) => s.id).at(-1)).toBe("threads");
+    expect(b.sections.map((s) => s.id).filter((id) => id !== "shape").at(-1)).toBe("threads");
     expect(b.text).not.toContain("SENTINEL-DEAL-TERMS-1");
     expect(sec.split("\n").slice(1).join("\n")).not.toMatch(/deal:|npc:|\d/);
     expect(brief(g).text).toBe(b.text); // pure read

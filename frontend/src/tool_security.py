@@ -177,7 +177,7 @@ def owner_is_admin_or_single_user(owner: Optional[str]) -> bool:
         # call. This is a request-free path, so fall back to the cached instance.
         from src.auth_helpers import shared_auth_manager
 
-        auth = shared_auth_manager()
+        auth = shared_auth_manager(fresh=True)
         # A load failure is a config gap, not a single-user build: deny (never grant admin).
         if getattr(auth, "load_failed", False):
             logger.warning("Auth store failed to load — failing closed on admin evaluation")
@@ -219,7 +219,7 @@ def owner_may_use_god_mode_tools(owner: Optional[str]) -> bool:
             return True
         from src.auth_helpers import shared_auth_manager
 
-        auth = shared_auth_manager()
+        auth = shared_auth_manager(fresh=True)
         if getattr(auth, "load_failed", False):
             return False  # config gap — fail closed, same as owner_is_admin_or_single_user
         if not auth.is_configured:

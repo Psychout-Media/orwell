@@ -230,8 +230,8 @@ def _site_day_condense() -> list:
 
 
 def _site_extractions() -> list:
+    """The after-reply scene-record extraction (`_auto_record_scene`), the one extractor that is still a live model call (ORW-1288 removed the houseguest-move ones)."""
     from src import agent_loop as al
-    out: list = []
     houses = [[{"id": "npc:1", "name": "Alex Quill"}, {"id": "npc:2", "name": "Bram Torrey"}]] * 2
     inputs = [("I walk to the kitchen", "She follows you into the kitchen and starts the kettle."),
               ("Let's go outside", "Bram leads you out to the yard and shuts the door.")]
@@ -240,18 +240,11 @@ def _site_extractions() -> list:
     cap: list = []
     lc.llm_call_async = _capture_llm_call_async(cap)
     try:
-        for name, fn_name in (("scene+moves (merged)", "_merged_turn_extract"), ("npc-move", "_move_npc_extract"), ("player-move", "_move_player_extract")):
-            cap.clear()
-            for (lu, nar), house in zip(inputs, houses):
-                fn = getattr(al, fn_name)
-                if fn_name == "_move_player_extract":
-                    _run(fn(nar, lu, DEEPSEEK_URL, "deepseek-v4-flash", {}, None))
-                else:
-                    _run(fn(nar, lu, house, DEEPSEEK_URL, "deepseek-v4-flash", {}, None))
-            out.append((name, [c for c in cap if c]))
+        for (lu, nar), house in zip(inputs, houses):
+            _run(al._auto_record_scene(nar, lu, house, DEEPSEEK_URL, "deepseek-v4-flash", {}, None))
     finally:
         lc.llm_call_async = real
-    return out
+    return [("scene-record", [c for c in cap if c])]
 
 
 def _site_simple() -> list:
