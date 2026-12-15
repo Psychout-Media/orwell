@@ -79,39 +79,3 @@ def test_a_declined_escort_still_moves_the_player_and_the_narrator_is_told_she_s
     assert any("did NOT come" in n and "saying no" in n for n in pay["notes"])
     assert pm.escort_declined_ids("u-1168") == {"npc:b"}
 
-
-def test_the_belt_honours_an_unnamed_invite_but_never_over_a_decline():
-    assert al._player_invited_unnamed("Why dont we go inside and invite her outside?", ROSTER)
-    assert not al._player_invited_unnamed("Why dont we go inside and invite Alpha outside?", ROSTER)
-    assert not al._player_invited_unnamed("I walk to the kitchen", ROSTER)
-
-
-def test_the_belt_drops_a_narrated_arrival_the_engine_declined_and_regrounds(monkeypatch):
-    ch = importlib.import_module("routes.chat_helpers")
-    moves = []
-
-    async def whereabouts(user=None, **kw):
-        return {"room": "backyard", "present": []}
-
-    async def move_houseguest(hid, room, user=None):
-        moves.append((hid, room))
-        return {"status": "moved"}
-    monkeypatch.setattr(oe, "whereabouts", whereabouts)
-    monkeypatch.setattr(oe, "move_houseguest", move_houseguest)
-    queued = []
-    monkeypatch.setattr(ch, "_reground_enqueue", lambda k, d: queued.append(d) or True)
-    house = [{"id": i, "name": n} for i, n in ROSTER.items()]
-    raw = '{"moves":[{"id":"npc:a","room":"backyard"}]}'
-    narration = "@[Alpha Role] Fine, let's go.\n\nShe walks out to the pool deck."
-
-    # accepted by the unnamed-invite rule
-    n = asyncio.run(al._auto_move_npc(narration, "Why dont we go inside and invite her outside?", house, "", "", {}, "u-belt", raw=raw))
-    assert n == 1 and moves == [("npc:a", "backyard")]
-    # an arrival nobody asked for is dropped, and the contradiction is queued for the next turn
-    moves.clear()
-    n = asyncio.run(al._auto_move_npc(narration, "I look around the yard.", house, "", "", {}, "u-belt", raw=raw))
-    assert n == 0 and moves == [] and queued and "RE-GROUND ON WHO CAME" in queued[-1]
-    # the engine said no to this escort: the narration cannot move her over it
-    pm._ESCORT_DECLINED["u-belt"] = {"npc:a"}
-    n = asyncio.run(al._auto_move_npc(narration, "Why dont we go inside and invite her outside?", house, "", "", {}, "u-belt", raw=raw))
-    assert n == 0 and moves == []

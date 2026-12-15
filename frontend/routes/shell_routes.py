@@ -50,10 +50,10 @@ def _require_admin(request: Request):
         # No auth at all — only safe in fully-trusted localhost dev mode
         return
     user = getattr(request.state, "current_user", None)
-    # In-process tool loopback. The AuthMiddleware already validated the
-    # internal token + loopback client before setting this marker, so
-    # honour it here as admin-equivalent.
-    if user == "internal-tool":
+    # ORW-179 / ORW-1613: a tool-layer in-process call is admin-equivalent only when it acts for no
+    # account or for an admin (core.middleware.is_internal_tool_request; never in the game build).
+    from core.middleware import is_internal_tool_request
+    if is_internal_tool_request(request):
         return
     if not user or user == "api":
         raise HTTPException(403, "Admin only")
