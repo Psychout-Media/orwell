@@ -402,7 +402,8 @@ describe("0063 — orientation is character-driven and Vault-split by disclosure
   });
 
   it("a PRIVATE orientation never reaches player, admin, npcVoice, or the moment prompt", () => {
-    const { sb } = liveGame("div-leak", 1);
+    // ORW-1499: seed 2 (was 1). Under the age-rate orientation roll seed 1's cast holds no private orientation; 2 is the first seed that does.
+    const { sb } = liveGame("div-leak", 2);
     // Plant the sentinel into EVERY private-orientation record via snapshot→restore.
     const core = sb.session.snapshot();
     expect(Object.keys(core.privateOrientations ?? {}).length, "the cast has ≥1 private orientation").toBeGreaterThan(0);
@@ -425,7 +426,7 @@ describe("0063 — orientation is character-driven and Vault-split by disclosure
   });
 
   it("a private orientation IS sealed into the Vault (engine-only audit copy)", () => {
-    const { sb } = liveGame("div-vault", 1);
+    const { sb } = liveGame("div-vault", 2);
     const ids = Object.keys(sb.session.snapshot().privateOrientations ?? {});
     expect(ids.length).toBeGreaterThan(0);
     // The sealed record exists under the private-orientation Vault id (engine-only store, never projected).
@@ -434,7 +435,7 @@ describe("0063 — orientation is character-driven and Vault-split by disclosure
   });
 
   it("a private orientation persists across a restart (never silently resets)", () => {
-    const { sb } = liveGame("div-persist", 1);
+    const { sb } = liveGame("div-persist", 2);
     const before = sb.session.snapshot().privateOrientations;
     sb.session.restore(sb.session.snapshot());
     expect(JSON.stringify(sb.session.snapshot().privateOrientations)).toBe(JSON.stringify(before));

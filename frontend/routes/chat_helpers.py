@@ -10689,6 +10689,27 @@ def _interruption_steer(game_state) -> str:
 
 
 @_counted_steer
+def _take_away_steer(game_state) -> str:
+    """ORW-1603: the one who broke in on the player's private word asked the partner to go with them. The ENGINE holds the partner's answer: `asked` = not yet answered (the partner stays put this beat), `went` / `stayed` = decided.
+    The narrator voices what the engine decided and never the player's side."""
+    t = game_state.get("takeAway") if isinstance(game_state, dict) else None
+    if not isinstance(t, dict) or not t.get("by") or not t.get("partner"):
+        return ""
+    by, partner, state = str(t["by"]), str(t["partner"]), str(t.get("state") or "")
+    tail = "Do not speak or decide for the player, and invent no outcome, vote or secret beyond that."
+    if state == "asked":
+        return (f"A REQUEST (engine-decided): {by} has asked to borrow {partner} for a minute, away from the player. {partner} has NOT answered yet and stays right here this beat: voice the asking, "
+                f"let {partner} look to the player or hesitate in character, but do not have {partner} agree, refuse or leave. {tail}")
+    if state == "went":
+        return (f"THE ENGINE HAS DECIDED: {partner} goes with {by}, and the two leave the room together; the private talk is over. Voice {partner} going in their own manner "
+                f"(if the player asked them to stay, they weighed it and went anyway). Do not have {partner} stay on. {tail}")
+    if state == "stayed":
+        return (f"THE ENGINE HAS DECIDED: {partner} stays with the player and does not go with {by}. Voice {partner} staying in their own manner "
+                f"(if the player asked them to stay, that counted). {by} is left standing there. {tail}")
+    return ""
+
+
+@_counted_steer
 def _approach_held_steer(game_state) -> str:
     """ORW-443: the engine's approach cap withheld a houseguest this turn (`approachHeld`). One-turn, closed-set: the room settles; no new request goes to the player. Never a count, never a time."""
     if not isinstance(game_state, dict) or game_state.get("approachHeld") is not True:
@@ -12277,6 +12298,12 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _int_steer
         except Exception as e:
             logger.warning("[orwell] interruption steer framing skipped for user=%s: %s", _gkey, e)
+        try:
+            _ta_steer = _take_away_steer(game_state)
+            if _ta_steer:
+                gm_prompt = gm_prompt + "\n\n" + _ta_steer
+        except Exception as e:
+            logger.warning("[orwell] take-away steer framing skipped for user=%s: %s", _gkey, e)
         try:
             _ah_steer = _approach_held_steer(game_state)
             if _ah_steer:
