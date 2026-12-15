@@ -18,8 +18,9 @@ const evictionMorning = (s: Stop): boolean => {
 
 interface Pull { partner: string; intruder: string; pull: "went" | "stayed"; view: { npc: string; breaksInOn?: string; pull?: string }; roomBefore: string; partnerAfter: string; intruderAfter: string; playerAfter: string; holdAfter: unknown; edgeBefore: number; edgeAfter: number; leavesTold: boolean }
 
-async function play(seed: number, on: boolean, user = `wf-${seed}`): Promise<{ at: Stop; pulls: Pull[]; breakIns: number } | null> {
-  const at = await playUntil(seed, evictionMorning, { user, maxMessages: 400, setup: (sess: any) => { if (!on) sess.setTalkPullAwayEnabled(false); } }).catch((e) => { if (e instanceof NotReached) return null; throw e; }); // a seed whose season never reaches the eviction morning is not a case
+async function play(seed: number, on: boolean): Promise<{ at: Stop; pulls: Pull[]; breakIns: number } | null> {
+  // not as shipped: the flag-off control, to show a break-in never moves the partner without the pull (slice 1 behaviour)
+  const at = await playUntil(seed, evictionMorning, { user: `wf-${seed}`, maxMessages: 400, setup: (sess: any) => { if (!on) sess.setTalkPullAwayEnabled(false); } }).catch((e) => { if (e instanceof NotReached) return null; throw e; }); // a seed whose season never reaches the eviction morning is not a case
   if (!at) return null;
   const noms = at.sess.ceremony.nominees as string[];
   const others = (at.sess.livingIds() as string[]).filter((id) => id !== PLAYER && !noms.includes(id) && id !== at.sess.ceremony.hoh);
@@ -67,21 +68,23 @@ function check(at: Stop, p: Pull): void {
 }
 
 describe("a houseguest who broke in takes the partner away, if the partner agrees (played season)", () => {
-  // ORW-1645: no fixed seed list. Seasons are scanned (seeds 1.. in order) until BOTH branches have shown (a partner went, a partner stayed); a season that never reaches the eviction morning is skipped.
-  // Bound (stated, not unbounded): at most 14 seasons or 25 minutes of scanning; a miss fails naming what was missing.
+  // ORW-1645 / ORW-1198: no fixed seed list. A pull is a moment only the houseguests make (a break-in by one bonded to the partner, then the partner's own choice), so it is scanned for, one scan per branch
+  // (a partner went; a partner stayed), each in its own played seasons; a season that never reaches the eviction morning is skipped. Each scan names its hint (the seed that showed the branch when this was
+  // written), so the usual run plays one season each; when a hint stops qualifying CI's seed rescue (ci/seed-scan-rescue.mjs) probes 1..60 and re-runs against the index. The default bound applies.
   const shown: Array<{ seed: number; pull: "went" | "stayed" }> = [];
-  const found = { went: 0, stayed: 0 };
-  it("flag ON: a partner who went left with the asker and the talk is over; a partner who stayed stayed, and the asker's read cooled (both shown in played seasons)", async () => {
-    await firstSeedWhere(async (seed, sandbox) => {
-      const r = await play(seed, true, sandbox);
-      if (!r) throw new NotReached(`seed ${seed}: no eviction morning`);
-      for (const p of r.pulls) { check(r.at, p); found[p.pull]++; shown.push({ seed, pull: p.pull }); }
-      return found.went > 0 && found.stayed > 0 ? seed : undefined;
-    }, { from: 1, to: 40, sandbox: (s) => `wf-${s}`, what: "a break-in whose asker took the partner away (went) and one whose partner stayed", wide: { maxSeasons: 30, budgetMs: 2_700_000, reason: "a pull needs a break-in (rare; 14 played seasons did not show both a went and a stayed once the other talk changes landed on main, the uncapped scan did) whose asker is bonded to the partner and worried; both branches are needed, and each season offers a handful of break-ins at most" } });
-    console.log("ORW-1603 seeds that showed each branch:", JSON.stringify(shown));
-    expect(found.went).toBeGreaterThan(0);
-    expect(found.stayed).toBeGreaterThan(0);
-  }, 2_400_000);
+  const branch = (kind: "went" | "stayed", hint: number) => async () => {
+    const found = await firstSeedWhere(async (sd) => {
+      const r = await play(sd, true); // the sandbox is `wf-${sd}`, the name the scan passes below
+      if (!r) throw new NotReached(`seed ${sd}: no eviction morning`);
+      const mine = r.pulls.filter((x) => x.pull === kind);
+      if (mine.length === 0) return undefined;
+      for (const p of mine) check(r.at, p);
+      return sd;
+    }, { from: 1, to: 60, hint, sandbox: (sd) => `wf-${sd}`, what: `a break-in whose ${kind === "went" ? "asker took the partner away (went)" : "partner stayed (stayed)"}` });
+    shown.push({ seed: found.seed, pull: kind });
+  };
+  it("flag ON: a partner who went left with the asker and the talk is over (shown in a played season)", branch("went", 2), 2_400_000);
+  it("flag ON: a partner who stayed stayed, and the asker's read cooled (shown in a played season)", branch("stayed", 27), 2_400_000);
 
   it("flag OFF: on the seasons where a pull showed, a break-in never moves the partner (as slice 1)", async () => {
     const seeds = [...new Set(shown.map((x) => x.seed))];
