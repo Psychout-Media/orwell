@@ -2,7 +2,7 @@
 // Covers the M1 invariants: hello/subscribe, heartbeat, backoff and the blocked state, the held reply (ADR 0023)
 // with its visible wait, resume without doubles (ADR 0017), the outbox (F1) and update-holding.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bootstrap, retryMessage, sendDecision, sendMessage, _test as chatTest } from '../src/store/chat';
+import { bootstrap, retryMessage, sendDecision, sendHiddenCue, sendMessage, _test as chatTest } from '../src/store/chat';
 import { stopEdges } from '../src/store/edges';
 import { initialState, useStore } from '../src/store/gameStore';
 import { loadOutbox, trackSend } from '../src/store/outbox';
@@ -302,5 +302,59 @@ describe('the two-window mirror (ADR 0012)', () => {
     const st = useStore.getState();
     expect(st.rows.filter((r) => r.role === 'user')).toEqual([]);
     expect(st.stream).toBeNull();
+  });
+});
+
+describe('a hidden production cue (ORW-1652)', () => {
+  const cues = (ws: FakeWS) => ws.sentOf('turn', 'chat').filter((f) => String((f.d as { message?: string }).message).startsWith('(Production cue'));
+
+  it('raised while a reply is on its way is held and goes out when the stream ends, never dropped', async () => {
+    const ws = await bootLive();
+    ws.chatAck({ fromSeq: 0, headSeq: 0, hasRun: true, runId: 'run-1', running: true });
+    expect(useStore.getState().stream).not.toBeNull();
+    sendHiddenCue('(Production cue: the player locked in their decision.)');
+    expect(cues(ws)).toHaveLength(0);
+    ws.event(0, { delta: 'The house answers.' });
+    ws.event(1, { done: true, runId: 'run-1' });
+    await flush();
+    await flush();
+    expect(cues(ws)).toHaveLength(1);
+    expect((cues(ws)[0]?.d as { message: string }).message).toMatch(/locked in their decision/);
+  });
+
+  it('raised before the socket is bound goes out once it is', async () => {
+    await bootstrap({ WebSocketImpl: FakeWS as unknown as typeof WebSocket, url: 'ws://test/api/ws/session' });
+    const ws = FakeWS.last();
+    ws.open();
+    sendHiddenCue('(Production cue: first)');
+    expect(ws.sentOf('turn', 'chat')).toHaveLength(0);
+    ws.helloAck();
+    await flush();
+    expect(cues(ws)).toHaveLength(1);
+  });
+
+  it('keeps only the latest cue while held, and drops it when the player speaks first', async () => {
+    const ws = await bootLive();
+    ws.chatAck({ fromSeq: 0, headSeq: 0, hasRun: true, runId: 'run-1', running: true });
+    sendHiddenCue('(Production cue: older)');
+    sendHiddenCue('(Production cue: newer)');
+    ws.event(0, { done: true, runId: 'run-1' });
+    await flush();
+    await flush();
+    expect(cues(ws).map((f) => (f.d as { message: string }).message)).toEqual(['(Production cue: newer)']);
+
+    ws.ack(cues(ws)[0]!, { duplicate: true, finished: true }); // the first cue is answered: nothing else of ours is in flight
+    await flush();
+    await flush();
+    expect(useStore.getState().stream).toBeNull();
+
+    // A second cue held behind a reply, then the player's own line goes first: the cue is moot.
+    ws.chatAck({ fromSeq: 0, headSeq: 0, hasRun: true, runId: 'run-2', running: true });
+    sendHiddenCue('(Production cue: moot)');
+    void sendMessage('I say something');
+    ws.event(0, { done: true, runId: 'run-2' });
+    await flush();
+    await flush();
+    expect(cues(ws)).toHaveLength(1);
   });
 });
