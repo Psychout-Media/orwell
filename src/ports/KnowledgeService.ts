@@ -11,6 +11,8 @@ export interface BeliefInput {
   hops?: number;
   distortion?: number;
   subject?: EntityId;
+  /** ORW-52: the player's own words kept with a confided fact, verbatim (engine-only). */
+  phrase?: string;
 }
 
 export interface KnowledgeService {

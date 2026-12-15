@@ -44,7 +44,7 @@ import { DAY_LOAD, loadScale } from "../../engine/dayLoad";
 import { ABSENCE, commonRoom, scarceBar } from "../../engine/absence";
 import { polarityAt } from "../../engine/dealTermPolarity";
 import { SECRET_BREAK, breakDecision, breakLine, keptOutGrudge, pickSpoken, standingMove } from "../../engine/secretBreak";
-import { CASTING_RUMOR_ID, PLAYER_FACT, PLAYER_FACT_PREFIX, castingRumor, pickConfidant, pickRumorHolder, pickupChance, sceneFact, spreadChance, type PlayerFactChannel, type PlayerFactSheet } from "../../engine/playerFacts";
+import { CASTING_RUMOR_ID, PLAYER_FACT, PLAYER_FACT_PREFIX, castingRumor, keptPhrase, pickConfidant, pickRumorHolder, pickupChance, sceneFact, spreadChance, type PlayerFactChannel, type PlayerFactSheet } from "../../engine/playerFacts";
 import { HOH_ROOM, decideVisit, backstoryFacets, pickBackstoryFact } from "../../engine/hohRoom";
 import { GRUDGES, REPAIR, combineSalience, easeGrudge, easedShareOf, freshness as grudgeFreshness, grudgeKey, halfLifeFor as grudgeHalfLife, noteGrudge, repairAmount, wrongWeight, type GrudgeKind } from "../../engine/grudges";
 import { breakDivisor, feelingKeep, feelsGuilt, guiltKey, guiltScale, markFeeling } from "../../engine/bondFeelings";
@@ -2439,6 +2439,14 @@ export class GameSessionAdapter implements GameSession {
   setPlayerFactsEnabled(on: boolean): void { this.playerFactsEnabled = on; }
   private playerFactsOn(): boolean { return this.playerFactsEnabled && this.live?.playedGame === true && !!this.house && this.livingIds().includes(PLAYER); }
   private playerFactRoll(key: string): number { return (hashSeed(`${this.gameSeed ?? 0}:player-fact:${key}`) % 10000) / 10000; }
+  /** ORW-52: the player's message text as `resolvePlayerMove` last saw it, stamped with the message it belongs to (memory-only; a later message never reads this one's words). */
+  private turnPlayerText?: { msg: string; text: string };
+  private phraseOfThisTurn(parties: readonly EntityId[]): string | undefined {
+    const t = this.turnPlayerText, now = this.lastNotedMessageId();
+    if (!t || now === undefined || t.msg !== now) return undefined;
+    // the player, the confidant(s) and every other houseguest: a line that names no one is not worth quoting (ORW-52)
+    return keptPhrase(t.text, [...new Set([PLAYER, ...parties, ...this.livingIds()])].flatMap((id) => { const full = this.nameOf(id); const first = full.split(/\s+/)[0] ?? full; return first.length >= 2 && first !== full ? [full, first] : [full]; }));
+  }
   private playerFactSheet(id: EntityId): PlayerFactSheet {
     const c = this.agendaCharacterOf(id);
     return { ...(c?.archetype ? { archetype: c.archetype } : {}), ...(c?.strategyStyle ? { strategyStyle: c.strategyStyle } : {}), affinity: this.rel.edge(id, PLAYER).affinity };
@@ -2453,6 +2461,8 @@ export class GameSessionAdapter implements GameSession {
     const here = (ids: readonly EntityId[]): EntityId[] => ids.filter((id) => id !== PLAYER && living.has(id));
     const parties = here(scene.parties);
     const confidence = scene.confided === true && parties.length > 0 ? { factId: `${PLAYER_FACT_PREFIX}confided:${scene.eventId}`, content: this.humanize(scene.content).trim().slice(0, PLAYER_FACT.maxContent) } : undefined;
+    // ORW-52: the player's own words for a confidence, as this turn's message carried them (never a Diary Room turn: it is no channel to anyone). Only the one told keeps them.
+    const phrase = confidence && this.presence?.get(PLAYER) !== "diary-room" ? this.phraseOfThisTurn(parties) : undefined;
     const fact = confidence ?? (scene.kind ? sceneFact(scene.kind, this.nameOf(PLAYER), parties.map((id) => ({ id, name: this.nameOf(id) }))) : undefined);
     if (!fact || !fact.content) return;
     const witnesses = new Set(here(scene.witnesses));
@@ -2464,7 +2474,7 @@ export class GameSessionAdapter implements GameSession {
       if (!channel || knowledge.knownTo(holder).some((k) => k.factId === fact.factId)) continue;
       if (this.playerFactRoll(`pickup:${scene.eventId}:${holder}`) >= pickupChance(channel, this.playerFactSheet(holder), onlookers)) continue;
       const pathway = channel === "told" ? `told-by:${PLAYER}` : channel === "overheard" ? `overheard:${scene.eventId}` : `witnessed:${scene.eventId}`;
-      knowledge.seedBelief(holder, { content: fact.content, originalContent: fact.content, factId: fact.factId, subject: PLAYER, confidence: PLAYER_FACT.confidence[channel], hops: 0, distortion: 0, ...(channel === "told" ? { source: PLAYER } : {}) }, pathway);
+      knowledge.seedBelief(holder, { content: fact.content, originalContent: fact.content, factId: fact.factId, subject: PLAYER, confidence: PLAYER_FACT.confidence[channel], hops: 0, distortion: 0, ...(channel === "told" ? { source: PLAYER, ...(phrase !== undefined ? { phrase } : {}) } : {}) }, pathway);
     }
   }
   /**
@@ -10315,6 +10325,7 @@ export class GameSessionAdapter implements GameSession {
     const replay = this.foldReplay<ResolvePlayerMoveResult>(idemKey);
     if (replay.hit) return replay.value;
     this.guardBeatSeq(req.expectedBeatSeq);
+    { const m = this.lastNotedMessageId(); this.turnPlayerText = m !== undefined && typeof req.text === "string" ? { msg: m, text: req.text } : undefined; } // ORW-52
     if (!this.house || !this.presence) return { playerMove: null, whereabouts: null };
     if (this.holdPlayerBed(this.live?.beds)) this.persist(); // ORW-1179: a bed that moved with no act of theirs is put back before anything else reads it
     const me = this.house.player.id;
