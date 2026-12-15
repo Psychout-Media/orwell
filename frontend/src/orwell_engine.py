@@ -2145,11 +2145,10 @@ async def search_for_houseguest(name: str, max_legs: int | None = None, expected
 
 
 async def move_houseguest(houseguest_id: str, room: str, user: str | None = None):
-    """ADR 0009 — RECORD a NARRATED NPC relocation: the engine moves houseguest ``houseguest_id`` into
-    ``room`` in the OPEN occupancy (so the board agrees with the prose — no visible historic conflict),
-    never the calibration-neutral baseline, and only for a LEGAL move. Returns the HouseguestMoveResult
-    ``{status: moved|noop|illegal, whereabouts}``. The FE records this from the narration (the
-    ``_auto_move_npc`` belt); the player's own movement stays ``move_to``. Vault-free."""
+    """ADR 0009 — an ENGINE-AUTHORIZED NPC relocation: the engine moves houseguest ``houseguest_id`` into
+    ``room`` in the OPEN occupancy (so the board agrees with the scene), never the calibration-neutral baseline,
+    and only for a LEGAL move. Returns the HouseguestMoveResult ``{status: moved|noop|illegal, whereabouts}``.
+    Nothing moves a houseguest from the narration any more (ORW-1288); the player's own movement stays ``move_to``. Vault-free."""
     return await _call("moveHouseguest", {"id": houseguest_id, "room": room}, user=user)
 
 

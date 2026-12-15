@@ -3,7 +3,8 @@ player is never shown: it is written again once with a content-free correction, 
 with a stub narrator, rewrite and engine. Taking `player-voice` out of `game_one_check_go_live_rules` is the rollback: the reply is shown and only counted.
 
 Also here: the versioned migration that puts `player-voice` on a box that saved an older default go-live list, and the false-rejection cases (the player's own vote, deal or feeling,
-restated by the narrator, is never rewritten). Roles only."""
+restated by the narrator, is never rewritten). Roles only: houseguests are role labels and placeholder words. "Will" and "May" are the one exception: the shape under test is an
+everyday word that is also a first name."""
 import json
 
 import pytest
@@ -172,15 +173,14 @@ _KEEP = [  # (what the player typed, what the narrator wrote)
     (f"I vote out {_A} because I can't trust them.", f"You vote out {_A}."),
     (f"I'm voting out {_A} and never looking back.", f"You vote out {_A}."),
     (f"I accept {_A}'s deal.", f"You accept {_A}'s deal."),                                    # a possessive on the player's side too
-    (f"I vote out {_A} Brooks.", f"You vote out {_A} Brooks."),
-    ("i vote out kai", "You vote out Kai."),                                                   # typed in lower case: case says nothing
-    ("I vote out kai", "You vote out Kai."),                                                   # a phone capitalises "I": still case-blind
-    ("Vote out kai. I mean it.", "You vote out Kai."),                                         # and each sentence's first word
-    ("I vote out D'Angelo.", "You vote out D'Angelo."),                                        # an apostrophe inside a name
-    (f"I accept {_A}'s deal.", f"You accept {_A}'s deal."),
-    ("I can't wait to vote out Kai.", "You vote out Kai."),                                    # a negation far from the act does not void it
-    ("No I vote out Kai.", "You vote out Kai."),
-    ("Never mind I vote out Kai.", "You vote out Kai."),
+    (f"I vote out {_A} Delta.", f"You vote out {_A} Delta."),
+    ("i vote out kilo", "You vote out Kilo."),                                                   # typed in lower case: case says nothing
+    ("I vote out kilo", "You vote out Kilo."),                                                   # a phone capitalises "I": still case-blind
+    ("Vote out kilo. I mean it.", "You vote out Kilo."),                                         # and each sentence's first word
+    ("I vote out O'Sierra.", "You vote out O'Sierra."),                                        # an apostrophe inside a name
+    ("I can't wait to vote out Kilo.", "You vote out Kilo."),                                    # a negation far from the act does not void it
+    ("No I vote out Kilo.", "You vote out Kilo."),
+    ("Never mind I vote out Kilo.", "You vote out Kilo."),
 ]
 _REJECT = [  # still speaking for the player
     ("I wait.", "You vote with the House."),
@@ -194,15 +194,15 @@ _REJECT = [  # still speaking for the player
     (f"I vote out {_A}.", f"You vote out {_A} and {_B}."),
     (f"I can't trust {_A}.", f"You can't trust {_B}."),                          # a feeling about someone else is not theirs
     ("I'm not volunteering.", "You volunteer for the punishment."),             # a refused act is not theirs
-    ("I will vote out Kai.", "You vote out Will."),
-    ("I vote out Kai Brooks.", "You vote out Lena Brooks."),                    # a shared surname is not the same houseguest
-    ("I vote out the nominee.", "You vote out \u00c9mile."),                      # an accented first letter is still a name
-    ("I wait.", "You vote out \u00c9mile."),
-    ("Will this even work? I vote out Kai.", "You vote out Will."),            # a sentence-start capital is not a name the player typed
-    ("May I leave? I vote out Kai.", "You vote out May."),
-    ("I won't vote out Kai.", "You vote out Kai."),                            # a negation right before the act voids it
-    ("I'm not voting out Kai.", "You vote out Kai."),
-    ("I don't really vote out Kai.", "You vote out Kai."),
+    ("I will vote out Kilo.", "You vote out Will."),
+    ("I vote out Kilo Delta.", "You vote out Lima Delta."),                    # a shared surname is not the same houseguest
+    ("I vote out the nominee.", "You vote out \u00c9cho."),                      # an accented first letter is still a name
+    ("I wait.", "You vote out \u00c9cho."),
+    ("Will this even work? I vote out Kilo.", "You vote out Will."),            # a sentence-start capital is not a name the player typed
+    ("May I leave? I vote out Kilo.", "You vote out May."),
+    ("I won't vote out Kilo.", "You vote out Kilo."),                            # a negation right before the act voids it
+    ("I'm not voting out Kilo.", "You vote out Kilo."),
+    ("I don't really vote out Kilo.", "You vote out Kilo."),
 ]
 
 
@@ -316,38 +316,60 @@ def test_a_list_changed_after_the_snapshot_is_not_overwritten_by_the_upgrade(tmp
     assert json.loads(path.read_text())["game_one_check_go_live_rules"] == ["fact-judge"]
 
 
-def test_restoring_a_backup_from_before_the_migration_is_migrated(tmp_path, monkeypatch):
-    """The restore merges the backup into the current settings; a backup with no version marker must not inherit the current one, or its old list stays."""
-    import asyncio
+def _restore(tmp_path, monkeypatch, on_disk, backup):
+    """Drives the real restore route (`POST /api/import`, routes.backup_routes) over a settings file holding `on_disk`; returns the settings the next load reads."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routes.backup_routes import setup_backup_routes
     from src import settings as st
     path = tmp_path / "settings.json"
-    path.write_text(json.dumps({"game_one_check_golive": True, "game_one_check_go_live_rules_version": st.DEFAULT_SETTINGS["game_one_check_go_live_rules_version"]}))
+    path.write_text(json.dumps(on_disk))
     monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    monkeypatch.setenv("AUTH_ENABLED", "false")
     st._invalidate_caches()
-    backup = {"settings": {"game_one_check_go_live_rules": _OLD_DEFAULT}}   # no marker, no version: an older backup
-    current = st.load_settings()
-    current.update(backup["settings"])
-    for marker in ("game_one_check_golive", "game_one_check_go_live_rules_version"):   # exactly what routes.backup_routes does
-        if marker not in backup["settings"]:
-            current.pop(marker, None)
-    st.save_settings(current)
+    app = FastAPI()
+    app.include_router(setup_backup_routes(None, None, None))
+    r = TestClient(app).post("/api/import", json=backup)
+    assert r.status_code == 200 and r.json()["ok"], r.text
     st._invalidate_caches()
     got = st.load_settings()
+    st._invalidate_caches()   # the settings read from the test's file must not outlive the test (a 2 s cache)
+    return got
+
+
+def test_restoring_a_backup_from_before_the_migration_is_migrated(tmp_path, monkeypatch):
+    """The restore merges the backup into the current settings; a backup with no version marker must not inherit the current one, or its old list stays."""
+    from src import settings as st
+    got = _restore(tmp_path, monkeypatch,
+                   {"game_one_check_golive": True, "game_one_check_go_live_rules_version": st.DEFAULT_SETTINGS["game_one_check_go_live_rules_version"]},
+                   {"settings": {"game_one_check_go_live_rules": _OLD_DEFAULT}})   # no marker, no version: an older backup
     assert got["game_one_check_go_live_rules"] == st.DEFAULT_SETTINGS["game_one_check_go_live_rules"]
 
 
-_CAST = ["Kai Brooks", "Lena Brooks", "Will Hart", "Jo Ann Reyes"]
+def test_a_partial_restore_keeps_the_rollbacks_on_this_box(tmp_path, monkeypatch):
+    """A backup that holds none of the settings a marker guards leaves that marker alone: the rollback saved here (the one check off, a hand-made go-live list) stands."""
+    from src import settings as st
+    got = _restore(tmp_path, monkeypatch,
+                   {"game_one_check_golive": True, "game_one_check": False,
+                    "game_one_check_go_live_rules": _OLD_DEFAULT, "game_one_check_go_live_rules_version": st.DEFAULT_SETTINGS["game_one_check_go_live_rules_version"]},
+                   {"settings": {"default_model": "restored"}})   # an unrelated partial import
+    assert got["default_model"] == "restored"
+    assert got["game_one_check"] is False
+    assert got["game_one_check_go_live_rules"] == _OLD_DEFAULT
+
+
+_CAST = ["Kilo Delta", "Lima Delta", "Will Hotel", "Juliet Ann Romeo"]
 
 
 @pytest.mark.parametrize("typed,reply,flagged", [
-    ("I vote out Kai.", "You vote out Kai Brooks.", False),
-    ("I vote out Kai Brooks.", "You vote out Lena Brooks.", True),
-    ("I will vote out Kai.", "You vote out Will.", True),
+    ("I vote out Kilo.", "You vote out Kilo Delta.", False),
+    ("I vote out Kilo Delta.", "You vote out Lima Delta.", True),
+    ("I will vote out Kilo.", "You vote out Will.", True),
     ("I vote out will", "You vote out Will.", False),                           # case-blind message: the cast makes it unambiguous enough
-    ("I vote out Brooks.", "You vote out Kai Brooks.", True),                 # a shared surname alone does not say which
-    ("I vote out Brooks.", "You vote out Brooks.", False),                    # the narrator repeats the one name the player typed
-    ("I vote out Hart.", "You vote out Hart.", False),
-    ("I will vote out the nominee.", "You vote out Will Hart.", True),          # the modal "will" is not the houseguest Will
+    ("I vote out Delta.", "You vote out Kilo Delta.", True),                 # a shared surname alone does not say which
+    ("I vote out Delta.", "You vote out Delta.", False),                     # the narrator repeats the one name the player typed
+    ("I vote out Hotel.", "You vote out Hotel.", False),
+    ("I will vote out the nominee.", "You vote out Will Hotel.", True),        # the modal "will" is not the houseguest Will
 ])
 def test_the_cast_list_decides_who_a_name_is(typed, reply, flagged):
     """The one check hands the snapshot's cast to the detector: a name in the reply is resolved to a member, and it is the player's when they gave the full name or typed the first name as a name."""
@@ -360,23 +382,80 @@ def test_the_one_check_rule_reads_the_cast_from_the_snapshot():
     from src.one_check_rules import player_voice as rule
 
     class _Ctx:
-        player_msg = "I vote out Kai Brooks."
+        player_msg = "I vote out Kilo Delta."
     snap = {"house": [{"name": n, "status": "active"} for n in _CAST]}
-    assert rule.player_voice_hits("You vote out Lena Brooks.", snap, _Ctx())
-    assert rule.player_voice_hits("You vote out Kai Brooks.", snap, _Ctx()) == []
+    assert rule.player_voice_hits("You vote out Lima Delta.", snap, _Ctx())
+    assert rule.player_voice_hits("You vote out Kilo Delta.", snap, _Ctx()) == []
 
 
 def test_importing_unrelated_settings_keeps_the_marker_so_a_saved_rollback_stands(tmp_path, monkeypatch):
-    """A backup that holds no one-check value must not clear the go-live marker: the next load would drop a `game_one_check: false` saved since."""
-    import asyncio
-    from routes import backup_routes
+    """A backup that holds no one-check value must not clear the go-live marker: the next load would drop a `game_one_check: false` saved since. Driven through the real import route."""
+    import json as _json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routes.backup_routes import setup_backup_routes
     from src import settings as st
+
+    class _Nothing:
+        def load_all(self):
+            return []
+
+        def get_all(self):
+            return {}
+
+        def save(self, *_a, **_k):
+            pass
+    monkeypatch.setenv("AUTH_ENABLED", "false")
     path = tmp_path / "settings.json"
-    path.write_text(json.dumps({"game_one_check": False, "game_one_check_golive": True}))
+    path.write_text(_json.dumps({"game_one_check": False, "game_one_check_golive": True}))
     monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
     st._invalidate_caches()
-    src = open(backup_routes.__file__, encoding="utf-8").read()
-    assert 'any(_k in body["settings"] for _k in _migrated)' in src, "the marker is cleared only when the backup carries a migrated value"
+    app = FastAPI()
+    app.include_router(setup_backup_routes(_Nothing(), _Nothing(), _Nothing()))
+    try:
+        r = TestClient(app).post("/api/import", json={"settings": {"default_model": "m"}})
+        assert r.status_code == 200, r.text
+        st._invalidate_caches()
+        saved = st.load_settings()
+        assert saved.get("game_one_check") is False, "the saved rollback stands"
+        assert saved.get("game_one_check_golive") is True, "the marker was kept"
+    finally:
+        st._invalidate_caches()
+
+
+def test_a_failed_settings_import_leaves_the_loaded_settings_as_they_were(tmp_path, monkeypatch):
+    """ORW-1618 follow-up: the import edited the loader's cached dict in place, so a save that failed (or another reader in the next 2 s) saw the half-applied backup. Driven through the real route."""
+    import json as _json
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import routes.backup_routes as br
+    from src import settings as st
+
+    class _Nothing:
+        def load_all(self):
+            return []
+
+        def get_all(self):
+            return {}
+
+        def save(self, *_a, **_k):
+            pass
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    path = tmp_path / "settings.json"
+    path.write_text(_json.dumps({"default_model": "before", "game_one_check_golive": True}))
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    st._invalidate_caches()
+
+    def _boom(_s):
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(br, "save_settings", _boom)
+    app = FastAPI()
+    app.include_router(br.setup_backup_routes(_Nothing(), _Nothing(), _Nothing()))
+    try:
+        TestClient(app, raise_server_exceptions=False).post("/api/import", json={"settings": {"default_model": "from-backup"}})
+        assert st.load_settings().get("default_model") == "before"
+    finally:
+        st._invalidate_caches()
 
 
 def test_a_will_after_a_comma_is_a_name_not_the_modal():

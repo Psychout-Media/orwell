@@ -48,12 +48,6 @@ def test_every_measured_gate_is_a_logged_gate():
     assert set(gc.gate_decisions("I go to the kitchen.")) == set(gc.GATE_ACTS)
 
 
-def test_belt_gates_log_without_a_message():
-    from src import agent_gates as ag
-    ag.want_npc_move(npc_moved=False, turn_npc_move_nudges=0, max_npc_move_nudges=1, signal_in_narration=True)
-    assert gate_log.stats()["byGate"]["belt-want-npc-move"] == {"fired": 1, "skipped": 0}
-
-
 # ── the corpus ────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_acts_come_from_commits_and_from_narrated_claims():
     assert gc.acts_of_turn(["turnIn"], "") == ["sleep"]
