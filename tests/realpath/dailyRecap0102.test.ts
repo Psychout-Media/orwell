@@ -115,13 +115,18 @@ describe("0102 - the recap is stitched from witnessed + already-surfaced materia
 describe("0102 - the cliffhanger teases an in-motion thread but commits to no outcome", () => {
   it("a quiet day (nothing learned, no deal) closes with no fabricated hook", async () => {
     // The premiere night of a player who has only been talking among the arrivals (QUIET): nobody has told them anything and they hold no deal.
-    const at = await firstStop((s) => bedtimeNow(s) && learned(s).length === 0, wfScan(SEED), { ...QUIET });
+    // ORW-1645: a season is judged at its FIRST bedtime: if a houseguest already told the player something by then, that season is not a quiet day and the scan moves on at once
+    // (before, it played on to the 1500-message cap looking for a later quiet night, so a scan whose first seeds were not quiet ran out of seasons).
+    const { at } = await firstSeedWhere(async (seed, sandbox) => {
+      const s = await playUntil(seed, bedtimeNow, { ...QUIET, user: sandbox });
+      return learned(s).length === 0 ? s : undefined;
+    }, { ...wfScan(SEED, "a first night on which nobody has told the player anything"), wide: { maxSeasons: 12, reason: "ORW-1645: whether anyone tells the player something on Day 1 is the houseguests' doing; each seed costs only its first day" } });
     expect(at.sess.deals.forParty(PLAYER)).toEqual([]);
     const r = (await turnIn(at)).dailyRecap!;
     expect(r).toBeDefined();
     expect(r.surfaced).toEqual([]);
     expect(r.hook).toBeUndefined();
-  }, 120_000);
+  }, 900_000);
 
   it("a hook, when present, never asserts a future result", async () => {
     const { recaps } = await recapsUntil("three recaps with a hook", (rs) => rs.filter((r) => r.hook).length >= 3);
