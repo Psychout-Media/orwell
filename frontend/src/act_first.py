@@ -165,9 +165,6 @@ _HERE_STRICT = re.compile(r"\b(?:this (?:bed)?room|in here|right here|the room i
 # Prod 2026-11-28: the HOH asked the player for a one-to-one, and ten messages of "sure Ill walk with you!", "Yeah Letsd go Kai", "go join Kai", "Follow Kai inside for our chat.", "GO upstairs with Kai." moved the
 # player alone or nobody (the rule above wants every room named in the player's own words, and the model saw only the player's text). A houseguest's invitation IS their consent: the player's yes commits BOTH walks.
 # The invitation is an engine fact first: an open talk ask (`openTalkAsk`), or a houseguest standing in the player's room whose line in the last reply invites the player along. The words only say yes.
-_PLAYER_INVITES = re.compile(r"\b(?:join|follow|come|walk|go) (?:with )?(?:me|us)\b|\bcome here\b|\bmeet me\b|\bfollow me\b", re.I)
-_ACC_REFUSE = re.compile(r"\b(?:of course not|certainly not|no|nah|nope|nvm|never ?mind|not now|not yet|not really|rather not|pass|can'?t|cannot|don'?t|do not|won'?t|will not|not going|not gonna|not coming|stay|later|busy|sorry|decline|refuse|leave me alone)\b", re.I)
-_ACC_HEDGE = re.compile(r"\b(?:but|wait|first|hold on|one sec|one second|after|before|maybe|might|unless|except|if)\b", re.I)
 # What an invitation in a houseguest's own line looks like (read on the line of a houseguest who is standing in the player's room; the engine fact is their presence, the words only say they asked).
 _INVITE_A = re.compile(
     r"\bfollow me\b|\bcome (?:with me|along|on (?:up|in|over|out|inside|outside|upstairs)(?! to my side)|up|upstairs|inside|outside|in(?! (?:here and|handy|second|first|last|third|fourth|on the))|out(?! (?:of|with|ahead))|over|see|sit)\b(?! often)|\bcome here\b(?! often)|\bwalk with me\b|(?<!'d )(?<!would )\bwalk and talk\b|\bjoin me\b|\bmeet me\b|\blet'?s (?:go(?! (?:there|figure|back|over|through|to (?:commercial|bed|war|work|town|vote))\b)|talk(?=\s*[.!?]|\s*$|\s+(?:in|upstairs|somewhere|privately|alone|outside|inside|for|here|now|over there|downstairs|a (?:minute|sec|bit))\b)|head(?!\s+(?:off|back)\b)|take (?:a|this|it) (?:walk|stroll|minute|moment|outside|upstairs|somewhere)|step(?!\s+(?:up|back|down|on)\b)|walk|find (?:somewhere|a (?:quiet|private)|someplace)|grab (?:a |some )?(?:coffee|bite|seat|minute|moment|sec)|get (?:out|away|some air))"
@@ -255,17 +252,6 @@ def find_invite(text: str, ctx: dict) -> Optional[dict]:
             room = invite_room(c_line, here, names, speaker_is_hoh=(hid == hoh))
     src = "ask" if ask and ask["id"] == hid else "reply"
     return {"id": hid, "name": roster[hid], "room": room, "source": src, "line": line[:300]}
-
-
-def accept_vetoed(text: str, ctx: dict) -> bool:
-    """True when the words are no plain yes to the standing invitation: a refusal, a hedge or a condition, sarcasm, a message that names a DIFFERENT houseguest, or the player inviting instead."""
-    inv = ctx.get("invite")
-    low = strip_quotes(clean_text(text)).lower().replace("’", "'")
-    if not inv or not low.strip():
-        return True
-    if _ACC_REFUSE.search(low) or _ACC_HEDGE.search(low) or _SARC.search(low) or _PLAYER_INVITES.search(low):
-        return True
-    return any(h != inv.get("id") for h in _roster_hits(low, ctx.get("roster") or {}))
 
 
 def accept_note(inv: dict) -> str:
@@ -444,7 +430,7 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict, words: bool = True) ->
             out.append(("claimBed", {"room": room, "kind": kind}))
         elif name == "followInvite":
             inv = ctx.get("invite")
-            if not o["follow"] or not isinstance(inv, dict) or (words and accept_vetoed(text, ctx)):
+            if not o["follow"] or not isinstance(inv, dict):
                 return []
             out.append(("followInvite", {"id": inv["id"], "room": inv.get("room"), "source": inv.get("source")}))
         elif name == "turnIn":

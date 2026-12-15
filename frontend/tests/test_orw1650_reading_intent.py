@@ -120,6 +120,14 @@ def test_no_move_after_the_inviter_is_no_yes(proposals):
         assert d["acts"] == []
 
 
+@pytest.mark.parametrize("words", ["nah, maybe later", "no thanks, not now", "maybe, but first I want to check the kitchen", "you go ahead, I'll catch up"])
+@pytest.mark.parametrize("proposals", [[P("talk")], []])
+def test_a_no_or_a_hedge_to_an_invitation_commits_nothing(words, proposals):
+    """ORW-1650 (Coordinator ruling): the refusal/hedge word check on the player's text is gone too. A no or a hedge has to come from the reading: no move proposal, nothing is committed."""
+    d = af.decide_from_reading(words, list(al._HOUSE_ROOMS), ctx=_ctx(invite=INV), proposals=proposals, roster=ROSTER)
+    assert d["acts"] == []
+
+
 def test_without_a_reading_no_phrase_list_commits_a_yes():
     """The forced round (no reading) is asked: 'sure' with an invitation standing is no longer committed for it; a model that says noAction commits nothing."""
     calls = []
@@ -132,9 +140,15 @@ def test_without_a_reading_no_phrase_list_commits_a_yes():
     assert calls and d["acts"] == [] and d["outcome"] == "noAction"
 
 
-def test_the_forced_round_still_refuses_a_followinvite_on_a_refusal_in_the_words():
-    async def call(**kw):
+def test_the_forced_round_takes_the_models_own_call_not_a_word_veto():
+    """ORW-1650 (Coordinator ruling): no refusal/hedge word check on the player's text survives. With no reading, the model round decides from the standing-invitation note (which tells it a no or a hedge is noAction): its followInvite stands, its noAction commits nothing."""
+    async def follow(**kw):
         return [{"name": "followInvite", "arguments": {}}]
 
-    d = asyncio.run(af.decide("no thanks", list(al._HOUSE_ROOMS), ctx=_ctx(invite=INV, sleep_ok=False), fence="", call=call))
+    async def no(**kw):
+        return [{"name": "noAction", "arguments": {}}]
+
+    d = asyncio.run(af.decide("no thanks", list(al._HOUSE_ROOMS), ctx=_ctx(invite=INV, sleep_ok=False), fence="", call=follow))
+    assert [a[0] for a in d["acts"]] == ["followInvite"]  # the model's own call is taken as given
+    d = asyncio.run(af.decide("nah, maybe later", list(al._HOUSE_ROOMS), ctx=_ctx(invite=INV, sleep_ok=False), fence="", call=no))
     assert d["acts"] == []
