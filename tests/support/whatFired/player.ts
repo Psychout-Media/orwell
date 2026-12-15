@@ -211,6 +211,8 @@ export const MEASURE_TRIES = 1;
 export const WALK_TRIES = 4;
 /** ORW-1633: nights a season the measuring player stays up late, and the hang-outs it spends up each time */
 export const LATE_NIGHTS = 3;
+/** ORW-1638: lies told to the player that the measuring player asks the liar about ("who told you that?"), a season */
+export const SOURCE_ASKS = 3;
 export const LATE_NIGHT_BEATS = 12;
 
 export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
@@ -429,7 +431,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     if ((sess().walkInDone ?? []).length > before) rec.walkIns = (rec.walkIns ?? 0) + 1;
     return true;
   };
-  const confronted = new Set<string>(), tieSeen = new Set<string>();
+  const confronted = new Set<string>(), tieSeen = new Set<string>(), askedLiars = new Set<string>();
   const measureTurn = async (t: number, present: readonly string[]): Promise<void> => {
     if (t % NARRATOR_READ_EVERY === 3) {
       await read("getMomentPrompt", {});
@@ -453,6 +455,13 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       const out = outNow(), here = new Set(present);
       const f = (rt.registry.sandboxFor(user).engine.knowledge.knownTo("player") as any[]).find((x) => x.pathway !== "witnessed" && x.pathway !== "diary-room" && !confronted.has(x.factId ?? x.id) && isMateriallyDistorted(x) && (x.subject ? here.has(x.subject) && !out.has(x.subject) : true));
       if (f) { const id = f.factId ?? f.id; confronted.add(id); confronts++; await social("confront", { npcId: f.subject ?? present[0]!, factId: id }); return; }
+    }
+    // ORW-1638: a lie a houseguest told the player, and the liar is here: the player asks them "who told you that?" (COVER_SLIPS: the liar's cover may slip)
+    if (askedLiars.size < SOURCE_ASKS && (holdsHoh() || week >= HOSTILE_FROM_WEEK) && present.length) { // the HOH week or the late game, like the other costly moves: a slip rattles the liar against the player
+      const here = new Set(present);
+      const lie = ((lv?.claims?.items ?? []) as any[]).slice().reverse().find((c) => c.listener === "player" && c.intent === "mislead" && c.isTrue === false && here.has(c.speaker) && !askedLiars.has(c.id));
+      const name = lie ? ((sess().house?.npcs ?? []) as Array<{ id: string; name: string }>).find((n) => n.id === lie.speaker)?.name : undefined;
+      if (lie && name) { askedLiars.add(lie.id); await social("resolvePlayerMove", { text: `${name}, who told you that?` }); return; }
     }
     // who the HOH and the voters are tied to before the show, for the `+tie` ablation seed (TIE_BEHAVIOR acts only where a tie meets a nomination)
     const c = lv?.ceremony ?? sess().getGameState().ceremony, noms: string[] = (c?.nominees ?? []).map((n: any) => (typeof n === "string" ? n : n?.id)).filter(Boolean);
