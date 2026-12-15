@@ -63,11 +63,18 @@ describe("ORW-1609 - jury gossip, played", () => {
     const perPair = new Map<string, number>();
     for (const { holder, fact } of news(s)) {
       const teller = tellerOf(fact)!;
-      expect(seats[teller], "the teller is a juror").toBeDefined();
-      expect(seats[teller]!, "a later juror brings the news").toBeGreaterThan(seats[holder]!);
       const i = log.findIndex((e) => `${JURY_NEWS_PREFIX}${e.id}` === fact.factId);
-      expect(i, "after the listener left").toBeGreaterThanOrEqual(seats[holder]!);
-      expect(i, "before the teller left").toBeLessThan(seats[teller]!);
+      // ORW-1648: a juror a battle-back sent back into the game keeps what the jury house told them (nothing is lost, 0007), and their second eviction stamps a NEW seat. News
+      // told before that seat was heard in the voided one, so the seat order below cannot be read from today's seats; it is still a public broadcast line, checked below.
+      const heardInVoidedSeat = at(s, fact.sourceEventId) < seats[holder]!;
+      if (heardInVoidedSeat) {
+        expect(s.sess.live?.juryReturns ?? 0, "news from an earlier seat needs a battle-back that voided it").toBeGreaterThan(0);
+      } else {
+        expect(seats[teller], "the teller is a juror").toBeDefined();
+        expect(seats[teller]!, "a later juror brings the news").toBeGreaterThan(seats[holder]!);
+        expect(i, "after the listener left").toBeGreaterThanOrEqual(seats[holder]!);
+        expect(i, "before the teller left").toBeLessThan(seats[teller]!);
+      }
       const e = log[i]!;
       expect(e.hidden, "public record only").toBe(false);
       expect(e.id.startsWith("season:") && e.type === "house-event" && !e.compRound, "a broadcast line, not a knock-out round").toBe(true);

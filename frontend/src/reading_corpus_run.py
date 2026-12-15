@@ -56,7 +56,7 @@ def _harm(read: list, why: list) -> str:
 def parse_flag(text: str) -> tuple:
     """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges; or `confirm-narrow`: only a search that names nobody; or `live`: the turn's own check, the same function the live turn calls) and `baseline`. Empty = the default model, the new reading, no second read."""
     tokens = (text or "").split()
-    models = [t for t in tokens if t not in ("confirm", "confirm-records", "confirm-narrow", "live", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
+    models = [t for t in tokens if t not in ("confirm", "confirm-records", "confirm-narrow", "live", "baseline", "reading") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
     return (models[0] if models else None), "live" if "live" in tokens else "narrow" if "confirm-narrow" in tokens else "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
 
 
@@ -187,6 +187,19 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
             "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95, n)}
 
 
+NEAR_MISS_FLAG = "reading-nearmiss-requested"
+NEAR_MISS_RESULT = "reading-nearmiss-result.json"
+
+
+async def run_near_miss(*, call=None, model_override: str | None = None, reader: str = "baseline") -> dict:
+    """ORW-1300: score the small near-miss set (tests/fixtures/orw1300_near_misses.json) through the act-first baseline reader (`reader="baseline"`, the default) or the reading call (`reader="reading"`),
+    with the corpus's own scoring. The numbers to read are `wrongCommits` (a commit on a row that must commit nothing, or the wrong act) and `rate` (correct share)."""
+    ev = await run(0, call=call, rows=_corpus().near_miss_rows(), model_override=model_override, baseline=(reader != "reading"))
+    if "error" not in ev:
+        ev["reader"] = reader
+    return ev
+
+
 REQUEST_FLAG = "reading-corpus-requested"
 RESULT_FILE = "reading-corpus-result.json"
 PARAPHRASE_FLAG = "reading-paraphrase-requested"
@@ -197,6 +210,20 @@ async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
     """Ops-file trigger (no admin login needed): when `<ops_dir>/reading-corpus-requested` exists, delete it, run the corpus inside this app and write `<ops_dir>/reading-corpus-result.json`
     (counts, outcomes, misses, latencies, verdict; no message text, no key). Returns True when it ran. Never raises."""
     return await _serve(ops_dir, REQUEST_FLAG, RESULT_FILE, lambda model, conf, base: run(0, call=call, model_override=model, confirm=conf, baseline=base))
+
+
+async def serve_near_miss_flag(ops_dir: str, *, call=None) -> bool:
+    """ORW-1300: ops trigger `reading-nearmiss-requested` (optional words: a model id, and `reading` to score the reading call instead of the act-first baseline). Writes `reading-nearmiss-result.json`."""
+    flag = os.path.join(ops_dir, NEAR_MISS_FLAG)
+    if not os.path.exists(flag):
+        return False
+    try:
+        with open(flag, encoding="utf-8", errors="replace") as fh:
+            words = fh.read(500).split()
+    except OSError:
+        return False
+    reader = "reading" if "reading" in words else "baseline"
+    return await _serve(ops_dir, NEAR_MISS_FLAG, NEAR_MISS_RESULT, lambda model, conf, base: run_near_miss(call=call, model_override=model, reader=reader))
 
 
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
@@ -243,6 +270,7 @@ async def watch_ops_flag(interval_s: float = 5.0) -> None:
         try:
             await serve_ops_flag(_ops_dir())
             await serve_paraphrase_flag(_ops_dir())
+            await serve_near_miss_flag(_ops_dir())
         except Exception:  # failsoft-ok: a watcher never dies on one bad pass
             pass
         await asyncio.sleep(interval_s)

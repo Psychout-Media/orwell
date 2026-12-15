@@ -14670,6 +14670,7 @@ async def _stream_agent_loop_impl(
             # reads as "narrate the whole thing again" — the same guard every sibling re-prompt in this
             # block carries (see `test_source_pin_casting_finalize_force_reprompts_carry_the_same_gate`).
             if (_casting_finalized_this_turn and not _premiere_opener_refire_used and not _oc_no_stitch  # ORW-1306: no second generation; the held reply gets the plain line
+                    and not (_hold_arm and _hold_prose and one_check_no_stitch("game"))  # ORW-1629: the casting hand-off turn is not a game turn until the finalize arms the hold, so `_oc_no_stitch` was read off for it; asked as the game turn it has become
                     and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
                     and not (_visible_chars_at_finalize is not None
                              and len(full_response.strip()) > _visible_chars_at_finalize)):
