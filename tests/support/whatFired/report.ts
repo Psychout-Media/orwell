@@ -34,6 +34,10 @@ export const UNREACHABLE_IN_SCRIPT: Readonly<Record<string, string>> = {
   ORWELL_SAY_IT_FIRST: "opens only when most of the house holds a secret about the player; the scripted player never comes to own one",
   ORWELL_SEASON_MEMORY: "a returning player's reputation; the script plays one first season per account",
   ORWELL_MEMORY_CALLBACKS: "read only by the front end (the narrator's framing); an engine-only season cannot see it",
+  // ORW-1633: three more that act only on a front-end write-back the scripted player never makes
+  ORWELL_GEN_COMPETITIONS: "acts on the competition fiction the front end writes back (recordCompetitionFiction, a utility-model call); the scripted player writes none",
+  ORWELL_NARRATION_USAGE: "acts on the narration the front end reports using (recordNarrationUse); the scripted player sends no narration",
+  ORWELL_ROOM_CANON: "acts on room details the front end writes back (recordRoomCanon / recordTexture); the scripted player writes none",
 };
 export interface FlagRow { envKey: string; source: string; defaultOn: boolean; verdict: FlagVerdict; firedIn: number; measuredIn: number; firstFire: number | null; specs: string[]; themes: string[] }
 export interface Summary {
@@ -110,7 +114,7 @@ export function buildSummary(inp: Inputs): Summary {
   return {
     date: inp.date,
     seeds: rs.map((r) => r.seed),
-    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: Object.values(r.eventTypes).reduce((a, b) => a + b, 0), playerWeeks: r.playerOutWeek ?? r.week, playerStayed: r.playerOutWeek === undefined, playerOutWeek: r.playerOutWeek ?? null, active: r.active === true })),
+    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: r.eventCount ?? Object.values(r.eventTypes).reduce((a, b) => a + b, 0), playerWeeks: r.playerOutWeek ?? r.week, playerStayed: r.playerOutWeek === undefined, playerOutWeek: r.playerOutWeek ?? null, active: r.active === true })),
     flags, specs, themes,
     eventTypes: ev.map((e) => ({ type: e.k, perSeason: e.perSeason, seasons: e.seasons })),
     houseLifeActions: hl.map((e) => ({ action: e.k, perSeason: e.perSeason, seasons: e.seasons })),
@@ -189,6 +193,10 @@ export function renderMarkdown(s: Summary, d: Diff): string {
   L.push("### Themes", "", tbl(["theme", "flags", "zero"], s.themes.map((t) => [t.theme, t.flags, t.zero.length ? t.zero.map((z) => `\`${z.replace(/^ORWELL_/, "")}\``).join(" ") : "-"])), "");
   L.push("### Event types per season (rarest first)", "", tbl(["type", "per season", "seasons"], s.eventTypes.map((e) => [e.type, e.perSeason, `${e.seasons}/${s.seasons.length}`])), "");
   L.push("### House-life actions per season (rarest first)", "", tbl(["action", "per season", "seasons"], s.houseLifeActions.map((e) => [e.action, e.perSeason, `${e.seasons}/${s.seasons.length}`])), "");
+  { // ORW-1243 (TC-2.3, acceptance 4): the entrances and exits of the player's room per game hour, over the seasons that played
+    const mv = s.milestones.find((m) => m.name === "player-room changes"), hr = s.milestones.find((m) => m.name === "game hours played");
+    if (mv && hr && hr.perSeason > 0) L.push(`Room changes in the player's room: ${mv.perSeason} per season over ${hr.perSeason} game hours the player was in the house, ${(mv.perSeason / hr.perSeason).toFixed(2)} per game hour. Information only: these seasons play the default (legacy) movement mode and count every mover, production and summons included, so this is not comparable to the opted-in world-first bound; that comparison needs a separate opted-in run.`, "");
+  }
   L.push(`### Milestones reached in the played seasons (${s.milestones.length})`, "", "Derived footprints, not a feature list: `state.<key>` = the size of a saved-state list or map at the end of the season; `view.<part>.<field>:<value>` = a kind, shape or action the post-season views carried (the edit's moments, the story shapes, the reunion); `pathway.<word>` = how the facts the player holds reached them (told, overheard, witnessed ...). A footprint a feature should leave and that is missing here is a feature that never fired in play.", "", tbl(["milestone", "per season", "seasons"], s.milestones.map((m) => [m.name, m.perSeason, `${m.seasons}/${s.seasons.length}`])), "");
   L.push(`### Saved-state keys that never became non-empty (${s.stateKeysNeverPopulated.length})`, "", s.stateKeysNeverPopulated.length ? s.stateKeysNeverPopulated.map((k) => `\`${k}\``).join(" ") : "none", "");
   L.push("### What the scripted player tried (a tool refused or without effect every time is a script gap or a dead lever)", "", tbl(["tool", "tried", "refused", "took no effect"], s.tools.map((t) => [t.tool, t.tried, t.refused, t.noEffect])), "");

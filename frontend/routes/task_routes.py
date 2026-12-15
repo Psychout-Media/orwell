@@ -38,7 +38,7 @@ async def _maybe_cascade_calendar_event(task) -> None:
         return
 
     # ORW-179: in process (no HTTP loopback, no token, no owner header); acts for the task's owner.
-    from core.internal_call import in_process_client
+    from src.tool_implementations import in_process_client  # the checked wrapper: an owner-less task on a build without accounts is a system call, not a refused one
     owner = task.owner or None
 
     # Strategy 1: explicit UID marker in prompt.
