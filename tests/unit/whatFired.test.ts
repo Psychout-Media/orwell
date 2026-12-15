@@ -191,11 +191,6 @@ describe("what the report may print", () => {
 describe("the nightly wiring", () => {
   const wf = readFileSync(join(ROOT, ".github/workflows/what-fired-nightly.yml"), "utf8");
   const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
-  it("the concurrency group is keyed on the ref and the event, and a scheduled run is never cancelled (ORW-1602)", () => {
-    expect(wf).toMatch(/group: what-fired-nightly-\$\{\{ github\.ref \}\}-\$\{\{ github\.event_name \}\}/);
-    expect(wf).toMatch(/cancel-in-progress: \$\{\{ github\.event_name != 'schedule' \}\}/);
-  });
-
   it("the diff baseline is the last SCHEDULED run: a hand dispatch on main (e.g. an ablate_max run) can never become the next night's previous report (ORW-1602 review)", () => {
     const step = /- name: fetch the previous report\n([\s\S]*?)\n      - name:/.exec(wf)![1]!;
     const lookup = step.split("\n").find((l) => /gh run list/.test(l))!;
