@@ -68,8 +68,12 @@ def test_the_extraction_names_exactly_the_engines_side_taking_directions():
     ins = al._SCENE_EXTRACT_INSTRUCTIONS
     tail = ins[ins.index("ORW-1611"):ins.index("Propose only")]
     side_clause = tail[tail.index("takes their side"):]
-    for d in sides:
-        assert d in side_clause, d
+    # review of #4373: the feud's heat reads only affinity and threat, so the rule offers only the side-taking directions that move one of them (cooler, more-threatened); the engine still
+    # treats the other two as taking a side if they come, but the prompt does not steer a calming or stoking pitch into directions that leave the feud's step unchanged
+    for d in ("cooler", "more-threatened"):
+        assert d in sides and d in side_clause, d
+    for d in ("less-trust", "less-aligned", "more-trust", "more-aligned"):
+        assert d not in tail[tail.index("talks them down"):], d
 
 
 def test_a_third_party_read_alone_is_reason_enough_to_add_consequence():
