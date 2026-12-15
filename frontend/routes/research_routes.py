@@ -352,8 +352,12 @@ def setup_research_routes(research_handler, session_manager=None) -> APIRouter:
         """Launch a research job from the dedicated panel."""
         from src.auth_helpers import require_privilege
         user = require_privilege(request, "can_use_research")
-        if user == "internal-tool":
-            tool_owner = (request.headers.get("X-Orwell-Owner") or "").strip()
+        from core.middleware import is_internal_tool_request  # ORW-1613: the one trust rule
+        if is_internal_tool_request(request):
+            # ORW-179: the owner comes from the in-process call's own mark, never from a request header.
+            from core.internal_call import in_process_caller
+            _caller = in_process_caller(request)
+            tool_owner = ((_caller.owner if _caller else "") or "").strip()
             if tool_owner and tool_owner not in {"internal-tool", "api", "demo", "system"}:
                 auth_mgr = getattr(request.app.state, "auth_manager", None)
                 if auth_mgr is not None and getattr(auth_mgr, "is_configured", False):
