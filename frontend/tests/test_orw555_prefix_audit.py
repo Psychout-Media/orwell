@@ -81,3 +81,12 @@ def test_the_report_renders_without_the_fixture_numbers_leaking_paths(capsys):
     text = audit.render(rep)
     assert "stable-prefix share" in text and "Other call sites" in text
     assert "/home/" not in text
+
+
+def test_every_audited_call_site_is_measurable_so_a_removed_helper_cannot_hide():
+    """audit_sites() turns any exception into a single 'not measurable' row, which is how a call to a removed helper (a belt's extraction, ORW-1288) could go unnoticed: nothing failed. Every site must be
+    measured (two calls captured, a share computed); an unmeasurable row means the audit is calling code that no longer exists."""
+    rows = audit.audit_sites()
+    assert rows, "the audit reports at least one call site"
+    bad = [r for r in rows if "share" not in r]
+    assert not bad, f"call sites the audit could not measure: {bad}"
