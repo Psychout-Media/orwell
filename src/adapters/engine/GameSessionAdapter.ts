@@ -9404,7 +9404,13 @@ export class GameSessionAdapter implements GameSession {
    * lands after a restart decides the same way.
    */
   noteFoldedSceneKind(ids: readonly EntityId[], kind: string, about: readonly EntityId[], eventId: string, aloneAtScene: boolean): void {
-    if (!PRIVATE_TALK_TOPICS.has(kind)) return;
+    if (!PRIVATE_TALK_TOPICS.has(kind)) {
+      // ORW-1604: a casual scene inside a private talk still carries whom it was about (the display record sent none): the talk keeps its subject for whoever walks in
+      const only = ids.filter((i) => i !== PLAYER);
+      const inTalk = this.talkHoldNow();
+      if (about.length && only.length === 1 && inTalk?.private && inTalk.npc === only[0]) this.holdPrivateTalk(only, { about });
+      return;
+    }
     const partners = ids.filter((i) => i !== PLAYER);
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
@@ -9609,7 +9615,7 @@ export class GameSessionAdapter implements GameSession {
     const partner = h && h.npc !== PLAYER ? h.npc : null;
     const present = this.companionsOfPlayer(here).filter((id) => id !== partner);
     const talking = partner ? new Set<EntityId>() : this.conversationHold();
-    const asked = req.npcIds?.length ? present.filter((id) => req.npcIds!.includes(id)) : present.filter((id) => !talking.has(id));
+    const asked = req.npcIds?.length ? present.filter((id) => req.npcIds!.includes(id)) : present.filter((id) => !talking.has(id) && live.talkHold?.joined?.[id]?.drawnIn !== true); // ORW-1604: a houseguest the partner drew into the talk is part of it: a default ask does not send them away
     if (asked.length === 0) return finish({ outcome: "nobody", answers: [] });
     const answers = asked.map((id) => ({ id, answer: this.answerPrivacyAsk(id, PLAYER, here) }));
     const stayedHere = this.companionsOfPlayer(here);
