@@ -3362,10 +3362,15 @@ async def _cookbook_kill_session(session_id: str, *, remote_host: str = "",
             break
 
     if remote:
+        from src.ssh_host import ssh_host_arg  # ORW-1626
+        try:
+            _host_arg = ssh_host_arg(remote)
+        except ValueError:
+            return {"error": "the remote host is not a plain host name or address; refusing to ssh to it", "exit_code": 1}
         _pf = f"-p {shlex.quote(str(sport))} " if sport and str(sport) != "22" else ""
         cmd = (
             f"ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no "
-            f"{_pf}{shlex.quote(remote)} 'tmux kill-session -t {shlex.quote(session_id)}'"
+            f"{_pf}{_host_arg} 'tmux kill-session -t {shlex.quote(session_id)}'"
         )
         target_label = f"{session_id} on {remote}"
     else:
@@ -3485,10 +3490,15 @@ async def do_tail_serve_output(content: str, owner: Optional[str] = None) -> Dic
         f"else {pane_inner}; fi"
     )
     if remote:
+        from src.ssh_host import ssh_host_arg  # ORW-1626
+        try:
+            _host_arg = ssh_host_arg(remote)
+        except ValueError:
+            return {"error": "the remote host is not a plain host name or address; refusing to ssh to it", "exit_code": 1}
         _pf = f"-p {shlex.quote(str(sport))} " if sport and str(sport) != "22" else ""
         cmd = (
             f"ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no "
-            f"{_pf}{shlex.quote(remote)} {shlex.quote(inner)}"
+            f"{_pf}{_host_arg} {shlex.quote(inner)}"
         )
         host_label = remote
     else:
@@ -3658,7 +3668,12 @@ async def do_adopt_served_model(content: str, owner: Optional[str] = None) -> Di
 
     # Verify tmux session exists on the target host
     if host:
-        check = f"ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no {shlex.quote(host)} 'tmux has-session -t {shlex.quote(sess)} 2>&1'"
+        from src.ssh_host import ssh_host_arg  # ORW-1626
+        try:
+            _host_arg = ssh_host_arg(host)
+        except ValueError:
+            return {"error": "the host is not a plain host name or address; refusing to ssh to it", "exit_code": 1}
+        check = f"ssh -o ConnectTimeout=5 -o StrictHostKeyChecking=no {_host_arg} 'tmux has-session -t {shlex.quote(sess)} 2>&1'"
     else:
         check = f"tmux has-session -t {shlex.quote(sess)} 2>&1"
     try:
@@ -3674,7 +3689,7 @@ async def do_adopt_served_model(content: str, owner: Optional[str] = None) -> Di
 
     # Best-effort health check — does port respond to /v1/models?
     if host:
-        health_cmd = f"ssh -o ConnectTimeout=5 {shlex.quote(host)} 'curl -s -m 3 http://localhost:{int(port)}/v1/models'"
+        health_cmd = f"ssh -o ConnectTimeout=5 {_host_arg} 'curl -s -m 3 http://localhost:{int(port)}/v1/models'"
     else:
         health_cmd = f"curl -s -m 3 http://localhost:{int(port)}/v1/models"
     server_up = False
