@@ -19,7 +19,7 @@ function slice(src: string, a: string, b: string): string {
 }
 const SLICES: Record<OtherDecision, () => string> = {
   tieBreak: () => slice(LS, 'if (s.hoh === ctx.player) { s.pending = { kind: "tie-break"', "return commitStagedEviction(s, ctx, evictee, rng);"),
-  jury: () => slice(LS, "function precomputeVotes(", "return votes;"),
+  jury: () => slice(LS, "function jurorProfileFor(", "export function roundtableNudges(") + slice(LS, "function precomputeVotes(", "return votes;"), // ORW-1609: the juror's lean read moved into a shared helper
   dealConsent: () => slice(GA, "private dealConsentDecision(", "}, why);"),
   movement: () => slice(GA, "private movementIntentFor(", "return pulls.length ? pulls : null;"),
 };
