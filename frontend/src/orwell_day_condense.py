@@ -240,32 +240,33 @@ _KEY_LIST_RULE = ("After the prose, add one line starting 'Key list:' with the o
 
 
 def _day_messages(day: int, text: str, words: int = DAY_WORDS) -> list:
+    # ORW-1590: the system text is FIXED (no per-call number in it) so the prefix cache can hit; the word budget rides last.
     system = ("You condense one in-game day of a reality-TV house story into a memory note for the narrator. "
-              f"At most {words} words, plain prose: the themes, the key events, and any open threads. "
+              "Keep to the word limit given after the text. Plain prose: the themes, the key events, and any open threads. "
               f"{_KEY_LIST_RULE} Use only what the text says; invent nothing.")
-    return [{"role": "system", "content": system}, {"role": "user", "content": f"Day {day}:\n{text}\n\nSummary:"}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": f"Day {day}:\n{text}\n\nSummary (at most {words} words):"}]
 
 
 def _chunk_messages(day: int, n: int, total: int, text: str, words: int) -> list:
-    system = (f"You condense part {n} of {total} of one in-game day of a reality-TV house story into notes for the "
-              f"narrator. At most {words} words, plain prose: events, who said or promised what, open threads. "
+    system = ("You condense one part of one in-game day of a reality-TV house story into notes for the "
+              "narrator. Keep to the word limit given after the text. Plain prose: events, who said or promised what, open threads. "
               f"{_KEY_LIST_RULE} Use only what the text says; invent nothing.")
-    return [{"role": "system", "content": system}, {"role": "user", "content": f"Day {day}, part {n}/{total}:\n{text}\n\nNotes:"}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": f"Day {day}, part {n}/{total}:\n{text}\n\nNotes (at most {words} words):"}]
 
 
 def _merge_messages(day: int, notes: list, words: int) -> list:
     system = ("Merge these part-notes of one in-game day of a reality-TV house story into ONE memory note for the "
-              f"narrator, in time order. At most {words} words of plain prose covering the WHOLE day. "
+              "narrator, in time order. Keep to the word limit given after the notes; plain prose covering the WHOLE day. "
               f"{_KEY_LIST_RULE} Keep every open promise, nickname and running joke from the parts. Invent nothing.")
     body = "\n\n".join(f"Part {i + 1}: {t}" for i, t in enumerate(notes))
-    return [{"role": "system", "content": system}, {"role": "user", "content": f"Day {day}:\n{body}\n\nSummary:"}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": f"Day {day}:\n{body}\n\nSummary (at most {words} words):"}]
 
 
 def _week_messages(frm: int, to: int, parts: list) -> list:
-    system = (f"Condense these daily notes of a reality-TV house story into ONE note of at most {WEEK_WORDS} words: "
+    system = ("Condense these daily notes of a reality-TV house story into ONE note: "
               "themes, key events, open threads. Use only what the notes say.")
     body = "\n".join(f"Day {d}: {t}" for d, t in parts)
-    return [{"role": "system", "content": system}, {"role": "user", "content": f"Days {frm}-{to}:\n{body}\n\nSummary:"}]
+    return [{"role": "system", "content": system}, {"role": "user", "content": f"Days {frm}-{to}:\n{body}\n\nSummary (at most {WEEK_WORDS} words):"}]
 
 
 def _clip_words(text: str, n: int) -> str:
