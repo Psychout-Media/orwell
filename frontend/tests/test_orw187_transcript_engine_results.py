@@ -131,10 +131,8 @@ def test_every_route_returning_message_metadata_strips_it(monkeypatch):
     ch_, cs_ = TestClient(app_h), TestClient(app_s)
     r1 = ch_.get("/api/history/s1")
     assert r1.status_code == 200 and SECRET not in r1.text and "reply" in r1.text
-    paths = [r.path for r in app_s.routes if r.path.endswith("/history/{sid}")]
-    assert paths, "session_routes exposes /history/{sid}"
-    r2 = cs_.get(paths[0].replace("{sid}", "s1"))
-    assert r2.status_code == 200 and "reply" in r2.text and SECRET not in r2.text
+    # ORW-1653: session_routes no longer registers /history/{sid}; history_routes is the only serializer.
+    assert not [r.path for r in app_s.routes if r.path.endswith("/history/{sid}")]
     c = ch_
     # a client-supplied engine_result is never stored (add_message)
     c.post("/api/session/s1/message", json={"role": "assistant", "content": "x", "metadata": {"tool_events": [{"tool": "t", "engine_result": SECRET}]}})

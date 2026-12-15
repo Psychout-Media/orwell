@@ -884,18 +884,9 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         finally:
             db.close()
 
-    @router.get("/history/{sid}")
-    def get_history(request: Request, sid: str):
-        _verify_session_owner(request, sid)
-        try:
-            session = session_manager.get_session(sid)
-        except KeyError:
-            raise HTTPException(404, f"Session {sid} not found")
-        # R-VLT-2 (ORW-230): a game or casting session's reload never carries the narrator's reasoning. This
-        # handler is registered before history_routes' `/api/history/{session_id}`, so it is the one served.
-        from routes.chat_helpers import player_visible_history
-        return {"history": player_visible_history(session, [msg.to_dict() for msg in session.history])}
-    
+    # ORW-1653: `GET /api/history/{sid}` is served ONLY by routes/history_routes.py (paging via page_history + the R-VLT-2 scrub);
+    # a second registration here shadowed it, ignored after_seq/before_seq/limit and re-sent the whole transcript on every delta.
+
     @router.get("/session/{sid}/export")
     def export_session(request: Request, sid: str, fmt: str = "md", filename: str = ""):
         """Export conversation history as a downloadable file.
