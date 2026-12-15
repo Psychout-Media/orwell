@@ -373,6 +373,57 @@ _ADMITTED_TTL_S = 30 * 60
 _ADMITTED_RUNS: "dict[tuple, str]" = {}   # ORW-1379: the live admitted turn's run id, for a duplicate ack
 _ADMITTED_MAX = 4096
 
+# ORW-1240: the live sockets bound to each (user, canonical chat), so closing ONE window or a brief reconnect does not end the shown reply's
+# "Try again" window for the chat. Only when the last socket of a chat closes, and none has bound again after a short grace, does the
+# shown reply settle at once (`agent_loop.settle_at_display_now`).
+_BOUND_SOCKETS: "dict[tuple, set]" = {}
+_LEAVE_GRACE_S = 5.0
+_LEAVE_TASKS: "set[asyncio.Task]" = set()
+
+
+def _bind_socket(user, token, old, new) -> None:
+    if old and old != new:
+        held = _BOUND_SOCKETS.get((user, old))
+        if held is not None:
+            held.discard(token)
+            if not held:
+                _BOUND_SOCKETS.pop((user, old), None)
+    if new:
+        _BOUND_SOCKETS.setdefault((user, new), set()).add(token)
+
+
+def _rebind_socket(user, token, old, new):
+    """Move this socket's binding from `old` to `new` (None when it closes). If that left `old` with no socket, the player has left that
+    chat: its shown reply settles after the grace (`_settle_when_the_player_left`). Returns that task or None."""
+    _bind_socket(user, token, old, new)
+    if old and old != new:
+        return _settle_when_the_player_left(user, old)
+    return None
+
+
+def _settle_when_the_player_left(user, canonical):
+    """The socket bound to `canonical` closed. If no other socket of this user is bound to it after the grace, the player left: settle the
+    shown reply now. A no-op (no task) when nothing is staged. Returns the task or None. Never raises."""
+    try:
+        from src import fold_ledger as _fl
+        if not canonical or _BOUND_SOCKETS.get((user, canonical)) or not _fl.has_pending_fold(user, canonical):
+            return None
+
+        async def _later():
+            await asyncio.sleep(_LEAVE_GRACE_S)
+            if _BOUND_SOCKETS.get((user, canonical)):
+                return  # another window, or the same one reconnected: the reply keeps its window
+            from src.agent_loop import settle_at_display_now
+            await settle_at_display_now(user, canonical)
+
+        task = asyncio.get_running_loop().create_task(_later())
+        _LEAVE_TASKS.add(task)
+        task.add_done_callback(_LEAVE_TASKS.discard)
+        return task
+    except Exception:  # failsoft-ok: the reply's own timer still settles it at the end of its window
+        logger.debug("[ws] ORW-1240 leave settle skipped", exc_info=True)
+        return None
+
 
 def _admitted_before(user, client_msg_id: str) -> bool:
     import time as _t
@@ -542,6 +593,7 @@ async def ws_session(websocket: WebSocket) -> None:
 
         # Per-socket binding + channel tasks.
         sock: dict[str, Any] = {"canonical": None, "live": False, "beatSeq": None}
+        sock_token = object()  # ORW-1240: this socket's entry in `_BOUND_SOCKETS`
         channel_tasks: dict[str, asyncio.Task] = {}
         # #1087: the canonical id each state/hud channel task was SPAWNED for. A same-socket
         # re-subscribe for the SAME canonical is deduped to a no-op (see _handle_subscribe) — a
@@ -718,6 +770,7 @@ async def ws_session(websocket: WebSocket) -> None:
             if not _ws_owns(user, canonical):
                 await send({"t": "error", "cid": cid, "d": {"code": "forbidden"}})
                 return False
+            _rebind_socket(user, sock_token, sock["canonical"], canonical)  # ORW-1240: a chat this socket leaves may settle
             sock["canonical"] = canonical
             sock["live"] = live
             sock["beatSeq"] = _beat_seq_of(state)
@@ -1083,6 +1136,10 @@ async def ws_session(websocket: WebSocket) -> None:
             if channels:
                 with contextlib.suppress(RuntimeError):
                     await asyncio.gather(*channels, return_exceptions=True)
+            # ORW-1240: this socket no longer holds its chat. If it was the chat's last one, the player left: after a short grace (a reconnect
+            # or another window keeps the reply's window) the shown reply settles at once. A no-op when nothing is staged; a reply still being
+            # written is not saved, so it is never settled here.
+            _rebind_socket(user, sock_token, sock.get("canonical"), None)
 
 
 def setup_ws_routes() -> APIRouter:
