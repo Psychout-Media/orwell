@@ -19018,6 +19018,9 @@ export class GameSessionAdapter implements GameSession {
   leveragePlayTick(knowledge: KnowledgeService): void {
     const s = this.live;
     if (!this.leveragePlaysEnabled || !s || s.playedGame !== true || !this.house) return;
+    // ORW-1646: houseguests who have only just met hold nothing over each other, so no one leans on anyone while the premiere runs. The tick simply waits (the day marker is not
+    // taken, nothing is dropped): the first tick after the premiere decides as it always did.
+    if (this.inPremiere()) return;
     const day = s.dayNumber ?? s.week;
     if (s.leveragePlaysDay === day) return;
     s.leveragePlaysDay = day;
