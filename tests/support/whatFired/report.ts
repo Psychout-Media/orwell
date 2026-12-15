@@ -1,7 +1,7 @@
 import { mixShares, type MixScene } from "../houseMixDriver";
 import type { FlagInfo, FeatureInfo } from "./discover";
 import type { SeasonRecord } from "./player";
-import { MASKS, ALL_DEAL_KINDS, HOSTILE_FROM_WEEK } from "./player";
+import { MASKS, ALL_DEAL_KINDS, HOSTILE_FROM_WEEK, type MeasureStep } from "./player";
 import type { Difference, RestartVerdict } from "./compare";
 import { PHASES, BANDS, poolSeason, inBand, type Phase, type Kind, type Share } from "../wholeSeasonMix";
 
@@ -33,13 +33,46 @@ export const UNREACHABLE_IN_SCRIPT: Readonly<Record<string, string>> = {
   ORWELL_VOICED_CLAIMS: "acts only once the front end echoes the narration (recordNarrationUse); the scripted player sends no narration",
   ORWELL_SAY_IT_FIRST: "opens only when most of the house holds a secret about the player; the scripted player never comes to own one",
   ORWELL_SEASON_MEMORY: "a returning player's reputation; the script plays one first season per account",
-  ORWELL_MEMORY_CALLBACKS: "read only by the front end (the narrator's framing); an engine-only season cannot see it",
+  ORWELL_MEMORY_CALLBACKS: "front-end only: read only by the front end (the narrator's framing); an engine-only season cannot see it",
   // ORW-1633: three more that act only on a front-end write-back the scripted player never makes
-  ORWELL_GEN_COMPETITIONS: "acts on the competition fiction the front end writes back (recordCompetitionFiction, a utility-model call); the scripted player writes none",
-  ORWELL_NARRATION_USAGE: "acts on the narration the front end reports using (recordNarrationUse); the scripted player sends no narration",
-  ORWELL_ROOM_CANON: "acts on room details the front end writes back (recordRoomCanon / recordTexture); the scripted player writes none",
+  ORWELL_GEN_COMPETITIONS: "front-end only: acts on the competition fiction the front end writes back (recordCompetitionFiction, a utility-model call); the scripted player writes none",
+  ORWELL_NARRATION_USAGE: "front-end only: acts on the narration the front end reports using (recordNarrationUse); the scripted player sends no narration",
+  ORWELL_ROOM_CANON: "front-end only: acts on room details the front end writes back (recordRoomCanon / recordTexture); the scripted player writes none",
+  // ORW-1633 slice 3: measured, and the engine never lets it act (reported on the card; the script still takes the step, so a fix shows up as a fire)
+  ORWELL_MORNING_APPROACH: "engine gap: it opens the hang-out approach before the HOH competition, but the desire clock (on by default) refuses every approach until that competition, so none can come",
 };
-export interface FlagRow { envKey: string; source: string; defaultOn: boolean; verdict: FlagVerdict; firedIn: number; measuredIn: number; firstFire: number | null; specs: string[]; themes: string[] }
+/**
+ * ORW-1633 slice 3: the flags a measuring step of the scripted player exists for, the step(s) (SeasonRecord.steps) and what the step is. A flag that stays ZERO is then reported as either "the step
+ * never came up in these seasons" (a script gap or a rare moment) or "the step ran N times and the flag changed nothing" (worth a look in the engine). Keep each line short and true.
+ */
+export const SCRIPT_STEPS: Readonly<Record<string, { steps: readonly MeasureStep[]; what: string }>> = {
+  ORWELL_CASTING_PRONOUN_ASK: { steps: ["casting-interview"], what: "a short casting interview before the season" },
+  ORWELL_BOOTH_RECEIPTS: { steps: ["narrator-read"], what: "the narrator's reads on a talk turn" },
+  ORWELL_NPC_MEMORY_SPEECH: { steps: ["narrator-read"], what: "the narrator's reads on a talk turn" },
+  ORWELL_YOUR_EDIT: { steps: ["post-crown-read"], what: "a traced read after the crown" },
+  ORWELL_EDIT_MOMENTS: { steps: ["post-crown-read"], what: "a traced read after the crown" },
+  ORWELL_REUNION: { steps: ["post-crown-read"], what: "a traced read after the crown" },
+  ORWELL_CATCH_MISDIRECTION: { steps: ["whereabouts-search"], what: "a whereabouts search for someone out of view" },
+  ORWELL_MEMORY_PROMISES: { steps: ["assurance-heard"], what: "an assurance with a second houseguest listening" },
+  ORWELL_HEARD_ABOUT_ME: { steps: ["heard-about-me"], what: "a houseguest telling the room what they heard about the player" },
+  ORWELL_DOZE_BACK_TO_BED: { steps: ["doze"], what: "going back to bed before the wake-up call" },
+  ORWELL_WALKIN_GROUPS: { steps: ["walk-in"], what: "walking in on a late talk" },
+  ORWELL_GOSSIP_CONSEQUENCE: { steps: ["drifted-confront"], what: "confronting the subject of a drifted tale" },
+  ORWELL_COVER_SLIPS: { steps: ["liar-ask"], what: "asking a liar \"who told you that?\"" },
+  ORWELL_TIE_BEHAVIOR: { steps: ["tie-touch"], what: "a pushing pre-show tie at a nomination or a vote" },
+  ORWELL_COUCH_WATCH: { steps: ["couch"], what: "a player out before the jury, watching" },
+};
+/** The "can the script reach it" cell for a flag: a reason it cannot, the measuring step and how often it ran, or "-" when no step was written for it. */
+export function reachOf(envKey: string, seasons: ReadonlyArray<Pick<SeasonRecord, "steps">>): string {
+  const no = UNREACHABLE_IN_SCRIPT[envKey];
+  if (no) return `no: ${no}`;
+  const s = SCRIPT_STEPS[envKey];
+  if (!s) return "-";
+  const n = seasons.reduce((t, r) => t + s.steps.reduce((k, x) => k + (r.steps?.[x] ?? 0), 0), 0);
+  const m = seasons.filter((r) => s.steps.some((x) => (r.steps?.[x] ?? 0) > 0)).length;
+  return n > 0 ? `yes: ${s.what}; taken ${n} times in ${m} of ${seasons.length} seasons and it changed nothing` : `yes, by ${s.what}; the moment never came up in these seasons`;
+}
+export interface FlagRow { envKey: string; source: string; defaultOn: boolean; verdict: FlagVerdict; firedIn: number; measuredIn: number; firstFire: number | null; specs: string[]; themes: string[]; reach?: string }
 export interface Summary {
   date: string;
   seeds: number[];
@@ -83,7 +116,7 @@ export function buildSummary(inp: Inputs): Summary {
   const flags: FlagRow[] = inp.flags.map((f) => {
     const a = inp.ablations.filter((x) => x.envKey === f.envKey);
     const fired = a.filter((x) => x.fired);
-    return { envKey: f.envKey, source: f.source, defaultOn: f.defaultOn, verdict: a.length === 0 ? "not-measured" : fired.length ? "fires" : "ZERO", firedIn: fired.length, measuredIn: a.length, firstFire: median(fired.map((x) => x.divergedAt ?? 0)), specs: f.specs, themes: f.themes };
+    return { envKey: f.envKey, source: f.source, defaultOn: f.defaultOn, verdict: a.length === 0 ? "not-measured" : fired.length ? "fires" : "ZERO", firedIn: fired.length, measuredIn: a.length, firstFire: median(fired.map((x) => x.divergedAt ?? 0)), specs: f.specs, themes: f.themes, reach: reachOf(f.envKey, inp.seasons) };
   });
   const byEnv = new Map(flags.map((f) => [f.envKey, f]));
   const specs = inp.features.filter((s) => Number(s.id) >= SPEC_FLOOR).map((s) => {
@@ -186,7 +219,7 @@ export function renderMarkdown(s: Summary, d: Diff): string {
   L.push("While the player is still in the game:", "", mixRows(s.mixByWeek), "", "Every scene, including the weeks after the player left (the house a spectator watches):", "", mixRows(s.mixByWeekAll));
   L.push("", "## 1. What fired", "", "A flag FIRES when playing a season with it turned the other way from its default changes the played game (the event stream, the saved state, or what the narrator is handed: every player-tool result) from some message on; ZERO means no change in any measured season. First fire is the median message where the two games first differ. Flags are discovered from the registry, not listed by hand.", "");
   L.push(`### Zero or near-zero flags (${zero.length})`, "");
-  L.push(zero.length ? tbl(["flag", "default", "source", "specs", "themes", "why the script cannot reach it"], zero.map((f) => [`\`${f.envKey}\``, f.defaultOn ? "ON" : "off", f.source, f.specs.join(" ") || "-", f.themes.join(" ") || "-", UNREACHABLE_IN_SCRIPT[f.envKey] ?? "-"])) : "none", "");
+  L.push(zero.length ? tbl(["flag", "default", "source", "specs", "themes", "can the script reach it"], zero.map((f) => [`\`${f.envKey}\``, f.defaultOn ? "ON" : "off", f.source, f.specs.join(" ") || "-", f.themes.join(" ") || "-", f.reach ?? UNREACHABLE_IN_SCRIPT[f.envKey] ?? "-"])) : "none", "");
   const near = fires.filter((f) => f.measuredIn > 1 && f.firedIn < f.measuredIn);
   L.push(`### Fires in only some seeds (${near.length})`, "", near.length ? tbl(["flag", "fired in", "first fire (message)"], near.map((f) => [`\`${f.envKey}\``, `${f.firedIn}/${f.measuredIn}`, f.firstFire ?? "-"])) : "none", "");
   L.push("### Specs (0049 and later) by what their flags did", "", tbl(["spec", "title", "flags", "verdict"], s.specs.map((x) => [x.id, x.title.replace(/\|/g, "/"), x.flags.length ? x.flags.map((f) => `\`${f.replace(/^ORWELL_/, "")}\``).join(" ") : "-", x.verdict])), "");

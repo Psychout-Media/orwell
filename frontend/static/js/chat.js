@@ -1630,8 +1630,12 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // pre-game / per-tab-pending fallback); if it cannot be, the turn is refused below with a clear message instead of silently POSTing /api/chat_stream.
       const _wsOnlySend = _wsOnlyTransport();  // the operator's ORWELL_WS_TRANSPORT=0 rollback keeps the old SSE path
       if (_wsOnlySend && streamSessionId && !_wsChatActive()) {
-        // ORW-406 slice 2: a socket that WAS live and is reconnecting (a release, a wifi hop) is waited out quietly (~45 s; the bubble reads "sending…", never an error); a page that never went live keeps the 8 s verdict.
-        const _riding = !!(window.OrwellWs && window.OrwellWs.isReconnecting && window.OrwellWs.isReconnecting());
+        // ORW-406 slice 2: a socket that WAS live and is reconnecting (a release, a wifi hop) is waited out quietly (~45 s; the bubble reads "sending…", never an error).
+        // ORW-1587: so is a page whose FIRST connect is still under way (a reload on a busy server): the line stays queued, reads "sending…", and goes out when the answer comes. ensure() waits
+        // as long as an open socket is still waiting for its answer; the turn has not started, so the stream idle-abort is stood down for the wait (the ORW-461 hold precedent). Only a never-live
+        // page that is idle (still waiting for its chat id) or already fell back keeps the 8 s verdict (review of #4318).
+        const _riding = !!(window.OrwellWs && ((window.OrwellWs.isReconnecting && window.OrwellWs.isReconnecting()) || (window.OrwellWs.isConnecting && window.OrwellWs.isConnecting())));
+        if (_riding) { try { if (clearResponseTimeout) clearResponseTimeout(); } catch (_) {} }
         if (_riding && _userMsgEl) { try { _setQueuedTag(_userMsgEl, 'sending'); } catch (_) {} }
         try { if (window.OrwellWs && window.OrwellWs.ensure) await window.OrwellWs.ensure(_riding ? 45000 : 8000); } catch (_) { /* a failed ensure falls through to the refusal below */ }
         if (_riding && _userMsgEl) { try { _setQueuedTag(_userMsgEl, null); } catch (_) {} }
@@ -1740,7 +1744,16 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
         try { if (holder) holder.remove(); } catch (_) {}
         try { if (_userMsgEl) _userMsgEl.remove(); } catch (_) {}
         try { const msgEl = document.getElementById('message'); if (msgEl) msgEl.value = _finalMsgWithInject; } catch (_) {}
-        try { uiModule.showToast('This network blocks the live connection Orwell needs to play. Your message is back in the box - try again on another network.', 7000); } catch (_) {}
+        // ORW-1587: say what happened (OrwellWs.lastFallback().kind). Only a socket that never opened is a network that blocks the connection; one that opened and got no answer is the
+        // game server; a not-live answer, or a connection still being set up, is a game that is not ready yet (review of #4318).
+        const _fb = (window.OrwellWs && window.OrwellWs.lastFallback) ? window.OrwellWs.lastFallback() : null;
+        const _kind = _fb && _fb.kind;
+        const _refusedNote = _kind === 'no-answer'
+          ? 'The game server did not answer the live connection. Your message is back in the box - reload the page and send it again.'
+          : _kind === 'not-ready'
+            ? 'The game is not ready for the live connection yet. Your message is back in the box - send it again in a moment.'
+            : 'This network blocks the live connection Orwell needs to play. Your message is back in the box - try again on another network.';
+        try { uiModule.showToast(_refusedNote, 7000); } catch (_) {}
         return;
       }
 

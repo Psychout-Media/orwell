@@ -13,7 +13,7 @@ describe("ORW-1563 REAL PATH: the what-fired player reaches the late-game levers
     const { at: r } = await firstSeedWhere(async (seed, sandbox) => {
       const season = await playSeason({ seed, user: sandbox, maxMessages: 2000, survive: true, probeLevers: true, narratorView: false, watch: async ({ sess }) => (sess.live?.week ?? 0) >= 4 });
       return season.crashes.length || season.playerOutWeek == null ? season : undefined; // a crash is never skipped past
-    }, { from: 1, to: 12, sandbox: (seed) => `orw1563-probes-${seed}`, what: "a season the surviving player is still in at week 4" });
+    }, { from: 1, to: 12, hint: 7, sandbox: (seed) => `orw1563-probes-${seed}`, what: "a season the surviving player is still in at week 4" });
     expect(r.crashes).toEqual([]);
     for (const move of ["makeDeal", "accuseTie", "exposeSecret"]) expect(r.tried[move] ?? 0, move).toBeGreaterThanOrEqual(want(move));
   }, 900_000);

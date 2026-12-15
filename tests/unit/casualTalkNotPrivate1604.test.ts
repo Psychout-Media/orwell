@@ -127,6 +127,18 @@ describe("a casual one-to-one is not a private talk (ORW-1604)", () => {
       expect(sess.live.talkHold?.private).not.toBe(true);
     }
   });
+  it("a late fold from an earlier, ended talk does not add its subjects to a later private talk with the same houseguest", async () => {
+    const { sess, mcp, first, npcs } = await setup(17, "orw1604-fold-old-scene", false);
+    const old = await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, first], content: "a word" }) as { eventId: string };
+    const at = sess.absHour();
+    sess.absHour = () => at + 3; // the earlier talk is long over
+    expect(sess.askToTalkAlone({ npcId: first, private: true })?.outcome).toBe("accepted"); // the later talk, asked for by the player
+    expect(sess.live.talkHold?.private, "the later talk is private").toBe(true);
+    sess.absHour = () => at + 3.5; // a little time passes; a renewal would move the hold's end
+    const before = JSON.stringify(sess.live.talkHold);
+    sess.noteFoldedSceneKind([PLAYER, first], "strategy", [npcs[3]], old.eventId, true); // the earlier talk's fold lands late
+    expect(JSON.stringify(sess.live.talkHold), "the old scene neither renewed the later talk nor added its subjects").toBe(before);
+  });
   it("a strategy fold whose scene a bystander heard starts no private talk, even once the bystander has left", async () => {
     const { sess, mcp, first, next, npcs, reg } = await setup(15, "orw1604-fold-heard", false);
     sess.presence.set(next, ROOM); sess.presenceBase?.set(next, ROOM); sess.sendOccupancy = null;

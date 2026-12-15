@@ -159,8 +159,8 @@ def _turn(box, sid, text, cid, refused):
 
 
 def test_play_continues_across_an_update(tmp_path):
-    stub_port = free_port()
-    stub = ThreadingHTTPServer(("127.0.0.1", stub_port), _StubHandler)
+    stub = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)  # ORW-1605: bind port 0, read the real port back
+    stub_port = stub.server_address[1]
     threading.Thread(target=stub.serve_forever, daemon=True).start()
     box = Box(tmp_path)
     stop = threading.Event()
