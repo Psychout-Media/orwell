@@ -45,4 +45,8 @@ describe("ORW-1633 slice 3: a short measuring season takes the early steps, and 
     expect(rec.steps?.["heard-about-me"]).toBe(1);
     expect(seen.toldTargets).toBeGreaterThan(0);
   });
+  it("TIE_BEHAVIOR: a pushing pre-show tie (family, rival or old friend) held by the sitting NPC HOH is counted, so the `+tie` seed can pick this season", () => {
+    expect(rec.steps?.["tie-touch"] ?? 0).toBeGreaterThan(0);
+    expect(rec.tieTouches).toBe(rec.steps?.["tie-touch"]);
+  });
 });
