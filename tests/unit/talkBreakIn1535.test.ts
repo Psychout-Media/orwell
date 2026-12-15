@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { DESIRE } from "../../src/engine/desireClock";
-import { TALK_BREAK_IN, boldnessOf, breaksIn } from "../../src/engine/talkWalkIn";
+import { TALK_BREAK_IN, boldnessOf, breaksIn, type BreakInSheet } from "../../src/engine/talkWalkIn";
 
 /** ORW-1535: who breaks in on the player's private word, by who they are and how pressing their want is (the pure rule; the played-season proof is tests/realpath/talkBreakIn1535.test.ts). Roles only. */
 const BOLD = { archetype: "hothead", strategyStyle: "aggressive" };
@@ -11,7 +11,7 @@ const PRESSING = DESIRE.threshold + 0.9; // a nominee's plea on eviction day
 const MILD = DESIRE.threshold + 0.05;
 /** The keyed jitter the session passes is ((h % 1000) / 1000 - 0.5) * TALK_BREAK_IN.jitter: an even sweep of the same range is the fixed sample of draws. */
 const DRAWS = Array.from({ length: 1000 }, (_, i) => ((i + 0.5) / 1000 - 0.5) * TALK_BREAK_IN.jitter);
-const chance = (s: ReturnType<typeof sheet>): number => DRAWS.filter((j) => breaksIn(s, j)).length / DRAWS.length;
+const chance = (s: BreakInSheet): number => DRAWS.filter((j) => breaksIn(s, j)).length / DRAWS.length;
 
 describe("breaking in on a private word", () => {
   it("a bold houseguest is far likelier to break in than a timid one at the same want, and a timid one barely ever does", () => {
