@@ -30,6 +30,7 @@
 # Per-flag rationale (kept here as SOURCE comments — deliberately NOT emitted into data/.env, so the
 # installer's written .env stays byte-identical to its historical hand-written block, and the updater's
 # add-if-absent loop only ever sees real KEY=VALUE lines — see orwell_optin_env_defaults below):
+#   ORWELL_TALK_BREAK_IN        ORW-1535: a houseguest with a pressing want may break in on the player's private word, by their own boldness (a played game only; =0 opts out).
 #   ORWELL_BLOC_PACT            0212 / ORW-1340: allies agree an eviction target and vote it together, each keeping or breaking it by their own nature (a played game only; =0 opts out).
 #   ORWELL_EMBEDDINGS / ORWELL_EMBED_CACHE  Semantic recall (ADR 0004 / E86a): the REAL local-ONNX
 #       fastembed provider (version-pinned; model prefetched into <data_dir>/models, offline thereafter).
@@ -336,6 +337,7 @@ ORWELL_SHOWRUNNER_REWEIGHT=1
 ORWELL_SOCIAL_ROLES=1
 ORWELL_SOUL_DEPTH=1
 ORWELL_STRATEGIC_CADENCE=1
+ORWELL_TALK_BREAK_IN=1
 ORWELL_TELL_REACTIONS=1
 ORWELL_TERRITORY=1
 ORWELL_TIE_BEHAVIOR=1

@@ -120,3 +120,50 @@ export function walkInTake(r: WalkInRelation): WalkInTake {
   if (r.outsider) return "deflect";
   return "open";
 }
+
+/**
+ * ORW-1535 (Ryne, 11-04: "NPCs are autonomous and can interrupt the player"; 12-06: a private talk is not locked). A houseguest whose own want has crossed the desire clock's threshold may BREAK IN on a private
+ * word the player is having, by who they are: a bold, hot-headed one barges in when the want is pressing; a timid or deferential one waits for the talk to end; anyone is pushed further when they feel threatened
+ * by either of the two talking. Pure: no state, no rng, no I/O; the caller passes a keyed jitter from its own side stream. Nothing here is ever shown to the player.
+ */
+export const TALK_BREAK_IN = {
+  /** Their will to break in must clear this. */
+  bar: 0.55,
+  /** What boldness, how far past the threshold the want is, and feeling threatened by the two each weigh. */
+  bold: 0.6,
+  press: 0.35,
+  stake: 0.3,
+  /** How far past the desire clock's threshold reads as "as pressing as it gets" (urgency units). */
+  pressSpan: 1,
+  /** The width of the keyed jitter that separates near ties. */
+  jitter: 0.08,
+} as const;
+
+/** How readily each archetype cuts into someone else's conversation (0..1). */
+const BOLD_BY_ARCHETYPE: Readonly<Record<string, number>> = {
+  "comp-beast": 0.6, mastermind: 0.55, "social-butterfly": 0.6, floater: 0.3, villain: 0.9, underdog: 0.4,
+  flirt: 0.6, loyalist: 0.3, wildcard: 0.85, analyst: 0.35, hothead: 0.95, peacemaker: 0.15,
+};
+const BOLD_BY_STYLE: Readonly<Record<string, number>> = { aggressive: 0.15, emotional: 0.1, social: 0.05, strategic: 0, loyal: -0.05, "under-the-radar": -0.15 };
+
+export function boldnessOf(archetype: string | undefined, strategyStyle: string | undefined): number {
+  return clamp01((BOLD_BY_ARCHETYPE[archetype ?? ""] ?? 0.45) + (BOLD_BY_STYLE[strategyStyle ?? ""] ?? 0));
+}
+
+export interface BreakInSheet {
+  /** The desire clock's urgency of their want (already over `threshold`). */
+  urgency: number;
+  /** The desire clock's threshold (the urgency at which any want approaches). */
+  threshold: number;
+  boldness: number;
+  /** The larger threat they feel from either of the two talking, 0..1. */
+  threat: number;
+}
+
+/** Does this houseguest break in on the private talk now? */
+export function breaksIn(s: BreakInSheet, jitter = 0): boolean {
+  const press = clamp01((s.urgency - s.threshold) / TALK_BREAK_IN.pressSpan);
+  const stake = Math.max(0, clamp01(s.threat) - 0.5) * 2;
+  const will = TALK_BREAK_IN.bold * clamp01(s.boldness) + TALK_BREAK_IN.press * press + TALK_BREAK_IN.stake * stake + jitter;
+  return will >= TALK_BREAK_IN.bar;
+}
