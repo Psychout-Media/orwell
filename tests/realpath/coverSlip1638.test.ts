@@ -8,8 +8,11 @@ import { PLAYER } from "../../src/domain/ids";
  * for a lie that houseguest told the player, and asking again about the same lie records nothing more. With the switch off the liar always says they saw it themself, so no season
  * gets here (the test fails). Nothing set by hand. Roles only.
  *
- * Built the moment (README, ORW-1198): the ask is the player's move, so the test makes it itself every time a liar is in the room, in any week; only the lie is the houseguests'
- * (one to three a season), so the scan keeps no hint and CI indexes the seed. The same moment with a planted lie, every time, is the unit test tests/unit/orw685.test.ts.
+ * Built the moment (README, ORW-1198): the ask is the player's move, so the test makes it itself every time a liar is in the room, in any week. The houseguests tell the player
+ * only zero to three lies a season, so (ORW-1645) from week 2 a season that has not slipped yet also gets a lie the way the narrator tells one: the front end's open-ledger
+ * write-back (recordOpenLedger) has a houseguest in the room tell the player that someone is targeting them. The engine judges it (truth from its records; a false claim the
+ * speaker holds no belief behind is a lie, "mislead"), and the player asks that houseguest. Each houseguest is used once a season. So any season reaches the moment, and the
+ * test no longer depends on which seed it plays (it passes with the seed order reversed). The same moment with a planted lie, every time, is tests/unit/orw685.test.ts.
  */
 const askedIn = new WeakMap<object, Set<string>>(); // per played season
 const askLiars = async (s: Stop): Promise<boolean> => {
@@ -23,7 +26,30 @@ const askLiars = async (s: Stop): Promise<boolean> => {
     await s.call("resolvePlayerMove", { text: `${name}, who told you that?` });
     if (((live.coverSlips ?? []) as string[]).length > 0) return true;
   }
-  return false;
+  return narrateALie(s);
+};
+
+/** ORW-1645: once per call, from week 2 with no pending and no ceremony, by day: one houseguest in the room who has not been used tells the player, through the narrator's write-back, that another houseguest is targeting them; if the engine records it as a lie, the player asks who told them. */
+const usedIn = new WeakMap<object, Set<string>>(); // per played season: the houseguests who already told a narrated line
+const narrateALie = async (s: Stop): Promise<boolean> => {
+  const live = s.sess.live, presence = s.sess.presence, me = presence?.get(PLAYER);
+  if (!live || me === undefined || (live.week ?? 0) < 2 || s.sess.getGameState().pending || live.ceremony) return false;
+  if (["night", "late-night"].includes(s.sess.gameStatus().timeOfDay ?? "")) return false;
+  const used = usedIn.get(s.sess) ?? usedIn.set(s.sess, new Set<string>()).get(s.sess)!;
+  const npcs = s.sess.house.npcs as Array<{ id: string; name: string }>;
+  const inHouse = npcs.filter((n) => presence.get(n.id) !== undefined);
+  const speaker = inHouse.find((n) => presence.get(n.id) === me && !used.has(n.id));
+  if (!speaker) return false;
+  used.add(speaker.id);
+  const subject = inHouse.find((n) => n.id !== speaker.id && n.id !== live.hoh);
+  if (!subject) return false;
+  const before = new Set(((live.claims?.items ?? []) as Array<{ id: string }>).map((c) => c.id));
+  await s.call("recordOpenLedger", { text: `${speaker.name} says ${subject.name} is coming after the player.`, speaker: speaker.id, addressedTo: [PLAYER], kind: "statement", claim: { kind: "targets-you", subject: subject.id } });
+  const lie = ((live.claims?.items ?? []) as Array<{ id: string; speaker: string; listener: string; intent?: string; isTrue?: boolean }>)
+    .find((c) => !before.has(c.id) && c.speaker === speaker.id && c.listener === PLAYER && c.intent === "mislead" && c.isTrue === false);
+  if (!lie) return false; // true, or the speaker believes it: not a lie
+  await s.call("resolvePlayerMove", { text: `${speaker.name}, who told you that?` });
+  return ((live.coverSlips ?? []) as string[]).length > 0;
 };
 
 describe("a liar's cover slips when the player asks who told them (played)", () => {

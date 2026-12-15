@@ -45,11 +45,19 @@ type Seam = {
   awakeNow(): null; snapshot(): unknown; restore(c: unknown): void;
 };
 
-function house(seed: number, on = true, aboutPlayerOnly = false) {
-  const sb = new GameSessionRegistry().sandboxFor(`lev-${seed}-${on}`);
+/** Leave the premiere the way a game does: advance until the first HOH begins. */
+function endPremiere(session: object): void {
+  const s = session as { getGameState(): { phase: string }; advanceGame(): unknown };
+  for (let i = 0; i < 60 && s.getGameState().phase === "premiere"; i++) s.advanceGame();
+}
+
+/** ORW-1646: leverage waits for the premiere to end, so a house starts after it unless `premiere` keeps it in the arrivals. */
+function house(seed: number, on = true, aboutPlayerOnly = false, premiere = false) {
+  const sb = new GameSessionRegistry().sandboxFor(`lev-${seed}-${on}${premiere ? "-premiere" : ""}`);
   sb.session.createCharacter({ playerName: "The Player", seed });
   const g = sb.session as unknown as Seam;
   g.live.playedGame = true;
+  if (!premiere) endPremiere(sb.session);
   g.awakeNow = () => null; // TEST-ONLY seam: the whole house is up
   g.setLeveragePlaysEnabled(on);
   const npcs = sb.session.livingIds().filter((id) => id !== PLAYER);
@@ -133,6 +141,21 @@ describe("leverage plays in the live house", () => {
     run(40);
     expect(g.live.leveragePlays).toBeUndefined();
     expect(g.live.leveragePlaysDay).toBeUndefined();
+  });
+});
+
+describe("ORW-1646: no one leans on anyone while the premiere runs", () => {
+  it("a houseguest holding a fact about the player opens no demand during the premiere, and the same holders lean once it ends (it waits, it is not dropped)", () => {
+    const { sb, g, run } = house(11, true, false, true);
+    expect((sb.session as unknown as { getGameState(): { phase: string } }).getGameState().phase, "the setup is the premiere").toBe("premiere");
+    run(60);
+    expect(g.live.leveragePlays ?? [], "nothing is opened while the house has only just met").toEqual([]);
+    for (const id of sb.session.livingIds()) expect(g.leansOnYouFor(id), "the narrator is handed no lean in the premiere").toBeUndefined();
+    expect(g.live.leveragePlaysDay, "the day was not spent: the tick waited").toBeUndefined();
+    endPremiere(sb.session);
+    expect((sb.session as unknown as { getGameState(): { phase: string } }).getGameState().phase).not.toBe("premiere");
+    run(60);
+    expect((g.live.leveragePlays ?? []).some((p) => p.target === PLAYER), "after the premiere a demand on the player can open").toBe(true);
   });
 });
 

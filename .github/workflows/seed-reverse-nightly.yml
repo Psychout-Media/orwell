@@ -1,0 +1,50 @@
+name: seed-reverse-nightly
+
+# ORW-1645: on 12-15 four played-season tests went red with no product bug, only because a change moved which seeds reach their moment. This job plays every seed-scanning
+# test with its seed order REVERSED (ORWELL_SEED_SCAN_REVERSE=1: the scan's range from its last seed down, no catalog seeds, no hints, the same bound). A test that passes
+# here does not depend on which seed reaches its moment; one that fails names the seeds it tried ("<moment> never reached in N seeds"), and is the next one to fix (build the
+# moment where the player can cause it, or widen the scan with a reason). Never a required check: it reports, it does not block a merge.
+on:
+  schedule:
+    - cron: "17 5 * * *" # 05:17 UTC nightly, after the seed catalog
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: # ORW-1602: one group per ref; a branch dispatch never cancels main's run
+  group: seed-reverse-nightly-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  reversed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [0, 1, 2, 3]
+    name: reversed leg ${{ matrix.leg }}/4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: play this leg's scanning test files with the seed order reversed
+        env:
+          ORWELL_SEED_SCAN_REVERSE: "1"
+          LEG: ${{ matrix.leg }}
+        run: |
+          set -u
+          files=$(grep -rlE "firstSeedWhere|firstSeedsWhere|firstStops?\(|wfScan" tests --include='*.test.ts' | grep -v "tests/unit/firstSeedWhere.test.ts" | sort | awk -v leg="$LEG" 'NR % 4 == leg')
+          failed=""
+          for f in $files; do
+            if npx vitest run "$f" --testTimeout=3600000 > "$RUNNER_TEMP/out.txt" 2>&1; then echo "passed reversed: $f"
+            else failed="$failed $f"; echo "::warning::$f failed with its seed order reversed"; grep -E "never reached in|AssertionError|Error:" "$RUNNER_TEMP/out.txt" | head -5; fi
+          done
+          { echo "### Seed-scan tests that failed with the seed order reversed (leg $LEG)"; if [ -z "$failed" ]; then echo "none"; else for f in $failed; do echo "- $f"; done; fi; } >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$failed" ]
