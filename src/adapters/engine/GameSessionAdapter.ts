@@ -163,7 +163,7 @@ import { validateTraits, validateCulture, validateReflection } from "../../engin
 import { jurorArchetypeFor, finalHohChoice, estimateJuryShare, type FinalHohOption } from "../../engine/juryMinds";
 import type { Agenda, Goal, AgendaCharacter, AgendaView, AgendaBoard, AgendaTrigger } from "../../engine/agenda";
 import { seedAgenda, recheckAgenda, mullAgenda, tieAvoids, agendaRoll } from "../../engine/agenda";
-import { CHORE_FEUD, feudPicks, feudStep, feudBoilsOver, historySubject, routineWords, subjectFromWords, takesSide, type PairHistory } from "../../engine/choreFeud"; // ORW-48
+import { CHORE_FEUD, feudPicks, feudStep, feudBoilsOver, historySubject, routineWords, subjectFromWords, takesSide, withStartedWith, type PairHistory } from "../../engine/choreFeud"; // ORW-48
 import { AUDIENCE, crowdFor, emptyStanding, evictionKey, fanThreatFor, favoriteOf, foldMoment, tasteOf, type CrowdReaction } from "../../engine/audience";
 import type { EditMoment, EditMomentKind } from "../../engine/editWorthiness";
 import { questionLive, questionAnswered } from "../../engine/voteQuestions";
@@ -20197,12 +20197,24 @@ export class GameSessionAdapter implements GameSession {
     const ids = key.split("|");
     if (rec.subject === undefined) {
       const hist = this.feudHistoryOf(ids[0]!, ids[1]!); // ORW-1611 (12-14 ruling): what really happened between the two comes first; the routines only when there is no history
-      if (hist) { rec.subject = historySubject(hist); rec.fromHistory = true; rec.place = hist.place ?? place; return rec.subject; }
+      if (hist) { rec.subject = historySubject(hist); rec.fromHistory = true; rec.place = hist.place ?? place; rec.clashId = hist.id ?? ""; return rec.subject; }
       const picks = feudPicks(ids.map((id) => this.feudSheetOf(id, seed)), { place, timeOfDay }, (k) => agendaRoll(seed, key, `chore-subject:${k}`));
       rec.picks = picks.map((r) => (r ? routineKey(r) : ""));
       rec.place = place;
+      rec.clashId = ""; // ORW-1611 re-aim: a feud formed under the rule is re-aimed by a later clash, once per clash (an older record has no clashId and never is)
       rec.subject = subjectFromWords(picks.flatMap((r) => (r ? [routineWords(r)] : [])), place);
+    } else if (rec.clashId !== undefined) {
+      // ORW-1611 (re-aim ruling): a real clash in front of the player between this pair, one this feud has not yet been aimed at, becomes its subject from then on; the old subject is kept to say it started with it.
+      const hist = this.feudHistoryOf(ids[0]!, ids[1]!);
+      if (hist?.id !== undefined && hist.id !== rec.clashId) {
+        rec.startedWith ??= rec.subject;
+        rec.subject = historySubject(hist);
+        rec.fromHistory = true;
+        rec.place = hist.place ?? rec.place ?? place;
+        rec.clashId = hist.id;
+      }
     }
+    if (rec.fromHistory) return withStartedWith(rec.subject, rec.startedWith); // the picks (kept) no longer word it once a clash has taken the subject
     if (!rec.picks || rec.place === undefined) return rec.subject;
     const parts: string[] = [];
     for (const [i, k] of rec.picks.entries()) {
@@ -20225,7 +20237,7 @@ export class GameSessionAdapter implements GameSession {
       const kind = e.interactionKind ?? e.type;
       if (kind !== "conflict" && kind !== "betrayal") continue;
       if (e.feud !== undefined || e.houseLife?.action === "chore-fight") continue; // an earlier chore quarrel is the feud itself, not its history
-      return { kind, ...(e.houseLife?.place ? { place: e.houseLife.place } : {}) };
+      return { kind, id: e.id, ...(e.houseLife?.place ? { place: e.houseLife.place } : {}) };
     }
     return undefined;
   }
