@@ -141,6 +141,7 @@ import { claimText } from "../../engine/rumorMill";
 import { buildYourEdit, sceneMoment, weekMoments, weeksOfLog, type YourEditView } from "../../engine/yourEdit";
 import { rankApproaches, applyApproachCooldown, APPROACH_OWED } from "../../engine/conversation";
 import { HANGOUT, runHangOut, hangOutBedtime, hangOutPace, hangOutStopLine, minutesUntilClock, type HangOutResult } from "../../engine/hangOut";
+import { spanWords } from "../../engine/spanWords";
 import { CUNNING, LEAKY, SEEK, SPIN } from "../../engine/copresenceSpread";
 import { tieScenes, discretionCall, type PrivateTie, type DiscretionView } from "../../engine/discretion";
 import { desireFor, mostUrgent, urgency as desireUrgency, wantScale, desireForAction, goalDriven, streakHolds, nextStreak, DESIRE, type Candidate, type Desire } from "../../engine/desireClock";
@@ -1177,13 +1178,9 @@ const AGENDA_BEAT_TRIGGER: Partial<Record<string, AgendaTrigger>> = {
   "hoh-competition": "comp-result", "veto-competition": "comp-result",
 };
 
-/** ORW-477: a nap span in plain words ("about 20 minutes", "about an hour", "about 2 hours"), for the narrator's wake-up read. */
+/** ORW-477: a nap span in plain words, for the narrator's wake-up read (ORW-873: the one shared `spanWords`). */
 function napSpanWords(hours: number): string {
-  const mins = Math.max(1, Math.round(hours * 60 / 5) * 5);
-  if (mins < 60) return `${mins} minutes`;
-  if (mins === 60) return "an hour";
-  if (mins === 90) return "an hour and a half";
-  return mins % 60 === 0 ? `${mins / 60} hours` : `${Math.floor(mins / 60)} hours ${mins % 60} minutes`;
+  return spanWords(hours * 60);
 }
 
 /** ORW-1076: how warm the HOH's own read of the player (trust and affinity, averaged) must be to open the door to an uninvited knock. An ordinary stranger-neutral read clears it; a soured one does not. */
@@ -19020,6 +19017,9 @@ export class GameSessionAdapter implements GameSession {
   leveragePlayTick(knowledge: KnowledgeService): void {
     const s = this.live;
     if (!this.leveragePlaysEnabled || !s || s.playedGame !== true || !this.house) return;
+    // ORW-1646: houseguests who have only just met hold nothing over each other, so no one leans on anyone while the premiere runs. The tick simply waits (the day marker is not
+    // taken, nothing is dropped): the first tick after the premiere decides as it always did.
+    if (this.inPremiere()) return;
     const day = s.dayNumber ?? s.week;
     if (s.leveragePlaysDay === day) return;
     s.leveragePlaysDay = day;
@@ -22856,6 +22856,14 @@ export class GameSessionAdapter implements GameSession {
           if (this.desireClockEnabled) {
             // A8: the NPC whose own desire clock has crossed its threshold approaches (no flat roll); recorded for the hours-based cooldown.
             const hit = approachOpen && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) ? this.desireApproach(awakeNpcs()) : null; // ORW-1319: a wait never raises a second approach on a player turn that already had one
+            // ORW-1647: before the first ceremony beat the desire clock has no want to act on (its "check-in" urge never reaches the threshold, and it waits for that beat), so the A22
+            // Day-1 social morning (approachOpen && !started) never yielded an approach with the desire clock on, as shipped. There the morning keeps the open hang-out's flat approach
+            // roll A22 was built with: never on a stated wait, never twice on one player turn, and only while the window is open.
+            if (!hit && approachOpen && !started && !statedWait && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) && r.next() < HANGOUT_APPROACH_P) {
+              const ids = awakeNpcs();
+              const top = ids.length > 0 ? rankApproaches(PLAYER, ids, this.rel, r, undefined, this.approachBiasHook(PLAYER), this.grudgeStanceHook(PLAYER))[0] : undefined;
+              if (top) { this.noteApproach(top.npc, "check-in"); delete live.approachHeld; return { npc: this.nameOf(top.npc), desire: "check-in" }; }
+            }
             if (!hit) return null;
             this.noteApproach(hit.npc, hit.desire, hit.capped, hit.q);
             if (hit.capped) { if (live.playedGame === true) live.approachHeld = true; return null; } // ORW-423: the want is spent (3 h cooldown), the player is not stopped; ORW-452: narration-only held flag, as the conversation tick
@@ -22937,7 +22945,7 @@ export class GameSessionAdapter implements GameSession {
         if (applied !== a) { clamp = { clamped: true, ...(typeof a === "number" && Number.isFinite(a) ? { maxBeatsAsked: a } : {}), maxBeatsApplied: applied }; this.noteInputRefusal("hangout-clamped"); }
       }
       return {
-        ok: true, stopReason: result.stopReason, beats: result.beats, minutes: result.minutes, stopLine, ...(clamp ?? {}),
+        ok: true, stopReason: result.stopReason, beats: result.beats, minutes: result.minutes, ...(result.minutes > 0 ? { spanWords: spanWords(result.minutes) } : {}), stopLine, ...(clamp ?? {}),
         ...(result.detail ? { detail: result.detail } : {}),
         ...(live.timeOfDay ? { timeOfDay: live.timeOfDay } : {}),
         beatSeq: this.beatSeq,
