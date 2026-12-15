@@ -34,6 +34,9 @@ const headroom = (s: Stop): boolean => seeking(s).every(({ holder, listener }) =
   const off = intentOf(s, holder) ?? [];
   s.sess.setCopresenceEnabled(true);
   const mine = w(off, listener);
+  // ORW-1645: a holder who chose to keep away from this listener (ORW-32, a rattled tell) has an AVOID pull toward them, set to a fixed floor after seeking is applied, so it reads the
+  // same on and off: the avoid rules that pair, not a seeking failure. Such a moment is skipped like a plateau; the assertion below is unchanged.
+  if (off.find((p) => p.target === listener)?.avoid || (intentOf(s, holder) ?? []).find((p) => p.target === listener)?.avoid) return false;
   return off.filter((p) => Math.abs(p.weight - mine) < 1e-9).length < 3;
 });
 /** Houseguests in the house and up (who movement is decided for, and who a holder may seek). */
