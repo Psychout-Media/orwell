@@ -18,7 +18,7 @@ from typing import Any, Optional
 logger = logging.getLogger("orwell.reading_dispose")
 
 #: Kinds that carry no engine act: talk, ask, pitch, promise... never block ownership of a message that also holds a plain act, never commit anything here.
-_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "ask-privacy", "listen-in", "interrupt", "advance", "other"})
+_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "leave", "ask-juror", "ask-privacy", "listen-in", "interrupt", "advance", "other"})
 
 
 #: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,
@@ -494,12 +494,12 @@ def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
     return {"id": ids[0], "name": roster[ids[0]], "kind": p["dealKind"], "terms": terms, **({"weeks": p["weeks"]} if p.get("weeks") else {})}
 
 
-async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any) -> bool:
+async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any, present_before: Any = None) -> bool:
     """Ask the engine the pitch BEFORE the narrator: it decides accept or refuse from the houseguest's own state (the player cannot talk them into what they would refuse) and records an accepted deal with its witnesses.
     The narrator is told the answer as fact to voice. True when the engine answered (the narrator's own makeDeal and the post-reply extraction then stand down for this message); False when it did not."""
     if pitch.get("social") == "form-alliance":
         return await _dispose_alliance(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
-    wa = await engine.whereabouts(user=user)
+    wa = {"present": present_before} if present_before is not None else await engine.whereabouts(user=user)
     present = (wa or {}).get("present") if isinstance(wa, dict) else None
     if isinstance(present, list) and pitch["id"] not in {p.get("id") for p in present if isinstance(p, dict) and not p.get("outOfEarshot")}:
         return _nobody_to_hear(pitch, text=text, user=user, client_msg_id=client_msg_id)
@@ -658,7 +658,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         state = await engine.get_game_state(user=user)
         if not isinstance(state, dict) or state.get("started") is False:
             return False
-        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
+        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") in ("active", "jury")}  # ORW-1248: a juror is named too (askJuror asks one); the engine decides what any act toward them can do
         wa = await engine.whereabouts(user=user)
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
         from src import orwell_player_move as pm
@@ -683,6 +683,10 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             if not (isinstance(apend, dict) and (apend.get("kind") or "").strip()) and await pm.private_ask(alone_with, roster[alone_with], None, text=text, here=here, user=user,
                                                                                                          client_msg_id=client_msg_id, engine=engine, previous_reply=previous_reply):
                 await _accuse(accuse_later)
+                ans_p = answer_from(res.get("proposals"), roster=roster)  # ORW-1248: "Yes, deal. Can we talk alone?" answers the offer too
+                offer_p = state.get("openDealOffer") if isinstance(state, dict) else None
+                if ans_p is not None and isinstance(offer_p, dict) and not state.get("openVotePitch"):
+                    await _dispose_offer_answer(ans_p, offer_p, text=text, user=user, client_msg_id=client_msg_id, engine=engine, merge=True)
                 ri.invite_disposed(user)
                 if alone_with in pm.escort_declined_ids(user):
                     ri.refuse(user, alone_with)
@@ -782,12 +786,28 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
                 pass
             logger.info("[reading-dispose] act-first fact checks dropped %s: the ordinary paths run", [a[0] for a in acts])  # no content
             return False
+        present_before = (wa or {}).get("present") if isinstance(wa, dict) else None
+        here_before = {p.get("id") for p in (present_before or []) if isinstance(p, dict) and not p.get("outOfEarshot")}
         await pm.commit_acts(acts, text=text, user=user, client_msg_id=client_msg_id, engine=engine, here=here, names=names, ctx={"roster": roster},
                              previous_reply=previous_reply, outcome="reading")
         ans2 = answer_from(res.get("proposals"), roster=roster)  # ORW-1248: "Yes, deal. I head to the kitchen." is a walk AND an answer: the answer is recorded too
         offer2 = state.get("openDealOffer") if isinstance(state, dict) else None
         if ans2 is not None and isinstance(offer2, dict) and not state.get("openVotePitch") and not (isinstance(pend, dict) and (pend.get("kind") or "").strip() and pend.get("kind") != "deal-offer"):
             await _dispose_offer_answer(ans2, offer2, text=text, user=user, client_msg_id=client_msg_id, engine=engine, merge=True)
+        pitch2 = pitch_from(res.get("proposals") or [], roster=roster) if ans2 is None else None  # ORW-1629: "I head to the kitchen. Deal: ..." is a walk AND a new pitch: the pitch is put to the engine too, not swallowed by the move
+        if pitch2 is not None and not (isinstance(pend, dict) and (pend.get("kind") or "").strip()):
+            props = [x for x in (res.get("proposals") or []) if isinstance(x, dict)]
+            i_move = next((i for i, x in enumerate(props) if x.get("kind") in ("move", "search", "follow", "call-over")), len(props))  # any act that changes where the player is
+            i_pitch = next((i for i, x in enumerate(props) if x.get("kind") == "pitch"), -1)
+            said_before = i_pitch < i_move  # said before the walk: heard by who was there; said after it: by who is there now (the engine's own whereabouts)
+            who = [pitch2["id"]] if pitch2.get("id") else list(pitch2.get("ids") or [])
+            if said_before and present_before is not None and not all(w in here_before for w in who):
+                pass  # not in earshot when it was said: nothing is struck with someone who did not hear it
+            else:
+                kept = af.peek_stash(user)
+                if await _dispose_pitch(pitch2, text=text, user=user, client_msg_id=client_msg_id, engine=engine, present_before=present_before if said_before else None):
+                    af.merge_stash_over(user, kept)  # the pitch's answer joins the walk's stash (a queued nap, moves, notes) instead of replacing it
+                    af.put_commit_memo(user or "default", client_msg_id, (af.peek_stash(user) or {}).get("notes") or [])
         await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
         await _accuse(accuse_later)
         pm._DECIDED.add(user or "")  # the post-reply move belt never writes a second, different move over this verdict

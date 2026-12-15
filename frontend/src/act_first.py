@@ -772,6 +772,27 @@ def add_stash_notes(user, notes, done=()) -> list:
         return list(d["notes"])
 
 
+def merge_stash_over(user, before: Optional[dict]) -> None:
+    """ORW-1629: a path that REPLACED this message's stash (a pitch's answer) keeps what `before` held: its done acts, pending actions (a queued nap), blocked acts and notes ride along with the new ones."""
+    if not before:
+        return
+    with _LOCK:
+        d = _STASH.get(user or "default")
+        if d is None:
+            _STASH[user or "default"] = {**before, "at": time.monotonic()}
+            return
+        _STASH[user or "default"] = {**d, "done": list(before.get("done") or []) + list(d.get("done") or []),
+                                     "pending": list(before.get("pending") or []) + list(d.get("pending") or []),
+                                     "blocked": list(before.get("blocked") or []) + list(d.get("blocked") or []),
+                                     "notes": list(before.get("notes") or []) + list(d.get("notes") or []), "at": time.monotonic()}
+
+
+def peek_stash(user) -> Optional[dict]:
+    with _LOCK:
+        d = _STASH.get(user or "default")
+        return dict(d) if d else None
+
+
 def take_stash(user) -> Optional[dict]:
     """The acts the slot decided and committed for this user's current message (once), or None when none / too old."""
     with _LOCK:
