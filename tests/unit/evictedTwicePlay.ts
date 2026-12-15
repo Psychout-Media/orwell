@@ -78,7 +78,11 @@ export function playToSecondEviction(seed: number, user: string): Seen | undefin
  */
 export function watchEvictions(evictedAt: Map<string, number[]>, before: readonly string[], now: readonly string[], returns: readonly Return[], unexplained: string[], m: number): Seen | undefined {
   let found: Seen | undefined;
-  for (const id of now.filter((h) => !before.includes(h))) {
+  // by occurrence count, not membership: an id appended a second time while still in the order (an eviction with no return between) is a new entry too
+  const seenBefore = new Map<string, number>();
+  for (const h of before) seenBefore.set(h, (seenBefore.get(h) ?? 0) + 1);
+  const added = now.filter((h) => { const left = seenBefore.get(h) ?? 0; if (left > 0) { seenBefore.set(h, left - 1); return false; } return true; });
+  for (const id of added) {
     const prior = evictedAt.get(id) ?? [];
     if (prior.length) {
       const back = returns.find((r) => r.id === id && r.step >= prior[prior.length - 1]! && r.step <= m);

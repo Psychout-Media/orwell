@@ -49,6 +49,12 @@ describe("the evicted-twice watcher reads every eviction, not only voted ones (r
     watchEvictions(lone, [], [a], [], bad, 1);
     watchEvictions(lone, [a], [], [], bad, 2); // pulled out of the order
     expect(watchEvictions(lone, [], [a], [], bad, 3)).toBeUndefined();
+    // the same id appended again while still in the order (before=[a], now=[a,a]) is a new, unexplained eviction too
+    const dup: string[] = [];
+    watchEvictions(new Map(), [], [a], [], dup, 1);
+    const again = new Map([[a, [1]]]);
+    watchEvictions(again, [a], [a, a], [], dup, 2);
+    expect(dup.length).toBe(1);
     expect(bad.length, "no return in between: flagged").toBe(1);
     const ok = new Map<string, number[]>(), none: string[] = [];
     watchEvictions(ok, [], [a], [], none, 1);
