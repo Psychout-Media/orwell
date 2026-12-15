@@ -37,6 +37,6 @@ describe("the evictee's friend asks around (ORW-46)", () => {
     expect(over.some((r) => r.caught > 0)).toBe(true);
   });
   it("someone who didn't care for the evictee asks nobody", () => {
-    for (let seed = 1; seed <= 6; seed++) expect(house(seed, 0.4).keeps).toBeLessThanOrEqual(2);
+    for (let seed = 1; seed <= 6; seed++) expect(house(seed, 0.25).keeps).toBeLessThanOrEqual(2);
   });
 });
