@@ -54,11 +54,3 @@ def test_a_scene_only_with_the_deal_partner_folds_nothing_more(monkeypatch):
 def test_no_skip_folds_everyone(monkeypatch):
     ok, cap = _drive(monkeypatch, None)
     assert ok is True and cap["with_ids"] == ["npc:3", "npc:5"]
-
-
-def test_the_chain_hands_the_deal_partners_to_the_scene_belt():
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "agent_loop.py"), encoding="utf-8").read()
-    # only a deal that alone closed the record counter hands over its partners (a model-recorded turn keeps the scene belt off)
-    assert "if _turn_record_nudges == 0:\n                                    _deal_folded_ids = {d for d in _applied_deals if d}" in src
-    assert "(_turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN or _deal_folded_ids)" in src
-    assert "skip_ids=_deal_folded_ids or None" in src

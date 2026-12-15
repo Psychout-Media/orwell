@@ -2530,6 +2530,11 @@ async def _cookbook_servers(owner: Optional[str] = None) -> Dict[str, Any]:
     try:
         async with in_process_client(owner=owner, timeout=10) as client:
             r = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+<<<<<<< onto
+            if r.status_code in (401, 403):
+                return {"default_host": "", "hosts": [], "denied": True}
+=======
+>>>>>>> helper/orw1629-ssh-test
             state = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     except Exception:
         return {"default_host": "", "hosts": []}
@@ -2755,6 +2760,66 @@ _APP_API_BLOCKLIST_METHOD_PATH = (
 )
 
 
+# ORW-1613: the blocklists above are prefix checks, so they are only sound on
+# the path the server will actually route. httpx resolves dot segments and the
+# ASGI server percent-decodes the path, so a raw-string check can be walked
+# around with escapes, `..`, doubled slashes or an encoded `/`. Canonicalise
+# first, check the canonical path, and request exactly that path.
+_APP_API_ENCODED_DELIMITER = re.compile(r"%(?:2f|5c|00|3f|23)", re.IGNORECASE)
+
+
+def _canonical_app_api_path(raw: Any) -> tuple:
+    """Return ``(path, query_pairs, error)`` for an agent-supplied app_api path.
+
+    ``path`` is the canonical path to request (decoded until stable, dot
+    segments resolved, slashes collapsed); ``query_pairs`` is any literal
+    query string the caller embedded; ``error`` is a refusal reason (then the
+    other two are None). An encoded slash, backslash, NUL, `?` or `#`, a
+    control character, or a `%` left after decoding is refused outright.
+    """
+    import posixpath
+    from urllib.parse import parse_qsl, unquote
+
+    if not isinstance(raw, str) or not raw:
+        return None, None, "path must be a non-empty string"
+    if "#" in raw:
+        return None, None, "path must not contain a fragment"
+    path, _, qs = raw.partition("?")
+    decoded = path
+    for _ in range(8):
+        if _APP_API_ENCODED_DELIMITER.search(decoded):
+            return None, None, "path must not contain an encoded '/', '\\', '?', '#' or NUL"
+        nxt = unquote(decoded)
+        if nxt == decoded:
+            break
+        decoded = nxt
+    else:
+        return None, None, "path is encoded too many times"
+    if "%" in decoded or "\\" in decoded or "?" in decoded or "#" in decoded:
+        return None, None, "path contains a character app_api does not allow"
+    if any(ord(c) <= 0x20 or ord(c) == 0x7F for c in decoded):
+        return None, None, "path must not contain whitespace or control characters"
+    if not decoded.startswith("/"):
+        decoded = "/" + decoded
+    decoded = re.sub(r"/{2,}", "/", decoded)
+    canonical = posixpath.normpath(decoded)
+    if canonical.startswith("//"):
+        canonical = "/" + canonical.lstrip("/")
+    if decoded.endswith("/") and canonical != "/":
+        canonical += "/"
+    return canonical, parse_qsl(qs, keep_blank_values=True), None
+
+
+def _app_api_path_blocked(path: str, method: Optional[str] = None) -> bool:
+    """Case-insensitive blocklist check on a canonical path (ORW-1613)."""
+    low = path.lower()
+    if any(low.startswith(p) for p in _APP_API_BLOCKLIST_PREFIXES):
+        return True
+    return method is not None and any(
+        method == m and low.startswith(p) for m, p in _APP_API_BLOCKLIST_METHOD_PATH
+    )
+
+
 async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
     """Generic loopback to allowed internal Orwell API endpoints. Lets the
     agent reach the full UI-button surface (cookbook, email, notes,
@@ -2827,15 +2892,17 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
     path = args.get("path") or ""
     if not path:
         return {"error": "path is required (e.g. '/api/cookbook/gpus')", "exit_code": 1}
-    if not path.startswith("/"):
-        path = "/" + path
-    if any(path.startswith(p) for p in _APP_API_BLOCKLIST_PREFIXES):
+    # ORW-1613: check (and later request) the canonical path, never the raw one.
+    path, embedded_query, path_error = _canonical_app_api_path(path)
+    if path_error:
+        return {"error": f"Path refused: {path_error}.", "exit_code": 1}
+    if _app_api_path_blocked(path):
         return {"error": f"Path blocked for safety: {path}. Sensitive endpoints are off-limits via app_api.", "exit_code": 1}
 
     method = (args.get("method") or "GET").upper()
     if method not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
         return {"error": f"Unsupported method: {method}", "exit_code": 1}
-    if any(method == m and path.startswith(p) for m, p in _APP_API_BLOCKLIST_METHOD_PATH):
+    if _app_api_path_blocked(path, method):
         if "/api/email/accounts" in path:
             return {"error": "Don't use /api/email/accounts via app_api — it is owner-filtered in tool context and may return empty. Use the `list_email_accounts` email tool, then pass `account` to list_emails/read_email.", "exit_code": 1}
         if "/api/cookbook/packages/install" in path:
@@ -2858,8 +2925,16 @@ async def do_app_api(content: str, owner: Optional[str] = None) -> Dict:
 
     body = args.get("body")
     query = args.get("query") or None
-    # Pass owner so the backend impersonates the user — without this,
-    # POSTs (notes, calendar, todos, ...) get owner="internal-tool"
+    if embedded_query:
+        # A literal "?a=b" in `path` travels as params, so the URL path below
+        # is exactly the canonical path that was checked.
+        extra = list(query.items()) if isinstance(query, dict) else []
+        query = embedded_query + extra
+    # Pass owner so the call acts for that account (ORW-179/ORW-1613). The
+    # tool call is trusted as admin only when it acts for no account or for
+    # an admin account; for a non-admin, unknown or deleted account, admin
+    # routes are refused and the call gets that account's own rights. With
+    # no owner, writes (notes, calendar, todos, ...) belong to no account,
     # and the user that asked for them can't see the result.
     headers = {"Content-Type": "application/json"}
 
@@ -3721,6 +3796,11 @@ async def do_list_cookbook_servers(content: str, owner: Optional[str] = None) ->
     model, or to show the user options when the target host is
     ambiguous."""
     servers = await _cookbook_servers(owner)
+<<<<<<< onto
+    if servers.get("denied"):
+        return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
+=======
+>>>>>>> helper/orw1629-ssh-test
     hosts = servers.get("hosts") or []
     default = servers.get("default_host") or ""
     if not hosts:
@@ -3748,6 +3828,11 @@ async def do_list_serve_presets(content: str, owner: Optional[str] = None) -> Di
     try:
         async with in_process_client(owner=owner, timeout=10) as client:
             resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+<<<<<<< onto
+            if resp.status_code in (401, 403):  # a refused read is an access error, never "nothing saved"
+                return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
+=======
+>>>>>>> helper/orw1629-ssh-test
             state = resp.json() or {}
     except Exception as e:
         return {"error": f"Failed to fetch cookbook state: {e}", "exit_code": 1}
@@ -3795,6 +3880,11 @@ async def do_serve_preset(content: str, owner: Optional[str] = None) -> Dict:
     try:
         async with in_process_client(owner=owner, timeout=10) as client:
             resp = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+<<<<<<< onto
+            if resp.status_code in (401, 403):  # a refused read is an access error, never "nothing saved"
+                return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
+=======
+>>>>>>> helper/orw1629-ssh-test
             state = resp.json() or {}
     except Exception as e:
         return {"error": f"Failed to fetch cookbook state: {e}", "exit_code": 1}
@@ -3909,6 +3999,11 @@ async def do_list_cached_models(content: str, owner: Optional[str] = None) -> Di
         try:
             async with in_process_client(owner=owner, timeout=10) as client:
                 st = await client.get(f"{_INTERNAL_BASE}/api/cookbook/state")
+<<<<<<< onto
+                if st.status_code in (401, 403):
+                    return {"error": "Access denied: the cookbook is not available to this account.", "exit_code": 1}
+=======
+>>>>>>> helper/orw1629-ssh-test
                 st_data = st.json() if st.headers.get("content-type", "").startswith("application/json") else {}
             servers = (st_data.get("env", {}) or {}).get("servers") or []
         except Exception as e:
@@ -4043,6 +4138,9 @@ async def do_edit_image(content: str, owner: Optional[str] = None) -> Dict:
     action = args.get("action", "")
     if not image_id or not action:
         return {"error": "image_id and action are required", "exit_code": 1}
+    if action not in ("upscale", "rembg", "inpaint", "harmonize"):
+        # ORW-1613: `action` becomes a URL path segment; only the schema's enum.
+        return {"error": f"Unknown edit action: {action!r}", "exit_code": 1}
     payload = {"image_id": image_id}
     if args.get("prompt"):
         payload["prompt"] = args["prompt"]
@@ -4989,6 +5087,17 @@ async def do_create_character(
     try:
         from src import enrichment_policy as _enrichment_g
         from src import orwell_cast_genesis as _genesis_gate
+        # ORW-1600: under the strict policy, slots the provider failed (the cast committed without them) are asked again now, inside the same wall as the genesis kick, and the start waits until they
+        # are authored. (Under soft, the retry list asks later.)
+        _owed_ok = True
+        if _enrichment_g.is_strict() and _genesis_gate.slots_owed(owner):
+            try:
+                _owed_ok = await asyncio.wait_for(_genesis_gate.redo_owed_slots(owner), timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
+            except asyncio.TimeoutError:
+                _owed_ok = False
+        if not _owed_ok:
+            _enrichment_g.record_failure(owner, "cast-genesis", "casting finalize refused — some cast slots are still owed (the provider failed them)")
+            return {"error": await _refusal_with_warm(owner, _genesis_gate.owed_refusal_message()), "exit_code": 1}
         if _enrichment_g.is_strict() and _genesis_gate.strict_failed(owner):
             _enrichment_g.record_failure(
                 owner, "cast-genesis",
@@ -5985,8 +6094,39 @@ async def do_whereabouts(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
-async def do_move_to(content: str, owner: Optional[str] = None) -> Dict:
-    """L21/L24: the player walks to a room they named. `content` is the tool args JSON ({room})."""
+def _names_diary_room(value, room_names=None) -> bool:
+    """ORW-854: does a moveTo room argument name the Diary Room (its id, the engine's aliases "diary" / "dr", a loose prefix the engine's
+    resolver would take, or this season's themed name)? A check on the MODEL's tool argument, never on the player's words."""
+    from src.diary_room_named import player_named_diary_room as _player_named_diary_room
+    from src.house_rooms import engine_loose_room, room_id_of
+    text = str(value or "")
+    # Read the argument the way the engine will: a value that names a room (exactly, by this season's themed name, or by the resolver's loose match) is THAT room, so another
+    # room's themed name that happens to hold a Diary Room word ("the Ticket Booth") is never refused. Only a value that names no room falls back to the Diary Room's plain words.
+    named = room_id_of(text, room_names) or engine_loose_room(text)
+    if named is not None:
+        return named == "diary-room"
+    return _player_named_diary_room(text, room_names)
+
+
+def diary_room_move_refusal(room, owner=None) -> Optional[Dict]:
+    """ORW-854 (ADR 0009, 0210 C2; the model-side twin of ORW-734b's auto-move belt): the player is INVITED to the Diary Room, never sent.
+    A MODEL-driven moveTo into the Diary Room goes through only when the player's own words this turn name it; otherwise nothing moves and
+    the result says so (a fact for the narrator, not a line to read). Returns the tool result to send back, or None to let the move run."""
+    from src.agent_loop import _season_room_names
+    from src.diary_room_named import player_named_diary_room as _player_named_diary_room
+    names = _season_room_names(owner)
+    if not _names_diary_room(room, names) or _player_named_diary_room(PLAYER_TURN_TEXT.get(), names):
+        return None
+    logger.info(f"[orwell] ORW-854: model moveTo diary-room not asked for by the player, no move user={owner}")
+    return {"output": json.dumps({"moved": False, "moveRefused": {
+        "reason": "diary-room-not-asked",
+        "detail": "The player did not ask to go to the Diary Room this turn, so they have not moved. Production may invite them; only the player's own words take them in.",
+    }}, indent=2), "exit_code": 0}
+
+
+async def do_move_to(content: str, owner: Optional[str] = None, model_driven: bool = False) -> Dict:
+    """L21/L24: the player walks to a room they named. `content` is the tool args JSON ({room}).
+    `model_driven` (the agent's own moveTo call): ORW-854 keeps the model from walking the player into the Diary Room uninvited."""
     from src import orwell_engine
     try:
         room = ""
@@ -5994,6 +6134,10 @@ async def do_move_to(content: str, owner: Optional[str] = None) -> Dict:
             room = (json.loads(content) or {}).get("room", "") if content else ""
         except Exception:
             room = (content or "").strip()
+        if model_driven:
+            refused = diary_room_move_refusal(room, owner)
+            if refused is not None:
+                return refused
         res = await orwell_engine.move_to(str(room), user=owner)
         if res is None:
             return {"output": "No game is running yet.", "exit_code": 0}
