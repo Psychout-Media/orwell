@@ -13543,6 +13543,12 @@ async def build_chat_context(
             _wf_mid = await announce_message_settling_fold_first(client_msg_id, user, session_id)  # ORW-1247
         else:
             await note_player_message(client_msg_id, user, session_id)
+        if session_id:
+            try:  # ORW-1240: once per player message, after its tether was read: a re-tell of a settled turn, or a new turn that ends the last one's settled state (under the per-chat settle lock)
+                from src.agent_loop import begin_turn_locked as _begin_turn_locked
+                await _begin_turn_locked(user, session_id)
+            except Exception as _fs_exc:
+                _failsoft_note("chat_helpers:begin_turn", _fs_exc)
         # ORW-419 (intent-first moves): the engine resolves the player's OWN move from their words BEFORE the narrator's moment
         # prompt is built below, so the briefing already shows the new room + `playerMove`. Fail-soft; unsure parses move nothing.
         from src.settings import game_build_enabled as _gbe_pm

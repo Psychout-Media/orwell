@@ -9409,11 +9409,13 @@ export class GameSessionAdapter implements GameSession {
     if (partners.length !== 1 || !this.live || !this.presence) return;
     const npc = partners[0]!;
     const cur = this.talkHoldNow();
-    if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
-    if (!aloneAtScene) return; // someone else heard it: it was never the two alone
+    // The scene must belong to THIS conversation, whether a talk is already going on or one would begin: a fold queued across turns from an earlier, ended talk must not add its subjects to (or renew) a later one with the
+    // same houseguest. So it was shown with this partner, in the room the two are in now, within the talk window.
     const shown = this.live.scenesShown?.find((x) => x.eventId === eventId);
     if (!shown || !shown.partners.includes(npc)) return;
     if (this.presence.get(PLAYER) !== shown.room || this.presence.get(npc) !== shown.room || this.absHour() - shown.hour > TALK_ALONE.sceneHours) return;
+    if (cur?.private && cur.npc === npc) { this.holdPrivateTalk(partners, { topic: kind, about }); return; }
+    if (!aloneAtScene) return; // someone else heard it: it was never the two alone
     this.holdPrivateTalk(partners, { topic: kind, about }); // begins only with the two alone in the room (the check inside)
   }
   /**
@@ -9935,6 +9937,8 @@ export class GameSessionAdapter implements GameSession {
   private walkInDone: string[] = [];
   /** ORW-473 amendment (0192): a talk among three or more (a night-owl trio, an ordinary gathering) is walked in on too. ON unless `ORWELL_WALKIN_GROUPS=0`; OFF => only a pair, byte-identical to before. */
   private walkInGroupsEnabled = flagDefaultOn("ORWELL_WALKIN_GROUPS");
+  /** ORW-1637: a strategic goal step may be a small group talk (the action's own max partners). ON unless `ORWELL_STRATEGIC_GROUPS=0`; played games only; OFF => a pair, byte-identical. */
+  private strategicGroupsEnabled = flagDefaultOn("ORWELL_STRATEGIC_GROUPS");
   private walkIn: { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: WalkInReaction; left?: true; slipped?: true }[] } | null = null;
   private walkInStamp(): { msg?: string } { const m = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1] : undefined; return m === undefined ? {} : { msg: m }; }
   private walkInThisTurn(): { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: WalkInReaction; left?: true; slipped?: true }[] } | null {
@@ -19912,6 +19916,7 @@ export class GameSessionAdapter implements GameSession {
         ...(s.npcMindsAuthored?.culture?.rituals?.length ? { rituals: s.npcMindsAuthored.culture.rituals } : {}),
         ...(houseCulture ? { culture: houseCulture } : {}),
         ...(swingRead ? { swing: swingRead } : {}),
+        ...(!room && this.strategicGroupsEnabled && s.playedGame === true ? { groupTalks: true } : {}),
         ...(!room && habitsOf.get(id) ? { pairHabits: habitsOf.get(id)! } : {}),
         ...(!room && this.courtView(id, s.hoh) ? { court: this.courtView(id, s.hoh)! } : {}),
         ...(!room && this.nightOwlsEnabled && s.playedGame === true ? { nightOwl: { playerUp: playerUp } } : {}),
@@ -22853,6 +22858,14 @@ export class GameSessionAdapter implements GameSession {
           if (this.desireClockEnabled) {
             // A8: the NPC whose own desire clock has crossed its threshold approaches (no flat roll); recorded for the hours-based cooldown.
             const hit = approachOpen && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) ? this.desireApproach(awakeNpcs()) : null; // ORW-1319: a wait never raises a second approach on a player turn that already had one
+            // ORW-1647: before the first ceremony beat the desire clock has no want to act on (its "check-in" urge never reaches the threshold, and it waits for that beat), so the A22
+            // Day-1 social morning (approachOpen && !started) never yielded an approach with the desire clock on, as shipped. There the morning keeps the open hang-out's flat approach
+            // roll A22 was built with: never on a stated wait, never twice on one player turn, and only while the window is open.
+            if (!hit && approachOpen && !started && !statedWait && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) && r.next() < HANGOUT_APPROACH_P) {
+              const ids = awakeNpcs();
+              const top = ids.length > 0 ? rankApproaches(PLAYER, ids, this.rel, r, undefined, this.approachBiasHook(PLAYER), this.grudgeStanceHook(PLAYER))[0] : undefined;
+              if (top) { this.noteApproach(top.npc, "check-in"); delete live.approachHeld; return { npc: this.nameOf(top.npc), desire: "check-in" }; }
+            }
             if (!hit) return null;
             this.noteApproach(hit.npc, hit.desire, hit.capped, hit.q);
             if (hit.capped) { if (live.playedGame === true) live.approachHeld = true; return null; } // ORW-423: the want is spent (3 h cooldown), the player is not stopped; ORW-452: narration-only held flag, as the conversation tick
