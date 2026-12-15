@@ -15,7 +15,7 @@ describe("a storyteller without the knowledge-surfacing tool", () => {
     expect(READING_OWNED_LEVERS).toContain("surfaceInformationTo");
     for (const moment of ["social", "default", "jury"]) expect(prompt(moment, { worldFirst: true, proseToolless: true })).not.toMatch(/\bsurfaceInformationTo\b/);
     const on = prompt("social", { worldFirst: true, proseToolless: true });
-    expect(on).toContain("or the game moved it to them)");
+    expect(on).toContain("or the game moved it. The player can SUSPECT");
     expect(on).toContain("The game records the scenes, and moves what a houseguest lets the player in on into their knowledge.");
     expect(prompt("social", { worldFirst: true })).toMatch(/surfaceInformationTo when a houseguest/);
   });

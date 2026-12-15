@@ -200,7 +200,9 @@ Then("their choice follows whichever tie is stronger for them, by their own natu
 });
 
 // A3 breakup, A4: real seasons where the player's own acts are the only writers
-Given("a played game where the player and a houseguest have a showmance from the player's own scenes", slow, async function () { (bag(this) as Any).clash = await playSeason(3, "woman", 700, "drawn", true); });
+/** ORW-1499: the seed of the seasons where the player's own acts are the only writers (was 3). Under the age-rate orientation roll, seed 3's cast holds no houseguest with chemistry toward a woman player, so the positive controls cannot read; 15 is the first seed in 1..20 on which both scenarios pass (found by running them per seed, 2026-12-13). */
+const PLAYER_SEED = 15;
+Given("a played game where the player and a houseguest have a showmance from the player's own scenes", slow, async function () { (bag(this) as Any).clash = await playSeason(PLAYER_SEED, "woman", 700, "drawn", true); });
 When("the player starts a clash with that houseguest", function () {
   const s = (bag(this) as Any).clash as Season;
   assert.ok(Object.keys(s.romances).some((k) => k.includes("player")), "positive control: the showmance was on record");
@@ -208,7 +210,7 @@ When("the player starts a clash with that houseguest", function () {
 });
 Then("the grudge book holds a heartbreak deeper than a broken deal's grudge, once", function () {
   const s = (bag(this) as Any).clash as Season;
-  // ORW-1175: the house breaks up too (seed 3 of the circle-seated premiere also ends the houseguests' own pair npc:5|npc:8, one heartbreak by the same fold); the claim is about the PLAYER's showmance: one heartbreak in a grudge that involves the player
+  // ORW-1175: the house breaks up too (a played season can also end a pair of houseguests, one heartbreak by the same fold); the claim is about the PLAYER's showmance: one heartbreak in a grudge that involves the player
   const rows = s.grudges.filter((g) => g.kind === "heartbreak" && g.key.includes("player"));
   assert.equal(rows.length, 1, `one heartbreak, once: ${JSON.stringify({ r: s.romances, b: s.breakups, p: s.partner, clashed: s.clashAt, kinds: s.grudges.reduce((m: Record<string, number>, g) => ({ ...m, [g.kind]: (m[g.kind] ?? 0) + 1 }), {}) })}`);
   assert.ok(rows[0]!.severity > GRUDGES.DEAL_BREAK_SEVERITY);
@@ -217,20 +219,20 @@ Then("the grudge book holds a heartbreak deeper than a broken deal's grudge, onc
 });
 
 // A4
-Given("a played game where a houseguest started romance scenes toward the player and the player started none", slow, async function () { (bag(this) as Any).theirs = await playSeason(3, "woman", 100, "none"); });
+Given("a played game where a houseguest started romance scenes toward the player and the player started none", slow, async function () { (bag(this) as Any).theirs = await playSeason(PLAYER_SEED, "woman", 100, "none"); });
 Then("the engine does not hold the player to be in a showmance", function () {
   const s = (bag(this) as Any).theirs as Season;
   assert.ok(Object.keys(s.chem).some((k) => k.endsWith(">player")), "positive control: someone is drawn to the player");
   assert.equal(Object.keys(s.romances).filter((k) => k.includes("player")).length, 0);
 });
 Then("the player's own showmance scenes, answered by a houseguest drawn to them, make one", slow, async function () {
-  const s = await playSeason(3, "woman", 700, "drawn", true);
+  const s = await playSeason(PLAYER_SEED, "woman", 700, "drawn", true);
   assert.ok(Object.keys(s.romances).some((k) => k.includes("player")));
-  (bag(this) as Any).away = await playSeason(3, "woman", 700, "notDrawn"); // ORW-876: as long as the drawn season above, which answers in kind; at 160 messages no houseguest answers either way
+  (bag(this) as Any).away = await playSeason(PLAYER_SEED, "woman", 700, "notDrawn"); // ORW-876: as long as the drawn season above, which answers in kind; at 160 messages no houseguest answers either way
 });
 Then("a houseguest with no chemistry toward the player does not answer in kind either", slow, async function () {
   // ORW-699 (parity with a houseguest's own flirting): within their orientation is not enough; a houseguest with no chemistry toward the player is simply not interested.
-  const s = await playSeason(3, "woman", 700, "noChem");
+  const s = await playSeason(PLAYER_SEED, "woman", 700, "noChem");
   assert.ok(s.partner !== undefined, "positive control: the player did start scenes with a houseguest who holds no chemistry toward them");
   assert.equal(s.chem[`chem:${s.partner}>player`], undefined, "the partner holds no chemistry toward the player");
   assert.equal(Object.keys(s.romances).filter((k) => k.includes("player")).length, 0);

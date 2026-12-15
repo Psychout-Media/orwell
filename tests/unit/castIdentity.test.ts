@@ -5,14 +5,15 @@ import { McpServer } from "../../src/adapters/mcp/McpServer";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { PLAYER } from "../../src/domain/ids";
 import { PLAYER_TOOLS } from "../../src/surfaces/tools/registry";
-import { startNewGame } from "../../src/engine/characterFactory";
+import { startNewGame, hashSeed } from "../../src/engine/characterFactory";
+import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import {
   generateDiversityLayer, repairDiversityLayer, privateOrientationVaultId,
 } from "../../src/engine/diversity";
 import type { ProposedIdentityFacets } from "../../src/engine/diversity";
 import {
   MIN_BIPOC, MIN_QUEER, MIN_PER_BINARY_GENDER, MIN_PER_AGE_BAND, MAX_NONBINARY,
-  MAX_PER_ETHNICITY, AGE_BANDS, AGE_ELIGIBILITY_FLOOR, ageBandOf, ALL_ETHNICITIES,
+  MAX_PER_ETHNICITY, AGE_BANDS, AGE_ELIGIBILITY_FLOOR, ageBandOf, ALL_ETHNICITIES, nonStraightRateForAge,
 } from "../../src/engine/diversityConstants";
 import { buildSandbox } from "../support/sandbox";
 
@@ -25,6 +26,18 @@ import { buildSandbox } from "../support/sandbox";
  */
 
 const NPCS = (seed: number) => startNewGame({ seed, playerName: "The Player" }).npcs;
+
+/**
+ * ORW-1499: the engine's own orientation roll (real rates by age, its own sub-stream, two draws per houseguest in cast
+ * order) decides who may hold a non-straight orientation; a proposed one is kept only for a houseguest the roll allows.
+ * The ids the roll allows, given each houseguest's final age (`ageOf`).
+ */
+function rollAllows(seed: number, npcs: ReadonlyArray<{ id: string }>, ageOf: (id: string) => number): Set<string> {
+  const rng = new SeededRandom(hashSeed(`${seed}:diversity:orientation-rate`));
+  const out = new Set<string>();
+  for (const n of npcs) { const roll = rng.next(); rng.next(); if (roll < nonStraightRateForAge(ageOf(n.id))) out.add(n.id); }
+  return out;
+}
 
 // A deliberately SKEWED, monochrome proposal: a lazy/biased model returns the SAME single non-BIPOC
 // heritage + all-men + all-straight for every houseguest. The engine must repair it to a realistic cast.
@@ -96,7 +109,9 @@ describe("#544 — coherent proposals are HONORED (AI drives who the houseguests
     // ONE houseguest to a specific (cap-free, floor-safe) identity. The engine should honor it verbatim.
     const seed = 7;
     const npcs = NPCS(seed);
-    const target = npcs[0]!.id;
+    // ORW-1499: the target is a houseguest the engine's orientation roll allows at the proposed age (41).
+    const floorAges = generateDiversityLayer(seed, npcs).public;
+    const target = npcs.find((n) => rollAllows(seed, npcs, (id) => (id === n.id ? 41 : floorAges[id]!.age)).has(n.id))!.id;
     const proposal: Record<string, ProposedIdentityFacets> = {
       [target]: { ethnicity: "Korean American", genderPresentation: "woman", orientation: "bisexual", out: true, age: 41 },
     };
@@ -114,12 +129,26 @@ describe("#544 — coherent proposals are HONORED (AI drives who the houseguests
   it("a proposed PRIVATE (not-out) queer orientation is Vault-split, never a public facet", () => {
     const seed = 13;
     const npcs = NPCS(seed);
-    const target = npcs[0]!.id;
+    // ORW-1499: the target is a houseguest the engine's orientation roll allows.
+    const floorAges = generateDiversityLayer(seed, npcs).public;
+    const allowed = rollAllows(seed, npcs, (id) => floorAges[id]!.age);
+    const target = npcs.find((n) => allowed.has(n.id))!.id;
     const layer = repairDiversityLayer(seed, npcs, {
       [target]: { orientation: "gay", out: false },
     });
     expect(layer.privateOrientations[target]).toBe("gay");
     expect(layer.public[target]!.outOrientation).toBeUndefined();
+  });
+
+  it("ORW-1499: a proposed non-straight orientation on a houseguest the roll does not allow is not kept", () => {
+    const seed = 13;
+    const npcs = NPCS(seed);
+    const floor = generateDiversityLayer(seed, npcs);
+    const allowed = rollAllows(seed, npcs, (id) => floor.public[id]!.age);
+    const refused = npcs.find((n) => !allowed.has(n.id))!.id;
+    const layer = repairDiversityLayer(seed, npcs, { [refused]: { orientation: "gay", out: false } });
+    // The proposal changes nothing: the layer is the engine's own deal.
+    expect(JSON.stringify(layer)).toBe(JSON.stringify(floor));
   });
 
   it("the cast VARIES game-to-game (a coherent proposal yields a different cast than the bare floor)", () => {
@@ -204,6 +233,12 @@ describe("#544 — the boundary holds: descriptive only, never a hidden weight; 
     sb.session.createCharacter({ playerName: "The Player", seed });
     return { reg, sb };
   }
+  /** ORW-1499: the first active card the engine's orientation roll allows (a proposed orientation is kept only there). */
+  function allowedCard(sb: ReturnType<typeof liveGame>["sb"], seed: number) {
+    const npcs = sb.session.snapshot().house!.npcs;
+    const allowed = rollAllows(seed, npcs, (id) => npcs.find((n) => n.id === id)!.character.age);
+    return sb.session.getGameState().house.find((h) => h.status === "active" && allowed.has(h.id))!;
+  }
 
   it("folds a proposal onto the LIVE house and re-grounds skinTone from the final heritage", () => {
     const { sb } = liveGame("id-live", 5);
@@ -221,7 +256,7 @@ describe("#544 — the boundary holds: descriptive only, never a hidden weight; 
 
   it("a proposed PRIVATE orientation is sealed into the Vault and NEVER reaches player or admin", () => {
     const { sb } = liveGame("id-vault", 1);
-    const card = sb.session.getGameState().house.find((h) => h.status === "active")!;
+    const card = allowedCard(sb, 1);
     sb.session.recordCastIdentity({ facets: { [card.id]: { orientation: "lesbian", out: false } } });
 
     // Sealed into the Vault (engine-only audit copy) under the private-orientation id.
@@ -260,7 +295,7 @@ describe("#544 — the boundary holds: descriptive only, never a hidden weight; 
 
   it("is idempotent — re-folding the same proposal never duplicates the soul-memory note", () => {
     const { sb } = liveGame("id-idem", 2);
-    const card = sb.session.getGameState().house.find((h) => h.status === "active")!;
+    const card = allowedCard(sb, 2);
     const facets = { [card.id]: { orientation: "queer" as const, out: false } };
     sb.session.recordCastIdentity({ facets });
     sb.session.recordCastIdentity({ facets });
