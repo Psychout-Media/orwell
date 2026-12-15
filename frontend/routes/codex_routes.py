@@ -501,7 +501,11 @@ def setup_codex_routes(
         if host:
             port_flag = f"-p {ssh_port} " if ssh_port and ssh_port != "22" else ""
             import shlex
-            cmd = f"ssh {port_flag}{host} {shlex.quote(inner)}"
+            from src.ssh_host import ssh_host_arg  # ORW-1626
+            try:
+                cmd = f"ssh {port_flag}{ssh_host_arg(host)} {shlex.quote(inner)}"
+            except ValueError:
+                raise HTTPException(400, "Invalid remote host")
         else:
             cmd = inner
         result = await _run_shell(cmd, timeout=15)
@@ -565,7 +569,11 @@ def setup_codex_routes(
         ssh_port = ((task or {}).get("sshPort") or "").strip()
         if host:
             port_flag = f"-p {ssh_port} " if ssh_port and ssh_port != "22" else ""
-            cmd = f"ssh {port_flag}{host} \"tmux kill-session -t {session_id}\""
+            from src.ssh_host import ssh_host_arg  # ORW-1626
+            try:
+                cmd = f"ssh {port_flag}{ssh_host_arg(host)} \"tmux kill-session -t {session_id}\""
+            except ValueError:
+                raise HTTPException(400, "Invalid remote host")
         else:
             cmd = f"tmux kill-session -t {session_id}"
         result = await _run_shell(cmd, timeout=10)
@@ -724,7 +732,11 @@ def setup_codex_routes(
         # Verify the tmux session exists on the target host before adopting.
         import shlex
         if host:
-            check = f"ssh {shlex.quote(host)} 'tmux has-session -t {shlex.quote(sess)}'"
+            from src.ssh_host import ssh_host_arg  # ORW-1626
+            try:
+                check = f"ssh {ssh_host_arg(host)} 'tmux has-session -t {shlex.quote(sess)}'"
+            except ValueError:
+                raise HTTPException(400, "Invalid remote host")
         else:
             check = f"tmux has-session -t {shlex.quote(sess)}"
         chk = await _run_shell(check, timeout=8)
