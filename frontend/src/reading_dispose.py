@@ -766,6 +766,10 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             asked_by = state.get("openTalkAsk")
             if isinstance(asked_by, dict) and isinstance(asked_by.get("from"), dict):  # ORW-1520: following the one who asked for a word is saying yes: their ask says where
                 acts = [("followInvite", {"id": a[1]["id"], "room": asked_by.get("room"), "source": "ask"}) if a[0] == "follow" and a[1]["id"] == str(asked_by["from"].get("id")) else a for a in acts]
+            elif any(a[0] == "follow" for a in acts):  # ORW-1660: a yes to a houseguest in the room whose last line invited the player: the standing invitation says where, whether or not the reading named a room
+                inv = await pm.invite_context(text, user, previous_reply, engine=engine, state=state, status=status, wa=wa)
+                if isinstance(inv, dict) and inv.get("room"):
+                    acts = [("followInvite", {"id": a[1]["id"], "room": inv["room"], "source": inv.get("source") or "reply"}) if a[0] == "follow" and a[1]["id"] == str(inv.get("id")) else a for a in acts]
         from src.agent_loop import _bedtime_board_allows, _nap_hours_from_text, _season_room_names
         if any(a[0] == "turnIn" for a in acts) and not _bedtime_board_allows(status):
             if _daytime_nap_allowed(status):  # ORW-1552: lying down in the day is a nap (the engine decides how long they really sleep)
