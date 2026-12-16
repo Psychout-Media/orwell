@@ -58,6 +58,8 @@ def snapshot(board: dict) -> dict:
         veto["used"] = bool(board.get("veto_used"))
     cer = {"hoh": _node(board.get("hoh")), "nominees": [_node(n) for n in (board.get("nominees") or []) if n], "veto": veto, "announced": True}
     snap = {"phase": PHASES.get(phase, phase), "week": board.get("week") or 1, "house": house, "ceremony": cer, "beatSeq": 1}
+    if isinstance(board.get("unpromised"), list):  # ORW-1576: who the engine says has made the player no promise ([{name, about: nomination|veto}]), the promise rule's frame
+        snap["unpromised"] = [dict(u) for u in board["unpromised"] if isinstance(u, dict)]
     if isinstance(board.get("last_vote"), dict):
         snap["lastVote"] = dict(board["last_vote"])
     return snap
