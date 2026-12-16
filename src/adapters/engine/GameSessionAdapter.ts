@@ -360,7 +360,7 @@ import { roomLabel, roomRef, roomLook, roomCardText, roomNamesFor, themedRoomAli
 const MAX_PRIOR_HOUSE_THEMES = 6;
 import { BED_RUSH, arrivalTick, claimKeepsFloor, type BedRushState } from "../../engine/bedRush";
 import { tourFree, tourRoomFor, everyoneIn, arrivalSpotFor, isCommonArea, isSleepingRoom, tourWalkLegs, TOUR_ENTRY_ROOM } from "../../engine/houseTour";
-import { BED_MOVES, BED_RULES, applyMove, bedmateShare, bedroomNames, decideSwap, freeBedIn, otherHalf, parsePlayerBedIntent, pickBedFor, planGoalMove, planGoalSwap, tradeBeds, spotScore, swapBeds, type BedGoals, type BedReader } from "../../engine/bedClaims";
+import { BED_MOVES, BED_RULES, applyMove, bedmateShare, bedroomNames, decideSwap, freeBedIn, otherHalf, pickBedFor, planGoalMove, planGoalSwap, tradeBeds, spotScore, swapBeds, type BedGoals, type BedReader, type PlayerBedIntent } from "../../engine/bedClaims";
 import { BEDROOM_LAYOUT, spotsIn } from "../../engine/data/bedrooms";
 import { recohereCastingTypes } from "../../domain/castingTypes";
 import { familyForLabel } from "../../domain/styleFamilies";
@@ -11833,7 +11833,7 @@ export class GameSessionAdapter implements GameSession {
    * about the player and how much they cared about their bed. Returns true when anything changed (the caller persists).
    */
   /** The bed claim / swap the player's words make, if any (shared by the claim itself and the bed rush's pre-move). */
-  private bedIntentOf(text: string, given?: ResolvePlayerMoveReq["bed"]): ReturnType<typeof parsePlayerBedIntent> {
+  private bedIntentOf(text: string, given?: ResolvePlayerMoveReq["bed"]): PlayerBedIntent | null {
     if (!this.house) return null;
     // ORW-1659: the turn's reading made the claim (a bedroom it named by meaning): that IS the intent. Only a real bedroom counts; nothing is read from the words.
     if (given) {
@@ -11841,12 +11841,7 @@ export class GameSessionAdapter implements GameSession {
       // ORW-1666: a swap ask or a bed near a houseguest, by id: only a living houseguest counts
       return this.house.npcs.some((n) => n.id === given.who && this.livingIds().includes(n.id)) ? { kind: given.kind, who: given.who as EntityId } : null;
     }
-    const living = new Set(this.livingIds());
-    const theme = this.live?.houseTheme;
-    const aliases = themedRoomAliases(theme);
-    const rooms = BEDROOM_LAYOUT.map((r) => ({ room: r.room, names: [...new Set([...bedroomNames(r.room, roomDisplayName(r.room)), ...bedroomNames(r.room, roomLabel(r.room, theme)), ...aliases.filter(([, room]) => room === r.room).map(([a]) => a)])] }));
-    const people = this.house.npcs.filter((n) => living.has(n.id)).map((n) => ({ id: n.id, names: [n.name, n.name.split(/\s+/)[0]!].filter((x) => x.length >= 2) }));
-    return parsePlayerBedIntent(text, rooms, people);
+    return null; // ORW-1667: the words are never read for a bed; no ask from the reading means no bed move
   }
 
   /** ORW-672 / 0201: in the rush, "I take a bed in room X" is the player running there: walk them to the room first (a no-op while the whole house is gathered), then the claim reads whether they reached it. */
@@ -11868,7 +11863,7 @@ export class GameSessionAdapter implements GameSession {
   private playerBedTalk = false;
 
   private resolvePlayerBed(text: string, given?: ResolvePlayerMoveReq["bed"]): boolean {
-    this.playerBedTalk = /\b(?:beds?|bunks?|doubles?|singles?|half|halves|sleeping spots?|spots?)\b/i.test(text);
+    this.playerBedTalk = given !== undefined; // ORW-1667: the reading made a bed ask this turn (no word list)
     const changed = this.resolvePlayerBedInner(text, given);
     // A note on a request that changed nothing is a refusal, except the plain "already have it there" (nothing was asked of the game).
     this.playerBedRefusal = !changed && this.playerBedNote !== null && !/already has their bed/.test(this.playerBedNote) ? this.playerBedNote.replace(/\s*\(engine truth:[^)]*\)/g, "") : null;

@@ -2,7 +2,6 @@ import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
-import { parsePlayerBedIntent } from "../../src/engine/bedClaims";
 import { resolvePending } from "../../features/support/answerPending";
 
 /** ORW-1010: beds on move-in night. Roles only; no fixture names or player chat. */
@@ -22,32 +21,11 @@ function circleClosed(seed: number): GameSessionAdapter {
 }
 const prompt = (s: GameSessionAdapter): string => String((s.getMomentPrompt({}) as { systemPrompt: string }).systemPrompt);
 
-const rooms = [{ room: "bedroom-b" as never, names: ["palmetto bedroom", "palmetto room", "palmetto"] }];
-const people = [{ id: "npc:1", names: ["Alex"] }];
-
-describe("ORW-1010: the player's plain claim of half of a double is read", () => {
-  for (const text of [
-    "I'll take half of the double in the Palmetto room.",
-    "I want the other half of the double in the palmetto bedroom",
-    "I claim a double in Palmetto.",
-    "I'll sleep in the double in the palmetto room",
-    "I grab a spot in the Palmetto room, the double.",
-  ]) {
-    it(`reads: ${text}`, () => {
-      expect(parsePlayerBedIntent(text, rooms, people)).toMatchObject({ kind: "claim", room: "bedroom-b" });
-    });
-  }
-  it("still reads nothing from hedged or unrelated talk", () => {
-    expect(parsePlayerBedIntent("Maybe I'll take half of the double in Palmetto later.", rooms, people)).toBeNull();
-    expect(parsePlayerBedIntent("I take a seat in the Palmetto room.", rooms, people)).toBeNull();
-  });
-});
-
 describe("ORW-1010: a refused claim is told to the narrator to say plainly, with the reason", () => {
   it("from the common area after the circle: the prompt carries a refusal line with the reason; a successful claim carries none", () => {
     const s = circleClosed(7);
     // the claim alone, without the pre-move that walks the player there (the engine had them elsewhere, as in ORW-1008)
-    (s as unknown as { resolvePlayerBed(t: string): boolean }).resolvePlayerBed("I'll take half of the double in bedroom B.");
+    (s as unknown as { resolvePlayerBed(t: string, g?: unknown): boolean }).resolvePlayerBed("", { kind: "claim", room: "bedroom-b", prefer: "double" }); // ORW-1667: the reading makes the ask; the words are never read
     expect(liveOf(s).beds?.owner["player"], "no bed: the player was not in the room").toBeUndefined();
     expect(prompt(s)).toMatch(/BED REQUEST REFUSED[^\n]*not reached[^\n]*say so plainly/);
     (s as unknown as { resolvePlayerBed(t: string): boolean }).resolvePlayerBed("I think about the house.");

@@ -4,7 +4,7 @@
  * - NPCs claim a bed the moment they walk in, in entrance order (early arrivals pick first; between NPCs the first arrival keeps a bed). Each reads every room with a free bed by
  *   who already sleeps there (how they feel about them: first impressions, pre-show ties) and their own nature (a social houseguest likes a busy room, a private one a quiet room; a
  *   strategic one leans harder on being near people they want close), plus a little luck from a side stream (`bedPickNoise`).
- * - The player claims in their own words, resolved in the engine BEFORE the narrator writes (the ORW-419 seam): `parsePlayerBedIntent`.
+ * - The player's bed ask (a claim, a swap, a bed near someone) is made by the turn's reading (ORW-1659/1666) and resolved in the engine BEFORE the narrator writes (the ORW-419 seam); the engine never reads the words for a bed (ORW-1667).
  * - Doubles (Ryne: "there could definitely be doubles in the mix"; the layout and spot ids are the Auditor's, `beds.ts`): everyone claims ONE SPOT; for half of a double the bedmate counts far more
  *   than the room - a strong pull toward someone they like, a stronger aversion to someone they don't (`BED_RULES.bedmatePull` / `bedmateAversion`), and sharing a bed at all has a bar to clear.
  * - A taken bed: the player may ask the owner to swap; the owner decides from how they feel about the player and how much they cared about their spot (`decideSwap`). Half of a double: only the
@@ -15,7 +15,6 @@
  */
 import type { EntityId } from "../domain/ids";
 import type { Room } from "../domain/house";
-import { stripNonActs } from "./playerText";
 import { BEDROOM_LAYOUT, type BedroomSpec } from "./data/bedrooms";
 import { BED_CROWD_PULL, EMPTY_DOUBLE_PENALTY, NOISE_WEIGHT, SHARE_DOUBLE_AT, pickSpot, bedOfSpot, claimBed, freeBeds, isDoubleSpot, roomOfBed, roommatesIn, type BedId, type BedsState } from "./beds";
 
@@ -291,13 +290,6 @@ export type PlayerBedIntent =
   /** ask this houseguest to swap beds (or take their bed) */
   | { kind: "swap"; who: EntityId };
 
-const BED_WORD = /\b(?:bed|beds|bunk|bunks|mattress|cot|double|doubles|half of|other half|spot|(?:a|the|an) (?:queen|king))\b/; // ORW-1010: "half of the double in <room>" names no "bed" yet is a claim
-const CLAIM_VERB = /\b(?:take|taking|took|claim|claiming|grab|grabbing|pick|picking|choose|choosing|chose|want|snag|snagging|dibs|call|calling|go with|going with|settle on|sleep(?:ing)? (?:in|on)|put my (?:bag|bags|stuff|things|suitcase)|drop my (?:bag|bags|stuff|things|suitcase)|throw my (?:bag|bags|stuff|things|suitcase)|this one|that one|mine)\b/;
-const SWAP_VERB = /\b(?:swap|swapping|switch|switching|trade|trading|exchange)\b/;
-const HEDGE = /\b(?:maybe|perhaps|might|thinking about|wonder|if|unless|don'?t|do not|not|never|won'?t|wouldn'?t|shouldn'?t|should i|later|can'?t|cannot|couldn'?t|refuse|refused|refusing|decided against|decide against|already|(?:i )?(?:type|typed)|ooc)\b/;
-const FIRST_PERSON = /\b(?:i|im|i'm|i'll|ill|i'd|id|me|my|we|let's|lets)\b/;
-const POSSESSED_ASK = /\b(?:want|wanna|take|taking|grab|claim|have|get|need|ask for|request|borrow|steal|swap|switch|trade)\b/;
-const NEAR = /\b(?:next to|near|beside|by|across from|close to|with|alongside|above|below|under|over)\s+$/;
 
 /** The names a room answers to: its display name, minus a leading "the", and the plain id forms ("bedroom a", "bedroom 1"). */
 export function bedroomNames(room: Room, display: string): string[] {
@@ -308,66 +300,3 @@ export function bedroomNames(room: Room, display: string): string[] {
   return [...new Set([d, room.replace(/-/g, " "), ...(idx ? [`bedroom ${idx}`, `room ${letter}`] : []), ...(ord ? [`${ord} bedroom`] : [])])].filter(Boolean);
 }
 
-/** Lowercase with accents dropped ("Séance" => "seance"), so a themed room name matches however the player types it. */
-const fold = (s: string): string => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const findName = (clause: string, name: string): number => {
-  const m = new RegExp(`\\b${esc(name)}\\b`).exec(clause);
-  return m ? m.index : -1;
-};
-
-/**
- * Read the player's message for a bed claim of their own. Needs a bed word; hedged / negated phrasing claims nothing; quoted speech is ignored. The LAST clause that claims wins.
- * - names a bedroom ("I'll take the bed by the window in bedroom B") => claim in that room;
- * - "<name>'s bed" or a swap verb + a name ("can I swap beds with X?") => ask that owner to swap (a question is fine here: asking IS the swap);
- * - a bed next to / near a houseguest => a bed in their room.
- */
-export function parsePlayerBedIntent(
-  text: string,
-  rooms: ReadonlyArray<{ room: Room; names: readonly string[] }>,
-  people: ReadonlyArray<{ id: EntityId; names: readonly string[] }>,
-): PlayerBedIntent | null {
-  if (typeof text !== "string" || text.trim() === "") return null;
-  const unquoted = stripNonActs(text);
-  const clauses = unquoted.match(/[^.!;\n]+[.!;\n?]*/g) ?? [];
-  let out: PlayerBedIntent | null = null;
-  for (const raw of clauses) {
-    const c = ` ${fold(raw).replace(/[’]/g, "'").replace(/[^a-z0-9' -]+/g, " ").replace(/\bbed ?room\b/g, "bedroom").replace(/\s+/g, " ").trim()} `;
-    if (out?.kind === "claim" && /^ (?:actually|no|i mean|wait)\b/.test(c) && !BED_WORD.test(c)) { // "I take a bed in bedroom A. Actually bedroom B.": the correction replaces the room
-      const fixed = rooms.find((r) => r.names.some((n) => findName(c, fold(n)) >= 0));
-      if (fixed) { out = { kind: "claim", room: fixed.room, ...(out.prefer ? { prefer: out.prefer } : {}) }; continue; }
-    }
-    const subjectOther = people.some((p) => p.names.some((n) => new RegExp(`^${esc(fold(n))} (?:took|takes|taking|claimed|claims|grabbed|grabs|picked|picks|has|got|gets|snagged)\\b`).test(c.trim())));
-    if (!BED_WORD.test(c) || HEDGE.test(c) || subjectOther) continue;
-    if (/\b(?:tell|told|telling)\s+\S+(?:\s+\S+)?\s+(?:to|she|he|they|that)\b/.test(c) && !SWAP_VERB.test(c)) continue;
-    const named = people.map((p) => ({ id: p.id, at: Math.max(...p.names.map((n) => findName(c, fold(n)))), names: p.names })).filter((p) => p.at >= 0);
-    // ORW-1179: a swap is the PLAYER's own ask. It needs a first-person want/take of that houseguest's bed, a first-person (or imperative, or directly addressed) swap verb, and a question only counts when it
-    // is the ask itself ("can I swap beds with X?"). A remark, a look, a seat, someone else's swap, or "is that X's bed?" never moves the player: the houseguest says yes from how they feel, so a stray
-    // read here moved the player without them asking.
-    const isQuestion = /\?\s*$/.test(raw.trim());
-    const askShape = /^ (?:can|could|may|might|would|will) (?:i|we|you)\b/.test(c);
-    const possessed = named.find((p) => p.names.some((n) => new RegExp(`\\b${esc(fold(n))}'s\\s+(?:bed|bunk|spot)\\b`).test(c)));
-    if (possessed) {
-      if (FIRST_PERSON.test(c) && POSSESSED_ASK.test(c) && (!isQuestion || askShape)) out = { kind: "swap", who: possessed.id };
-      continue;
-    }
-    if (SWAP_VERB.test(c) && named.length > 0) {
-      const addressed = named.find((p) => p.at <= 1); // "Dana, want to trade beds?": the player speaks to the houseguest
-      const imperative = /^ (?:swap|switch|trade|exchange)\b/.test(c);
-      if (!/\b(?:tell|told|telling)\b/.test(c) && (FIRST_PERSON.test(c) || imperative || addressed) && (!isQuestion || askShape || addressed)) out = { kind: "swap", who: (addressed ?? named[0]!).id };
-      continue;
-    }
-    if (/\?\s*$/.test(raw.trim()) && !/^\s*(?:can|could|may) i (?:take|have|grab|claim)\b/.test(c.trim())) continue; // "is that bed free?" asks, "can I take it?" claims
-    if (!CLAIM_VERB.test(c)) continue;
-    const room = rooms.find((r) => r.names.some((n) => findName(c, fold(n)) >= 0));
-    const prefer = /\b(?:double|queen|king)\b/.test(c) ? "double" as const : /\bsingle\b/.test(c) ? "single" as const : undefined;
-    // ORW-1082: "bedroom A, no wait, C": the correction inside the same breath wins
-    const fix = /\b(?:no wait|no actually|i mean)\s+(?:bedroom\s+)?(.+)$/.exec(c.trim())?.[1];
-    const fixed = fix === undefined ? undefined : rooms.find((r) => r.names.some((n) => findName(` ${fix} `, fold(n)) >= 0)) ?? rooms.find((r) => /^[abc]\b/.test(fix) && r.room === `bedroom-${fix[0]}`);
-    if (fixed) { out = { kind: "claim", room: fixed.room, ...(prefer ? { prefer } : {}) }; continue; }
-    if (room) { out = { kind: "claim", room: room.room, ...(prefer ? { prefer } : {}) }; continue; }
-    const near = named.find((p) => NEAR.test(c.slice(0, p.at)));
-    if (near) out = { kind: "near", who: near.id };
-  }
-  return out;
-}

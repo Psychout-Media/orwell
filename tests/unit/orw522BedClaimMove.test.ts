@@ -42,7 +42,7 @@ describe("ORW-522: a bed claim moves the player to the bedroom, or the narrator 
     expect(s.whereabouts()?.houseEvent, "the house is no longer gathered").toBeFalsy();
     const before = s.whereabouts()!.room;
     const room = freeBedroom(s, before);
-    const r = s.resolvePlayerMove({ text: `I'll take the bed by the window in ${roomDisplayName(room)}.` });
+    const r = s.resolvePlayerMove({ text: `I'll take the bed by the window in ${roomDisplayName(room)}.`, bed: { kind: "claim", room: room } });
     expect(roomOfBed(liveOf(s).beds!.owner["player"]!)).toBe(room);
     expect(r.playerMove).toMatchObject({ from: before, to: room });
     expect(s.whereabouts()!.room).toBe(room);
@@ -53,7 +53,7 @@ describe("ORW-522: a bed claim moves the player to the bedroom, or the narrator 
     const gathered = s.whereabouts()?.houseEvent;
     const before = s.whereabouts()!.room;
     const room = freeBedroom(s, before);
-    const r = s.resolvePlayerMove({ text: `I'll take the bed by the window in ${roomDisplayName(room)}.` });
+    const r = s.resolvePlayerMove({ text: `I'll take the bed by the window in ${roomDisplayName(room)}.`, bed: { kind: "claim", room: room } });
     expect(roomOfBed(liveOf(s).beds!.owner["player"]!)).toBe(room);
     if (gathered) {
       expect(r.playerMove).toMatchObject({ refused: true, to: room });
@@ -70,7 +70,7 @@ describe("ORW-522: a bed claim moves the player to the bedroom, or the narrator 
     for (let i = 0; i < 60 && s.whereabouts()?.houseEvent; i++) step(s);
     expect(s.whereabouts()?.houseEvent, "the house is no longer gathered").toBeFalsy();
     const room = freeBedroom(s, s.whereabouts()!.room);
-    s.resolvePlayerMove({ text: `I'll take the bed by the window in ${roomDisplayName(room)}.` });
+    s.resolvePlayerMove({ text: `I'll take the bed by the window in ${roomDisplayName(room)}.`, bed: { kind: "claim", room: room } });
     expect(roomOfBed(liveOf(s).beds!.owner["player"]!)).toBe(room);
     s.resolvePlayerMove({ text: "I head to the kitchen." });
     expect(s.whereabouts()!.room, "positive control: the player left the bedroom").not.toBe(room);

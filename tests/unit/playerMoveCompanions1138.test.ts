@@ -57,7 +57,7 @@ describe("ORW-1138: a bed request the act-first round owns never walks the playe
   it("positive control: the same words with the parse on claim a bed and move the player there together", () => {
     const s = rushOn(7);
     const bedroom: Room = s.whereabouts()!.room === "bedroom-c" ? "bedroom-b" : "bedroom-c";
-    const r = s.resolvePlayerMove({ text: `I was trying to pick a bed in ${roomDisplayName(bedroom)}.` });
+    const r = s.resolvePlayerMove({ text: `I was trying to pick a bed in ${roomDisplayName(bedroom)}.`, bed: { kind: "claim", room: bedroom } });
     expect(liveOf(s).beds?.owner["player"], "a bed owner is written").toBeDefined();
     expect(r.playerMove).toMatchObject({ to: bedroom });
   });
