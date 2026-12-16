@@ -218,10 +218,37 @@
     _mounted = false;
   }
 
+  // ORW-1639: the arrival cue. While the houseguests walk in one by one and the player has not walked in yet, one quiet line says where they stand in that queue, from the engine's own
+  // entrance order (`premiere.entrance.beforeYou`: how many come in before them; 0 = next). It updates with each arrival and goes the moment the player is inside. Counts only, no names.
+  var ARRIVAL_ID = "orwell-arrival-place";
+  var _arrival = null;
+  function arrivalText(e) {
+    var ahead = e.beforeYou;
+    var inside = typeof e.insideCount === "number" && typeof e.total === "number" ? " " + e.insideCount + " of " + e.total + " are already inside." : "";
+    return (ahead === 0 ? "You're next through the door." : ahead === 1 ? "One more houseguest walks in before you." : ahead + " more houseguests walk in before you.") + inside;
+  }
+  function updateArrivalCue(state) {
+    var e = state && state.premiere && state.premiere.entrance;
+    var show = !!(e && e.stage === "entrances" && e.playerInside === false && typeof e.beforeYou === "number");
+    var card = document.getElementById(ARRIVAL_ID);
+    if (!show) { if (_arrival) _arrival.hide(); if (card) card.remove(); _arrival = null; return; }
+    if (!window.OrwellNoticeKit) return;
+    if (!card || !_arrival) {
+      var bar = document.querySelector(".chat-input-bar");
+      if (!bar || !bar.parentNode) return;
+      _arrival = window.OrwellNoticeKit.create({ id: ARRIVAL_ID, kind: "guide", title: "Waiting to walk in", dismissible: false, persistDismiss: false });
+      _arrival.ensure();
+      card = _arrival.el;
+    }
+    var body = card && card.querySelector(".on-body");
+    if (body) body.textContent = arrivalText(e);
+  }
+
   async function refresh() {
     if (!isGameBuild()) return;
     const status = await jgetSafe("/api/orwell/status");
     const state = await jgetSafe("/api/orwell/state");
+    updateArrivalCue(state); // ORW-1639
     if (isPremiereWeek(status, state)) {
       if (!hasDismissed()) mount();
     } else {
@@ -243,6 +270,6 @@
     // A new season resets the per-user gate only if the player un-dismissed; otherwise stays retired.
     window.addEventListener("orwell:gamechanged", function () { _mounted = false; });
     // Test/debug seam for the headless gate.
-    window._orwellPremiereTutorial = { refresh: refresh, isPremiereWeek: isPremiereWeek };
+    window._orwellPremiereTutorial = { refresh: refresh, isPremiereWeek: isPremiereWeek, arrivalText: arrivalText, updateArrivalCue: updateArrivalCue };
   }
 })();

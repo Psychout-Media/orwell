@@ -862,6 +862,8 @@ const PREMIERE_ENTRANCES_ENABLED_DEFAULT = flagDefaultOn("ORWELL_PREMIERE_ENTRAN
 const MET_ONLY_ROSTER_ENABLED_DEFAULT = flagDefaultOn("ORWELL_MET_ONLY_ROSTER");
 /** ORW-705 / PT-10 - in a played game the premiere's entrance and toast releases cost the player's ONE message-step only (`noteMessage`), not that plus `PREMIERE_STEP_HOURS` (14 minutes a message in the dev playtest). ON by default; `=0` restores the double bill. */
 const PREMIERE_ONE_STEP_ENABLED_DEFAULT = flagDefaultOn("ORWELL_PREMIERE_ONE_STEP");
+/** ORW-1639 - the player's place in the premiere arrival queue is projected as `entrance.beforeYou`. `ORWELL_ARRIVAL_PLACE=0` leaves it out. */
+const ARRIVAL_PLACE_ENABLED_DEFAULT = flagDefaultOn("ORWELL_ARRIVAL_PLACE");
 /** ORW-672 / 0201 - the BED RUSH: no bed is claimed before the champagne circle closes, then the house races for the bedrooms (a claim needs reaching the room). A played game only. ON by default; `=0` restores the walk-in-order claim. */
 const BED_RUSH_ENABLED_DEFAULT = flagDefaultOn("ORWELL_BED_RUSH");
 /** ORW-654 / 0206 - the SELF-GUIDED TOUR: after walking in the player explores the house until production calls the circle; the houseguests mostly gather in the common area; the first entry into each room is a one-time room card. A played game only. ON by default; `=0` restores the held premiere. */
@@ -13329,6 +13331,7 @@ export class GameSessionAdapter implements GameSession {
       playerPosition: pe.playerPos + 1,
       insideCount: pe.arrived,
       playerInside: pe.arrived > pe.playerPos,
+      ...(ARRIVAL_PLACE_ENABLED_DEFAULT && pe.stage === "entrances" && pe.arrived <= pe.playerPos ? { beforeYou: pe.playerPos - pe.arrived } : {}), // ORW-1639: how many walk in before the player (0 = the player is next), from the engine's own order
       ...(this.productionPaced() ? { productionPaced: true as const } : {}), // ORW-1524: arrivals and the circle come on the game clock, never on the narrator's or the player's say-so
       ...(this.live?.houseTour && pe.stage === "entrances" && pe.arrived > pe.playerPos ? { tour: { open: true as const, everyoneIn: pe.arrived >= pe.order.length } } : {}),
       headcount: `${pe.arrived} of ${pe.order.length} are inside` + (pe.arrived > pe.playerPos ? " (the player is one of them)" : " (the player has NOT walked in yet; they are not counted)"),

@@ -618,7 +618,7 @@ def _house_entry_overlay(user: Optional[str], st):
 #   started / beatSeq / finished / week / phase / moment / timeOfDay / earlyMorning / dayNumber / unarrivedCount: the HUD, season progress, the session guard, the new-season gate, the premiere tutorial.
 #   player: id/name/status/spectator/restStatus (the HUD badge, the couch card, the rest cue); evictedSeq with the cast wall. The player's casting card / archetype / style are NOT read by any screen.
 #   house[] (ORW-707): the cast wall's tiles. asleep[] / awake[]: the night widget and the room strip's "turned in" marks. deals[]: the deal tracker (the player's OWN deals only).
-#   premiere: only `met[]`/`remaining[]` (id + name) light the cast-strip tiles; the counts are harmless flags kept for the HUD. The entrance order, `hotReads` and `powerReachable` are narrator material.
+#   premiere: only `met[]`/`remaining[]` (id + name) light the cast-strip tiles; the counts are harmless flags kept for the HUD. entrance.stage / playerInside / beforeYou / insideCount / total (ORW-1639): the arrival cue (how many walk in before the player and how many are inside; counts, no names). The entrance order, `hotReads` and `powerReachable` are narrator material.
 #   daySchedule: the HUD's "next event" line. watching: the couch card. casting: only `missing` (the photo box). castingHouse / enterHouse: this front end's own overlays.
 #   ceremony / eviction / pending: NO screen reads them from /state (the HUD and the decision card read /api/orwell/status), so they are cut to the public board facts a tool or script may still poll
 #   (who holds what; the stage; the card's kind): no vote attribution, no options, no prompt, no round state, no planned ids.
@@ -634,7 +634,7 @@ _BROWSER_STATE_SHAPE = {
     "player": {"id": _T, "name": _T, "status": _T, "evictedSeq": _T, "spectator": _T, "restStatus": _T},
     "house": [{"id": _T, "name": _T, "status": _T, "evictedSeq": _T, "lastSeenMood": _T}],
     "asleep": [_NAMED], "awake": [_NAMED], "deals": [_DEAL],
-    "premiere": {"met": [_MET_ROW], "remaining": [_MET_ROW], "complete": _T, "metCount": _T, "total": _T, "champagneCircle": _T},
+    "premiere": {"met": [_MET_ROW], "remaining": [_MET_ROW], "complete": _T, "metCount": _T, "total": _T, "champagneCircle": _T, "entrance": {"stage": _T, "playerInside": _T, "beforeYou": _T, "insideCount": _T, "total": _T}},
     "daySchedule": {"headerPhase": _T, "next": _T, "phase": _T, "due": _T, "minutesUntil": _T, "todaysEvent": _T, "tomorrow": _T, "finalHohPart": _T},
     "watching": {"moments": [_T]},
     "casting": {"missing": [_T]},
