@@ -93,7 +93,7 @@ type S = {
   recordHohRoom(hoh: string): void;
   setHohRoomEnabled(on: boolean): void;
   livingIds(): string[];
-  live: { hohRoom?: { done: string[]; used: string[] } };
+  live: { hohRoom?: { done: string[]; used: string[]; held?: { slighted?: boolean } } };
   rel: { edge(a: string, b: string): { affinity: number; trust: number; threat: number } };
   snapshot(): { live?: { hohRoom?: unknown } };
   getGameState(): unknown;
@@ -113,9 +113,50 @@ async function played(seed: number, on: boolean, hostile: boolean) {
   if (hostile) for (const id of npcs.slice(1)) { const e = s.rel.edge(id, hoh); e.affinity = -0.25; e.threat = 0.7; }
   const before = sb.engine.events.count();
   s.recordHohRoom(hoh);
+  (s as unknown as { ceremony: { hoh?: string } }).ceremony.hoh = hoh;   // the crown (the beat commit sets it)
   const events = sb.engine.events.queryAll().slice(before).filter((e) => e.type === "hoh-room");
   return { s, sb, hoh, events, npcs };
 }
+
+describe("ORW-1677: the player who never goes up is noticed and taken as a slight (once); the player who does gets the letter", () => {
+  type P = { noteHohVisit(): void; slightHohNoShow(hoh: string): void; rel: { peek(a: string, b: string): { affinity: number; trust: number } } };
+  const slights = (r: Awaited<ReturnType<typeof played>>) => r.sb.engine.events.queryAll().filter((e) => e.type === "hoh-room" && e.content.includes(`did not come up to`) && e.witnessSet.includes(PLAYER));
+
+  it("the window closing with no visit lowers the HOH's read of the player once, and the house witnesses a 'did not come up' line", async () => {
+    const r = await played(5, true, false);
+    const p = r.s as unknown as P;
+    const before = p.rel.peek(r.hoh, PLAYER);
+    const a0 = before.affinity, t0 = before.trust;
+    p.slightHohNoShow(r.hoh);
+    const after = p.rel.peek(r.hoh, PLAYER);
+    expect(after.affinity).toBeLessThan(a0);
+    expect(after.trust).toBeLessThan(t0);
+    expect(slights(r).length).toBe(1);
+    p.slightHohNoShow(r.hoh);   // the window closes again on a later settle: nothing more
+    expect(p.rel.peek(r.hoh, PLAYER).affinity).toBe(after.affinity);
+    expect(slights(r).length).toBe(1);
+  }, 120_000);
+
+  it("a player who walked up is never slighted, and walking up twice reveals the letter once", async () => {
+    const r = await played(5, true, false);
+    const p = r.s as unknown as P;
+    p.noteHohVisit();
+    p.noteHohVisit();
+    const a0 = p.rel.peek(r.hoh, PLAYER).affinity;
+    p.slightHohNoShow(r.hoh);
+    expect(p.rel.peek(r.hoh, PLAYER).affinity).toBe(a0);
+    expect(slights(r).length).toBe(0);
+    expect(r.sb.engine.events.queryAll().filter((e) => e.type === "hoh-room" && e.content.includes("photos and letter")).length).toBe(1);
+  }, 120_000);
+
+  it("a late visit (after the window closed and the slight landed) still finds the letter", async () => {
+    const r = await played(5, true, false);
+    const p = r.s as unknown as P;
+    p.slightHohNoShow(r.hoh);
+    p.noteHohVisit();
+    expect(r.sb.engine.events.queryAll().some((e) => e.type === "hoh-room" && e.content.includes("photos and letter"))).toBe(true);
+  }, 120_000);
+});
 
 describe("the HOH room in a played game", () => {
   it("opens to the whole house with the player a guest; photos and a letter reveal a true public fact; idempotent per week", async () => {
@@ -123,7 +164,9 @@ describe("the HOH room in a played game", () => {
     expect(r.events.length).toBeGreaterThan(1);
     expect(r.events[0]!.witnessSet).toContain(PLAYER);
     expect(r.events[0]!.hidden).toBe(false);
-    const letter = r.events.find((e) => e.content.includes("photos and letter"));
+    expect(r.events.find((e) => e.content.includes("photos and letter")), "ORW-1677: nothing is revealed until the player walks up").toBeUndefined();
+    (r.s as unknown as { noteHohVisit(): void }).noteHohVisit();   // the player walks up (movePlayer to the HOH room calls this)
+    const letter = r.sb.engine.events.queryAll().find((e) => e.type === "hoh-room" && e.content.includes("photos and letter"));
     expect(letter, "a fact is revealed to a player who came up").toBeDefined();
     const npc = (r.sb.session as unknown as { house: { npcs: Array<{ id: string; character: Record<string, string | undefined> }> } }).house.npcs.find((n) => n.id === r.hoh)!;
     const own = [npc.character.vocation, npc.character.hometown, npc.character.background, npc.character.biography].join(" ");
@@ -153,7 +196,7 @@ describe("the HOH room in a played game", () => {
     const r = await played(5, true, true);
     const saved = JSON.parse(JSON.stringify(r.s.snapshot()));
     expect(saved.live.hohRoom.done.length).toBe(1);
-    expect(Object.keys(saved.live.hohRoom).sort()).toEqual(["done", "used"]);
+    expect(Object.keys(saved.live.hohRoom).sort()).toEqual(["done", "held", "used"]);
     const surfaces = JSON.stringify(r.s.getGameState()) + JSON.stringify(r.s.getMomentPrompt({})) + JSON.stringify(r.events);
     expect(surfaces).not.toMatch(/acting|mask|feelingAgainst|"affinity"|"threat"/i);
     expect(r.events.map((e) => e.content).join(" ")).not.toMatch(/\d\.\d/);

@@ -2075,6 +2075,7 @@ export class GameSessionAdapter implements GameSession {
     if (hr) { // ORW-1286 (R2-3): the crown's lines go to this settle once; the open window stays until its hour passes
       const open = hr.until > this.absHour();
       if (hr.pending.length > 0 || open) snap.hohRoom = { hoh: hr.hoh, lines: hr.pending.map((l) => ({ ...l })), open };
+      if (!open) this.slightHohNoShow(hr.hoh); // ORW-1677
       this.hohRoomShow = open ? { ...hr, pending: [] } : null;
     }
     if (this.minuteMapOn()) { const pre = this.preExitCues(); if (pre.length > 0) snap.preExit = pre; } // S5 (Q16): a scheduled call a few minutes ahead gives each partner in the room an optional cue
@@ -2429,10 +2430,8 @@ export class GameSessionAdapter implements GameSession {
     if (npc && playerGuest) {
       const usedHere = new Set(done.used.filter((u) => u.startsWith(`${hoh}|`)).map((u) => u.slice(hoh.length + 1)));
       const fact = pickBackstoryFact(seed, hoh, s.week, backstoryFacets(npc.character), usedHere);
-      if (fact) {
-        done.used.push(`${hoh}|${fact.text}`);
-        say(`${this.nameOf(hoh)}'s photos and letter (${wk}) - ${fact.field}: ${fact.text}`, "letter");
-      }
+      // ORW-1677: the photos and the letter are in the room, so the player's fact is held until they walk up (`deliverHohLetter`); a no-show reads as a slight (`slightHohNoShow`)
+      if (fact) done.held = { key, hoh, field: fact.field, text: fact.text };
     }
     if (show.pending.length > 0) this.hohRoomShow = show; // the latest crown replaces any earlier one
   }
@@ -10283,6 +10282,33 @@ export class GameSessionAdapter implements GameSession {
     const key = `${s?.week}:${hoh}`;
     if (!s?.hohRoom || !hoh || !s.hohRoom.done.includes(key) || s.hohRoom.playerUp?.includes(key)) return;
     s.hohRoom.playerUp = [...(s.hohRoom.playerUp ?? []), key];
+    this.deliverHohLetter(key);
+  }
+
+  /** ORW-1677: the player walked up, so the photos and the letter reveal their one true fact; handed to the narrator on the next settle (must-voice). Never twice; a later crown's key does not match. */
+  private deliverHohLetter(key: string): void {
+    const s = this.live;
+    const h = s?.hohRoom?.held;
+    if (!s?.hohRoom || !h || h.key !== key || !this.onPlayerEvent) return;
+    const done = s.hohRoom;
+    delete done.held;
+    done.used.push(`${h.hoh}|${h.text}`);
+    const text = `${this.nameOf(h.hoh)}'s photos and letter (week ${weekWords(s.week)}) - ${h.field}: ${h.text}`;
+    if (this.onPlayerEvent(text, [h.hoh, PLAYER], "hoh-room") === undefined) return;
+    const prev = this.hohRoomShow;
+    const line = { text, tag: "letter" as const };
+    this.hohRoomShow = prev && prev.hoh === h.hoh ? { ...prev, pending: [...prev.pending, line] } : { hoh: h.hoh, pending: [line], until: this.absHour() };
+  }
+
+  /** ORW-1677: the room's open hours passed and the player never went up. Houseguests who skip a HOH room are noticed and taken as a slight, the player included: the HOH's read of them takes the same bounded snub move an NPC's skip gets, once, and the house sees it. */
+  private slightHohNoShow(hoh: EntityId): void {
+    const s = this.live;
+    const h = s?.hohRoom?.held;
+    if (!s || !h || h.hoh !== hoh || h.slighted || !this.house || !this.onPlayerEvent || !this.livingIds().includes(PLAYER)) return;
+    h.slighted = true;
+    this.rel.applyImpactDirected(hoh, PLAYER, HOH_ROOM.snubByHoh, new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:hoh-room:snub:${h.key}:${hoh}:${PLAYER}`)));
+    const witnesses = [hoh, ...this.livingIds().filter((i) => i !== hoh)];
+    this.onPlayerEvent(`${this.nameOf(PLAYER)} did not come up to ${this.nameOf(hoh)}'s room (week ${weekWords(s.week)})`, witnesses, "hoh-room");
   }
 
   movePlayer(room: string, expectedBeatSeq?: number): WhereaboutsView | null {
