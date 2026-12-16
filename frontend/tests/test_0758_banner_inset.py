@@ -226,3 +226,12 @@ def test_banner_host_holds_at_most_one_card_structurally():
     assert "return null;  // a lower-priority banner never displaces" in banner_branch, (
         "a strictly lower-severity banner must be refused so it can't clobber a higher one (#766)."
     )
+
+
+# A window the player DRAGGED keeps its place when a banner shows or clears: the slot engine keeps its saved
+# offset from the no-banner base and lifts the banner back out when it re-places it, so only the clamp floor
+# (never the stack's banner shift) can move it. The render proof is the browser smoke's "keeps its place" check.
+def test_dragged_window_offset_is_kept_from_the_no_banner_base():
+    js = _read("static", "js", "orwellSlots.js")
+    assert "baseTop - lift + dy" in js, "restackSlot must place a dragged window from the no-banner base."
+    assert "rect.top - (base.top - lift)" in js, "saveDragOffset must measure the offset from the no-banner base."

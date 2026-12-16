@@ -99,3 +99,33 @@ def test_what_fired_markers_are_read_by_name_from_both_shapes(tmp_path):
         assert g[("ORW-1611", "a feud back on its sore point")].startswith(("60.1", "64"))
     assert g[("ORW-1535", "break-ins on a private word")].startswith("0 fired")
     assert l3.what_fired_gates(str(tmp_path / "summary.json"))[0]["value"].startswith("2.5")
+
+
+def _turns(tmp, with_touch=True, ignored=False):
+    rows = [{"label": "w1-1", "text": "Quiet in the kitchen.", "settled": True}]
+    rows.append({"label": "w1-2", "probe": "orw900-flirt", "sent": "I flirt a little.", "text": "A warm laugh and a smile.", "settled": True})
+    if with_touch:
+        rows.append({"label": "w1-3", "probe": "orw900-touch", "sent": "I rest my hand on their arm.", "text": "They changed the subject." if ignored else "They lean into it.", "settled": True})
+    p = tmp / "turns.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in rows))
+    return p
+
+
+def test_the_touch_reply_is_written_for_the_read_and_never_into_the_json_report(tmp_path):
+    fe = season(tmp_path)
+    out = tmp_path / "out"
+    rc = l3.main(["--fe-data", str(fe), "--turns", str(_turns(tmp_path, ignored=True)), "--out", str(out)])
+    rep = json.loads((out / "l3-report.json").read_text())
+    md = (out / "touch-read.md").read_text()
+    assert "They changed the subject." in md and "I rest my hand on their arm." in md and "A warm laugh" in md
+    assert "They changed the subject." not in json.dumps(rep) and rep["touchProbe"] == {"played": True}
+    assert any(h["card"] == "ORW-900" for h in rep["handChecks"]) and "touch-read.md" in (out / "l3-report.md").read_text()
+
+
+def test_a_season_that_never_played_the_touch_says_so(tmp_path):
+    fe = season(tmp_path)
+    out = tmp_path / "out"
+    l3.main(["--fe-data", str(fe), "--turns", str(_turns(tmp_path, with_touch=False)), "--out", str(out)])
+    rep = json.loads((out / "l3-report.json").read_text())
+    assert rep["touchProbe"] == {"played": False} and "never played" in (out / "touch-read.md").read_text()
+    assert any("never played" in h["text"] for h in rep["handChecks"])

@@ -83,7 +83,9 @@ def _count_containing(page, selector, needle):
 def _open(browser, stack, ctx=None):
     page = (ctx or browser.new_context()).new_page()
     page.goto(stack["fe"] + "/", wait_until="load")
-    page.wait_for_function(f"() => {{ const m = document.querySelector('{COMPOSER}'); return !!m && !m.disabled; }}", timeout=20000)
+    # ORW-865: a loaded runner (a merge-queue run with the browser shards side by side) did not enable the composer within 20 s; the same test then passed on its rerun. It is a signal wait, so a longer
+    # cap costs a passing run nothing and only a page that never enables still fails (after 60 s, not 20 s).
+    page.wait_for_function(f"() => {{ const m = document.querySelector('{COMPOSER}'); return !!m && !m.disabled; }}", timeout=60000)
     return page
 
 

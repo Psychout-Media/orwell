@@ -228,6 +228,35 @@ def parse_cards(path: str | None) -> list[tuple[str, str]]:
     return out
 
 
+def touch_probe(turns_path: str | None) -> dict:
+    """ORW-900: the played season's flirt turn and the touch turn right after it (live_week.py marks them `probe`). Returns {"found": bool, "turn": n, "flirt": {...}, "touch": {...}} with the
+    sent line and the reply text for the READ (did the reply take the touch in?); the text goes to a separate local file, never into the JSON report."""
+    out = {"found": False}
+    if not turns_path or not os.path.exists(turns_path):
+        return out
+    rows = []
+    for line in open(turns_path, encoding="utf-8"):
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    for i, t in enumerate(rows):
+        if t.get("probe") == "orw900-touch":
+            flirt = next((x for x in reversed(rows[:i]) if x.get("probe") == "orw900-flirt"), None)
+            return {"found": True, "turn": i + 1, "settled": bool(t.get("settled")), "flirt": flirt, "touch": t}
+    return out
+
+
+def render_touch(tp: dict) -> str:
+    if not tp.get("found"):
+        return "# ORW-900 touch read\n\nThe season never played the flirt-then-touch turns (no turn is marked `orw900-touch`).\n"
+    f, t = tp.get("flirt") or {}, tp["touch"]
+    return ("# ORW-900 touch read\n\nRead the REPLY to the touch: does the houseguest take the touch in (a look, a move, a word, a flinch, a lean in), in their own register, or step past it as if "
+            "it was never done? Taking it in is the pass; ignoring it is the ORW-900 symptom.\n\n"
+            f"## The flirt (turn {tp['turn'] - 1})\n\nPlayer: {f.get('sent', '')}\n\nReply: {f.get('text', '')}\n\n"
+            f"## The touch (turn {tp['turn']}, settled={tp['settled']})\n\nPlayer: {t.get('sent', '')}\n\nReply: {t.get('text', '')}\n")
+
+
 def build(args: argparse.Namespace) -> tuple[dict, int]:
     acc = _load_acc()
     ledger_path = os.path.join(args.fe_data, "orwell_sync_ledger.json")
@@ -242,8 +271,11 @@ def build(args: argparse.Namespace) -> tuple[dict, int]:
     measured = {g["card"] for g in gates if g["status"] != "n/a"}
     cards = parse_cards(args.cards)
     hand = [{"card": c, "text": t} for c, t in cards if c not in measured]
+    tp = touch_probe(args.turns)
+    if tp["found"] or args.turns:
+        hand = [h for h in hand if h["card"] != "ORW-900"] + [{"card": "ORW-900", "text": "read touch-read.md next to this report: did the reply to the touch take it in? (%s)" % ("the turns were played" if tp["found"] else "the turns were never played")}]
     rep = {"turns": r["turns"], "gates": gates, "handChecks": hand, "failed": [g for g in gates if g["status"] == "FAIL"], "notMeasured": [g for g in gates if g["status"] == "n/a"],
-           "counters": {"belts": {b: _belt_total(rows, b) for b in sorted({k for e in rows if isinstance(e.get("beltsFired"), dict) for k in e["beltsFired"]})},
+           "touchProbe": {"played": tp["found"]}, "_touch": tp, "counters": {"belts": {b: _belt_total(rows, b) for b in sorted({k for e in rows if isinstance(e.get("beltsFired"), dict) for k in e["beltsFired"]})},
                         "softFails": _counters_like(rows, r"soft-?fail|dropped-fold|utility-unresolved|ack-timeout")}}
     return rep, (1 if rep["failed"] else 0)
 
@@ -269,6 +301,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--llm-io")
     ap.add_argument("--what-fired")
     ap.add_argument("--cards")
+    ap.add_argument("--turns", help="the run's turns.jsonl (live_week.py), read for the ORW-900 flirt-then-touch turns")
     ap.add_argument("--session")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
@@ -277,6 +310,9 @@ def main(argv: list[str]) -> int:
     if rc == 2:
         print("L3 READ COULD-NOT-RUN: %s" % rep["error"])
         return 2
+    tp = rep.pop("_touch", {"found": False})
+    if a.turns:
+        open(os.path.join(a.out, "touch-read.md"), "w").write(render_touch(tp))   # the played text stays out of the JSON report
     open(os.path.join(a.out, "l3-report.json"), "w").write(json.dumps(rep, indent=1))
     open(os.path.join(a.out, "l3-report.md"), "w").write(render(rep))
     print("L3 READ %s: %d turns, %d failing, %d not measured, %d hand checks -> %s" % ("FAIL" if rc else "PASS", rep["turns"], len(rep["failed"]), len(rep["notMeasured"]), len(rep["handChecks"]), os.path.join(a.out, "l3-report.md")))
