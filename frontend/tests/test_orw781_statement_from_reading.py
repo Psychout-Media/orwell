@@ -130,3 +130,21 @@ def test_the_scorer_counts_a_claim_on_a_question_and_a_wrong_target_as_wrong_com
     missed = [list(x) for x in right]
     missed[t] = []
     assert statement_score_rows(rs, missed)["missed"] == [t] and statement_score_rows(rs, missed)["wrongCommits"] == 0
+
+
+def test_a_claim_about_the_one_told_is_dropped_from_the_kinds_that_name_a_third_houseguest():
+    """The parse drops it (the proposal carries no statement, so the engine is never sent a claim), never recodes it to another kind."""
+    for kind in ("going-after", "voted-against", "voted-to-keep", "final-two-with"):
+        out = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": kind, "object": "npc:1"})])
+        assert "statement" not in out[0], kind
+    ok = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": "talking-about", "object": "npc:1"})])
+    assert ok[0]["statement"]["object"] == "npc:1"  # talking about the one told is a real claim
+    third = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": "going-after", "object": "npc:3"})])
+    assert third[0]["statement"]["object"] == "npc:3"
+
+
+def test_the_kind_descriptions_tie_each_kind_to_who_the_claim_is_about_and_state_no_phrase_list():
+    st = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["statement"]
+    kind = st["properties"]["kind"]["description"].lower()
+    assert "third houseguest" in kind and "never the one told" in kind and "never a role" in kind
+    assert "opinion" in st["description"] and "hedges" in st["description"], st["description"][:400]
