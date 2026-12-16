@@ -13,7 +13,7 @@ class _Engine:
     def __init__(self, res=None, boom=False):
         self.res, self.boom, self.calls = res, boom, []
 
-    async def resolve_player_move(self, text, key, user=None):
+    async def resolve_player_move(self, text, key, user=None, bed=None):
         self.calls.append((text, key, user))
         if self.boom:
             raise RuntimeError("engine down")
@@ -65,7 +65,7 @@ def test_stub_narrator_prompt_shows_the_new_room_and_playerMove():
     state = {"room": "backyard", "playerMove": None}
 
     class Eng(_Engine):
-        async def resolve_player_move(self, text, key, user=None):
+        async def resolve_player_move(self, text, key, user=None, bed=None):
             state.update(room="kitchen", playerMove={"from": "backyard", "to": "kitchen"})
             return {"playerMove": state["playerMove"]}
 

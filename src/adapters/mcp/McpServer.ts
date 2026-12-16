@@ -270,6 +270,10 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isStr(args["text"])) refuse("text", "a non-empty string (the player's own message)");
       if (args["skip"] !== undefined && (!Array.isArray(args["skip"]) || !(args["skip"] as unknown[]).every((x) => x === "move" || x === "bed"))) refuse("skip", "an array of \"move\" and/or \"bed\" when present");
       if (args["maxLegs"] !== undefined && (typeof args["maxLegs"] !== "number" || !Number.isInteger(args["maxLegs"]) || args["maxLegs"] < 1)) refuse("maxLegs", "a whole number of legs, at least 1, when present"); // ORW-1135
+      if (args["bed"] !== undefined) { // ORW-1659: the reading's bed claim
+        const b = args["bed"] as Record<string, unknown> | null;
+        if (b === null || typeof b !== "object" || b["kind"] !== "claim" || !isStr(b["room"]) || (b["prefer"] !== undefined && b["prefer"] !== "single" && b["prefer"] !== "double")) refuse("bed", "an object {kind: \"claim\", room, prefer?: \"single\" | \"double\"} when present");
+      }
       guardSyncFields(true); // optional expectedBeatSeq + idempotencyKey
       return;
     case "noteMessage":
@@ -1009,6 +1013,7 @@ export class McpServer {
           ...(typeof args["idempotencyKey"] === "string" && args["idempotencyKey"] !== "" ? { idempotencyKey: args["idempotencyKey"] } : {}),
           ...(Array.isArray(args["skip"]) ? { skip: (args["skip"] as unknown[]).filter((x): x is "move" | "bed" => x === "move" || x === "bed") } : {}),
           ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
+          ...(args["bed"] !== undefined ? { bed: { kind: "claim" as const, room: String((args["bed"] as Record<string, unknown>)["room"]), ...((args["bed"] as Record<string, unknown>)["prefer"] ? { prefer: (args["bed"] as Record<string, unknown>)["prefer"] as "single" | "double" } : {}) } } : {}), // ORW-1659
         });
       case "noteReplyDelivered":
         // ORW-1160 - FE infra: the reply reached the player; the houseguest moves it named are now shown.

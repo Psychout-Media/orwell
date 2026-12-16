@@ -751,7 +751,7 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
         elif tool == "claimBed":
             room_word = args["room"].replace("-", " ")  # "bedroom a": the engine's own bed-claim reader takes this sentence
             kind_word = {"single": "single ", "double": "double "}.get(args.get("kind"), "")
-            r = await engine.resolve_player_move(f"I take a {kind_word}bed in {room_word}.", f"actfirst-bed:{msgid}:{len(done)}", user=user)
+            r = await engine.resolve_player_move(f"I take a {kind_word}bed in {room_word}.", f"actfirst-bed:{msgid}:{len(done)}", user=user, bed={"room": args["room"], "prefer": args.get("kind")})  # ORW-1659: the reading's claim goes as a claim; the sentence only carries the move seam
             ok = isinstance(r, dict)
         elif tool == "follow":  # ORW-1520: the engine walks the player after them (where they are heading, else where they are)
             r = await engine.search_for_houseguest(args["id"], af.SEARCH_MAX_LEGS, idempotency_key=f"reading-follow:{client_msg_id}" if client_msg_id else None, user=user, follow=True)

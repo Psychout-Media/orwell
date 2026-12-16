@@ -10334,9 +10334,9 @@ export class GameSessionAdapter implements GameSession {
     const holdBefore = this.live?.talkHold && this.talkHoldNow() ? { ...this.live.talkHold } : null; // ORW-1169: the private talk the player is in, read before the move ends it
     // ORW-672 / 0201: rushing to a room is moving there, before the claim reads whether they reached it. ORW-1138: only when the claim itself is read here; with the bed parse switched off (the act-first round owns this
     // message's bed claim) the pre-move walked the player into the bedroom and wrote no bed owner.
-    if (req.skip?.includes("bed") !== true) this.bedRushPreMove(String(req.text ?? ""));
+    if (req.skip?.includes("bed") !== true) this.bedRushPreMove(String(req.text ?? ""), req.bed);
     const skipMove = req.skip?.includes("move") === true; // ORW-1014: the act-first round already decided this message's move
-    const bedChanged = req.skip?.includes("bed") === true ? false : this.resolvePlayerBed(String(req.text ?? "")); // ORW-466 slice 2: the player's own bed claim, before the narrator writes (same seam)
+    const bedChanged = req.skip?.includes("bed") === true ? false : this.resolvePlayerBed(String(req.text ?? ""), req.bed); // ORW-466 slice 2: the player's own bed claim, before the narrator writes (same seam)
     if (bedChanged) this.persist();
     if (this.resolveWhoToldYou(String(req.text ?? ""))) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
     if (this.resolveSourceAnswer(String(req.text ?? ""))) this.persist(); // ORW-687: the player's own answer to a houseguest's "who told you that?", read before the narrator writes (same seam)
@@ -11809,8 +11809,10 @@ export class GameSessionAdapter implements GameSession {
    * about the player and how much they cared about their bed. Returns true when anything changed (the caller persists).
    */
   /** The bed claim / swap the player's words make, if any (shared by the claim itself and the bed rush's pre-move). */
-  private bedIntentOf(text: string): ReturnType<typeof parsePlayerBedIntent> {
+  private bedIntentOf(text: string, given?: ResolvePlayerMoveReq["bed"]): ReturnType<typeof parsePlayerBedIntent> {
     if (!this.house) return null;
+    // ORW-1659: the turn's reading made the claim (a bedroom it named by meaning): that IS the intent. Only a real bedroom counts; nothing is read from the words.
+    if (given) return BEDROOM_LAYOUT.some((r) => r.room === given.room) ? { kind: "claim", room: given.room as Room, ...(given.prefer ? { prefer: given.prefer } : {}) } : null;
     const living = new Set(this.livingIds());
     const theme = this.live?.houseTheme;
     const aliases = themedRoomAliases(theme);
@@ -11820,10 +11822,10 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /** ORW-672 / 0201: in the rush, "I take a bed in room X" is the player running there: walk them to the room first (a no-op while the whole house is gathered), then the claim reads whether they reached it. */
-  private bedRushPreMove(text: string): void {
+  private bedRushPreMove(text: string, given?: ResolvePlayerMoveReq["bed"]): void {
     const s = this.live;
     if (!this.bedRushEnabled || !s || s.playedGame !== true || s.premiereEntrance?.stage !== "done" || s.bedRush?.done || !this.house) return;
-    const intent = this.bedIntentOf(text);
+    const intent = this.bedIntentOf(text, given);
     if (!intent || intent.kind === "swap") return;
     const target = intent.kind === "claim" ? intent.room : s.beds?.owner[intent.who] ? roomOfBed(s.beds.owner[intent.who]!) : undefined;
     if (target !== undefined && this.presence?.get(this.house.player.id) !== target) this.movePlayer(target);
@@ -11837,20 +11839,20 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-1153: this turn's player words talk about beds (a question, a claim, a trade): the per-bed table rides this turn even after the player has a bed. Memory-only. */
   private playerBedTalk = false;
 
-  private resolvePlayerBed(text: string): boolean {
+  private resolvePlayerBed(text: string, given?: ResolvePlayerMoveReq["bed"]): boolean {
     this.playerBedTalk = /\b(?:beds?|bunks?|doubles?|singles?|half|halves|sleeping spots?|spots?)\b/i.test(text);
-    const changed = this.resolvePlayerBedInner(text);
+    const changed = this.resolvePlayerBedInner(text, given);
     // A note on a request that changed nothing is a refusal, except the plain "already have it there" (nothing was asked of the game).
     this.playerBedRefusal = !changed && this.playerBedNote !== null && !/already has their bed/.test(this.playerBedNote) ? this.playerBedNote.replace(/\s*\(engine truth:[^)]*\)/g, "") : null;
     return changed;
   }
 
-  private resolvePlayerBedInner(text: string): boolean {
+  private resolvePlayerBedInner(text: string, given?: ResolvePlayerMoveReq["bed"]): boolean {
     this.playerBedNote = null;
     const beds = this.ensureBeds();
     if (!beds || !this.house || this.live?.finished || !this.playerBedWindowOpen(beds)) return false;
     const living = new Set(this.livingIds());
-    const intent = this.bedIntentOf(text);
+    const intent = this.bedIntentOf(text, given);
     if (!intent) return false;
     // ORW-1134: before the circle closes nobody claims anything, whatever the bed-rush setting says: the rule belongs to the circle's stage, not to the rush flag.
     if (this.live?.premiereEntrance && this.live.premiereEntrance.stage !== "done") { this.playerBedNote = "the bedroom doors are still locked, so nobody has claimed a bed and the player cannot yet (engine truth: the host opens the bedrooms when the champagne circle closes)"; return false; }
