@@ -2870,7 +2870,10 @@ def main() -> int:
                 _re.IGNORECASE)
 
             def g13_zombies(labels):
-                return [l for l in labels if g13_rx.search(l or "")]
+                # ORW-1675: the Memory Wall rail entry (#rail-memory-wall, "What You Know - your memory of the house") is a KEPT game feature whose player-facing label uses the word "memory",
+                # the same word as the dropped Brain vertical. Matching its label made G13 fail whenever that icon was shown at the read (it appears with the game), which looked like a
+                # flaky rail. The Brain's own entries are still caught by id and by their own labels.
+                return [l for l in labels if g13_rx.search(l or "") and not (l or "").startswith("rail-memory-wall ")]
 
             # (a) the chrome menus: an entry whose action the build refuses is
             # GONE from the DOM (hidden, never click-refused) — and the menus
