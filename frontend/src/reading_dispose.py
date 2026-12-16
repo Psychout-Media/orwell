@@ -18,7 +18,7 @@ from typing import Any, Optional
 logger = logging.getLogger("orwell.reading_dispose")
 
 #: Kinds that carry no engine act: talk, ask, pitch, promise... never block ownership of a message that also holds a plain act, never commit anything here.
-_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "leave", "ask-juror", "ask-privacy", "listen-in", "interrupt", "advance", "other"})
+_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "leave", "ask-juror", "ask-privacy", "listen-in", "interrupt", "source-ask", "source-answer", "advance", "other"})
 
 
 #: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,
@@ -86,6 +86,20 @@ def whereabouts_answered(user: Optional[str], text: Any) -> bool:
     """True when the engine answered a whereabouts question of THIS message: its answer is in the world block, and no second one is built from the words."""
     got = _ASK_TOOK.get(user or "default")
     return got is not None and got == _msg_key(text)
+
+
+def source_from(proposals: Any, *, roster: dict) -> dict:
+    """ORW-1678 (0151): what the turn's reading made of the player's words about a source, as the engine's structured ask: `ask` (who they put it to, roster ids), `answer` (who they name as the source, roster ids,
+    and whether they declined), or `none` (the reading ran and found neither). Typed ids and a typed flag from the reading; no word is read here."""
+    for p in proposals if isinstance(proposals, list) else []:
+        if not isinstance(p, dict) or p.get("kind") not in ("source-ask", "source-answer"):
+            continue
+        t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
+        ids = list(dict.fromkeys(i for i in (t.get("ids") or []) if isinstance(i, str) and i in roster))
+        if p["kind"] == "source-ask":
+            return {"kind": "ask", "who": ids}
+        return {"kind": "answer", "named": ids, **({"declined": True} if p.get("declined") is True else {})}
+    return {"kind": "none"}
 
 
 def split_asks(proposals: Any) -> tuple:
@@ -180,7 +194,7 @@ async def dispose_privacy(proposals: Any, *, user: Optional[str], text: Any, cli
 
 
 #: ORW-1300: speech that may ride along with a walk with someone.
-_SPEECH = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade"})
+_SPEECH = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "source-ask", "source-answer"})
 
 
 def _plain_walk(p: dict, dest: str) -> bool:
@@ -678,6 +692,9 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         pm._DECIDED.discard(user or "")  # ORW-1300: last message's move verdicts are over (the old slots that cleared them stand down on an owned message)
         pm._ESCORT_DECLINED.pop(user or "", None)
         seen = ri.put(user, text, res.get("proposals"), roster=roster, here=here)  # ORW-1300
+        _note = getattr(engine, "note_source_read", None)
+        if _note is not None:
+            _note(user, client_msg_id, source_from(res.get("proposals"), roster=roster))  # ORW-1678: the engine's text resolvers for this message read the reading's source ask or answer, not the words
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
         await dispose_stay(res.get("proposals") or [], user=user, text=text, client_msg_id=client_msg_id, engine=engine)  # ORW-1603: a plea to stay weighs into the partner's answer; it needs no move
         asks_first, asks_later = split_asks(res.get("proposals"))

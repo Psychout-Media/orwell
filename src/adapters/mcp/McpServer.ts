@@ -1017,6 +1017,7 @@ export class McpServer {
           ...(Array.isArray(args["skip"]) ? { skip: (args["skip"] as unknown[]).filter((x): x is "move" | "bed" => x === "move" || x === "bed") } : {}),
           ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
           ...(args["bed"] !== undefined ? { bed: bedArg(args["bed"] as Record<string, unknown>) } : {}), // ORW-1659 / ORW-1666
+          ...(args["source"] !== undefined && args["source"] !== null ? { source: sourceArg(args["source"] as Record<string, unknown>) } : {}), // ORW-1678
         });
       case "noteReplyDelivered":
         // ORW-1160 - FE infra: the reply reached the player; the houseguest moves it named are now shown.
@@ -1118,6 +1119,12 @@ export class McpServer {
 }
 
 /** ORW-1659 / ORW-1666: the reading's bed ask, already shape-checked by `requireShape`. */
+function sourceArg(s: Record<string, unknown>): NonNullable<ResolvePlayerMoveReq["source"]> {
+  const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 8) : []);
+  if (s["kind"] === "ask") return { kind: "ask", who: ids(s["who"]) };
+  if (s["kind"] === "answer") return { kind: "answer", named: ids(s["named"]), ...(s["declined"] === true ? { declined: true } : {}) };
+  return { kind: "none" };
+}
 function bedArg(b: Record<string, unknown>): NonNullable<ResolvePlayerMoveReq["bed"]> {
   if (b["kind"] === "claim") return { kind: "claim", room: String(b["room"]), ...(b["prefer"] ? { prefer: b["prefer"] as "single" | "double" } : {}) };
   return { kind: b["kind"] as "swap" | "near", who: String(b["who"]) };

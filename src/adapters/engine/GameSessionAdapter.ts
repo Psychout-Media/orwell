@@ -10376,8 +10376,8 @@ export class GameSessionAdapter implements GameSession {
     const skipMove = req.skip?.includes("move") === true; // ORW-1014: the act-first round already decided this message's move
     const bedChanged = req.skip?.includes("bed") === true ? false : this.resolvePlayerBed(String(req.text ?? ""), req.bed); // ORW-466 slice 2: the player's own bed claim, before the narrator writes (same seam)
     if (bedChanged) this.persist();
-    if (this.resolveWhoToldYou(String(req.text ?? ""))) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
-    if (this.resolveSourceAnswer(String(req.text ?? ""))) this.persist(); // ORW-687: the player's own answer to a houseguest's "who told you that?", read before the narrator writes (same seam)
+    if (this.resolveWhoToldYou(String(req.text ?? ""), this.readingSourceOf(req.source))) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
+    if (this.resolveSourceAnswer(String(req.text ?? ""), this.readingSourceOf(req.source))) this.persist(); // ORW-687: the player's own answer to a houseguest's "who told you that?", read before the narrator writes (same seam)
     if (this.resolvePlayerMeetingCall(String(req.text ?? ""))) this.persist(); // 0156 slice 7b: the player calls a house meeting in their own words, before the narrator writes (same seam)
     // ORW-522: claiming a bed is going to it (to drop your things on it). With no other room named, a fresh claim is a move to that bedroom, through the
     // same pin as any move: gathered for an event, the narrator is told the player stays with the house; otherwise the engine moves them before the narrator writes.
@@ -11672,10 +11672,14 @@ export class GameSessionAdapter implements GameSession {
   /** The read the asker just made of the player's answer, this turn only (memory; replaced by the next `resolvePlayerMove`). */
   private sourceReads = new Map<EntityId, AnswerRead>();
   /** The player's own answer, read from their words before the narrator writes. Names exactly the recorded teller / names someone else / declines to name anyone; the asker's read folds a bounded step once (`answerFold`). Returns true when something was recorded. */
-  private resolveSourceAnswer(text: string): boolean {
+  /** ORW-1678: what the turn's reading made of the player's words about a source, when it is to be used (`ORWELL_READING_SOURCE` on and the reading ran); otherwise undefined and the words are read as before. */
+  private readingSourceEnabled = flagDefaultOn("ORWELL_READING_SOURCE");
+  setReadingSourceEnabled(on: boolean): void { this.readingSourceEnabled = on; }
+  private readingSourceOf(given: ResolvePlayerMoveReq["source"]): ResolvePlayerMoveReq["source"] { return this.readingSourceEnabled ? given : undefined; }
+  private resolveSourceAnswer(text: string, given?: ResolvePlayerMoveReq["source"]): boolean {
     this.sourceReads.clear();
     const live = this.live;
-    if (!this.coverSlipsOn() || !live?.sourceAsks?.some((a) => a.read === undefined) || !this.house || !this.presence || parseWhoToldYou(text)) return false;
+    if (!this.coverSlipsOn() || !live?.sourceAsks?.some((a) => a.read === undefined) || !this.house || !this.presence || (given !== undefined ? given.kind !== "answer" : parseWhoToldYou(text))) return false; // ORW-1678: with a reading, only the reading's own answer counts
     const here = this.presence.get(this.house.player.id);
     if (here === undefined) return false;
     const present = new Set(this.awakeAmong(this.livingIds().filter((id) => id !== PLAYER && this.presence!.get(id) === here)));
@@ -11683,7 +11687,9 @@ export class GameSessionAdapter implements GameSession {
     let changed = false;
     live.sourceAsks = live.sourceAsks.map((a) => {
       if (a.read !== undefined || a.week !== live.week || !present.has(a.asker)) return a;
-      const read = readAnswer(a.source, namedSources(text, roster, a.asker), parseSourceDodge(text));
+      const read = given?.kind === "answer"
+        ? readAnswer(a.source, given.named.filter((id) => id !== a.asker && roster.some((r) => r.id === id)) as EntityId[], given.declined === true) // ORW-1678: the reading's own answer: who was named (a ruled-out name is not in it) and whether they declined
+        : readAnswer(a.source, namedSources(text, roster, a.asker), parseSourceDodge(text));
       if (read === undefined) return a; // no sign it was an answer: the question stays open
       const f = answerFold(read);
       this.rel.applyDirected(a.asker, PLAYER, f.type, new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:source-answer-fold:${a.asker}:${a.claimId}`)), f.scale);
@@ -11743,20 +11749,22 @@ export class GameSessionAdapter implements GameSession {
     return { handled: false, changed: false };
   }
 
-  private resolveWhoToldYou(text: string): boolean {
+  private resolveWhoToldYou(text: string, given?: ResolvePlayerMoveReq["source"]): boolean {
     this.claimSourceNote = null;
-    if (!this.house || !this.presence || !this.live || !parseWhoToldYou(text)) return false;
+    if (!this.house || !this.presence || !this.live || (given !== undefined ? given.kind !== "ask" : !parseWhoToldYou(text))) return false; // ORW-1678: with a reading, only the reading's own ask counts
+    const askedIds: ReadonlySet<string> | null = given?.kind === "ask" ? new Set(given.who) : null;
+    const namedHere = (n: { id: string; name: string }): boolean => (askedIds ? askedIds.has(n.id) : namedInText(text, n.name));
     const here = this.presence.get(this.house.player.id);
     if (here === undefined) return false;
     const present = new Set(this.awakeAmong(this.livingIds().filter((id) => id !== PLAYER && this.presence!.get(id) === here)));
     if (!this.live.claims) { // ORW-1664: no claim was ever told to the player, but a houseguest may have used the player's own words back
-      const named0 = this.house.npcs.filter((n) => present.has(n.id) && namedInText(text, n.name)).map((n) => n.id as EntityId);
+      const named0 = this.house.npcs.filter((n) => present.has(n.id) && namedHere(n)).map((n) => n.id as EntityId);
       return this.askEchoSource(named0.length > 0 ? named0 : [...present]).changed;
     }
     // ORW-560: ask the RIGHT houseguest. A present houseguest the player names is the one asked; with no name, the one asked is whoever last told the player something.
     // A houseguest who never told the player anything the engine recorded is asked about words it never gave them: they name no one (so the narrator cannot invent a source).
     const askable = askableClaims(this.live.claims.items, present);
-    const named = this.house.npcs.filter((n) => present.has(n.id) && namedInText(text, n.name)).map((n) => n.id as EntityId);
+    const named = this.house.npcs.filter((n) => present.has(n.id) && namedHere(n)).map((n) => n.id as EntityId);
     const echo = this.askEchoSource(named.length > 0 ? named : askable.length === 0 ? [...present] : []);
     if (echo.handled) return echo.changed;
     const asked = named.length > 0 ? new Set(named) : askable[0] ? new Set([askable[0].speaker]) : new Set<EntityId>();
