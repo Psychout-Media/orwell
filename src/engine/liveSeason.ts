@@ -1108,6 +1108,8 @@ export interface LiveSeasonState {
   fightToBed?: { pulled: number; capped: number };
   /** ORW-1603: how many times a houseguest broke in on a private word, and how a pull ended (counted for the what-fired report only: nothing reads it back into play). */
   talkBreaks?: { brokeIn: number; pulledAway: number; pullStayed: number };
+  /** ORW-1656: overheard facts kept with a `heardAbout` tag for a houseguest (`made`), and how many of those tags the secret-break pass used to name a subject (`used`). Counted for the what-fired report only: nothing reads it back into play. */
+  heardHunches?: { made: number; used: number };
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
   pitchSince?: Record<string, number>;
   /** ORW-340 (Vault-class, engine-only): an NPC whose hourly plan, made for one of their own goals, named the player: the approach desire it maps to, the goal behind it, and the in-game hour it was made. Cleared when they approach. */

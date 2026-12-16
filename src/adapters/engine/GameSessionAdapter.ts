@@ -2550,7 +2550,7 @@ export class GameSessionAdapter implements GameSession {
     const room = living.filter((id) => !awake || awake.has(id));
     const seed = this.gameSeed ?? 0;
     // Every fact about a living houseguest, with who holds it and in what words (engine-only; never carried outward).
-    const byFact = new Map<string, { subject: EntityId; held: Array<{ holder: EntityId; content: string; confidence?: number }> }>();
+    const byFact = new Map<string, { subject: EntityId; hunch?: true; held: Array<{ holder: EntityId; content: string; confidence?: number }> }>();
     for (const h of npcs) {
       for (const k of knowledge.knownTo(h)) {
         const subject = k.subject ?? k.heardAbout; // ORW-756: a muffled overheard fragment is a hunch: the secret-break pass alone reads who it was about
@@ -2558,6 +2558,7 @@ export class GameSessionAdapter implements GameSession {
         if (subject === undefined || subject === h || !livingSet.has(subject) || done.has(factId) || factId.startsWith("canary:") || this.secretUsedAs[factId] === "exposed") continue;
         const row = byFact.get(factId) ?? { subject, held: [] };
         if (row.subject === subject && !row.held.some((x) => x.holder === h)) row.held.push({ holder: h, content: k.content, ...(k.confidence !== undefined ? { confidence: k.confidence } : {}) });
+        if (k.subject === undefined && row.subject === subject) row.hunch = true; // ORW-1656: this fact's subject came from the `heardAbout` tag alone
         byFact.set(factId, row);
       }
     }
@@ -2587,6 +2588,7 @@ export class GameSessionAdapter implements GameSession {
       const said = `: ${spoken}`;
       if ((this.record?.events() ?? []).some((e) => e.type === "secret-break" && e.content.endsWith(said) && e.content.startsWith(this.nameOf(subject)))) { (s.secretBreaks ??= []).push(factId); done.add(factId); continue; }
       this.stageSecretBreak(knowledge, { factId, subject, kind, spoken, holders: holders.map((x) => x.holder), room });
+      if (row.hunch) (s.heardHunches ??= { made: 0, used: 0 }).used += 1; // ORW-1656: a break whose subject was named by a heardAbout tag
       (s.secretBreaks ??= []).push(factId);
       if (s.sayItFirst?.factId === factId) delete s.sayItFirst; // ORW-743: the room said it first
       break; // one a night
@@ -28539,6 +28541,11 @@ export class GameSessionAdapter implements GameSession {
   overheardSound(e: HeardScene & { id: string }): string | undefined {
     const lines = this.soundBank[heardTone(e)];
     return lines?.[hashSeed(`${this.gameSeed ?? ""}:overheard-sound:${e.id}`) % lines.length];
+  }
+
+  /** ORW-1656: an overheard fact was kept for a houseguest with its `heardAbout` tag (counted for the what-fired report only). */
+  noteHeardHunch(): void {
+    if (this.live) (this.live.heardHunches ??= { made: 0, used: 0 }).made += 1;
   }
 
   /** ORW-1526: what carries from that scene (see `overheardGist`): the speaker's public voice and a closed-door room decide how much. */
