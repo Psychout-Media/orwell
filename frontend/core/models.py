@@ -77,7 +77,7 @@ _OPERATOR_STREAM_TYPES = frozenset({"metrics", "model_actual", "model_info"})
 
 def viewer_stream_chunk(chunk: Any, *, admin: bool) -> Any:
     """ORW-1657: the LIVE counterpart of `viewer_metadata`. One SSE chunk (`data: {...}\n\n`) of a chat turn for a viewer: for a non-admin the operator-only model tags are removed from the events that carry them
-    (`metrics` (inside `data`), `model_actual`, `model_info`); every other chunk, and every chunk for an admin, passes through byte for byte. The run buffer behind the live stream, the mirror and the resume replay is
+    (`metrics` (inside `data`), `model_actual`, `model_info`) and a `fallback` notice is dropped (returns None: the caller yields nothing); every other chunk, and every chunk for an admin, passes through byte for byte. The run buffer behind the live stream, the mirror and the resume replay is
     built from the same chunks, so one strip here covers all three. The client reads a missing tag as "no label" and falls back to the session's model name."""
     if admin or not isinstance(chunk, str) or not chunk.startswith("data: {") or "model" not in chunk:
         return chunk
@@ -85,6 +85,8 @@ def viewer_stream_chunk(chunk: Any, *, admin: bool) -> Any:
         ev = json.loads(chunk[6:].strip())
     except (ValueError, TypeError):
         return chunk
+    if isinstance(ev, dict) and ev.get("type") == "fallback":
+        return None  # ORW-1668: "the chosen model failed, another answered" is machinery: a player is told nothing of it (the reply itself still arrives)
     if not isinstance(ev, dict) or ev.get("type") not in _OPERATOR_STREAM_TYPES:
         return chunk
     ev = {k: v for k, v in ev.items() if k not in OPERATOR_METADATA_KEYS}
