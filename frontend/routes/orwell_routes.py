@@ -1829,7 +1829,12 @@ def setup_orwell_routes() -> APIRouter:
 
     @router.get("/portrait/intake")
     async def orwell_portrait_intake_status(request: Request):
-        return orwell_portraits.intake_status(_current_user(request))
+        st = orwell_portraits.intake_status(_current_user(request))
+        auth_mgr = getattr(request.app.state, "auth_manager", None)  # ORW-1669: an admin is never held to the studio cap
+        user = _current_user(request)
+        if auth_mgr is not None and getattr(auth_mgr, "is_configured", False) and user and auth_mgr.is_admin(user):
+            st["moreLeft"] = orwell_portraits.STUDIO_MORE_MAX
+        return st
 
     @router.delete("/portrait/intake")
     async def orwell_portrait_intake_clear(request: Request):
@@ -1886,10 +1891,16 @@ def setup_orwell_routes() -> APIRouter:
         id: a repeat of a request already served never starts a second job."""
         user = _current_user(request)
         try:
-            orwell_portraits.start_studio_job(user, orwell_portraits.STUDIO_OPTIONS, more=more and not reuse,
-                                              seen=seen, rid=(rid or "")[:64])
+            auth_mgr = getattr(request.app.state, "auth_manager", None)  # ORW-1669: an admin is exempt from the cap on "Generate 3 more"
+            exempt = bool(auth_mgr is not None and getattr(auth_mgr, "is_configured", False) and user and auth_mgr.is_admin(user))
+            started = orwell_portraits.start_studio_job(user, orwell_portraits.STUDIO_OPTIONS, more=more and not reuse,
+                                                        seen=seen, rid=(rid or "")[:64], exempt=exempt)
             await orwell_portraits.wait_studio_job(user)
             snap = orwell_portraits.studio_snapshot(user)
+            if exempt:
+                snap["moreLeft"] = orwell_portraits.STUDIO_MORE_MAX
+            if started.get("why") == "studio-cap":
+                snap["reason"] = orwell_portraits.STUDIO_CAP_REASON
         except Exception as e:
             logger.warning(f"[orwell] studio generate failed: {e}")
             return {"generated": 0, "state": "failed", "reason": "the photo service is offline"}
