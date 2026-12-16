@@ -15,7 +15,7 @@ scene); the belt ruling (belts stay as a counted fallback).
 ORW-1200 (the player's own social acts, the same bar as the scene): the plan may also name the ONE houseguest the player presses to open up (`press`) and the player's own explicit
 promise (`pledge`). A press is committed through the engine's `confide` (the engine alone decides whether, how much and what they disclose; whether it is true never reaches
 the narrator, ORW-584) only when the player's words carry the confide belt's own press language, the press is the one-person scene, and that houseguest is the only one in
-earshot (or the private-talk lock is with them). A pledge rides the scene record through the ORW-860 belt's own validators (no phrase gate, ORW-899: the plan call reads whether a word was given; 
+earshot (or the private-talk lock is with them). A pledge rides the scene record through the ORW-860 belt's own validators (a first-person commitment in the player's words,
 the closed assurance / promise sets, ORW-1069 polarity and firmness) and only to people in earshot. Never a deal or an alliance (ORW-1156: only the player's yes commits those),
 and never a houseguest's promise (that is decided in the narration; the voiced-promise belt keeps it). The auto-confide and auto-record-promise belts stand down for what landed.
 
@@ -541,6 +541,9 @@ def _pledge(raw: Any, text: str, view: dict, scene_ids: list, known: set, named:
     from src import agent_loop as al
     ids = list(scene_ids or [])
     if not ids:
+        return None
+    if not al._player_message_commits(text):
+        codes.append("pledge-no-commit-words")
         return None
     if any(i in _earshot_out(view) for i in ids):
         codes.append("pledge-out-of-earshot")

@@ -1,5 +1,5 @@
 """ORW-899 (the ORW-860 follow-ups). (1) The model-facing recordInteraction schema advertises `promise` and the tool forwards it (closed kinds only), through the real tool path of a whole game turn with a stub
-narrator. (2) No phrase gate stands in front of a promise: the first-person regex pre-filter is gone, and the plan checker commits a bare reassurance the plan proposed. The turn reading (ORW-1294) already disposed this
+narrator. The turn reading (ORW-1294) already disposed this
 message's promise => the tool's own player promise is not written a second time. Roles only."""
 import json
 
@@ -63,9 +63,48 @@ def test_a_houseguests_promise_to_the_player_is_not_dropped_by_the_readings_mark
     assert scenes and scenes[0].get("promise") == {"what": "no-nominate", "from": T_ID}
 
 
-def test_no_phrase_gate_stands_in_front_of_a_promise():
-    from src import agent_loop as al, plan_commit as pc
-    assert not hasattr(al, "_player_message_commits") and not hasattr(al, "_PROMISE_COMMIT_RE")
-    view = {"awake": [T_ID], "present": [{"id": T_ID}], "earshot_out": []}
-    out = pc._pledge({"promise": {"what": "no-nominate"}}, "Relax, you are fine this week.", view, [T_ID], {T_ID}, [], [])
-    assert out == {"promise": {"what": "no-nominate"}}
+def _corpus():
+    import importlib.util, os
+    spec = importlib.util.spec_from_file_location("_rc899", os.path.join(os.path.dirname(__file__), "_reading_corpus.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _props(row, voiced="pledge", conditional=False):
+    w = row["promise"]["what"][0]
+    return [{"kind": "promise", "targets": {"ids": row["promise"]["ids"]}, "words": row["text"], "promise": {"voiced": voiced, "what": w, "conditional": conditional}}]
+
+
+def test_the_promise_rows_cover_bare_reassurances_and_the_near_misses_that_must_not_commit():
+    rows = _corpus().promise_rows()
+    commit = [r for r in rows if r["promise"]]
+    miss = [r for r in rows if not r["promise"]]
+    assert len(commit) >= 12 and len(miss) >= 18
+    assert any(len(r["promise"]["what"]) > 1 for r in commit), "a bare reassurance may read as either kind"
+    texts = " ".join(r["text"].lower() for r in miss)
+    assert "if i win" in texts and "might not" in texts and "i'll try" in texts, "conditional and hedged near misses"
+
+
+def test_the_promise_score_counts_a_false_pledge_as_a_wrong_commit_and_a_missed_promise_as_missed():
+    c = _corpus()
+    rows = c.promise_rows()
+    perfect = [_props(r) if r["promise"] else [{"kind": "talk", "targets": {"ids": []}}] for r in rows]
+    ok = c.promise_score_rows(rows, perfect)
+    assert ok["rate"] == 1.0 and ok["wrongCommits"] == 0 and ok["missed"] == []
+    near = next(i for i, r in enumerate(rows) if not r["promise"])
+    bad = list(perfect)
+    bad[near] = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "promise": {"voiced": "pledge", "what": "no-nominate"}}]
+    assert c.promise_score_rows(rows, bad)["wrong"] == [near]
+    for voiced, cond in (("view", False), ("in-return", False), ("not-own", False), ("pledge", True)):  # none of these is recorded, so none is a false pledge
+        soft = list(perfect)
+        soft[near] = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "promise": {"voiced": voiced, "what": "no-nominate", "conditional": cond}}]
+        assert c.promise_score_rows(rows, soft)["wrongCommits"] == 0
+    miss = next(i for i, r in enumerate(rows) if r["promise"])
+    lost = list(perfect)
+    lost[miss] = _props(rows[miss], voiced="view")
+    s = c.promise_score_rows(rows, lost)
+    assert s["missed"] == [miss] and s["wrongCommits"] == 0
+    other = list(perfect)
+    other[miss] = [{"kind": "promise", "targets": {"ids": ["npc:6"]}, "promise": {"voiced": "pledge", "what": rows[miss]["promise"]["what"][0]}}]
+    assert c.promise_score_rows(rows, other)["wrong"] == [miss]
