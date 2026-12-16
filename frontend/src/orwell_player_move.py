@@ -593,19 +593,19 @@ async def _go_off_alone(text: str, user: Optional[str], client_msg_id: Optional[
 
 # ── ORW-1201: a PRIVATE TALK ("start my one on one with Kai") commits the engine's askToTalkAlone before the narrator ────────────
 async def private_ask(hid: str, who: str, said_room: Optional[str], *, text: Any, here: str, user: Optional[str], client_msg_id: Optional[str], engine: Any,
-                  previous_reply: Optional[str] = None) -> bool:
+                  previous_reply: Optional[str] = None, about: Optional[list] = None) -> bool:
     """The commit half of a private talk, shared by the text reading below and the reading call (ORW-1520): ask the houseguest (they agree or DECLINE), hand the narrator the answer. True when the engine answered."""
     from src import act_first as af
     from routes import chat_helpers as _ch
     # ORW-1290 ("Can we talk in private? I go to the backyard with her" ended in the bathroom): the engine's rule (ORW-727b) is that a named room which is not private falls back to a private one. When the
     # player's own words name a place, the ask is made as a plain one to that place (not private), and their own words walk them there below; the houseguest's consent is the same ask. A phrase the
     # engine cannot read as one room falls back to the private ask.
-    res = await engine.ask_to_talk_alone(hid, said_room, False, user=user) if said_room else None
+    res = await engine.ask_to_talk_alone(hid, said_room, False, user=user, **({"about": about} if about else {})) if said_room else None
     shared = isinstance(res, dict) and res.get("outcome") == "accepted"
     if said_room and not shared and isinstance(res, dict) and res.get("outcome") in ("unknown-room", "ambiguous-room"):
         res = None
     if res is None:
-        res = await engine.ask_to_talk_alone(hid, None, True, user=user)
+        res = await engine.ask_to_talk_alone(hid, None, True, user=user, **({"about": about} if about else {}))
     if not isinstance(res, dict):
         return False
     outcome = res.get("outcome")

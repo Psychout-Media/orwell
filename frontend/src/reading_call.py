@@ -105,6 +105,7 @@ def tool_schema() -> dict:
             "dealKind": {"type": "string", "enum": list(DEAL_KINDS), "description": "For a pitch only, when the player clearly proposes one of these: safety (promise not to nominate or target each other), vote (a vote deal), final-two (take each other to the final two), target-other (go after a named third houseguest together). Leave it out when unsure or for any other kind."},
             "nature": {"type": "string", "enum": list(NATURE_WORDS), "description": "For an other act aimed at named houseguests only: how it lands between the player and them, as the engine's nature word. Leave it out when unsure; the engine decides how much it matters."},
             "private": {"type": "boolean", "description": "For move or call-over with a houseguest only: true when the player asks for it to be just the two of them."},
+            "privateAbout": {"type": "string", "description": "Only with private true: the id of the ONE other houseguest the player names as the subject of the private ask (a private ask that names a third houseguest as its subject sets privateAbout), never the one asked and never the player. Leave it out when the player names no such houseguest, when the word is about something else (a place, a plan, themselves, the game), or when a houseguest is only mentioned in passing."},
             "wait": {"type": "object", "description": "Fill this when the player says that they now wait or pass time (alone or around the house), on whichever proposal it goes with. Not for going to an event, sitting down for it, getting ready for it or saying what they will do when it is called. Not for sleeping, not for talking with someone for a while, not for a wait that is only asked about, refused, remembered or someone else's.", "properties": {
                 "passesTime": {"type": "boolean", "description": "true when the player really passes time now."},
                 "ends": {"type": "string", "enum": list(WAIT_ENDS), "description": "What ends the wait. length: a stated span. clock: a time of day. part-of-day: the rest of the morning, afternoon or evening. event: something scheduled happening or being called, whether or not they name it. open: nothing said. not-waiting: they do not say they stay or let time go by. A stated span or hour is what ends the wait even when they also say what they are waiting for: length or clock then, with the event beside it."},
@@ -247,6 +248,9 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 item["nature"] = p["nature"]  # ORW-1295: kept only when it is one of the engine's natures
             if p["kind"] in ("move", "call-over") and p.get("private") is True:
                 item["private"] = True  # ORW-1300
+                pa = p.get("privateAbout")
+                if isinstance(pa, str) and pa in roster and pa not in item["targets"]["ids"]:
+                    item["privateAbout"] = pa  # ORW-1604: whom the private word is about, as the reading read it (a typed id from the roster, never a name match here); the engine keeps that one out of the talk
             wait = _wait_of(p.get("wait"))
             if wait is not None:
                 item["wait"] = wait  # ORW-1300
