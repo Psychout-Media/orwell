@@ -66,6 +66,16 @@ def test_budget_violations_flag_a_request_flood_and_pass_the_measured_baseline()
     assert perf.budget_violations({}) == []  # an absent measure is the harness's job to flag, not a budget breach
 
 
+def test_the_load_size_budget_passes_the_measured_baseline_and_trips_on_a_bundle_blowup():
+    base = {"requests": 149, "js_gzip_bytes": 1_353_817, "css_gzip_bytes": 85_357, "js_files": 92}  # main's measured load
+    assert perf.budget_violations({"load": base}) == []
+    edge = {"requests": 149, "js_gzip_bytes": perf.LOAD_BUDGET_JS_GZIP_BYTES, "css_gzip_bytes": perf.LOAD_BUDGET_CSS_GZIP_BYTES, "js_files": perf.LOAD_BUDGET_JS_FILES}
+    assert perf.budget_violations({"load": edge}) == []
+    big = dict(base, js_gzip_bytes=1_900_000, css_gzip_bytes=140_000, js_files=140)  # a vendored library lands
+    bad = perf.budget_violations({"load": big})
+    assert len(bad) == 3 and any("JS gzip" in b for b in bad) and any("CSS gzip" in b for b in bad) and any("JS files" in b for b in bad)
+
+
 def test_private_test_symbols_the_harness_imports_still_exist():
     import sys
     sys.path.insert(0, os.path.join(FRONTEND, "tests"))
