@@ -888,26 +888,7 @@ def predisplay_rewrite_enabled() -> bool:
     return (os.environ.get("ORWELL_PREDISPLAY_REWRITE", "1").strip().lower() not in ("0", "false", "off", "no")) and predisplay_check_enabled()
 
 
-# ORW-408 (part of day): the narrator is handed the part of the day every turn and still wrote "the night wears on" at 6pm and "this afternoon" at night. Only the NARRATION places the time (quoted talk
-# is a character's guess), and a sentence about the past or the future ("was", "earlier", "tomorrow") is not placing the present.
-_NIGHT_NOW_RE = re.compile(r"\b(?:the\s+night\s+wears\s+on|(?:the\s+)?(?:middle|dead)\s+of\s+the\s+night|(?:the\s+)?small\s+hours|(?:it\s+is|it's|this)\s+late\s+(?:at\s+)?night|late\s+into\s+the\s+night|past\s+midnight|night\s+(?:has\s+)?(?:settled|fallen|set\s+in|come|closed\s+in)|(?:has|have)\s+gone\s+(?:fully\s+|completely\s+|pitch\s+)?(?:black|dark)|pitch[- ]black|(?:black|blackened)\s+windows?|windows?\s+(?:are\s+|have\s+gone\s+|gone\s+)(?:fully\s+|completely\s+)?black)\b", re.IGNORECASE)
-_DAY_NOW_RE = re.compile(r"\b(?:this\s+(?:morning|afternoon)|the\s+(?:morning|afternoon|midday)\s+(?:sun|light))\b", re.IGNORECASE)
-_NOT_NOW_RE = re.compile(r"\b(?:tomorrow|yesterday|last\s+night|earlier|was|were|had|will|won't|until|by\s+the\s+time)\b", re.IGNORECASE)
-
-
-def part_of_day_conflict(text: str, time_of_day: Any, early_morning: Any, *, in_quote: bool = False) -> Optional[str]:
-    """The sentence that places the present in the wrong part of the day, or None."""
-    band = str(time_of_day or "")
-    if not text or band not in ("morning", "afternoon", "evening", "night", "late-night"):
-        return None
-    daylight = band in ("morning", "afternoon", "evening") and early_morning is not True
-    rx = _NIGHT_NOW_RE if daylight else _DAY_NOW_RE if band in ("night", "late-night") else None
-    if rx is None:
-        return None
-    for sent in _sentences(_outside_quotes(text, in_quote)):
-        if rx.search(sent) and not _NOT_NOW_RE.search(sent):
-            return sent.strip()
-    return None
+# ORW-408 / ORW-1679: the wrong part of the day in the narration is judged by MEANING (`narration-time`, one_check_rules/narration_time.py); the phrase list that stood here was retired.
 
 
 # ORW-1150 (prod 11-28 04:24Z): the narrator wrote a whole night away ("the lamp off for hours", the house up, the beds empty) while the engine clock stood at 11:41pm. The engine clock is the only clock: a
@@ -1008,8 +989,6 @@ def conflict_details(text: str, state: Any, *, zero_clocks: bool, in_quote: bool
             from src.one_check_rules.speech_clock import owns_speech
             if sentence_states_zero_clock_time_raw(_outside_quotes(text, in_quote) if owns_speech() else text):  # ORW-1530: a live speech rule judges quoted time talk
                 out.append(Conflict(FACT_CLOCK, ""))
-        if part_of_day_conflict(text, state.get("timeOfDay"), state.get("earlyMorning"), in_quote=in_quote):
-            out.append(Conflict(FACT_PART_OF_DAY, str(state.get("timeOfDay") or "").replace("-", " ")))
         if time_jump_conflict(text, state.get("timeOfDay"), state.get("earlyMorning"), in_quote=in_quote):
             out.append(Conflict(FACT_TIME_JUMP, str(state.get("timeOfDay") or "").replace("-", " ")))
         bw = bed_word_conflict(text, state.get("whereabouts"), in_quote=in_quote)

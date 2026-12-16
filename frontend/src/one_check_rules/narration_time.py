@@ -1,5 +1,5 @@
 """ORW-1679: the narrator places the present in the wrong part of the day ("the pale morning light lies along the deck" at 5:45pm). The older screen (`part_of_day_conflict` in
-`predisplay_check.py`) is a list of phrases that only fires for the night bands; this rule asks the utility model what the narration's present-tense light and part of day MEAN and
+`predisplay_check.py`, a phrase list that only fired for the night bands) was retired when this rule went live; it asks the utility model what the narration's present-tense light and part of day MEAN and
 compares that with NOW (the engine's part of day and clock). It is `speech-clock`'s sibling for the narrator's own words outside quotation marks, and it reuses that rule's helpers, its
 measured set runner and its ops-file trigger (`one_check_speech_run`, set `narration`).
 
