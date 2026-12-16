@@ -565,7 +565,12 @@ def _etag_json_response(request: Request, body):
     revalidate every poll (the 304 is what saves the payload), never serve a stale state."""
     import hashlib
     from fastapi.encoders import jsonable_encoder
-    resp = JSONResponse(content=jsonable_encoder(body))
+    # ORW-1658: the engine's projection is already plain JSON, so render it straight (json.dumps runs in C; `jsonable_encoder` is a pure-Python walk that held the event loop ~100 ms
+    # per MB of state). Anything not plain JSON (a date, a model, a set) falls back to the encoder, so the bytes, and the ETag, are what they always were.
+    try:
+        resp = JSONResponse(content=body)
+    except (TypeError, ValueError):
+        resp = JSONResponse(content=jsonable_encoder(body))
     etag = 'W/"' + hashlib.sha1(resp.body).hexdigest() + '"'  # nosec B324 - a cache validator, not a security hash
     headers = {"ETag": etag, "Cache-Control": "no-cache"}
     inm = request.headers.get("if-none-match")

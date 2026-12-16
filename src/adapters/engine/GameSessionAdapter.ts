@@ -430,6 +430,7 @@ import {
   type SeasonPosition,
 } from "../../engine/deepProfile";
 import { THREAD } from "../../engine/threadConstants";
+import { previouslyOnBlock } from "../../engine/previouslyOn";
 import { flagDefaultOn as flagDefaultOnIn } from "../../domain/flagDefaults";
 /** The engine's default-on flag read: the pure domain parser over the process env (the one ambient read lives here, in the adapter). */
 const flagDefaultOn = (name: string): boolean => flagDefaultOnIn(name, process.env);
@@ -458,7 +459,7 @@ import { COMING_CLEAN, confessable, confessionTrustDrop, loopInTrustGain, catchR
 import { CAUGHT_LIE, caughtLieTrustDrop, contradicts, overclaimedKeeps, refuteToldBelief, voteCountRulesOut, type PublicTally } from "../../engine/caughtLies";
 import { sameClaimKey, claimProblem, liesBy, claimsHeardBy, tellClaim, labelOfNature, type ClaimInput, type HeardClaim, type SpokenClaim, SPOKEN_CLAIM_KINDS, type SpokenClaimKind } from "../../engine/spokenClaims";
 import { answerFold, decideAsk, namedSources, parseSourceDodge, readAnswer, trueSourceOf, type AnswerRead } from "../../engine/sourceAsk";
-import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, pickAskedClaim, COVER, heldBeliefFor, namedInText, namedSourceContent, noRecordNote, parseWhoToldYou, sourceNote } from "../../engine/claimSource";
+import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, ECHO_LIE_MAX, pickAskedClaim, COVER, heldBeliefFor, namedInText, namedSourceContent, noRecordNote, parseWhoToldYou, sourceNote } from "../../engine/claimSource";
 import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
@@ -2522,6 +2523,17 @@ export class GameSessionAdapter implements GameSession {
       if (!k || this.playerFactRoll(`phrase-echo:${holder}:${k.factId}:${msg}`) >= echoChance(this.playerFactSheet(holder))) continue;
       live.phraseEchoed = [...done, `${holder}|${k.factId}`];
       live.phraseEchoNext = { holder, words: k.phrase!, msg };
+      // ORW-1664 acceptance 4: who heard it from whom, back toward the player, so "who told you that?" can walk the chain one step at a time (engine-only).
+      const chain: EntityId[] = [holder];
+      for (let cur: EntityId = holder; chain.length < 8;) {
+        const src = knowledge.knownTo(cur).find((x) => x.factId === k.factId)?.source;
+        if (src === undefined || chain.includes(src)) break;
+        chain.push(src);
+        if (src === PLAYER) break;
+        cur = src;
+      }
+      (live.echoChains ??= {})[k.factId!] = chain;
+      (live.echoReveal ??= {})[k.factId!] = 1;
       return; // one echo at a time
     }
   }
@@ -2550,7 +2562,7 @@ export class GameSessionAdapter implements GameSession {
     const room = living.filter((id) => !awake || awake.has(id));
     const seed = this.gameSeed ?? 0;
     // Every fact about a living houseguest, with who holds it and in what words (engine-only; never carried outward).
-    const byFact = new Map<string, { subject: EntityId; held: Array<{ holder: EntityId; content: string; confidence?: number }> }>();
+    const byFact = new Map<string, { subject: EntityId; hunch?: true; held: Array<{ holder: EntityId; content: string; confidence?: number }> }>();
     for (const h of npcs) {
       for (const k of knowledge.knownTo(h)) {
         const subject = k.subject ?? k.heardAbout; // ORW-756: a muffled overheard fragment is a hunch: the secret-break pass alone reads who it was about
@@ -2558,6 +2570,7 @@ export class GameSessionAdapter implements GameSession {
         if (subject === undefined || subject === h || !livingSet.has(subject) || done.has(factId) || factId.startsWith("canary:") || this.secretUsedAs[factId] === "exposed") continue;
         const row = byFact.get(factId) ?? { subject, held: [] };
         if (row.subject === subject && !row.held.some((x) => x.holder === h)) row.held.push({ holder: h, content: k.content, ...(k.confidence !== undefined ? { confidence: k.confidence } : {}) });
+        if (k.subject === undefined && row.subject === subject) row.hunch = true; // ORW-1656: this fact's subject came from the `heardAbout` tag alone
         byFact.set(factId, row);
       }
     }
@@ -2587,6 +2600,7 @@ export class GameSessionAdapter implements GameSession {
       const said = `: ${spoken}`;
       if ((this.record?.events() ?? []).some((e) => e.type === "secret-break" && e.content.endsWith(said) && e.content.startsWith(this.nameOf(subject)))) { (s.secretBreaks ??= []).push(factId); done.add(factId); continue; }
       this.stageSecretBreak(knowledge, { factId, subject, kind, spoken, holders: holders.map((x) => x.holder), room });
+      if (row.hunch) (s.heardHunches ??= { made: 0, used: 0 }).used += 1; // ORW-1656: a break whose subject was named by a heardAbout tag
       (s.secretBreaks ??= []).push(factId);
       if (s.sayItFirst?.factId === factId) delete s.sayItFirst; // ORW-743: the room said it first
       break; // one a night
@@ -6730,7 +6744,7 @@ export class GameSessionAdapter implements GameSession {
     if (ctx.prewarm) this.persist();
     else this.backgroundPersist();
 
-    return { accepted: true, applied };
+    return { accepted: true, applied, ...(layer.orientationProposals ? { orientationProposals: layer.orientationProposals } : {}) };
   }
 
   /**
@@ -10632,7 +10646,7 @@ export class GameSessionAdapter implements GameSession {
   private deferredApproachStale(a: { plan: PlannedAction; hostile: boolean }): boolean {
     const s = this.live, house = this.house, p = a.plan;
     if (!s || !house) return false;
-    const aimed = (p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id);
+    const aimed = (p.goalId || p.nightOwl || p.drawn || p.court) && p.with.includes(house.player.id); // ORW-1671: a court plan is an approach too
     if (aimed) {
       const character = this.agendaView(p.actor)?.character ?? this.agendaCharacterOf(p.actor);
       if (!this.desireClockEnabled || !(a.hostile || this.rel.edge(p.actor, house.player.id).trust >= DESIRE.goalMinTrust) || (character && tieAvoids(character).includes(house.player.id))) return true;
@@ -10654,7 +10668,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.deferredApproachStale(a)) return; // ORW-1629: the reason went stale during the wait: they walk in as a plain visitor, with no goal approach, aimed step or saved line
     const p = a.plan;
     const desire = a.hostile ? "probe" : desireForAction(p.kind);
-    const goalId = p.goalId ? p.goalId : p.nightOwl ? "night-owl" : p.drawn ? "attraction" : undefined;
+    const goalId = p.goalId ? p.goalId : p.nightOwl ? "night-owl" : p.drawn ? "attraction" : p.court ? "court" : undefined; // ORW-1671: the court plan is deferred with its approach too
     if (!goalId) return;
     const g: NonNullable<NonNullable<typeof s.goalApproaches>[string]> = { desire, goalId, hour: this.absHour() }; (s.goalApproaches ??= {})[p.actor] = g;
     if (p.goalId) this.noteAimedStep(p, a.hostile, a.day);
@@ -11689,16 +11703,62 @@ export class GameSessionAdapter implements GameSession {
     const claim = open ? live.claims?.items.find((c) => c.id === open.claimId) : undefined;
     return claim ? { asksSource: claimPhrase(claim, (x) => this.nameOf(x), this.nameOf(id)) } : {};
   }
+  /**
+   * ORW-1664 acceptance 4 (Coordinator realism ruling, 12-16): the player asks a houseguest who just used the player's own words back, "who told you that?". The holder answers from what THEY know: the person they heard it
+   * from, never the original confidant they may not know about. An open one names their teller, a loyal one will not say (the same fondness-and-trust roll as any told claim, `decideSourceAnswer`), and a cunning one may
+   * name someone else, a lie the engine records (`echoLies`, never shown). A true answer lets the player ask the named teller next: the chain walks back one step at a time. The question is read by the existing
+   * "who told you that?" parse; nothing new reads the words. True when it handled the question (`changed`: state moved, so persist).
+   */
+  private askEchoSource(candidates: readonly EntityId[]): { handled: boolean; changed: boolean } {
+    const live = this.live;
+    if (!live?.echoChains || candidates.length === 0) return { handled: false, changed: false };
+    for (const factId of Object.keys(live.echoChains).sort()) {
+      const chain = live.echoChains[factId]! as EntityId[];
+      const reveal = live.echoReveal?.[factId] ?? 1;
+      const i = chain.findIndex((id, at) => at < reveal && candidates.includes(id));
+      if (i < 0) continue;
+      const holder = chain[i]!, next = chain[i + 1];
+      const holderName = this.nameOf(holder);
+      if (next === undefined || next === PLAYER) {
+        this.claimSourceNote = `the player asked ${holderName} who told them that; ${holderName} heard it from the player themself (engine truth: voice that; name no one else)`;
+        return { handled: true, changed: false };
+      }
+      const e = this.rel.edge(holder, next);
+      const answer = decideSourceAnswer({ seed: this.gameSeed ?? 0, holder, claimId: factId, origin: "told", source: next, sourceAffinity: e.affinity, sourceTrust: e.trust, playerTrust: this.rel.edge(holder, PLAYER).trust });
+      if (answer === "protect") { this.claimSourceNote = sourceNote("protect", holderName); return { handled: true, changed: false }; }
+      const lies = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:echo-lie:${holder}:${factId}`)).next() < ECHO_LIE_MAX * this.fakingCunningOf(holder);
+      const others = this.livingIds().filter((id) => id !== PLAYER && !chain.includes(id)).sort();
+      if (lies && others.length > 0) {
+        const said = others[hashSeed(`${this.gameSeed ?? 0}:echo-lie-pick:${holder}:${factId}`) % others.length]!;
+        if (!(live.echoLies ?? []).some((l) => l.factId === factId && l.holder === holder)) (live.echoLies ??= []).push({ factId, holder, said });
+        this.claimSourceNote = sourceNote("name", holderName, this.nameOf(said));
+        return { handled: true, changed: true };
+      }
+      this.claimSourceNote = sourceNote("name", holderName, this.nameOf(next));
+      if (i === reveal - 1) (live.echoReveal ??= {})[factId] = reveal + 1; // the player may now ask the one they named
+      const content = `${holderName} said ${this.nameOf(next)} told them what you said`;
+      if (this.onConfide && !(this.playerKnowledgeReader?.() ?? []).some((k) => k.content === content)) this.onConfide(holder, content, 0.7);
+      return { handled: true, changed: true };
+    }
+    return { handled: false, changed: false };
+  }
+
   private resolveWhoToldYou(text: string): boolean {
     this.claimSourceNote = null;
-    if (!this.house || !this.presence || !this.live?.claims || !parseWhoToldYou(text)) return false;
+    if (!this.house || !this.presence || !this.live || !parseWhoToldYou(text)) return false;
     const here = this.presence.get(this.house.player.id);
     if (here === undefined) return false;
     const present = new Set(this.awakeAmong(this.livingIds().filter((id) => id !== PLAYER && this.presence!.get(id) === here)));
+    if (!this.live.claims) { // ORW-1664: no claim was ever told to the player, but a houseguest may have used the player's own words back
+      const named0 = this.house.npcs.filter((n) => present.has(n.id) && namedInText(text, n.name)).map((n) => n.id as EntityId);
+      return this.askEchoSource(named0.length > 0 ? named0 : [...present]).changed;
+    }
     // ORW-560: ask the RIGHT houseguest. A present houseguest the player names is the one asked; with no name, the one asked is whoever last told the player something.
     // A houseguest who never told the player anything the engine recorded is asked about words it never gave them: they name no one (so the narrator cannot invent a source).
     const askable = askableClaims(this.live.claims.items, present);
     const named = this.house.npcs.filter((n) => present.has(n.id) && namedInText(text, n.name)).map((n) => n.id as EntityId);
+    const echo = this.askEchoSource(named.length > 0 ? named : askable.length === 0 ? [...present] : []);
+    if (echo.handled) return echo.changed;
     const asked = named.length > 0 ? new Set(named) : askable[0] ? new Set([askable[0].speaker]) : new Set<EntityId>();
     const theirs = askable.filter((c) => asked.has(c.speaker));
     if (theirs.length === 0 && named.length > 0) { this.claimSourceNote = noRecordNote(this.nameOf(named[0]!)); return false; }
@@ -20278,7 +20338,7 @@ export class GameSessionAdapter implements GameSession {
     if (talkHeld) for (let i = plans.length - 1; i >= 0; i--) {
       const q = plans[i]!;
       if (q.actor === talkHeld.npc ? q.place !== talkHeld.room : this.roomKeptFrom(q.actor, q.place)) plans.splice(i, 1);
-      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { const aimed = (q.goalId || q.nightOwl || q.drawn) && q.with.includes(house.player.id); if (!aimed || approachAllowed(q)) this.deferTalkEntrant(q.actor, aimed ? { plan: q, hostile: hostileAtPlayer(q), day, salt: `${seed}:speech:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}` } : undefined); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
+      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { const aimed = (q.goalId || q.nightOwl || q.drawn || q.court) && q.with.includes(house.player.id); if (!aimed || approachAllowed(q)) this.deferTalkEntrant(q.actor, aimed ? { plan: q, hostile: hostileAtPlayer(q), day, salt: `${seed}:speech:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}` } : undefined); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
     }
     const partnersNow: ReadonlySet<EntityId> = this.minuteMapOn() && playerRoom !== undefined ? this.partnerIdsHere(playerRoom) : new Set<EntityId>(); // S5
     for (const p of plans) {
@@ -27495,6 +27555,12 @@ export class GameSessionAdapter implements GameSession {
     return {
       worldBlock: renderWorldBlock(block),
       worldBlockItems: { mustVoice: [...block.asleepHere.filter((a) => a.arrivedAsleep).map((a) => ({ name: a.name, kind: "arrival" as const, asleep: true as const })), ...block.arrivals.map((a) => ({ name: a.name, kind: "arrival" as const, ...(a.groupId ? { groupId: a.groupId } : {}) })), ...block.departures.map((d) => ({ name: d.name, kind: "departure" as const, ...(d.groupId ? { groupId: d.groupId } : {}) })), ...facts.mustVoice.filter((m) => m.kind === "production").map((m) => ({ name: named(m.id), kind: "production" as const, ...(m.groupId ? { groupId: m.groupId } : {}) }))], ...(block.fellAsleep ? { fellAsleep: block.fellAsleep.map((x) => x.name) } : {}), wakes: block.wakes.map((w) => w.name),
+        // ORW-1664: the picked phrase echo is a must-voice item while it is on offer (the holder is here and awake, on the one message after the pick): it is never silently dropped. Words are the player's own, already in the holder's voice.
+        ...((): { heardWords?: { name: string; words: string } } => {
+          const e = this.live?.phraseEchoNext;
+          if (!e || e.msg === this.lastNotedMessageId() || this.presence?.get(e.holder as EntityId) !== room || this.awakeNow()?.has(e.holder as EntityId) === false) return {};
+          return { heardWords: { name: named(e.holder as EntityId), words: e.words } };
+        })(),
         ...(facts.hohRoom ? { hohRoom: { hoh: named(facts.hohRoom.hoh), open: facts.hohRoom.open, mustVoice: facts.hohRoom.lines.filter((l) => l.tag !== "detail").map((l) => l.tag as "open" | "letter") } } : {}) },
     };
   }
@@ -28541,6 +28607,11 @@ export class GameSessionAdapter implements GameSession {
     return lines?.[hashSeed(`${this.gameSeed ?? ""}:overheard-sound:${e.id}`) % lines.length];
   }
 
+  /** ORW-1656: an overheard fact was kept for a houseguest with its `heardAbout` tag (counted for the what-fired report only). */
+  noteHeardHunch(): void {
+    if (this.live) (this.live.heardHunches ??= { made: 0, used: 0 }).made += 1;
+  }
+
   /** ORW-1526: what carries from that scene (see `overheardGist`): the speaker's public voice and a closed-door room decide how much. */
   overheardGist(e: HeardScene & { id: string }, room: Room): string | undefined {
     const voice = this.house?.npcs.find((n) => n.id === e.initiator)?.character.voice;
@@ -28569,12 +28640,18 @@ export class GameSessionAdapter implements GameSession {
     // 6 exit). Hand the model the EXACT public finale facts so it voices them instead of embellishing.
     const tally = this.live?.finished ? this.finaleTally() : null;
     const playerSeason = this.live?.finished ? this.playerSeason() : null;
-    return renderStoryFacts(
+    const facts = renderStoryFacts(
       recent,
       winner ? { winner: winner.name, week: this.week, ...(tally ? { tally } : {}) } : null,
       playerSeason,
       moment === "post-season" ? this.ownCharacterChoices() : undefined,
     );
+    // ORW-279 slice 2: the previously-on block (re-entry only, ships off): the public result of each recent completed week
+    const prev = moment === "re-entry" && flagDefaultOn("ORWELL_PREVIOUSLY_ON") ? previouslyOnBlock((this.live?.weekDigests ?? []).map((d) => ({
+      week: d.week, hoh: this.named(d.hoh ?? undefined)?.name ?? null, nominees: d.nominees.map((id) => this.named(id)?.name).filter((n): n is string => !!n),
+      vetoHolder: this.named(d.vetoHolder ?? undefined)?.name ?? null, vetoUsed: d.vetoUsed, evicted: this.named(d.evictee ?? undefined)?.name ?? null,
+    }))) : undefined;
+    return prev ? `${facts}\n${prev}` : facts;
   }
 
   /** How many of the player's own surfaced facts ride along on EVERY turn (SOC-1/4). Bounded so the
