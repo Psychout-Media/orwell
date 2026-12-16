@@ -225,6 +225,56 @@ def stay_score(read) -> dict:
 ABOUT_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1604_private_about.json")
 
 
+PROMISE_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw899_promise.json")
+
+
+def promise_rows() -> list:
+    """ORW-899: the labelled rows for the reading's typed `promise` (a bare reassurance or plain pledge the engine records) and the near misses that must not be recorded."""
+    with open(PROMISE_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def _promise_commit(props) -> dict | None:
+    """What the engine would RECORD from these proposals (the rule of `reading_dispose.dispose_promises` and the reading's own sanitising): the first promise the player gives as their own word now,
+    not a condition, with someone it was said to (or, for evict-vote, a named subject)."""
+    for p in props or []:
+        pr = p.get("promise") if isinstance(p, dict) and p.get("kind") == "promise" else None
+        if not isinstance(pr, dict) or pr.get("voiced") != "pledge" or pr.get("conditional") or pr.get("what") == "keep-quiet":
+            continue
+        ids = sorted(x for x in ((p.get("targets") or {}).get("ids") or []) if isinstance(x, str))
+        if not ids and isinstance(pr.get("subject"), str) and pr.get("what") == "evict-vote":
+            ids = [pr["subject"]]
+        if ids:
+            return {"what": pr.get("what"), "ids": ids}
+    return None
+
+
+def promise_score_rows(rs: list, proposals: list) -> dict:
+    """A row is right when what the engine would record is the labelled promise (one of the listed kinds, said to the labelled houseguests) or, for a row labelled null, nothing. A wrong commit is any
+    recording on a row labelled null (a false pledge) or one of another kind or to other people; a missed row is a labelled promise with no recording. Row numbers only."""
+    correct, wrong, missed = 0, [], []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said, want = _promise_commit(props), r.get("promise")
+        if want is None:
+            ok = said is None
+        elif said is None:
+            ok = False
+        else:
+            ok = said["what"] in want["what"] and said["ids"] == sorted(want["ids"])
+        correct += ok
+        if said is not None and not ok:
+            wrong.append(i)
+        elif said is None and want is not None:
+            missed.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+
+
+def promise_score(read) -> dict:
+    """`read(row) -> proposals`. See `promise_score_rows`."""
+    rs = promise_rows()
+    return promise_score_rows(rs, [read(r) for r in rs])
+
+
 def about_rows() -> list:
     """ORW-1604: the labelled rows for the reading's typed `privateAbout` (the player asks one houseguest for a private word and says whom it is about) and the near misses that must leave it out."""
     with open(ABOUT_PATH, encoding="utf-8") as fh:

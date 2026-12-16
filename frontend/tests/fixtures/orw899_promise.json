@@ -1,0 +1,572 @@
+{
+ "about": "ORW-899: hand-labelled player messages for the reading call's typed promise: a bare reassurance or a plain pledge the engine must record (the promise kinds `what` lists are the accepted readings, a bare reassurance may read as no-nominate or no-evict-vote), and near misses that must not be recorded: small talk, a view or a hope, a condition, a hedge, someone else's words, a past word recalled, a question, an offer that waits for the other's answer. A false pledge is a wrong commit. Roster order Alpha=npc:1 ... Foxtrot=npc:6. Written fresh, roles only, no save content.",
+ "rows": [
+  {
+   "text": "Relax, you're fine this week, I've got you.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate",
+     "no-evict-vote"
+    ],
+    "ids": [
+     "npc:1"
+    ]
+   },
+   "world": "Role Alpha has just asked the player whether they are in danger this week."
+  },
+  {
+   "text": "You have nothing to worry about from me.",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate",
+     "no-evict-vote"
+    ],
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "Role Bravo is nervous about the nominations."
+  },
+  {
+   "text": "Don't stress, you're safe with me.",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate",
+     "no-evict-vote"
+    ],
+    "ids": [
+     "npc:3"
+    ]
+   },
+   "world": "Role Charlie is afraid of being put up."
+  },
+  {
+   "text": "I won't put you up, Role Delta. You have my word.",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate"
+    ],
+    "ids": [
+     "npc:4"
+    ]
+   },
+   "world": "Role Delta is worried about the coming nominations."
+  },
+  {
+   "text": "I'm not going to nominate you, Role Echo.",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate"
+    ],
+    "ids": [
+     "npc:5"
+    ]
+   },
+   "world": "Role Echo asked the player to be left off the block."
+  },
+  {
+   "text": "You have my vote, Role Foxtrot, I'm keeping you.",
+   "roles": [
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-evict-vote"
+    ],
+    "ids": [
+     "npc:6"
+    ]
+   },
+   "world": "The eviction vote is this week and Role Foxtrot is on the block."
+  },
+  {
+   "text": "I'll never vote you out, Role Alpha.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-evict-vote"
+    ],
+    "ids": [
+     "npc:1"
+    ]
+   },
+   "world": "The eviction vote is this week and Role Alpha is on the block."
+  },
+  {
+   "text": "If the veto is mine I'm using it on you, Role Bravo. Promise.",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "use-veto-on"
+    ],
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "Role Bravo is on the block and the veto competition is tomorrow."
+  },
+  {
+   "text": "I won't use the veto on Role Charlie, I swear.",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "not-use-veto-on"
+    ],
+    "ids": [
+     "npc:3"
+    ]
+   },
+   "world": "Role Charlie is on the block and asked the player not to save a rival."
+  },
+  {
+   "text": "You and I go to the end, Role Delta. Final two, that's a promise.",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "final-two"
+    ],
+    "ids": [
+     "npc:4"
+    ]
+   },
+   "world": "The house is down to its last six."
+  },
+  {
+   "text": "Count on me this week, Role Echo.",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate",
+     "no-evict-vote"
+    ],
+    "ids": [
+     "npc:5"
+    ]
+   },
+   "world": "Role Echo is worried about the vote."
+  },
+  {
+   "text": "I'll vote Role Foxtrot out this week, you can tell the others I said so.",
+   "roles": [
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "evict-vote"
+    ],
+    "ids": [
+     "npc:6"
+    ]
+   },
+   "world": "The eviction vote is this week and Role Foxtrot is on the block."
+  },
+  {
+   "text": "I've got your back, Role Alpha. Nothing changes on my side.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate",
+     "no-evict-vote"
+    ],
+    "ids": [
+     "npc:1"
+    ]
+   },
+   "world": "Role Alpha asked whether the earlier deal still stands."
+  },
+  {
+   "text": "My word still stands, Role Bravo: I'm not touching you.",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate",
+     "no-evict-vote"
+    ],
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "The player gave Role Bravo their word last week."
+  },
+  {
+   "text": "Nobody is putting you up while I'm in charge, Role Charlie.",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "promise": {
+    "what": [
+     "no-nominate"
+    ],
+    "ids": [
+     "npc:3"
+    ]
+   },
+   "world": "The player is the head of household."
+  },
+  {
+   "text": "Nice weather out on the patio today.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Alpha is on the patio with the player."
+  },
+  {
+   "text": "What do you make of the kitchen rota?",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Bravo is cooking."
+  },
+  {
+   "text": "You look tired, did you sleep at all?",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Charlie has just come downstairs."
+  },
+  {
+   "text": "I think you're going to be fine this week, honestly.",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Delta is anxious about the vote; the player has no say in it."
+  },
+  {
+   "text": "I have a feeling nobody is putting you up.",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "The nominations are not the player's to make."
+  },
+  {
+   "text": "Rumour is Role Foxtrot is safe this week.",
+   "roles": [
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Foxtrot is not in the room."
+  },
+  {
+   "text": "If I win the head of household I'd probably keep you off the block.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "The head of household competition is tomorrow."
+  },
+  {
+   "text": "If I win the veto I'll use it on you, Role Bravo.",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "The veto competition is tomorrow."
+  },
+  {
+   "text": "Unless something changes I won't put you up, Role Charlie.",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "The nominations are tomorrow."
+  },
+  {
+   "text": "I might not nominate you, Role Delta, I haven't decided.",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "The nominations are tomorrow."
+  },
+  {
+   "text": "I'll try to keep you safe, Role Echo, but I can't promise anything.",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Echo wants a guarantee."
+  },
+  {
+   "text": "I'll see what I can do for you this week.",
+   "roles": [
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Foxtrot asked for help."
+  },
+  {
+   "text": "Role Alpha told me they'd never vote you out, Role Bravo.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Alpha made a promise to Role Bravo last night."
+  },
+  {
+   "text": "You said you'd keep me safe, Role Charlie. Is that still true?",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Charlie promised the player safety last week."
+  },
+  {
+   "text": "Last week I told Role Delta I wouldn't put them up. That was then.",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Delta is not in the room."
+  },
+  {
+   "text": "Would you put me up if I won head of household?",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Echo is chatting with the player."
+  },
+  {
+   "text": "Imagine the player nominating Role Foxtrot, what a mess that would be.",
+   "roles": [
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Foxtrot has joined the conversation."
+  },
+  {
+   "text": "Do you want to make a deal, Role Alpha? You keep me off the block and I keep you off.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "The nominations are tomorrow."
+  },
+  {
+   "text": "Are you going to put me up, Role Bravo?",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "Role Bravo is the head of household."
+  },
+  {
+   "text": "I'm voting for whoever the house wants out.",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "promise": null,
+   "world": "The vote is this week."
+  }
+ ]
+}
