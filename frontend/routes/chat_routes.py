@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request, HTTPException, Form, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from core.models import ChatMessage, public_metadata
+from core.models import ChatMessage, public_metadata, viewer_sees_operator_details, viewer_stream_chunk
 from src import stage_events as _stage_events  # ORW-1204: the shared status line's stage-event schema
 from src.request_models import ChatRequest
 from src.llm_core import llm_call_async, stream_llm, stream_llm_with_fallback
@@ -2255,9 +2255,10 @@ def setup_chat_routes(
             from src import orwell_stream_failure as _sf
             _guarded = _sf.guard_stream(stream_with_save, session=session, user=ctx.user, live_game=bool(getattr(ctx, "game_active", False)),
                                         on_finish=lambda: _active_streams.pop(session, None))
+            _see_operator = viewer_sees_operator_details(request)  # ORW-1657: a player's live events (and so the mirror and the resume replay, built from them) carry no model tags, as their stored rows do
             try:
                 async for chunk in _guarded:
-                    yield chunk
+                    yield viewer_stream_chunk(chunk, admin=_see_operator)
             finally:
                 await _guarded.aclose()
                 _active_streams.pop(session, None)
