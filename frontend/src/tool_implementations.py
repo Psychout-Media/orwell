@@ -4701,7 +4701,7 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     if _wf_enabled():
         _felt = None  # ORW-1247 (world first): the clock is the engine's alone; a length the model sends anyway is dropped
     # ORW-104: the model-driven path carries the same closed-set casual assurance / heard-about-me descriptors as the belt (validated against the scene's own withIds; no number crosses).
-    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me, _validate_pact
+    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me, _validate_pact, _validate_promise
     if isinstance(args.get("withIds"), (str, int)) and not isinstance(args.get("withIds"), bool):
         args = {**args, "withIds": [args["withIds"]]}  # ORW-1022: a lone id is a one-entry list (a string iterated per character)
     _raw_with = args.get("withIds") if isinstance(args.get("withIds"), list) else []
@@ -4732,10 +4732,22 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     _heard = _validate_heard_about_me(_hear_raw, _with)
     _pact = _validate_pact(args.get("pact"), _with)  # 0212 / ORW-1340: a vote pact put to the room (the engine decides who agrees)
     _actor = _validate_actor(args.get("actor"), _with)  # ORW-609: who acted (a houseguest in the scene), else the player
+    from src.failsoft_counter import note as _fsn
+    _promise_raw = args.get("promise")
+    _roster_ids: list = []
+    if isinstance(_promise_raw, dict) and _promise_raw.get("subject") not in (None, "", "player"):  # the roster is read only when the promise names someone it concerns
+        try:
+            _gs2 = await orwell_engine.get_game_state(user=owner)
+            _roster_ids = [h["id"] for h in ((_gs2 or {}).get("house") or []) if isinstance(h, dict) and isinstance(h.get("id"), str)]
+        except Exception as _fs_exc:
+            _fsn("tool_implementations:do_record_interaction:promise-roster", _fs_exc)
+    _promise = _validate_promise(_promise_raw, _with, _roster_ids)  # ORW-899: a typed promise the model read in the scene (closed kinds; the engine re-checks and judges kept or broken)
     # ORW-1294 (TC-3.6): the engine already disposed this message's promise from the turn reading, so the call's own PLAYER assurance is not written (one promise, decided once). With no `from` an assurance is the actor's, so a houseguest-led scene keeps it.
     from src.agent_loop import _reading_promised
     if _assurance and "from" not in _assurance and not _actor and _reading_promised(owner):
         _assurance = None
+    if _promise and "from" not in _promise and not _actor and _reading_promised(owner):
+        _promise = None  # ORW-899: the same rule for the model's own typed promise
     try:
         res = await orwell_engine.record_interaction(
             text, with_ids=args.get("withIds"), kind=args.get("kind"),
@@ -4743,6 +4755,7 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
             consequence=_consequence, felt_minutes=_felt, user=owner,
             **({"assurance": _assurance} if _assurance else {}),
             **({"heard_about_me": _heard} if _heard else {}),
+            **({"promise": _promise} if _promise else {}),
             **({"pact": _pact} if _pact else {}),
             **({"own_secret": True} if args.get("ownSecret") is True and not _actor else {}),
         )

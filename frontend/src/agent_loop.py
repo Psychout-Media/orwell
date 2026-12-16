@@ -5289,17 +5289,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
 # ORW-860: a promise typed on a turn the MODEL recorded itself. The scene belt (`_auto_record_scene`) runs only when the model recorded nothing, and the model's own recordInteraction seldom carries
 # the optional `assurance` / `promise`, so a casual promise on such a turn reached no ledger and no later decision. This belt reads the player's OWN typed words and writes the promise through the
 # same closed-set door, as a content-only scene (no `kind`, no consequence: the model's scene already folded its relationship impact, so nothing folds twice).
-_PROMISE_COMMIT_RE = re.compile(
-    r"\b(?:i(?:'ll| will| won't| will not| shall not| promise| swear| vow| guarantee)|i(?:'m| am) (?:with|not (?:going|gonna)|going to|gonna)|you(?:'re| are) (?:safe|good)|you(?:'ve| have) (?:got )?my|"
-    r"(?:got|have) your back|count on me|my word|on my (?:life|honou?r)|never (?:put|nominate|vote|evict|touch))", re.I)
-
-
-def _player_message_commits(msg) -> bool:
-    """Cheap pre-filter for the promise back-fill: the player's own words hold a first-person commitment form. It only decides whether the extraction call is worth making; the model reading
-    the words and the engine's closed set decide everything else."""
-    return bool(isinstance(msg, str) and msg.strip() and _PROMISE_COMMIT_RE.search(msg))
-
-
+# ORW-899: the first-person phrase filter that used to sit here is gone: whether a promise was made is a meaning the turn reading (ORW-1294) and the plan call carry, never a phrase list.
 def _model_recorded_a_promise(tool_events) -> bool:
     """True when a landed recordInteraction this turn already carried a casual assurance or a typed promise (the model did it itself, so the back-fill stands down)."""
     for ev in _landed_tool_events(tool_events or []):
