@@ -57,6 +57,7 @@ class Eng:
 
     async def ask_to_talk_alone(self, hid, dest, private, user=None, **k):
         self.asked.append((hid, dest, private))
+        self.asked_kw = getattr(self, "asked_kw", []) + [k]
         return {"outcome": self.talk}
 
     async def search_for_houseguest(self, name, max_legs=None, idempotency_key=None, user=None, follow=False):
@@ -166,6 +167,20 @@ def test_a_private_invitation_to_a_named_room_is_a_walk_together(monkeypatch):
         assert dispose("t", read(*props), eng) is True
         assert eng.asked == [("hg1", "kitchen", False)] and moved == ["kitchen"]
         af.take_stash("u")
+
+
+def test_a_private_ask_about_a_third_houseguest_hands_the_engine_whom_it_is_about(monkeypatch):
+    """ORW-1604: the reading's typed `privateAbout` rides the engine's private ask as `about`; with none (or the one asked) nothing is sent."""
+    _moves(monkeypatch)
+    eng = Eng()
+    assert dispose("a word, just us, about her", read(P("call-over", ids=["hg1"], private=True, privateAbout="hg2")), eng) is True
+    assert eng.asked == [("hg1", None, True)] and eng.asked_kw == [{"about": ["hg2"]}]
+    eng2 = Eng()
+    assert dispose("a word, just us", read(P("call-over", ids=["hg1"], private=True)), eng2) is True
+    assert eng2.asked_kw == [{}]
+    eng3 = Eng()
+    assert dispose("a word, just us", read(P("call-over", ids=["hg1"], private=True, privateAbout="hg1")), eng3) is True
+    assert eng3.asked_kw == [{}], "never the one asked"
 
 
 @pytest.mark.parametrize("kind", ["call-over", "move"])

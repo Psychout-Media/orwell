@@ -19,8 +19,8 @@ def _orientation_line(system: str) -> str:
 def test_the_prompt_carries_the_fit_rule():
     line = _orientation_line(_system())
     assert "FIT the genderPresentation" in line
-    assert '"gay" is a man' in line and '"lesbian" a woman' in line
-    assert "is changed by the engine" in line  # review of #4373: the engine relabels a misfit gay/lesbian word, it does not drop it
+    assert '"gay" fits a man or a woman' in line and '"lesbian" a woman' in line
+    assert "contradicts the presentation is changed by the engine" in line  # review of #4373: the engine relabels a misfit gay/lesbian word, it does not drop it
 
 
 def test_the_prompt_has_no_closed_pick_list_for_orientation():

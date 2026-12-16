@@ -1,7 +1,7 @@
 # 0090 — per-archetype voice (extends 0084). Wired into the BDD gate (ORW-385). Built scope (ORW-335): per-archetype signature /
 # lexicon pools + harder dial anchoring in `src/engine/voice.ts`, and the voice threaded through the engine-authored CONFESSIONAL
-# prose (`src/engine/confessionals.ts`, wired in `GameSessionAdapter` `ctxFor`). The hidden deep-profile prose is NOT voiced (not
-# built), so that scenario is @pending. There is no voice flag: "voice off" means houseguests with no voice fingerprint (the 0040
+# prose (`src/engine/confessionals.ts`, wired in `GameSessionAdapter` `ctxFor`). The hidden deep-profile prose is NOT voiced; that scenario was RETIRED
+# (ORW-1661, see the note in the Rule below). There is no voice flag: "voice off" means houseguests with no voice fingerprint (the 0040
 # templated fallback). Voice output is seeded, so the steps assert properties across many seeds, never one exact string.
 Feature: 0090 — Per-archetype voice (the cast reads as different people)
   The 0084 voice fingerprint already exists on every houseguest's static CHARACTER; 0090 makes it
@@ -25,12 +25,10 @@ Feature: 0090 — Per-archetype voice (the cast reads as different people)
       And neither falls back to the single shared templated line
       And both still name the same engine-grounded target and ally
 
-    @pending
-    # Not built (ORW-335): the hidden deep-profile prose (secrets, true goals, blind spot) is not voiced; only confessionals are.
-    Scenario: The hidden deep-profile prose reads in each houseguest's voice
-      Given two houseguests of clearly different archetypes
-      When the engine composes each one's hidden secrets, true goals, and blind spot
-      Then the two profiles read in distinguishable voices, not identical templated tails
+    # RETIRED (ORW-1661): the "hidden deep-profile prose in each houseguest's voice" scenario is gone, not built. Under the strict enrichment policy the model-authored deep
+    # profile is REQUIRED before a game starts (a failed authoring refuses the start; no fallback cast is played), so the engine-composed prose is only a floor no started game
+    # shows. That floor is already conditioned on archetype, vocation and age band and de-collided across the cast (#850, `generateConditionedDeepProfile`). Voicing an unshipped
+    # floor would add code with no reader; the model-authored profiles carry the voice.
 
   Rule: Two houseguests of the same archetype still differ
 

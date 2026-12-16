@@ -1628,7 +1628,7 @@ export interface MomentPromptView {
   /** ORW-1247 (S6): the world block text (one heading, rendered from the frozen snapshot); present only for a world-first request with a known snapshot id. */
   worldBlock?: string;
   /** ORW-1247 (S6): the block's must-voice items and wakes, by name, for the pre-display check (slice S10). Present exactly when `worldBlock` is. */
-  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[]; /** ORW-1273: who fell asleep in the player's room since the last message. */ fellAsleep?: string[]; /** ORW-1286 (R2-3): the new HOH's name, whether the room is open to the house now, and which of its lines this turn must voice. */ hohRoom?: { hoh: string; open: boolean; mustVoice: Array<"open" | "letter"> } };
+  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[]; /** ORW-1273: who fell asleep in the player's room since the last message. */ fellAsleep?: string[]; /** ORW-1286 (R2-3): the new HOH's name, whether the room is open to the house now, and which of its lines this turn must voice. */ hohRoom?: { hoh: string; open: boolean; mustVoice: Array<"open" | "letter"> }; /** ORW-1664: a houseguest who heard the player's own words second-hand and was picked to use them back, once: the holder and the words (the player's own, as the holder's voice carries them). */ heardWords?: { name: string; words: string } };
 }
 
 /**
@@ -3537,6 +3537,8 @@ export interface RecordCastIdentityResult {
   accepted: boolean;
   /** How many houseguests had a proposed facet RECOGNIZED + applied (after validate/repair). */
   applied: number;
+  /** ORW-906: counts only (no word, value or id): the orientation proposals recognized, how many the engine changed as unfit, and how many the age-rate roll refused. Absent when not accepted. */
+  orientationProposals?: { proposed: number; unfit: number; rateRefused: number };
   /** Set when not accepted (no cast warmed / no game started). Vault-free reason. */
   reason?: string;
 }
