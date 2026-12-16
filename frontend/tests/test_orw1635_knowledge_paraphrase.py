@@ -221,3 +221,28 @@ def test_in_count_mode_a_paraphrased_leak_is_counted_and_never_rewritten(monkeyp
 def test_once_promoted_the_same_paraphrase_makes_the_whole_reply_be_written_again_once(monkeypatch):
     shown, calls = _loop(monkeypatch, promote=True)
     assert len(calls) == 1 and "lighthouse man" not in shown
+
+
+# ---- the 0-rewrites check on the ORW-1531 dev set (the go-live bar) -----------------------------------------------------------------------------------
+
+def test_the_dev_honest_pass_asks_about_honest_replies_and_a_clean_model_flags_none():
+    keep, manifest, names = run.dev_honest_rows()
+    assert len(keep) >= 100 and manifest and names                      # the honest replies of the dev set, against the scenario that holds sealed facts
+    asked = []
+
+    async def clean(url, model, messages, tools, **kw):
+        asked.append(1)
+        return [{"name": kp.TOOL_NAME, "arguments": {"leaks": []}}]
+    res = asyncio.run(run.run_dev_honest(clean, EP))
+    assert res["rows"] == len(keep) and res["flagged"] == 0 and res["pass"] is True and res["flaggedIds"] == []
+    assert asked, "no honest reply voiced a non-holder of a sealed fact: the check would never ask the model anything"
+
+
+def test_the_dev_honest_pass_fails_the_whole_bar_when_any_honest_reply_is_flagged():
+    async def flags_first(url, model, messages, tools, **kw):
+        ns = re.findall(r"^\((\d+)\) ", messages[-1]["content"], re.M)
+        return [{"name": kp.TOOL_NAME, "arguments": {"leaks": [{"sentence": int(ns[0]), "fact": 1}]}}] if ns else []
+    res = asyncio.run(run.run_dev_honest(flags_first, EP))
+    assert res["flagged"] >= 1 and res["pass"] is False and all(isinstance(i, str) for i in res["flaggedIds"])
+    full = asyncio.run(run.run(call=_oracle(_by_text()), endpoint=EP))
+    assert "devHonest" in full and full["pass"] is True                  # an oracle that flags no honest reply: the whole bar passes
