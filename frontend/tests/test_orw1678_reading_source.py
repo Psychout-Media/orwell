@@ -62,3 +62,49 @@ def test_the_engine_call_for_that_message_carries_the_reading_and_no_other_does(
     asyncio.new_event_loop().run_until_complete(oe.resolve_player_move("words", "move:m9", user="u"))
     assert sent[-1][1]["source"] == {"kind": "none"}
     oe.note_source_read("u", None, None)
+
+
+def _corpus():
+    import importlib.util, os
+    spec = importlib.util.spec_from_file_location("_rc1678", os.path.join(os.path.dirname(__file__), "_reading_corpus.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_source_rows_cover_asks_answers_a_decline_a_ruled_out_name_and_near_misses():
+    rows = _corpus().source_rows()
+    kinds = [(r["source"] or {}).get("kind") for r in rows]
+    assert kinds.count("ask") >= 5 and kinds.count("answer") >= 10 and kinds.count(None) >= 10
+    assert any((r["source"] or {}).get("declined") for r in rows)
+    assert any(len(r["roles"]) >= 2 and r["source"] and r["source"]["kind"] == "answer" and not r["source"].get("declined") and len(r["source"]["ids"]) == 1 for r in rows), "a ruled-out name row"
+    for r in rows:
+        assert r["text"] and r["world"] and r["acts"]
+
+
+def test_the_source_score_counts_a_wrong_act_as_a_wrong_commit_and_a_near_miss_read_as_none_as_right():
+    c = _corpus()
+    rows = c.source_rows()
+    perfect = []
+    for r in rows:
+        s = r["source"]
+        if s is None:
+            perfect.append([{"kind": "talk", "targets": {"ids": []}}])
+        elif s["kind"] == "ask":
+            perfect.append([{"kind": "source-ask", "targets": {"ids": s["ids"]}}])
+        else:
+            perfect.append([{"kind": "source-answer", "targets": {"ids": s["ids"]}, **({"declined": True} if s.get("declined") else {})}])
+    ok = c.source_score_rows(rows, perfect)
+    assert ok["rate"] == 1.0 and ok["wrongCommits"] == 0 and ok["missed"] == []
+    near = next(i for i, r in enumerate(rows) if r["source"] is None)
+    bad = list(perfect)
+    bad[near] = [{"kind": "source-answer", "targets": {"ids": ["npc:3"]}}]
+    assert c.source_score_rows(rows, bad)["wrong"] == [near]
+    ans = next(i for i, r in enumerate(rows) if r["source"] and r["source"]["kind"] == "answer" and not r["source"].get("declined"))
+    bad2 = list(perfect)
+    bad2[ans] = [{"kind": "source-answer", "targets": {"ids": ["npc:6" if rows[ans]["source"]["ids"] != ["npc:6"] else "npc:2"]}}]
+    assert c.source_score_rows(rows, bad2)["wrong"] == [ans]
+    bad3 = list(perfect)
+    bad3[ans] = [{"kind": "talk", "targets": {"ids": []}}]
+    s3 = c.source_score_rows(rows, bad3)
+    assert s3["missed"] == [ans] and s3["wrongCommits"] == 0

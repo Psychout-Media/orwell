@@ -95,7 +95,7 @@ def gate_pass(changing: list, wrong_commits: int, p95_ms: float, rows: int) -> b
     return bool(total and rows and correct / total >= 0.95 and wrong_commits / rows <= 0.02 and p95_ms <= 2000)
 
 
-async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False, social: bool = False, stay: bool = False, about: bool = False) -> dict:
+async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False, social: bool = False, stay: bool = False, about: bool = False, source: bool = False) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
     from src import reading_baseline, reading_confirm
@@ -187,6 +187,9 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
     if about:  # ORW-1604: the private-about rows are scored by the typed `privateAbout` alone (the labelled id, or none), not by the first act
         sc = corpus.about_score_rows(rows, [r["proposals"] for r, _ms in results])
         correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+    if source:  # ORW-1678: the source rows are scored by the typed source act alone (kind, named ids, decline), not by the first act
+        sc = corpus.source_score_rows(rows, [r["proposals"] for r, _ms in results])
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
     return {"baseline": baseline, "movement": [sum(bool(corpus.first_matches(results[i][0]["proposals"], rows[i])) for i in moved), len(moved)],
             "movementWrongCommits": sum(1 for w in wrong_rows if w["act"] in reading_baseline.MOVEMENT_KINDS),
             "harm": {h: sum(1 for w in wrong_rows if w["harm"] == h) for h in ("high", "low")}, "model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
@@ -251,7 +254,8 @@ async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
         return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf, baseline=base),
                 "social": await run(0, call=call, rows=_corpus().social_rows(), model_override=model, confirm=conf, baseline=base, social=True),
                 "stay": await run(0, call=call, rows=_corpus().stay_rows(), model_override=model, confirm=conf, baseline=base, stay=True),
-                "about": await run(0, call=call, rows=_corpus().about_rows(), model_override=model, confirm=conf, baseline=base, about=True)}  # ORW-1604: the 20 private-about rows, reported separately; ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts
+                "about": await run(0, call=call, rows=_corpus().about_rows(), model_override=model, confirm=conf, baseline=base, about=True),
+                "source": await run(0, call=call, rows=_corpus().source_rows(), model_override=model, confirm=conf, baseline=base, source=True)}  # ORW-1678: the 33 source rows, reported separately (asks, answers, a decline, a ruled-out name, near misses that must stay no-commit); ORW-1604: the 20 private-about rows, reported separately; ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts
     return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
 
 
