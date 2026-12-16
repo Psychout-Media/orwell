@@ -158,3 +158,4 @@ def test_the_kind_descriptions_tie_each_kind_to_who_the_claim_is_about_and_state
     kind = st["properties"]["kind"]["description"].lower()
     assert "third houseguest" in kind and "never the one told" in kind and "never a role" in kind
     assert "opinion" in st["description"] and "hedges" in st["description"], st["description"][:400]
+    assert "hypothetical" in st["description"] and "what someone thinks or feels" in st["description"]  # rows 24 and 28 of the dev block
