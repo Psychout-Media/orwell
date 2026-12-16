@@ -220,3 +220,34 @@ def stay_score(read) -> dict:
     """`read(row) -> proposals`. See `stay_score_rows`."""
     rs = stay_rows()
     return stay_score_rows(rs, [read(r) for r in rs])
+
+
+ABOUT_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1604_private_about.json")
+
+
+def about_rows() -> list:
+    """ORW-1604: the labelled rows for the reading's typed `privateAbout` (the player asks one houseguest for a private word and says whom it is about) and the near misses that must leave it out."""
+    with open(ABOUT_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def about_score_rows(rs: list, proposals: list) -> dict:
+    """A row is right when the reading's `privateAbout`, on a proposal that is a private move or call-over, is exactly the labelled id; a row labelled null is right when none is set. A wrong commit is a `privateAbout` set on a null row or set to another houseguest:
+    the engine keeps that one out of the private talk and treats the word as being about them. Row numbers only in `wrong` and `missed`."""
+    correct, wrong, missed = 0, [], []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said = {p["privateAbout"] for p in (props or []) if isinstance(p, dict) and p.get("private") is True and isinstance(p.get("privateAbout"), str)}
+        want = r["privateAbout"]
+        ok = (said == {want}) if want else not said
+        correct += ok
+        if said and said != {want}:
+            wrong.append(i)
+        elif want and not said:
+            missed.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+
+
+def about_score(read) -> dict:
+    """`read(row) -> proposals`. See `about_score_rows`."""
+    rs = about_rows()
+    return about_score_rows(rs, [read(r) for r in rs])

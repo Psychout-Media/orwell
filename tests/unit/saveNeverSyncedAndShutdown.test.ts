@@ -15,6 +15,14 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise<void>((r) => setImmediate(r)); };
+/** ORW-1665: wait for a state instead of counting event-loop turns: the sync's follow-up work rides real file operations, so a slow runner needs more than five turns. */
+const until = async (cond: () => boolean, ms = 5000) => {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error("timed out waiting for the save store to settle");
+    await new Promise<void>((r) => setTimeout(r, 2));
+  }
+};
 const hex = (u: string) => Buffer.from(u, "utf8").toString("hex");
 const versionsOf = (dir: string, u: string) =>
   readdirSync(join(dir, hex(u))).filter((f) => /^v\d+\.json$/.test(f)).map((f) => Number(/\d+/.exec(f)![0])).sort((a, b) => a - b);
@@ -36,7 +44,7 @@ describe("ORW-404 — a never-synced user keeps its files and gets a background 
     for (const u of ["x", "y"]) store.saveFor(u, snap(1));
     // the first fsyncs of x and y are in flight: complete them so both have a durable version
     s.waiters.splice(0).forEach((w) => w.ok());
-    return settle().then(() => {
+    return until(() => store.durability().saveUnsyncedUsers === 0).then(() => {
       for (const u of ["x", "y"]) store.saveFor(u, snap(2));
       expect(s.waiters).toHaveLength(2); // both normal slots now stalled
     });
@@ -67,7 +75,7 @@ describe("ORW-404 — a never-synced user keeps its files and gets a background 
     for (let i = 1; i <= 8; i++) store.saveFor("n", snap(i)); // queued, never in flight
     expect(s.calls.some((c) => c.includes(hex("n")))).toBe(false);
     expect(versionsOf(dir, "n")).toEqual([1, 2, 3, 4, 5, 6, 7, 8]); // nothing pruned: no synced file yet
-    for (let k = 0; k < 6; k++) { s.waiters.splice(0).forEach((w) => w.ok()); await settle(); }
+    await until(() => { s.waiters.splice(0).forEach((w) => w.ok()); return store.durability().saveUnsyncedUsers === 0 && versionsOf(dir, "n").includes(8); });
     expect(versionsOf(dir, "n")).toContain(8);
     expect(store.durability().saveUnsyncedUsers).toBe(0);
   });

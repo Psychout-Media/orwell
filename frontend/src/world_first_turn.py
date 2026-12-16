@@ -96,6 +96,15 @@ def hoh_room_items(owner: Any) -> "Optional[dict]":
     return {"hoh": hr["hoh"].strip(), "open": hr.get("open") is True, "mustVoice": mv}
 
 
+def heard_words_item(owner: Any) -> "Optional[dict]":
+    """ORW-1664: this turn's phrase echo from the block, or None: {name: the holder, words: the player's own words they were picked to use back, once}."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    hw = items.get("heardWords") if isinstance(items, dict) else None
+    if not isinstance(hw, dict) or not isinstance(hw.get("name"), str) or not hw["name"].strip() or not isinstance(hw.get("words"), str) or not hw["words"].strip():
+        return None
+    return {"name": hw["name"].strip(), "words": hw["words"].strip()}
+
+
 def must_voice_names(owner: Any) -> "tuple[set, set]":
     """(arriving, leaving): the names the block told the narrator to voice this turn. An arrival may be written present; a departure is excused only in a sentence that shows the exit."""
     items = _ITEMS.get(_okey(owner)) or {}

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { playMixGame } from "../support/houseMixDriver";
+import { seedScanReversed } from "../support/firstSeedWhere";
 import { historySubject } from "../../src/engine/choreFeud";
 
 /**
@@ -18,7 +19,8 @@ describe("the feud subject comes from the pair's own history first (ORW-1611)", 
     let fromHistory = 0, fromRoutines = 0, played = 0;
     // ORW-1645 pattern: play seasons in a fixed order until BOTH kinds of feud have shown, count only what a season reaches, and fail only on "never reached" at the bound.
     // (A hard-picked seed list broke every time a gameplay change reseeded the played houses.)
-    const SEEDS = [8, 11, 3, 5, 2, 1, 4, 6, 7, 9, 10, 12, 13, 14, 15, 16], BOUND = 14;
+    const ORDER = [8, 11, 3, 5, 2, 1, 4, 6, 7, 9, 10, 12, 13, 14, 15, 16], BOUND = 14;
+    const SEEDS = seedScanReversed() ? [...ORDER].reverse() : ORDER; // ORW-1645: the reversed nightly checks this scan too
     for (const seed of SEEDS) {
       if ((fromHistory > 0 && fromRoutines > 0) || played >= BOUND) break;
       let sess: Any;

@@ -380,6 +380,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_VOTE_DEDUCTION',         key: 'voteDeduction',          parser: 'defaultOn' },
   // 0154 / ORW-330 slice 5b: after an eviction NPC voters tell one NPC how they voted ("I voted to keep you"), true or a lie, engine-decided on its own seeded stream. Needs ORWELL_NPC_BELIEFS. `=0` turns it off.
   { envKey: 'ORWELL_VOTE_TALK', key: 'voteTalk', parser: 'defaultOn' },
+  // ORW-279 slice 2: at re-entry the narrator is handed the public result of each recent completed week, so it may open with one short in-fiction "previously" beat. ON by default; `=0` removes it.
+  { envKey: 'ORWELL_PREVIOUSLY_ON', key: 'previouslyOn', parser: 'defaultOn' },
   // ORW-473 amendment (0192): the walk-in rule also catches a talk among three or more, not only a pair. Played games only. ON by default; `=0` limits it to a pair.
   { envKey: 'ORWELL_WALKIN_GROUPS', key: 'walkinGroups', parser: 'defaultOn' },
   // ORW-1637: a goal's strategic step may be a small group talk (an alliance count, a recruit, a frame), at a seeded rate; before, every strategic talk was a pair. Played games only. ON by default; `=0` keeps pairs only.

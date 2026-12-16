@@ -148,7 +148,11 @@ describe("#544 — coherent proposals are HONORED (AI drives who the houseguests
     const refused = npcs.find((n) => !allowed.has(n.id))!.id;
     const layer = repairDiversityLayer(seed, npcs, { [refused]: { orientation: "gay", out: false } });
     // The proposal changes nothing: the layer is the engine's own deal.
-    expect(JSON.stringify(layer)).toBe(JSON.stringify(floor));
+    const { orientationProposals, ...rest } = layer; // ORW-906: the proposal is COUNTED (one proposed, refused by the roll), the deal itself is untouched
+    const { orientationProposals: floorCount, ...floorRest } = floor;
+    expect(JSON.stringify(rest)).toBe(JSON.stringify(floorRest));
+    expect(floorCount).toEqual({ proposed: 0, unfit: 0, rateRefused: 0 });
+    expect(orientationProposals).toMatchObject({ proposed: 1, rateRefused: 1 });
   });
 
   it("the cast VARIES game-to-game (a coherent proposal yields a different cast than the bare floor)", () => {
@@ -257,13 +261,13 @@ describe("#544 — the boundary holds: descriptive only, never a hidden weight; 
   it("a proposed PRIVATE orientation is sealed into the Vault and NEVER reaches player or admin", () => {
     const { sb } = liveGame("id-vault", 1);
     const card = allowedCard(sb, 1);
-    sb.session.recordCastIdentity({ facets: { [card.id]: { orientation: "lesbian", out: false } } });
+    sb.session.recordCastIdentity({ facets: { [card.id]: { orientation: "bisexual", out: false } } }); // ORW-906: a word that fits any presentation (a "lesbian" on a man is now fitted to "gay")
 
     // Sealed into the Vault (engine-only audit copy) under the private-orientation id.
     const sealed = sb.engine.vault.readHidden().some((r) => r.id === privateOrientationVaultId(card.id));
     expect(sealed).toBe(true);
     // And it is the authoritative in-memory private map (drives 0059 eligibility; persists).
-    expect(sb.session.snapshot().privateOrientations?.[card.id]).toBe("lesbian");
+    expect(sb.session.snapshot().privateOrientations?.[card.id]).toBe("bisexual");
 
     // Never on any player projection, the moment prompt, npcVoice, or the admin inspect.
     const playerSurface = JSON.stringify(sb.session.getGameState())
