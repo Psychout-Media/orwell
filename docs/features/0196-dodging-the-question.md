@@ -22,4 +22,4 @@ to a saved `dodgeLog` (one per houseguest, week and phase).
 
 ## Deferred (ORW-825)
 
-NPC-to-NPC asks beyond a confrontation (ORW-1078 built the confrontation: the same decision, recorded on its event and seen when it happens in the player's room), the stakes read from the held fact's own risk (a fixed middling stake for now), and a lie that is also a recorded claim at the dodge seam.
+NPC-to-NPC asks beyond a confrontation (ORW-1078 built the confrontation: the same decision, recorded on its event and seen when it happens in the player's room) and a lie that is also a recorded claim at the dodge seam. The stakes are no longer a fixed middling value: ORW-798 reads them from what the houseguest actually holds and where they stand (`dodgeStakes`).

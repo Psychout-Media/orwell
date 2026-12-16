@@ -1313,6 +1313,16 @@ FUNCTION_TOOL_SCHEMAS = [
                         },
                         "required": ["kind"],
                     },
+                    "promise": {
+                        "type": "object",
+                        "description": "Optional. Set ONLY when someone gave their own word in the scene on one of these things, in whatever words they used. `what`: no-nominate (will not put them up), no-evict-vote (will not vote them out), use-veto-on / not-use-veto-on (will / will not use the veto on them), final-two (will take them to the final two). `by` is 'player' (default) when the player promised, else the id of the houseguest in the scene who promised the player; `subject` is the houseguest it concerns when that is not who it was said to. Not for a hope, a guess or what someone would do only if something happens. No numbers: the engine decides whether it is kept.",
+                        "properties": {
+                            "what": {"type": "string", "enum": ["no-nominate", "no-evict-vote", "use-veto-on", "not-use-veto-on", "final-two"]},
+                            "by": {"type": "string", "description": "'player', or the houseguest id (in withIds) who made the promise."},
+                            "subject": {"type": "string", "description": "The houseguest id it concerns, when that is not the person spoken to."},
+                        },
+                        "required": ["what"],
+                    },
                     "pact": {
                         "type": "object",
                         "description": "Optional. Set ONLY when, in the scene, someone explicitly put a vote pact to the others present: 'let's all vote out <nominee> this week'. `target` is the nominee's id; `by` is 'player' (default) when the player proposed it, else the id of the houseguest in the scene who proposed it to the player. Never for hints, hopes or a lone opinion. The engine decides who agrees and whether anyone keeps it.",

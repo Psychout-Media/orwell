@@ -29,4 +29,4 @@ While the tour is open and everyone is in, the front end stashes the entrance st
 
 ## Left for later
 - 0205 (the circle as meet-the-cast): the circle is entered from the tour as before; if 0205 changes what the circle is, the "called" edge here (`advancePremiereEntrance`, stage `entrances` with everyone in) is the one place to change.
-- A minimum tour (the engine refusing to call the circle before the player has seen some rooms) is not built; the player or the model's lull call decides. (ORW-825)
+- A minimum tour (the engine refusing to call the circle before the player has seen some rooms) is **not wanted**: ADR 0025 (ORW-1524) has production call the circle on the game clock, 30 game minutes after the last arrival, and the player's time is theirs (a player who stays in one room still gets the circle when production calls it). Holding the circle for rooms seen would put a second pacer on the beat. Retired, no card. (ORW-825)

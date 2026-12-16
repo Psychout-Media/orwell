@@ -78,6 +78,13 @@ export function plantLiveSentinels(reg: GameSessionRegistry, user: string, seed:
     asr.items.push({ id: i === 0 ? assuranceTag : `asr:planted-${i}`, from: hg.id, to, kind: "safe", week: live.week, sincerity: 1, source: "npc", status: "open" });
   });
   asr.seq = asr.items.length;
+  // (1c-1) ORW-1371 / 0212 - the BLOC VOTE PACT ledger (`live.blocPacts`, ENGINE-ONLY Vault-class): its only free-text field is the row `id`, so the sentinel rides it. An open row of two houseguests with a verdict each
+  // and a target, the way the ledger writes one; the engine resolves or lapses it by id as the season plays (a ledger row stays as its own history), so the token must be on NO player, prompt or admin surface.
+  const pactTag = mk("pact");
+  if (npcs.length >= 4) {
+    const [m1, m2, t, o] = [npcs[0]!.id, npcs[1]!.id, npcs[2]!.id, npcs[3]!.id];
+    (live as { blocPacts?: unknown }).blocPacts = { seq: 1, items: [{ id: pactTag, week: live.week, proposer: m1, members: [m1, m2].sort(), declined: [], target: t, other: o, source: "npc", status: "open", verdicts: { [m1]: "kept", [m2]: "broken" } }], formedWeeks: [] };
+  }
   // (1c-2) ORW-312 / 0145 - the NPC AGENDA (`live.agendas`, ENGINE-ONLY Vault-class): a resolved goal in a few houseguests' history carries the sentinel in its free-text `endNote` and in a cause `ref`
   // (the two string fields a leaky projection could echo). A played game keeps the history (append-only), so the sentinel survives the whole sweep.
   const agendaTag = mk("agenda");
