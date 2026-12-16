@@ -18,7 +18,7 @@ function addEvent(sess: Any, e: Any): void {
   sess.record.__extra.push(e);
 }
 // ORW-1645: the scan honours ORWELL_SEED_SCAN_REVERSE, so the reversed nightly checks this file too.
-const SEEDS = ((order: number[]) => (seedScanReversed() ? [...order].reverse() : order))([8, 11, 3, 5, 2, 1, 4, 6, 7, 9, 10, 12]);
+const SEEDS = ((order: number[]) => (seedScanReversed() ? [...order].reverse() : order))([2, 8, 11, 3, 5, 1, 4, 6, 7, 9, 10, 12]); // ORW-1681: the seed that reaches it (2) is tried first; the four before it were played and thrown away (190 s). Same twelve seeds, only the order moved
 const BOUND = SEEDS.length;
 
 describe("a later clash re-aims a chore feud, once per clash (ORW-1611)", () => {
