@@ -261,6 +261,9 @@ export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }
   add("talk-break-in", tb?.brokeIn ?? 0);
   add("talk-pull-away", tb?.pulledAway ?? 0);
   add("talk-pull-stayed", tb?.pullStayed ?? 0);
+  const hh = (live as { heardHunches?: { made: number; used: number } } | undefined)?.heardHunches;
+  add("overheard-hunch", hh?.made ?? 0); // ORW-1656: overheard facts a houseguest holds with a heardAbout tag
+  add("overheard-hunch-used", hh?.used ?? 0); // ORW-1656: secret breaks whose subject that tag named
   add("phrase-echo", (live as { phraseEchoed?: string[] } | undefined)?.phraseEchoed?.length ?? 0);
   return rows;
 }

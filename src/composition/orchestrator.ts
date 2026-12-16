@@ -1032,13 +1032,14 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     // partial and lower-confidence: eavesdropping is information-gathering, never narrative vibes.
     const room = occupancy?.get(s.initiator);
     if (occupancy && room) {
-      rollOverhears({
+      const overhearers = rollOverhears({
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
         sounded: sandbox.session.overheardSound(s.event), // ORW-1526
         gist: sandbox.session.overheardGist(s.event, room), // ORW-1526
         heardAbout: s.initiator, // ORW-756: engine-side only (stripped at every outward projection; read by the secret-break pass alone)
         occupancy, knowledge: sandbox.engine.knowledge, rng,
       });
+      for (const who of overhearers) if (who !== PLAYER) sandbox.session.noteHeardHunch(); // ORW-1656: the tag a houseguest holds (the player's own overheard fact is not read by the secret-break pass)
     }
   }
   // 0087: decay every directed arc NOT fed this tick toward steady (the neglect cadence, mirroring 0026's
