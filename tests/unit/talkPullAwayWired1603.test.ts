@@ -4,6 +4,7 @@ import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { PLAYER } from "../../src/domain/ids";
 import type { Room } from "../../src/domain/house";
+import { markerRows } from "../support/whatFired/player";
 
 /**
  * ORW-1603: the rare 'went' branch of a break-in's pull, proven end to end without a played season (the real-path scan in tests/realpath/talkPullAway1603.test.ts takes whichever pull a season shows; a went is a few percent of seasons).
@@ -43,6 +44,7 @@ async function prepared(user: string) {
   return { reg, mcp, sb, sess, partner, asker, bystander, room, npcs };
 }
 
+const talkRows = (live: unknown): Record<string, number> => Object.fromEntries(Object.entries(markerRows([], live)).filter(([k]) => k.startsWith("talk-")));
 const ask = (sess: any, asker: string): void => { expect(sess.noteBreakIn(asker), "the asker tried to pull and the partner has not answered").toBe("asked"); }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 describe("a break-in's pull, wired end to end on a prepared close case", () => {
@@ -63,11 +65,32 @@ describe("a break-in's pull, wired end to end on a prepared close case", () => {
     expect(sess.rel.peek(asker, partner).affinity, "a partner who goes does not cool the asker's read").toBeGreaterThanOrEqual(before);
     const told = sb.engine.events.queryAll().filter((e: any) => typeof e.content === "string" && e.content.startsWith(`${sess.nameOf(asker)} took ${sess.nameOf(partner)} away from the player's private talk`)); // eslint-disable-line @typescript-eslint/no-explicit-any
     expect(told.length).toBe(1);
-    expect([...told[0].witnessSet].sort()).toEqual([PLAYER, partner, asker].sort());
+    const seers = sess.pairLeaversSeenBy(room, [partner, asker]) as string[]; // anyone standing in (or in eyeshot of) the room the pair walked out of, awake: the same sighting rule as an ordinary departure
+    expect([...told[0].witnessSet].sort()).toEqual([PLAYER, partner, asker, ...(told[0].witnessSet as string[]).filter((w) => seers.includes(w))].sort());
+    expect([...told[0].witnessSet].filter((w) => ![PLAYER, partner, asker].includes(w as string) && !seers.includes(w as string)), "no one who could not see them go is a witness").toEqual([]);
     expect(told[0].hidden).not.toBe(true);
+    expect(talkRows(sess.live), "what-fired counts the break-in and the pull away (the one ask was not refused)").toEqual({ "talk-break-in": 1, "talk-pull-away": 1 });
     expect(JSON.stringify(sess.getGameState())).not.toMatch(/boldness|brokenIn|urgency|talkPull/);
   }, 120_000);
 
+  it("(d) the others who see the pair walk out are witnesses and remember where the pair were heading; one who is out of sight is not", async () => {
+    const { mcp, sb, sess, partner, asker, bystander, npcs, room } = await prepared("orw1603-seen");
+    const far = npcs.find((x) => x !== partner && x !== asker && x !== bystander)!;
+    const put = (id: string, r: Room): void => { sess.presence.set(id, r); sess.presenceBase?.set(id, r); };
+    put(bystander, room); // in the room the pair leaves: sees them go
+    put(far, "storage-room"); // somewhere no sightline reaches the bathroom from
+    ask(sess, asker);
+    let went = false;
+    for (let k = 0; k < 3 && !went; k++) { put(bystander, room); put(far, "storage-room"); await mcp.callTool("noteMessage", { messageId: `seen-${k}` }); went = sess.getGameState().takeAway?.state === "went"; }
+    expect(went).toBe(true);
+    const told = sb.engine.events.queryAll().filter((e: any) => typeof e.content === "string" && e.content.includes("away from the player's private talk")); // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(told.length).toBe(1);
+    expect(told[0].witnessSet).toContain(bystander);
+    expect(told[0].witnessSet).not.toContain(far);
+    expect(told[0].content).toContain(sess.nameOf(bystander));
+    expect(sess.npcSightings?.get(bystander)?.get(asker)?.room, "the one who saw remembers where the asker was heading").toBe(sess.presence.get(asker));
+    expect(sess.npcSightings?.get(far)?.get(asker)?.room, "the one who did not see has no such memory").not.toBe(sess.presence.get(asker));
+  }, 120_000);
   it("(b) the flip: the same case goes without the player's words and stays with them, never the reverse", async () => {
     const a = await prepared("orw1603-flip");
     ask(a.sess, a.asker);
@@ -84,6 +107,7 @@ describe("a break-in's pull, wired end to end on a prepared close case", () => {
     expect(b.sess.presence.get(b.partner)).toBe(b.sess.presence.get(PLAYER));
     expect(b.sess.live.talkHold).toBeDefined();
     expect(b.sess.rel.peek(b.asker, b.partner).affinity, "the asker's read of the partner cooled").toBeLessThan(before);
+    expect(talkRows(b.sess.live), "what-fired counts a refused pull apart from a pull away").toEqual({ "talk-break-in": 1, "talk-pull-stayed": 1 });
 
     // never the reverse: a case that already stays without words does not go with them
     const c = await prepared("orw1603-flip-rev");

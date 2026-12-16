@@ -11836,7 +11836,11 @@ export class GameSessionAdapter implements GameSession {
   private bedIntentOf(text: string, given?: ResolvePlayerMoveReq["bed"]): ReturnType<typeof parsePlayerBedIntent> {
     if (!this.house) return null;
     // ORW-1659: the turn's reading made the claim (a bedroom it named by meaning): that IS the intent. Only a real bedroom counts; nothing is read from the words.
-    if (given) return BEDROOM_LAYOUT.some((r) => r.room === given.room) ? { kind: "claim", room: given.room as Room, ...(given.prefer ? { prefer: given.prefer } : {}) } : null;
+    if (given) {
+      if (given.kind === "claim") return BEDROOM_LAYOUT.some((r) => r.room === given.room) ? { kind: "claim", room: given.room as Room, ...(given.prefer ? { prefer: given.prefer } : {}) } : null;
+      // ORW-1666: a swap ask or a bed near a houseguest, by id: only a living houseguest counts
+      return this.house.npcs.some((n) => n.id === given.who && this.livingIds().includes(n.id)) ? { kind: given.kind, who: given.who as EntityId } : null;
+    }
     const living = new Set(this.livingIds());
     const theme = this.live?.houseTheme;
     const aliases = themedRoomAliases(theme);
@@ -16520,6 +16524,7 @@ export class GameSessionAdapter implements GameSession {
     const hold = this.live?.talkHold;
     if (!hold || !hold.private) return undefined;
     hold.brokenIn = id;
+    (this.live!.talkBreaks ??= { brokeIn: 0, pulledAway: 0, pullStayed: 0 }).brokeIn += 1;
     const partner = hold.npc as EntityId;
     this.onPlayerEvent?.(`${this.nameOf(id)} broke in on the player's private talk with ${this.nameOf(partner)}`, [PLAYER, partner, id], "house-event");
     if (!this.talkPullAwayEnabled) return undefined;
@@ -16554,8 +16559,10 @@ export class GameSessionAdapter implements GameSession {
     if (!goes) {
       // They stay: the one who asked notes it (a hidden fold, no number to the player).
       this.rel.applyImpactDirected(id, partner, { affinity: -0.03 }, new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:talk-pull-refused:${id}:${partner}:${slot}`)));
+      (live.talkBreaks ??= { brokeIn: 0, pulledAway: 0, pullStayed: 0 }).pullStayed += 1;
       return "stayed";
     }
+    (live.talkBreaks ??= { brokeIn: 0, pulledAway: 0, pullStayed: 0 }).pulledAway += 1;
     // They go: the talk is over (a held private word ends when its partner leaves), both walk out together (the engine moves them, one place at a time), and the player, who was there, sees it.
     delete live.talkHold;
     this.convoTether.delete(partner);
@@ -16563,8 +16570,18 @@ export class GameSessionAdapter implements GameSession {
     for (const who of [partner, id]) this.supersedeQueued(who, "pull-away"); // a walk either of them had waiting is overtaken: they leave together
     for (const who of [partner, id]) if (!this.engineMoveNpc(who, dest!, { category: "routine-personality", source: "approach" }, { base: true, atOnce: true })) this.applyNpcMove(who, dest!, true);
     this.pullWalk = { ids: [partner, id], room: dest!, turn: this.playerTurnNo };
-    this.onPlayerEvent?.(`${this.nameOf(id)} took ${this.nameOf(partner)} away from the player's private talk: the two left the ${roomDisplayName(here!)} together for the ${roomDisplayName(dest!)}`, [PLAYER, partner, id], "house-event");
+    const seers = this.pairLeaversSeenBy(here!, [partner, id]);
+    for (const v of seers) for (const who of [partner, id]) this.noteNpcSighting(v, who, dest!, true); // ORW-1603: each one who saw remembers where the pair were heading
+    this.onPlayerEvent?.(`${this.nameOf(id)} took ${this.nameOf(partner)} away from the player's private talk: the two left the ${roomDisplayName(here!)} together for the ${roomDisplayName(dest!)}${seers.length ? `, in plain sight of ${seers.map((x) => this.nameOf(x)).join(", ")}` : ""}`, [PLAYER, partner, id, ...seers], "house-event");
     return "went";
+  }
+  /** ORW-1603: the houseguests who see a pair walk out of `origin` (awake, living, in or in eyeshot of that room; never the pair or the player). The same sighting rule as `notePairDeparture`; draws no rng. */
+  private pairLeaversSeenBy(origin: Room, pair: readonly EntityId[]): EntityId[] {
+    if (!this.presence || !this.house) return [];
+    const me = this.house.player.id;
+    const awake = this.awakeNow();
+    const away = this.notYetArrived();
+    return this.presenceActive().filter((id) => id !== me && !pair.includes(id) && (!awake || awake.has(id)) && !away?.has(id) && canWitnessDeparture(this.presence!.get(id) as Room, origin)).sort();
   }
   /** ORW-1603 slice 3: the start of a player turn two or more after the ask: no word came, so the partner answers on their own reads. */
   private settlePendingPull(): void {

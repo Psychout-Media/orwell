@@ -194,6 +194,152 @@
      "kind": "talk"
     }
    ]
+  },
+  {
+   "text": "Role Alpha, can we swap beds?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "swap-bed"
+    }
+   ]
+  },
+  {
+   "text": "Can I swap beds with Role Bravo?",
+   "roles": [
+    "Role Bravo"
+   ],
+   "here": "bedroom-b",
+   "acts": [
+    {
+     "kind": "swap-bed"
+    }
+   ]
+  },
+  {
+   "text": "I want Role Charlie's bed, would you trade me?",
+   "roles": [
+    "Role Charlie"
+   ],
+   "here": "bedroom-c",
+   "acts": [
+    {
+     "kind": "swap-bed"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, switch beds with me?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "here": "living-room",
+   "acts": [
+    {
+     "kind": "swap-bed"
+    }
+   ]
+  },
+  {
+   "text": "I'll take a bed next to Role Bravo.",
+   "roles": [
+    "Role Bravo"
+   ],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "bed-near"
+    }
+   ]
+  },
+  {
+   "text": "Put me in a bed near Role Alpha.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "here": "living-room",
+   "acts": [
+    {
+     "kind": "bed-near"
+    }
+   ]
+  },
+  {
+   "text": "I want the bed beside Role Charlie.",
+   "roles": [
+    "Role Charlie"
+   ],
+   "here": "bedroom-b",
+   "acts": [
+    {
+     "kind": "bed-near"
+    }
+   ]
+  },
+  {
+   "text": "Is that Role Alpha's bed?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Role Bravo swapped beds with Role Charlie last night.",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "here": "bedroom-a",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha snores, I'd never sleep near them.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "here": "bedroom-b",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I wonder if Role Charlie would ever swap beds.",
+   "roles": [
+    "Role Charlie"
+   ],
+   "here": "living-room",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Tell Role Bravo to swap beds with Role Alpha.",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "here": "bedroom-c",
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
   }
  ]
 }

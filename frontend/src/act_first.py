@@ -36,9 +36,9 @@ COMP_KINDS = ("comp-intent", "comp-round")
 INTENTS = ("compete", "throw", "play-safe")
 ADVANCE_LEVERS = ("advanceGame", "hangOut", "nap")
 BEDROOMS = ("bedroom-a", "bedroom-b", "bedroom-c")
-SLOT_TOOLS = ("moveTo", "claimBed", "search")  # committed by the engine at the resolvePlayerMove slot, before the moment prompt is built
+SLOT_TOOLS = ("moveTo", "claimBed", "bedAsk", "search")  # committed by the engine at the resolvePlayerMove slot, before the moment prompt is built
 LOOP_TOOLS = ("turnIn", "nap", "advance", "submitDecision")  # committed by the agent loop (they go through the tool dispatcher)
-KINDS = ("moveTo", "claimBed", "turnIn", "nap", "advance", "submitDecision", "search", "followInvite")
+KINDS = ("moveTo", "claimBed", "bedAsk", "turnIn", "nap", "advance", "submitDecision", "search", "followInvite")
 # ORW-1135: the most legs one act-first search walks in a single message. docs/design/2026-11-13-orw223c-plan-then-check-scoping.md sets no fixed turn limit ("the player can stop or redirect at any point")
 # and quotes Kevin's own picture of a search as "this room this room this room", so the cap is that picture: three rooms, then the walk ends 'stopped' where the player stands and the next message goes on.
 SEARCH_MAX_LEGS = 3
@@ -428,6 +428,12 @@ def validate_calls(calls, *, text: str, rooms, ctx: dict, words: bool = True) ->
             if not o["claimBed"] or room not in BEDROOMS or room not in present or (words and not (grounded_strict(room, text, ctx.get("room_names")) or grounded_ctx(room, text, ctx) and room == ctx.get("here"))):  # ORW-1651: from the reading, facts only (a real bedroom)
                 return []
             out.append(("claimBed", {"room": room, "kind": kind}))
+        elif name == "bedAsk":  # ORW-1666: from the reading, facts only (a houseguest on the roster; the owner answers from how they feel)
+            who = args.get("id")
+            nm = (ctx.get("roster") or {}).get(who) if isinstance(ctx.get("roster"), dict) else None
+            if not o["claimBed"] or args.get("ask") not in ("swap", "near") or not isinstance(who, str) or not nm:
+                return []
+            out.append(("bedAsk", {"who": who, "ask": args["ask"], "name": nm}))
         elif name == "followInvite":
             inv = ctx.get("invite")
             if not o["follow"] or not isinstance(inv, dict):
@@ -840,6 +846,9 @@ def calls_from_reading(proposals: Any, *, ctx: dict, roster: dict) -> list:
                 out.append({"name": "search", "arguments": {"who": roster[ids[0]]}})
         elif kind == "bed":
             out.append({"name": "turnIn", "arguments": {}})
+        elif kind in ("swap-bed", "bed-near"):  # ORW-1666: a swap ask or a bed near ONE named houseguest
+            if o["claimBed"] and len(ids) == 1:
+                out.append({"name": "bedAsk", "arguments": {"id": ids[0], "ask": "swap" if kind == "swap-bed" else "near"}})
         elif kind == "claim-bed":  # ORW-1651: the player takes a bed in a bedroom the reading named by meaning; the room must be a real bedroom (`validate_calls`), the engine decides whether a bed is free
             if room:
                 out.append({"name": "claimBed", "arguments": {"room": room, "kind": "any"}})
@@ -862,7 +871,7 @@ def decide_from_reading(text: str, rooms, *, ctx: dict, proposals: Any, roster: 
         return {"acts": [], "outcome": f"skipped:{why}", "latencyMs": 0.0, "source": "reading"}
     try:
         calls = calls_from_reading(proposals, ctx=ctx, roster=roster)
-        acts = validate_calls(calls, text=clean_text(text), rooms=rooms, ctx=ctx, words=False)  # ORW-1649 option A: facts only
+        acts = validate_calls(calls, text=clean_text(text), rooms=rooms, ctx={**ctx, "roster": roster}, words=False)  # ORW-1649 option A: facts only (ORW-1666: the roster ids a bed ask names)
     except Exception as e:  # failsoft-ok: act-first-fail-soft - a malformed reading commits nothing; the ordinary path runs
         logger.warning("[orwell] act-first from the reading failed (fail-soft): %s", type(e).__name__)
         acts = []

@@ -162,7 +162,7 @@ def test_the_claim_bed_rows_are_labelled_and_role_only():
     claims = [r for r in rs if r["acts"][0]["kind"] == "claim-bed"]
     assert len(claims) >= 8 and len(rs) - len(claims) >= 8
     assert all(r["acts"][0]["room"].startswith("bedroom-") for r in claims)
-    assert all(r["acts"][0]["kind"] in ("claim-bed", "talk", "bed") for r in rs)
+    assert all(r["acts"][0]["kind"] in ("claim-bed", "swap-bed", "bed-near", "talk", "bed") for r in rs)
 
 
 def _perfect(rs):
@@ -204,3 +204,41 @@ def test_the_engine_call_carries_only_a_single_or_double_preference(monkeypatch)
     assert sent[0][1]["bed"] == {"kind": "claim", "room": "bedroom-a"}
     assert sent[1][1]["bed"] == {"kind": "claim", "room": "bedroom-c", "prefer": "double"}
     assert "bed" not in sent[2][1]
+
+
+# ── ORW-1666 (slice 2a): a swap ask and a bed near a houseguest ride the reading as structured asks ─────────────────────────
+
+def test_the_swap_and_near_kinds_are_in_the_schema_and_prompt():
+    enum = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["kind"]["enum"]
+    sysmsg = rc.build_messages("x", roster=ROSTER, rooms=ROOMS, here="bedroom-a")[0]["content"]
+    for k in ("swap-bed", "bed-near"):
+        assert k in enum and k in rc.GAME_CHANGING and f"{k}:" in sysmsg
+
+
+def test_the_dispose_path_maps_a_swap_and_a_near_to_one_houseguest_only():
+    assert rd.acts_from([P("swap-bed", ids=["hg1"])], roster=ROSTER, here="bedroom-a") == [("bedAsk", {"who": "hg1", "ask": "swap", "name": "Kai Lorn"})]
+    assert rd.acts_from([P("bed-near", ids=["hg2"])], roster=ROSTER, here="bedroom-a") == [("bedAsk", {"who": "hg2", "ask": "near", "name": "Bravo Reed"})]
+    assert rd.acts_from([P("swap-bed")], roster=ROSTER, here="bedroom-a") is None  # nobody named
+    assert rd.acts_from([P("swap-bed", ids=["hg1", "hg2"])], roster=ROSTER, here="bedroom-a") is None  # two people
+    assert rd.acts_from([P("swap-bed", ids=["nobody"])], roster=ROSTER, here="bedroom-a") is None  # not in the house
+
+
+def test_a_read_swap_turn_hands_the_engine_the_ask_as_a_structured_ask(env):
+    rt.put(U, "m1", {"proposals": [P("swap-bed", ids=["hg1"])], "outcome": "read", "latencyMs": 1.0})
+    eng, spy = Eng(), Spy()
+    owned = asyncio.run(pm.act_first_before_narrator("Kai, can we swap beds?", U, "m1", sess=Sess(), engine=eng, call=spy))
+    assert owned is True and spy.seen == []
+    assert eng.beds == [{"ask": "swap", "who": "hg1"}]
+
+
+def test_the_engine_call_sends_the_swap_and_near_kinds(monkeypatch):
+    from src import orwell_engine as oe
+    sent = []
+
+    async def fake_call(name, args, user=None):
+        sent.append((name, args))
+        return {}
+    monkeypatch.setattr(oe, "_call", fake_call)
+    for ask in ("swap", "near"):
+        asyncio.run(oe.resolve_player_move("x", None, user=U, bed={"ask": ask, "who": "hg1"}))
+    assert [a["bed"] for _n, a in sent] == [{"kind": "swap", "who": "hg1"}, {"kind": "near", "who": "hg1"}]

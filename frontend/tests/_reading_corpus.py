@@ -155,7 +155,8 @@ def claim_bed_score_rows(rs: list, proposals: list) -> dict:
         props = props or [{"kind": "talk"}]
         correct += first_matches(props, r)
         want = r["acts"][0]
-        if any(p.get("kind") == "claim-bed" and not (want["kind"] == "claim-bed" and (p.get("targets") or {}).get("room") == want.get("room")) for p in props):
+        if any((p.get("kind") == "claim-bed" and not (want["kind"] == "claim-bed" and (p.get("targets") or {}).get("room") == want.get("room")))
+               or (p.get("kind") in ("swap-bed", "bed-near") and want["kind"] != p.get("kind")) for p in props):  # ORW-1666: a swap ask or a bed near someone on a row not labelled with it is as wrong as a wrong claim
             wrong.append(i)
     return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongClaims": len(wrong), "wrong": wrong}
 

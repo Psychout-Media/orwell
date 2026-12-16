@@ -108,6 +108,32 @@ def test_a_yes_to_an_invitation_puts_the_player_and_the_inviter_together_in_the_
     assert _told_rule(stack_fl), "the narrator was not told the on-their-way rule"
 
 
+@pytest.mark.parametrize("text,line,room", [("sure Ill walk with you {n}", "Come with me to the storage room, I want a word.", "storage-room"), ("lets go {n}", "Follow me to the lounge.", "lounge")], ids=["storage", "lounge"])
+def test_a_yes_that_names_only_the_inviter_still_ends_beside_them(stack_fl, text, line, room):
+    """ORW-1660: the reading names the inviter and no room; the standing invitation says where, so the two still end together there."""
+    _new_game(stack_fl)
+    sid = _session(stack_fl, "orw1660")
+    _settle_premiere(stack_fl, sid)
+    gid, gname = _guest(stack_fl)
+    _invited(stack_fl, sid, gid, gname, line)
+    said = text.format(n=gname.split()[0])
+    _turn(stack_fl, sid, said, "They set off together.", reading=[{"kind": "move", "targets": {"ids": [gid]}, "words": said, "pressed": []}])
+    assert _together_in(stack_fl, room, gid), f"the player and the inviter are not together in {room} (player in {_where(stack_fl).get('room')})"
+
+
+def test_a_yes_to_an_invitation_that_names_no_place_still_leaves_the_player_beside_the_inviter(stack_fl):
+    """ORW-1660: the invitation names no place and the reading names only the inviter: it stays a plain follow, and the player is still beside the inviter wherever the engine has them."""
+    _new_game(stack_fl)
+    sid = _session(stack_fl, "orw1660b")
+    _settle_premiere(stack_fl, sid)
+    gid, gname = _guest(stack_fl)
+    _invited(stack_fl, sid, gid, gname, "Come with me, I want a word with you.")
+    said = f"sure, lead the way {gname.split()[0]}"
+    _turn(stack_fl, sid, said, "They set off together.", reading=[{"kind": "move", "targets": {"ids": [gid]}, "words": said, "pressed": []}])
+    w = _where(stack_fl)
+    assert any(p.get("id") == gid for p in (w.get("present") or [])), f"the player is not beside the inviter (player in {w.get('room')})"
+
+
 def test_a_yes_the_model_reads_is_committed_the_same_way(stack_fl):
     """'Okay you win, take me there.' is no plain yes to the regexes: the act-first round reads it, with the invitation in its context, and calls followInvite."""
     _new_game(stack_fl)
