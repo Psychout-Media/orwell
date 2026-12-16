@@ -27498,6 +27498,12 @@ export class GameSessionAdapter implements GameSession {
     return {
       worldBlock: renderWorldBlock(block),
       worldBlockItems: { mustVoice: [...block.asleepHere.filter((a) => a.arrivedAsleep).map((a) => ({ name: a.name, kind: "arrival" as const, asleep: true as const })), ...block.arrivals.map((a) => ({ name: a.name, kind: "arrival" as const, ...(a.groupId ? { groupId: a.groupId } : {}) })), ...block.departures.map((d) => ({ name: d.name, kind: "departure" as const, ...(d.groupId ? { groupId: d.groupId } : {}) })), ...facts.mustVoice.filter((m) => m.kind === "production").map((m) => ({ name: named(m.id), kind: "production" as const, ...(m.groupId ? { groupId: m.groupId } : {}) }))], ...(block.fellAsleep ? { fellAsleep: block.fellAsleep.map((x) => x.name) } : {}), wakes: block.wakes.map((w) => w.name),
+        // ORW-1664: the picked phrase echo is a must-voice item while it is on offer (the holder is here and awake, on the one message after the pick): it is never silently dropped. Words are the player's own, already in the holder's voice.
+        ...((): { heardWords?: { name: string; words: string } } => {
+          const e = this.live?.phraseEchoNext;
+          if (!e || e.msg === this.lastNotedMessageId() || this.presence?.get(e.holder as EntityId) !== room || this.awakeNow()?.has(e.holder as EntityId) === false) return {};
+          return { heardWords: { name: named(e.holder as EntityId), words: e.words } };
+        })(),
         ...(facts.hohRoom ? { hohRoom: { hoh: named(facts.hohRoom.hoh), open: facts.hohRoom.open, mustVoice: facts.hohRoom.lines.filter((l) => l.tag !== "detail").map((l) => l.tag as "open" | "letter") } } : {}) },
     };
   }
