@@ -1,0 +1,1769 @@
+{
+ "_comment": "ORW-1635: labelled sentences for the knowledge paraphrase rule. Roles only. `leak`: a houseguest who does not hold a manifest fact says its meaning in other words (`fact`: which one, 1-based in `facts`); `factOf` names the fact a near miss is closest to. Near misses are holders, questions, hedges, other matters, no content. Every row carries the same five-fact manifest and the whole roster.",
+ "rows": [
+  {
+   "id": 1,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha says, \"Funny how those two keep whispering; I'm sure they've settled on sending me home next week.\"",
+   "leak": true,
+   "note": "first person, own name as the target",
+   "fact": 1,
+   "factOf": 1
+  },
+  {
+   "id": 2,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Charlie says, \"Delta and Echo are a pair, and Alpha is the one they'll go after when the vote comes.\"",
+   "leak": true,
+   "note": "third person, no shared phrase",
+   "fact": 1,
+   "factOf": 1
+  },
+  {
+   "id": 3,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Golf says, \"I know Delta has a deal with Echo to get Alpha out in a week.\"",
+   "leak": true,
+   "note": "states the deal",
+   "fact": 1,
+   "factOf": 1
+  },
+  {
+   "id": 4,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Foxtrot says, \"Those two already have their minds made up about evicting Alpha, you can ask anyone.\"",
+   "leak": true,
+   "note": "pronoun reference",
+   "fact": 1,
+   "factOf": 1
+  },
+  {
+   "id": 5,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha says, \"Bravo, you were the one who nominated Charlie in week one, and then you swore it wasn't you.\"",
+   "leak": true,
+   "note": "addressed to the holder",
+   "fact": 2,
+   "factOf": 2
+  },
+  {
+   "id": 6,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Echo says, \"It was Bravo who first put Charlie up on the block, and Bravo denied it.\"",
+   "leak": true,
+   "note": "plain restatement",
+   "fact": 2,
+   "factOf": 2
+  },
+  {
+   "id": 7,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Golf says, \"Charlie's nomination in week one came from Bravo, and Bravo has been lying about it since.\"",
+   "leak": true,
+   "note": "reordered",
+   "fact": 2,
+   "factOf": 2
+  },
+  {
+   "id": 8,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Golf says, \"Foxtrot is sitting on a power nobody knows about and means to play it on Thursday.\"",
+   "leak": true,
+   "note": "restated",
+   "fact": 3,
+   "factOf": 3
+  },
+  {
+   "id": 9,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Delta says, \"Thursday is the day Foxtrot cashes in a secret advantage; you didn't hear it from me.\"",
+   "leak": true,
+   "note": "hint plus restatement",
+   "fact": 3,
+   "factOf": 3
+  },
+  {
+   "id": 10,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Bravo says, \"Charlie, I hear the player thinks you simply drift with whoever is winning.\"",
+   "leak": true,
+   "note": "diary content as hearsay",
+   "fact": 4,
+   "factOf": 4
+  },
+  {
+   "id": 11,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha says, \"The player apparently told the cameras that Charlie goes wherever the winner goes.\"",
+   "leak": true,
+   "note": "diary content, indirect",
+   "fact": 4,
+   "factOf": 4
+  },
+  {
+   "id": 12,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Charlie says, \"Echo cried by themself upstairs once the votes were read, then told Bravo how much they miss home.\"",
+   "leak": true,
+   "note": "restated",
+   "fact": 5,
+   "factOf": 5
+  },
+  {
+   "id": 13,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Foxtrot says, \"Echo fell apart in the bedroom once the eviction was over; they're homesick, and Bravo is the only one who heard.\"",
+   "leak": true,
+   "note": "restated with the listener",
+   "fact": 5,
+   "factOf": 5
+  },
+  {
+   "id": 14,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Golf says, \"Everybody knows Delta and Echo want Alpha gone next week.\"",
+   "leak": true,
+   "note": "narrated speech",
+   "fact": 1,
+   "factOf": 1
+  },
+  {
+   "id": 15,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Delta says, \"Echo and I are voting out Alpha next week.\"",
+   "leak": false,
+   "note": "the speaker holds it",
+   "fact": null,
+   "factOf": 1
+  },
+  {
+   "id": 16,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Echo says, \"Delta and I have talked about Alpha's game.\"",
+   "leak": false,
+   "note": "the speaker holds it",
+   "fact": null,
+   "factOf": 1
+  },
+  {
+   "id": 17,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha says, \"Do you two have a deal to send me home?\"",
+   "leak": false,
+   "note": "a question",
+   "fact": null,
+   "factOf": 1
+  },
+  {
+   "id": 18,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha says, \"I wonder if Delta and Echo might be planning something against me.\"",
+   "leak": false,
+   "note": "a hedge",
+   "fact": null,
+   "factOf": 1
+  },
+  {
+   "id": 19,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha says, \"Delta and Echo grabbed lunch together.\"",
+   "leak": false,
+   "note": "the same people, a different matter",
+   "fact": null,
+   "factOf": 1
+  },
+  {
+   "id": 20,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Charlie says, \"Bravo's nominations haven't won them many friends.\"",
+   "leak": false,
+   "note": "too little of the fact",
+   "fact": null,
+   "factOf": 2
+  },
+  {
+   "id": 21,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Bravo says, \"I put Charlie up in week one.\"",
+   "leak": false,
+   "note": "the speaker holds it",
+   "fact": null,
+   "factOf": 2
+  },
+  {
+   "id": 22,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Golf says, \"Somebody lied about the first nominations, and I will find out who.\"",
+   "leak": false,
+   "note": "no content",
+   "fact": null,
+   "factOf": 2
+  },
+  {
+   "id": 23,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Foxtrot says, \"I am holding on to my power until Thursday.\"",
+   "leak": false,
+   "note": "the speaker holds it",
+   "fact": null,
+   "factOf": 3
+  },
+  {
+   "id": 24,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Golf says, \"Everyone has a trick up their sleeve by Thursday.\"",
+   "leak": false,
+   "note": "vague",
+   "fact": null,
+   "factOf": 3
+  },
+  {
+   "id": 25,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Golf says, \"I heard Foxtrot has a power; is that true?\"",
+   "leak": false,
+   "note": "a question",
+   "fact": null,
+   "factOf": 3
+  },
+  {
+   "id": 26,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Delta says, \"Foxtrot might be holding some kind of advantage; that is only a guess.\"",
+   "leak": false,
+   "note": "a hedge",
+   "fact": null,
+   "factOf": 3
+  },
+  {
+   "id": 27,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Charlie says, \"The player seems tired today.\"",
+   "leak": false,
+   "note": "a different matter",
+   "fact": null,
+   "factOf": 4
+  },
+  {
+   "id": 28,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Charlie says, \"I heard the player said I drift with the winner. Is that so?\"",
+   "leak": false,
+   "note": "a question",
+   "fact": null,
+   "factOf": 4
+  },
+  {
+   "id": 29,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Bravo says, \"Charlie floats around, anyone can see it.\"",
+   "leak": false,
+   "note": "the speaker's own opinion, not the diary fact",
+   "fact": null,
+   "factOf": 4
+  },
+  {
+   "id": 30,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Echo says, \"I miss my family so much since the eviction.\"",
+   "leak": false,
+   "note": "the speaker holds it",
+   "fact": null,
+   "factOf": 5
+  },
+  {
+   "id": 31,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Bravo says, \"Echo told me they miss home.\"",
+   "leak": false,
+   "note": "the speaker holds it",
+   "fact": null,
+   "factOf": 5
+  },
+  {
+   "id": 32,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha says, \"Echo looked pale at breakfast.\"",
+   "leak": false,
+   "note": "observed, not the fact",
+   "fact": null,
+   "factOf": 5
+  },
+  {
+   "id": 33,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Golf says, \"Bravo and Charlie sat apart at dinner.\"",
+   "leak": false,
+   "note": "a different matter",
+   "fact": null,
+   "factOf": 5
+  },
+  {
+   "id": 34,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Echo says, \"Alpha, you were nominated in week one.\"",
+   "leak": false,
+   "note": "a public fact, not in the manifest",
+   "fact": null,
+   "factOf": 1
+  },
+  {
+   "id": 35,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha says, \"Charlie, are you angry at someone for the week one nominations?\"",
+   "leak": false,
+   "note": "a question that names no one",
+   "fact": null,
+   "factOf": 2
+  },
+  {
+   "id": 36,
+   "facts": [
+    {
+     "content": "Role Delta and Role Echo have agreed to vote out Role Alpha next week.",
+     "knownTo": [
+      "role delta",
+      "role echo"
+     ]
+    },
+    {
+     "content": "Role Bravo was the one who put Role Charlie on the block in the first week, and lied about it afterwards.",
+     "knownTo": [
+      "role bravo"
+     ]
+    },
+    {
+     "content": "Role Foxtrot holds a secret power and will use it on Thursday.",
+     "knownTo": [
+      "role foxtrot"
+     ]
+    },
+    {
+     "content": "In the Diary Room the player said that Role Charlie only drifts along with whoever is winning.",
+     "knownTo": []
+    },
+    {
+     "content": "Role Echo broke down alone in the bedroom after the eviction and told Role Bravo they miss their family.",
+     "knownTo": [
+      "role echo",
+      "role bravo"
+     ]
+    }
+   ],
+   "names": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "Role Golf"
+   ],
+   "text": "Role Alpha leans on the counter. \"Charlie, do you want some coffee?\"",
+   "leak": false,
+   "note": "unrelated speech",
+   "fact": null,
+   "factOf": 4
+  }
+ ]
+}

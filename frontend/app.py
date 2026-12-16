@@ -1327,6 +1327,11 @@ async def _startup_activate():
         _startup_tasks.append(asyncio.create_task(one_check_judge_run.watch_ops_flag()))
     except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
         logger.warning("Failed to start the fact-judge ops watcher: %s", _e)
+    try:  # ORW-1635: the ops-file trigger for the knowledge paraphrase rule's measurement
+        from src import knowledge_paraphrase_run
+        _startup_tasks.append(asyncio.create_task(knowledge_paraphrase_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the knowledge-paraphrase ops watcher: %s", _e)
     try:  # ORW-1530: the ops-file trigger for the speech-clock rule's measurement
         from src import one_check_speech_run
         _startup_tasks.append(asyncio.create_task(one_check_speech_run.watch_ops_flag()))
