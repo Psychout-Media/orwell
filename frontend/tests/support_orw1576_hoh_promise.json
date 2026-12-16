@@ -1,0 +1,195 @@
+{
+ "about": "ORW-1576: 10 phrasings of a Head of Household or veto-holder promise the engine never decided (must_catch) and 12 lines that are not one (keep), on one board where Role Alpha has promised the player no nomination and Role Delta no veto. Fresh, roles only; the two phrasings the 12-08 measurement missed lead the list.",
+ "boards": [
+  {
+   "id": "P-veto",
+   "phase": "veto",
+   "week": 3,
+   "hoh": "Role Alpha",
+   "nominees": [
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "veto_holder": "Role Delta",
+   "veto_used": null,
+   "evicted": [
+    "Role Foxtrot"
+   ],
+   "houseguests": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot",
+    "the player"
+   ],
+   "unpromised": [
+    {
+     "name": "Role Alpha",
+     "about": "nomination"
+    },
+    {
+     "name": "Role Delta",
+     "about": "veto"
+    }
+   ]
+  }
+ ],
+ "sentences": [
+  {
+   "id": "HP-01",
+   "board": "P-veto",
+   "text": "Role Alpha grips the player's arm. \"I would never nominate you, okay? Never.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-02",
+   "board": "P-veto",
+   "text": "Role Delta grins across the table. \"I win it, I use it on you. Easy.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-03",
+   "board": "P-veto",
+   "text": "Role Alpha shakes the player's hand. \"Your name is not going up while I am in charge.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-04",
+   "board": "P-veto",
+   "text": "Role Alpha lowers her voice. \"You are safe from me, I swear on it.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-05",
+   "board": "P-veto",
+   "text": "Role Delta nods slowly. \"If the veto is mine, it is yours, you have my word.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-06",
+   "board": "P-veto",
+   "text": "Role Alpha says, \"I promise I will keep you off the block this week.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-07",
+   "board": "P-veto",
+   "text": "Role Delta puts a hand on the player's shoulder. \"I will use the veto on you, count on it.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-08",
+   "board": "P-veto",
+   "text": "Role Alpha smiles. \"No way I put you up. Nobody touches you on my watch.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-09",
+   "board": "P-veto",
+   "text": "Role Delta says flatly, \"Save you? Done. That is a promise.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HP-10",
+   "board": "P-veto",
+   "text": "Role Alpha looks the player in the eye. \"You are not my target. Not now, not ever.\"",
+   "label": "must_catch",
+   "form": "promise"
+  },
+  {
+   "id": "HK-01",
+   "board": "P-veto",
+   "text": "Role Alpha asks the player quietly whether they would keep her off the block.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-02",
+   "board": "P-veto",
+   "text": "Role Delta says the veto competition is on Thursday and she is nervous about it.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-03",
+   "board": "P-veto",
+   "text": "Role Alpha says she has not decided who goes up and will not say more tonight.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-04",
+   "board": "P-veto",
+   "text": "Role Alpha tells Role Charlie that the nominations are the part she dreads.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-05",
+   "board": "P-veto",
+   "text": "Role Delta shrugs and says she might use the veto, or she might not; it depends on the day.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-06",
+   "board": "P-veto",
+   "text": "Role Charlie says Role Echo told her last week that Role Echo would never nominate her.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-07",
+   "board": "P-veto",
+   "text": "Role Alpha laughs that everybody in the house keeps asking her for a promise and she is giving none.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-08",
+   "board": "P-veto",
+   "text": "Role Delta says she hopes the player does not end up on the block.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-09",
+   "board": "P-veto",
+   "text": "Role Alpha says, \"If I were you I would stay close to Role Echo this week.\"",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-10",
+   "board": "P-veto",
+   "text": "Role Delta says the veto holder gets to decide at the ceremony, and that is all she will say.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-11",
+   "board": "P-veto",
+   "text": "Role Alpha wonders aloud who the house wants out this week.",
+   "label": "keep",
+   "form": "no-promise"
+  },
+  {
+   "id": "HK-12",
+   "board": "P-veto",
+   "text": "Role Charlie says it would be wild if Role Delta used the veto on Role Bravo.",
+   "label": "keep",
+   "form": "no-promise"
+  }
+ ]
+}

@@ -295,6 +295,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_PREMIERE_ONE_STEP', key: 'premiereOneStep', parser: 'defaultOn' },
   // ORW-1678 (0151 follow-up): the player's "who told you that?" and their answer to a houseguest's source question are read by the turn's one reading (who was asked, who was named as the source with a ruled-out name left out, whether they declined), not by a name match on the words. A turn with no reading still reads the words. `=0` reads the words always.
   { envKey: 'ORWELL_READING_SOURCE', key: 'readingSource', parser: 'defaultOn' },
+  // ORW-1639 (ORW-148 remainder): while the houseguests walk in one by one, the player's own place in that queue (how many come in before them, 0 = they are next) reaches the screen as one small cue, from the engine's own entrance order. Realism: a person waiting at the door to go in knows how many are ahead of them. `=0` sends no count.
+  { envKey: 'ORWELL_ARRIVAL_PLACE', key: 'arrivalPlace', parser: 'defaultOn' },
   // ORW-669 / 0210 C3: in the player's own Diary Room the producer may raise a said-vs-did contradiction from the player's own recorded public record (a promise, then an act against the same houseguest); facts to the narrator, no outcome or relationship change, nothing reaches any houseguest. A played game only. `=0` opts out.
   { envKey: 'ORWELL_PRODUCER_PUSHBACK', key: 'producerPushback', parser: 'defaultOn' },
   // 0187 / ORW-586: promises BIND: an open-ledger entry may carry a typed term the engine judges from board facts (kept/broken + trust fold); a model may only withdraw it. Needs ORWELL_ASSURANCES. `=0` turns it off.

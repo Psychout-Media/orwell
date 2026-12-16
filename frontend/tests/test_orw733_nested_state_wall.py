@@ -30,6 +30,7 @@ ALLOWED_PATHS = {
     "deals[].parts[].term.expiresWeek", "deals[].parts[].term.vague", "deals[].parts[].packageId",
     "premiere.met[].houseguest.id", "premiere.met[].houseguest.name", "premiere.met[].met", "premiere.remaining[].houseguest.id", "premiere.remaining[].houseguest.name", "premiere.remaining[].met",
     "premiere.complete", "premiere.metCount", "premiere.total", "premiere.champagneCircle",
+    "premiere.entrance.stage", "premiere.entrance.playerInside", "premiere.entrance.beforeYou", "premiere.entrance.insideCount", "premiere.entrance.total",  # ORW-1639: the arrival cue (counts only, no names)
     "daySchedule.headerPhase", "daySchedule.next", "daySchedule.phase", "daySchedule.due", "daySchedule.minutesUntil", "daySchedule.todaysEvent", "daySchedule.tomorrow", "daySchedule.finalHohPart",
     "watching.moments[]", "casting.missing[]",
     "castingHouse.state", "castingHouse.authored", "castingHouse.total", "castingHouse.missing", "enterHouse.available", "enterHouse.label", "enterHouse.reason",

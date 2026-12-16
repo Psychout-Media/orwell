@@ -2353,6 +2353,8 @@ export interface PremiereIntrosView {
     insideCount: number;
     /** ORW-205: has the player walked in yet (so "N of you" may or may not include them). */
     playerInside: boolean;
+    /** ORW-1639: while the player has not walked in yet, how many houseguests come in before them (0 = the player is next). Absent once they are inside, after the entrances, or with `ORWELL_ARRIVAL_PLACE=0`. A count from the engine's own entrance order; no names. */
+    beforeYou?: number;
     /** ORW-654 / 0206: the self-guided tour is open - the player has walked in and is free to explore until production calls the circle; `everyoneIn` once the last houseguest has arrived. Absent otherwise. */
     tour?: { open: true; everyoneIn: boolean };
     /** ORW-1524: production releases the arrivals and calls the circle on the game clock (a played game); nothing the narrator or the player says brings them forward. */
