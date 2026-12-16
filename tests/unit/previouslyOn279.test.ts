@@ -5,7 +5,7 @@ import { previouslyOnBlock, previouslyOnEnabled, PREVIOUSLY_ON_MAX_CHARS, PREVIO
 import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 
 /**
- * ORW-279 slice 2 (the previously-on recap, ships OFF): at re-entry the narrator is handed the public result of each recent completed week, only when the flag is on. Roles only.
+ * ORW-279 slice 2 (the previously-on recap, ships ON): at re-entry the narrator is handed the public result of each recent completed week; ORWELL_PREVIOUSLY_ON=0 is the kill switch. Roles only.
  */
 const wk = (week: number) => ({ week, hoh: "Role A", nominees: ["Role B", "Role C"], vetoHolder: "Role B", vetoUsed: true, evicted: "Role C" });
 
@@ -21,9 +21,9 @@ describe("ORW-279: the previously-on block", () => {
     expect(b.length).toBeLessThanOrEqual(PREVIOUSLY_ON_MAX_CHARS);
     expect(b).toContain("Role C went home");
   });
-  it("ships off", () => {
-    expect(previouslyOnEnabled({})).toBe(false);
-    expect(previouslyOnEnabled({ ORWELL_PREVIOUSLY_ON: "1" })).toBe(true);
+  it("ships on, and 0 is the kill switch", () => {
+    expect(previouslyOnEnabled({})).toBe(true);
+    expect(previouslyOnEnabled({ ORWELL_PREVIOUSLY_ON: "0" })).toBe(false);
   });
 
   function played(): GameSessionAdapter {
@@ -33,13 +33,13 @@ describe("ORW-279: the previously-on block", () => {
     expect((s as unknown as { live: { weekDigests?: unknown[] } }).live.weekDigests?.length, "positive control: a week completed").toBeGreaterThan(0);
     return s;
   }
-  it("re-entry carries it only when the flag is on, and no other moment does", () => {
+  it("re-entry carries it by default, the kill switch removes it, and no other moment carries it", () => {
     const s = played();
-    expect(s.getMomentPrompt({ moment: "re-entry" }).systemPrompt).not.toContain("PREVIOUSLY");
-    process.env.ORWELL_PREVIOUSLY_ON = "1";
     const on = s.getMomentPrompt({ moment: "re-entry" }).systemPrompt;
     expect(on).toContain("PREVIOUSLY");
     expect(on).toContain("Week 1:");
     expect(s.getMomentPrompt({}).systemPrompt).not.toContain("PREVIOUSLY (the public result");
+    process.env.ORWELL_PREVIOUSLY_ON = "0";
+    expect(s.getMomentPrompt({ moment: "re-entry" }).systemPrompt).not.toContain("PREVIOUSLY");
   });
 });
