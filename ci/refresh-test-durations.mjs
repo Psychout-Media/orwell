@@ -57,4 +57,5 @@ for (const [file, ms] of samples) {
 }
 const sorted = Object.fromEntries(Object.entries(durations).sort(([a], [b]) => (a < b ? -1 : 1)));
 writeFileSync(table, JSON.stringify(sorted, null, 1) + "\n");
+if (!process.env.ORWELL_DURATIONS_TABLE) writeFileSync(resolve(import.meta.dirname, "durations-stamp.json"), JSON.stringify({ refreshedAt: new Date().toISOString().slice(0, 10) }) + "\n"); // read by ci/check_durations_fresh.py
 console.log(`updated ${seen} entries; ${Object.keys(sorted).length} in the table`);
