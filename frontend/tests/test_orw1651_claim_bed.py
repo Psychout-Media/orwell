@@ -86,6 +86,7 @@ def test_the_dispose_path_maps_and_checks_the_claim():
 class Eng:
     def __init__(self):
         self.calls = []
+        self.beds = []  # ORW-1659: the structured claim each bed commit carried
 
     async def game_status(self, user=None):
         return {"pending": {}, "timeOfDay": "evening", "started": True}
@@ -96,8 +97,10 @@ class Eng:
     async def get_game_state(self, user=None, **k):
         return {"started": True, "house": [{"id": i, "name": n, "status": "active"} for i, n in ROSTER.items()]}
 
-    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None):
+    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None):
         self.calls.append((text, key, skip))
+        if bed:
+            self.beds.append(bed)
         return {"playerMove": None, "whereabouts": {}}
 
 
@@ -136,6 +139,7 @@ def test_a_read_turn_commits_the_claim_through_the_bed_door_with_no_second_model
     owned = asyncio.run(pm.act_first_before_narrator("I'll take the bed by the window", U, "m1", sess=Sess(), engine=eng, call=spy))
     assert owned is True and spy.seen == []
     assert [c[0] for c in eng.calls if c[0].startswith("I take")] == ["I take a bed in bedroom b."]
+    assert eng.beds == [{"room": "bedroom-b", "prefer": "any"}]  # ORW-1659: the engine is handed the reading's claim as a claim, not left to read the sentence
     assert af.take_stash(U)["done"][0][0] == "claimBed"
 
 
@@ -182,3 +186,21 @@ def test_a_claim_on_a_near_miss_or_in_the_wrong_room_is_a_wrong_claim():
     props[claim] = [{"kind": "claim-bed", "targets": {"ids": [], "room": "bedroom-x"}}]
     got = c.claim_bed_score_rows(rs, props)
     assert got["wrongClaims"] == 2 and got["wrong"] == [near, claim] or sorted(got["wrong"]) == sorted([near, claim])
+
+
+def test_the_engine_call_carries_only_a_single_or_double_preference(monkeypatch):
+    """ORW-1659: `any` (or anything else) is no preference; the structured claim names the room and, when said, single or double."""
+    import asyncio
+    from src import orwell_engine as oe
+    sent = []
+
+    async def fake_call(name, args, user=None):
+        sent.append((name, args))
+        return {}
+    monkeypatch.setattr(oe, "_call", fake_call)
+    asyncio.run(oe.resolve_player_move("x", "k", user="u", bed={"room": "bedroom-a", "prefer": "any"}))
+    asyncio.run(oe.resolve_player_move("x", "k", user="u", bed={"room": "bedroom-c", "prefer": "double"}))
+    asyncio.run(oe.resolve_player_move("x", "k", user="u"))
+    assert sent[0][1]["bed"] == {"kind": "claim", "room": "bedroom-a"}
+    assert sent[1][1]["bed"] == {"kind": "claim", "room": "bedroom-c", "prefer": "double"}
+    assert "bed" not in sent[2][1]
