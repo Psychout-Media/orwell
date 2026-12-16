@@ -19,6 +19,9 @@ export interface KnowledgeService {
   /** Facts the entity may legitimately act on (witnessed-telling or surfaced). */
   knownTo(entity: EntityId): KnowledgeFact[];
 
+  /** ORW-844: a number that changes whenever what `knownTo(entity)` returns changes (facts are only ever appended, and a load replaces them all). Optional: a service without it is read the long way. Engine-only, never serialized. */
+  version?(entity: EntityId): number;
+
   /** Hunches with no pathway. Never knowledge. */
   suspicionsOf(entity: EntityId): Suspicion[];
 

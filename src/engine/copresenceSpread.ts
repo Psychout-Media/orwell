@@ -1,8 +1,9 @@
 import type { EntityId } from "../domain/ids";
+import type { KnowledgeFact } from "../domain/knowledge";
 import type { KnowledgeService } from "../ports/KnowledgeService";
 import type { RandomnessSource } from "../ports/RandomnessSource";
 import { disclosureDecision, topHeldFacts, type DisclosureInput, type HeldFact } from "./disclosure";
-import { heldCandidates, type ToldLedger, type Told } from "./heldFacts";
+import { heldCandidates, type HeldCandidate, type ToldLedger, type Told } from "./heldFacts";
 import { GOSSIP, driftRetelling } from "./gossip";
 import { GOSSIP_DRIFT } from "./gossipDriftConstants";
 import type { VoiceProfile } from "../domain/voiceProfile";
@@ -93,18 +94,33 @@ export const SEEK = { minMotive: 0.5, k: 1 } as const;
  * no rng, no writes, no knowledge mutation. The adapter uses it to lean the holder's MOVEMENT toward the right audience (the same pull channel as the A10 want), never to tell anything.
  */
 export function seekTargets(holder: EntityId, listeners: readonly EntityId[], d: Pick<SpreadDeps, "knowledge" | "told" | "affinity" | "threat" | "network">): Array<{ listener: EntityId; motive: number }> {
-  if (seekStatsOn) {
-    const t0 = performance.now();
-    try { return seekTargetsPlain(holder, listeners, d); } finally { seekStats.calls++; seekStats.ms += performance.now() - t0; }
-  }
-  return seekTargetsPlain(holder, listeners, d);
+  const run = (): Array<{ listener: EntityId; motive: number }> => {
+    if (seekOracle === "old" || typeof d.knowledge.version !== "function") return seekTargetsPlain(holder, listeners, d);
+    const fast = seekTargetsIndexed(holder, listeners, d);
+    if (seekOracle === "shadow") {
+      const old = seekTargetsPlain(holder, listeners, d);
+      if (JSON.stringify(old) !== JSON.stringify(fast)) throw new Error(`seekTargets differs from the plain computation for ${holder}: ${JSON.stringify(fast)} against ${JSON.stringify(old)}`);
+    }
+    return fast;
+  };
+  if (!seekStatsOn) return run();
+  const t0 = performance.now();
+  try { return run(); } finally { seekStats.calls++; seekStats.ms += performance.now() - t0; }
 }
 
-/** ORW-844 slice 0 (measurement only, no behavior change): work counters for `seekTargets`, off unless a test or script turns them on with `setSeekStats(true)`. A module setter, never an env var. */
+/** ORW-844 (measurement only): work counters for `seekTargets`, off unless a test or script turns them on with `setSeekStats(true)`. A module setter, never an env var. */
 export const seekStats = { calls: 0, pairs: 0, candidates: 0, motiveCalls: 0, ms: 0 };
 let seekStatsOn = false;
 export function setSeekStats(on: boolean): void { seekStatsOn = on; if (on) { seekStats.calls = 0; seekStats.pairs = 0; seekStats.candidates = 0; seekStats.motiveCalls = 0; seekStats.ms = 0; } }
 
+/**
+ * ORW-844 test hook (a module setter, never an env var, so a deploy cannot flip it): `"old"` forces the plain computation (the oracle the identity test compares against); `"shadow"` runs both and
+ * throws on the first call whose answer differs (bit for bit, in order); `null` is the shipped behaviour.
+ */
+let seekOracle: "old" | "shadow" | null = null;
+export function setSeekOracle(mode: "old" | "shadow" | null): void { seekOracle = mode; }
+
+/** The plain computation (the pre-index code, unchanged): every candidate's motive, then the max. */
 function seekTargetsPlain(holder: EntityId, listeners: readonly EntityId[], d: Pick<SpreadDeps, "knowledge" | "told" | "affinity" | "threat" | "network">): Array<{ listener: EntityId; motive: number }> {
   const out: Array<{ listener: EntityId; motive: number }> = [];
   const mine = d.knowledge.knownTo(holder);
@@ -114,6 +130,46 @@ function seekTargetsPlain(holder: EntityId, listeners: readonly EntityId[], d: P
     if (seekStatsOn) { seekStats.pairs++; seekStats.candidates += cands.length; seekStats.motiveCalls += cands.length; }
     if (cands.length === 0) continue;
     out.push({ listener, motive: Math.max(...cands.map((c) => shapedMotive(c, holder, listener, d))) }); // 0179: the house's shape draws movement as it moves telling
+  }
+  return out;
+}
+
+/**
+ * ORW-844 (the seek index). Two exact savings over `seekTargetsPlain`, neither changing an answer:
+ *  - the candidate list of a (holder, listener) pair is a pure function of three versions (the holder's and the listener's knowledge, the holder's told decisions), so it is kept until one of them moves
+ *    instead of being rebuilt on each of the ~11 reads a message makes (the lists are rebuilt with the same `heldCandidates` + `undecided`, so first-wins lineage, sealed ballots and order are untouched);
+ *  - the motive of a candidate is `shapedMotive` of its subject and confidence only, and for one subject it never falls as confidence rises (clamp and addition are monotone, in doubles too), so the
+ *    maximum over a pair's candidates is the maximum over their subjects of the motive of that subject's most confident candidate: at most one `shapedMotive` per subject instead of one per fact.
+ * The motive itself reads affinity, threat and the house shape, which change every message, so only the candidate set is cached, never a motive.
+ */
+interface PairEntry { kh: number; kl: number; th: number; best: HeldCandidate[]; n: number }
+const pairCache = new WeakMap<object, WeakMap<object, Map<string, PairEntry>>>();
+
+function seekTargetsIndexed(holder: EntityId, listeners: readonly EntityId[], d: Pick<SpreadDeps, "knowledge" | "told" | "affinity" | "threat" | "network">): Array<{ listener: EntityId; motive: number }> {
+  let byTold = pairCache.get(d.knowledge);
+  if (!byTold) { byTold = new WeakMap(); pairCache.set(d.knowledge, byTold); }
+  let pairs = byTold.get(d.told);
+  if (!pairs) { pairs = new Map(); byTold.set(d.told, pairs); }
+  const kh = d.knowledge.version!(holder), th = d.told.version(holder);
+  const out: Array<{ listener: EntityId; motive: number }> = [];
+  let mine: KnowledgeFact[] | undefined;
+  for (const listener of listeners) {
+    if (listener === holder) continue;
+    const key = `${holder}\u0001${listener}`, kl = d.knowledge.version!(listener);
+    let e = pairs.get(key);
+    if (!e || e.kh !== kh || e.kl !== kl || e.th !== th) {
+      mine ??= d.knowledge.knownTo(holder);
+      const cands = d.told.undecided(holder, listener, heldCandidates(mine, d.knowledge.knownTo(listener)));
+      const top = new Map<EntityId | undefined, HeldCandidate>(); // the most confident candidate of each subject (the first one on a tie: only its value is used)
+      for (const c of cands) { const t = top.get(c.subject); if (!t || c.confidence > t.confidence) top.set(c.subject, c); }
+      e = { kh, kl, th, best: [...top.values()], n: cands.length };
+      pairs.set(key, e);
+    }
+    if (seekStatsOn) { seekStats.pairs++; seekStats.candidates += e.n; seekStats.motiveCalls += e.best.length; }
+    if (e.n === 0) continue;
+    let motive = -Infinity;
+    for (const c of e.best) { const m = shapedMotive(c, holder, listener, d); if (m > motive) motive = m; }
+    out.push({ listener, motive });
   }
   return out;
 }
