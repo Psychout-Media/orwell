@@ -11,4 +11,4 @@ def test_prompt_quotes_rates_and_fit_rule_without_a_count_target():
     assert "FIT the genderPresentation" in s  # the fit rule stays
     assert not re.search(r"about \d+ or \d+ houseguests", s)  # no count target (an allowance reads as a target)
     assert "your word (gay" not in s  # the closed list is not repeated as a pick
-    assert "the roll allows" in s or "its roll allows" in s  # the engine's roll decides
+    assert "accepted only for a houseguest the roll allows" in s  # the engine's roll decides
