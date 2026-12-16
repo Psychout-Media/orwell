@@ -42,7 +42,7 @@ describe("ORW-1633 slice 3: a short measuring season takes the early steps, and 
   it("plays the short season (the told tale)", async () => {
     const found = await firstSeedWhere(async (seed) => {
       const o = await playOne(seed);
-      return o.r.steps?.["heard-about-me"] === 1 && o.toldTargets > 0 ? o : undefined;
+      return o.r.steps?.["heard-about-me"] === 1 && o.toldTargets > 0 && (o.r.steps?.["whereabouts-search"] ?? 0) > 0 ? o : undefined; // ORW-1677: this season also answers the search step (a change that moves who is where must not leave the pick with no one out of view)
     }, { from: 1, to: 60, hint: 3, sandbox: (seed) => `wf-${seed}`, what: "a short season in which a houseguest tells the room what they heard about the player" });
     rec = found.at.r; told = { heardBy: found.at.heardBy, toldTargets: found.at.toldTargets };
   }, 400_000);
