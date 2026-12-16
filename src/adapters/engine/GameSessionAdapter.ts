@@ -44,7 +44,7 @@ import { DAY_LOAD, loadScale } from "../../engine/dayLoad";
 import { ABSENCE, commonRoom, scarceBar } from "../../engine/absence";
 import { polarityAt } from "../../engine/dealTermPolarity";
 import { SECRET_BREAK, breakDecision, breakLine, keptOutGrudge, pickSpoken, standingMove } from "../../engine/secretBreak";
-import { CASTING_RUMOR_ID, PLAYER_FACT, PLAYER_FACT_PREFIX, castingRumor, keptPhrase, pickConfidant, pickRumorHolder, pickupChance, sceneFact, spreadChance, type PlayerFactChannel, type PlayerFactSheet } from "../../engine/playerFacts";
+import { CASTING_RUMOR_ID, PLAYER_FACT, PLAYER_FACT_PREFIX, castingRumor, echoChance, keptPhrase, pickConfidant, pickRumorHolder, pickupChance, sceneFact, spreadChance, type PlayerFactChannel, type PlayerFactSheet } from "../../engine/playerFacts";
 import { HOH_ROOM, decideVisit, backstoryFacets, pickBackstoryFact } from "../../engine/hohRoom";
 import { GRUDGES, REPAIR, combineSalience, easeGrudge, easedShareOf, freshness as grudgeFreshness, grudgeKey, halfLifeFor as grudgeHalfLife, noteGrudge, repairAmount, wrongWeight, type GrudgeKind } from "../../engine/grudges";
 import { breakDivisor, feelingKeep, feelsGuilt, guiltKey, guiltScale, markFeeling } from "../../engine/bondFeelings";
@@ -2501,6 +2501,27 @@ export class GameSessionAdapter implements GameSession {
       const to = pickConfidant(npcs.filter((id) => id !== holder).map((id) => ({ id, closeness: this.rel.edge(holder, id).affinity })), this.playerFactRoll(`rumor-to:${holder}:${day}`));
       if (!to || !awake.includes(to.id) || holds(to.id)) continue;
       knowledge.transmitGossip(holder, to.id, { content: k.content, originalContent: k.originalContent ?? k.content, factId: CASTING_RUMOR_ID, subject: PLAYER, confidence: (k.confidence ?? PLAYER_FACT.confidence.casting) * GOSSIP.decay, source: holder, hops: (k.hops ?? 0) + 1 }, `told-by:${holder}`);
+    }
+  }
+  /**
+   * ORW-52 slice 2 - on the off-screen tick, a houseguest in the player's room who heard the player's own words SECOND-HAND (a retelling, never the one the player told) may pick them to use back at the player. The
+   * pick lasts for the ONE next message (`phraseEchoNext`, read by `npcVoice`); each holder/fact pair echoes once, ever (`phraseEchoed`, saved). Own keyed side stream, never the shared rng; a rare bar from who they
+   * are (`echoChance`). Engine-only: the voice carries only the holder and the words, never the teller, the chain or a confidence.
+   */
+  phraseEchoTick(knowledge: KnowledgeService): void {
+    const live = this.live;
+    if (!live || !this.playerFactsOn()) return;
+    const msg = this.lastNotedMessageId();
+    if (live.phraseEchoNext && live.phraseEchoNext.msg !== msg) delete live.phraseEchoNext; // offered for the one message after its pick; a new tick ends it
+    if (msg === undefined || live.phraseEchoNext || this.presence?.get(PLAYER) === "diary-room") return;
+    const here = (this.presence?.get(PLAYER) ?? null) as Room | null;
+    const done = new Set(live.phraseEchoed ?? []);
+    for (const holder of this.companionsOfPlayer(here)) {
+      const k = knowledge.knownTo(holder).find((x) => x.phrase !== undefined && x.factId?.startsWith(`${PLAYER_FACT_PREFIX}confided:`) && x.source !== PLAYER && (x.hops ?? 0) >= 1 && !done.has(`${holder}|${x.factId}`));
+      if (!k || this.playerFactRoll(`phrase-echo:${holder}:${k.factId}:${msg}`) >= echoChance(this.playerFactSheet(holder))) continue;
+      live.phraseEchoed = [...done, `${holder}|${k.factId}`];
+      live.phraseEchoNext = { holder, words: k.phrase!, msg };
+      return; // one echo at a time
     }
   }
   /** 0204 / ORW-647: THE NIGHT IT ALL COMES OUT (`ORWELL_SECRET_BREAKS`, default ON; `=0` = none). Played games with the belief layer only. */
@@ -5926,6 +5947,8 @@ export class GameSessionAdapter implements GameSession {
       ...(this.npcTellsEnabled && isActive && this.tellsVisibleFor(id) ? this.tellsFor(id) : {}),
       // A54 (ORWELL_NPC_MEMORY_SPEECH + the memory ledger, default ON): what an ACTIVE houseguest remembers about the player. Flag off => no key.
       ...(this.npcMemorySpeechEnabled && this.npcMemoryEnabled && isActive ? this.memorySpeechFor(id) : {}),
+      // ORW-52 slice 2: the player's own words, heard second-hand, offered on the ONE message after the tick picked this holder (words only; no teller, chain or confidence).
+      ...(isActive && this.live?.phraseEchoNext?.holder === id && this.live.phraseEchoNext.msg !== this.lastNotedMessageId() ? { heardYourWords: this.live.phraseEchoNext.words } : {}),
       // ORW-317 (ORW-253 slice 4): what they hold about OTHERS in the room - public-fact memories only (the house saw them), names filled.
       ...(this.npcMemorySpeechEnabled && this.npcMemoryEnabled && isActive ? this.memoryAboutOthersFor(id, present.map((p) => p.id)) : {}),
       // ORW-317: why they feel this way this week - only if they would tell the player (trust + candor; revealing causes need more).
