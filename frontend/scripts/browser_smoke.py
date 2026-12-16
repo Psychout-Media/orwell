@@ -1363,6 +1363,11 @@ def main() -> int:
             # opposite-signed, dozens of px from the expected delta). (DRAG_TOL is defined
             # once, above the F2 finale-drag check, and shared by every drag/resize band.)
             DRAG_DX, DRAG_DY = 120, 90  # intended titlebar-drag delta (see loop below)
+            # ORW-1680: the real engine-status banner (the smoke has no engine, so it comes and goes on its own) can show or clear between the two reads below; a window not yet
+            # dropped rides the banner's height (the slot stack stacks it below the banner), which moved it ~80 px mid-drag (dx 120, dy 8). The banner's inset is read before and
+            # after, and the measured delta is corrected by the change, so only the player's own drag is judged.
+            _inset = "() => { const v = parseFloat(getComputedStyle(document.body).getPropertyValue('--on-banner-inset')); return Number.isFinite(v) && v > 0 ? v : 0; }"
+            inset_before = page.evaluate(_inset)
             kb = page.query_selector("#ow-smoke-window .ow-titlebar").bounding_box()
             page.mouse.move(kb["x"] + 40, kb["y"] + kb["height"] / 2)
             page.mouse.down()
@@ -1371,7 +1376,7 @@ def main() -> int:
             page.mouse.up()
             page.wait_for_timeout(150)
             kmoved = page.evaluate("document.getElementById('ow-smoke-window').getBoundingClientRect().toJSON()")
-            k_dx, k_dy = kmoved["x"] - kb["x"], kmoved["y"] - kb["y"]
+            k_dx, k_dy = kmoved["x"] - kb["x"], kmoved["y"] - kb["y"] - (page.evaluate(_inset) - inset_before)  # ORW-1680: minus a banner that came or went since the first read
             check(abs(k_dx - DRAG_DX) <= DRAG_TOL and abs(k_dy - DRAG_DY) <= DRAG_TOL,
                   f"kit: trusted drag moves the window by ~the drag delta "
                   f"(dx {k_dx:.0f}~{DRAG_DX}, dy {k_dy:.0f}~{DRAG_DY}, tol +/-{DRAG_TOL})")
