@@ -43,7 +43,8 @@ def test_an_unsure_reading_records_no_claim():
     assert "statement" not in _parse([_proposal(sure=False)])[0]
 
 
-def test_the_claim_rides_the_scene_for_that_message_only_and_a_question_move_carries_none():
+def test_the_claim_rides_the_scene_for_that_message_only_and_a_question_move_carries_none(monkeypatch):
+    monkeypatch.setenv("ORWELL_READING_STATEMENT", "1")
     rd.note_statement("u", "Dana is after you. Trust me.", [_proposal()])
     assert rd.statement_read("u", ["npc:1"]) == STATEMENT
     assert rd.statement_read("u", ["npc:3"]) is None  # the listener is not in the scene being recorded
@@ -75,6 +76,7 @@ def sent(monkeypatch):
     monkeypatch.setattr(ti, "_refresh_after_model_progression", refresh)
     monkeypatch.setattr(rc, "enabled", lambda: True)
     monkeypatch.setattr(rd, "_STATEMENT_READ", {})
+    monkeypatch.setenv("ORWELL_READING_STATEMENT", "1")
     return calls
 
 
@@ -130,3 +132,11 @@ def test_the_scorer_counts_a_claim_on_a_question_and_a_wrong_target_as_wrong_com
     missed = [list(x) for x in right]
     missed[t] = []
     assert statement_score_rows(rs, missed)["missed"] == [t] and statement_score_rows(rs, missed)["wrongCommits"] == 0
+
+
+def test_off_by_default_until_the_corpus_block_measures_clean(sent, monkeypatch):
+    monkeypatch.delenv("ORWELL_READING_STATEMENT", raising=False)
+    rd.note_statement("u", "Dana is after you, I heard it myself.", [_proposal()])
+    _record()
+    assert len(sent) == 1 and "statement" not in sent[0]  # the scene records; no claim is logged
+    assert rd.statement_read("u", ["npc:1"]) is None
