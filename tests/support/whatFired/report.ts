@@ -60,6 +60,8 @@ export const SCRIPT_STEPS: Readonly<Record<string, { steps: readonly MeasureStep
   ORWELL_GOSSIP_CONSEQUENCE: { steps: ["drifted-confront"], what: "confronting the subject of a drifted tale" },
   ORWELL_COVER_SLIPS: { steps: ["liar-ask"], what: "asking a liar \"who told you that?\"" },
   ORWELL_TIE_BEHAVIOR: { steps: ["tie-touch"], what: "a pushing pre-show tie at a nomination or a vote" },
+  ORWELL_TALK_BREAK_IN: { steps: ["private-word"], what: "asking someone for a private word and keeping on with them there" },
+  ORWELL_TALK_PULL_AWAY: { steps: ["private-word"], what: "asking someone for a private word and keeping on with them there" },
   ORWELL_COUCH_WATCH: { steps: ["couch"], what: "a player out before the jury, watching" },
 };
 /** The "can the script reach it" cell for a flag: a reason it cannot, the measuring step and how often it ran, or "-" when no step was written for it. */
