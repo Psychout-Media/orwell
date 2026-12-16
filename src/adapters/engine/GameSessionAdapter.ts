@@ -458,7 +458,7 @@ import { COMING_CLEAN, confessable, confessionTrustDrop, loopInTrustGain, catchR
 import { CAUGHT_LIE, caughtLieTrustDrop, contradicts, overclaimedKeeps, refuteToldBelief, voteCountRulesOut, type PublicTally } from "../../engine/caughtLies";
 import { sameClaimKey, claimProblem, liesBy, claimsHeardBy, tellClaim, labelOfNature, type ClaimInput, type HeardClaim, type SpokenClaim, SPOKEN_CLAIM_KINDS, type SpokenClaimKind } from "../../engine/spokenClaims";
 import { answerFold, decideAsk, namedSources, parseSourceDodge, readAnswer, trueSourceOf, type AnswerRead } from "../../engine/sourceAsk";
-import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, pickAskedClaim, COVER, heldBeliefFor, namedInText, namedSourceContent, noRecordNote, parseWhoToldYou, sourceNote } from "../../engine/claimSource";
+import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, ECHO_LIE_MAX, pickAskedClaim, COVER, heldBeliefFor, namedInText, namedSourceContent, noRecordNote, parseWhoToldYou, sourceNote } from "../../engine/claimSource";
 import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
@@ -2522,6 +2522,17 @@ export class GameSessionAdapter implements GameSession {
       if (!k || this.playerFactRoll(`phrase-echo:${holder}:${k.factId}:${msg}`) >= echoChance(this.playerFactSheet(holder))) continue;
       live.phraseEchoed = [...done, `${holder}|${k.factId}`];
       live.phraseEchoNext = { holder, words: k.phrase!, msg };
+      // ORW-1664 acceptance 4: who heard it from whom, back toward the player, so "who told you that?" can walk the chain one step at a time (engine-only).
+      const chain: EntityId[] = [holder];
+      for (let cur: EntityId = holder; chain.length < 8;) {
+        const src = knowledge.knownTo(cur).find((x) => x.factId === k.factId)?.source;
+        if (src === undefined || chain.includes(src)) break;
+        chain.push(src);
+        if (src === PLAYER) break;
+        cur = src;
+      }
+      (live.echoChains ??= {})[k.factId!] = chain;
+      (live.echoReveal ??= {})[k.factId!] = 1;
       return; // one echo at a time
     }
   }
@@ -11689,16 +11700,62 @@ export class GameSessionAdapter implements GameSession {
     const claim = open ? live.claims?.items.find((c) => c.id === open.claimId) : undefined;
     return claim ? { asksSource: claimPhrase(claim, (x) => this.nameOf(x), this.nameOf(id)) } : {};
   }
+  /**
+   * ORW-1664 acceptance 4 (Coordinator realism ruling, 12-16): the player asks a houseguest who just used the player's own words back, "who told you that?". The holder answers from what THEY know: the person they heard it
+   * from, never the original confidant they may not know about. An open one names their teller, a loyal one will not say (the same fondness-and-trust roll as any told claim, `decideSourceAnswer`), and a cunning one may
+   * name someone else, a lie the engine records (`echoLies`, never shown). A true answer lets the player ask the named teller next: the chain walks back one step at a time. The question is read by the existing
+   * "who told you that?" parse; nothing new reads the words. True when it handled the question (`changed`: state moved, so persist).
+   */
+  private askEchoSource(candidates: readonly EntityId[]): { handled: boolean; changed: boolean } {
+    const live = this.live;
+    if (!live?.echoChains || candidates.length === 0) return { handled: false, changed: false };
+    for (const factId of Object.keys(live.echoChains).sort()) {
+      const chain = live.echoChains[factId]! as EntityId[];
+      const reveal = live.echoReveal?.[factId] ?? 1;
+      const i = chain.findIndex((id, at) => at < reveal && candidates.includes(id));
+      if (i < 0) continue;
+      const holder = chain[i]!, next = chain[i + 1];
+      const holderName = this.nameOf(holder);
+      if (next === undefined || next === PLAYER) {
+        this.claimSourceNote = `the player asked ${holderName} who told them that; ${holderName} heard it from the player themself (engine truth: voice that; name no one else)`;
+        return { handled: true, changed: false };
+      }
+      const e = this.rel.edge(holder, next);
+      const answer = decideSourceAnswer({ seed: this.gameSeed ?? 0, holder, claimId: factId, origin: "told", source: next, sourceAffinity: e.affinity, sourceTrust: e.trust, playerTrust: this.rel.edge(holder, PLAYER).trust });
+      if (answer === "protect") { this.claimSourceNote = sourceNote("protect", holderName); return { handled: true, changed: false }; }
+      const lies = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:echo-lie:${holder}:${factId}`)).next() < ECHO_LIE_MAX * this.fakingCunningOf(holder);
+      const others = this.livingIds().filter((id) => id !== PLAYER && !chain.includes(id)).sort();
+      if (lies && others.length > 0) {
+        const said = others[hashSeed(`${this.gameSeed ?? 0}:echo-lie-pick:${holder}:${factId}`) % others.length]!;
+        if (!(live.echoLies ?? []).some((l) => l.factId === factId && l.holder === holder)) (live.echoLies ??= []).push({ factId, holder, said });
+        this.claimSourceNote = sourceNote("name", holderName, this.nameOf(said));
+        return { handled: true, changed: true };
+      }
+      this.claimSourceNote = sourceNote("name", holderName, this.nameOf(next));
+      if (i === reveal - 1) (live.echoReveal ??= {})[factId] = reveal + 1; // the player may now ask the one they named
+      const content = `${holderName} said ${this.nameOf(next)} told them what you said`;
+      if (this.onConfide && !(this.playerKnowledgeReader?.() ?? []).some((k) => k.content === content)) this.onConfide(holder, content, 0.7);
+      return { handled: true, changed: true };
+    }
+    return { handled: false, changed: false };
+  }
+
   private resolveWhoToldYou(text: string): boolean {
     this.claimSourceNote = null;
-    if (!this.house || !this.presence || !this.live?.claims || !parseWhoToldYou(text)) return false;
+    if (!this.house || !this.presence || !this.live || !parseWhoToldYou(text)) return false;
     const here = this.presence.get(this.house.player.id);
     if (here === undefined) return false;
     const present = new Set(this.awakeAmong(this.livingIds().filter((id) => id !== PLAYER && this.presence!.get(id) === here)));
+    if (!this.live.claims) { // ORW-1664: no claim was ever told to the player, but a houseguest may have used the player's own words back
+      const named0 = this.house.npcs.filter((n) => present.has(n.id) && namedInText(text, n.name)).map((n) => n.id as EntityId);
+      return this.askEchoSource(named0.length > 0 ? named0 : [...present]).changed;
+    }
     // ORW-560: ask the RIGHT houseguest. A present houseguest the player names is the one asked; with no name, the one asked is whoever last told the player something.
     // A houseguest who never told the player anything the engine recorded is asked about words it never gave them: they name no one (so the narrator cannot invent a source).
     const askable = askableClaims(this.live.claims.items, present);
     const named = this.house.npcs.filter((n) => present.has(n.id) && namedInText(text, n.name)).map((n) => n.id as EntityId);
+    const echo = this.askEchoSource(named.length > 0 ? named : askable.length === 0 ? [...present] : []);
+    if (echo.handled) return echo.changed;
     const asked = named.length > 0 ? new Set(named) : askable[0] ? new Set([askable[0].speaker]) : new Set<EntityId>();
     const theirs = askable.filter((c) => asked.has(c.speaker));
     if (theirs.length === 0 && named.length > 0) { this.claimSourceNote = noRecordNote(this.nameOf(named[0]!)); return false; }
