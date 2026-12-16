@@ -1336,22 +1336,6 @@ def main() -> int:
             # and resize always fit, then wait out the animation. Vault-free, harness-only.
             # The slot system positions via !important transform/inset, so use
             # setProperty(..., 'important') or the reset is silently overridden.
-            page.evaluate("""() => {
-              Object.keys(localStorage)
-                .filter(k => /^(winsize-ow-smoke-window|winpos-ow-smoke-window|orwell-slot-offset:owsmoke)/.test(k))
-                .forEach(k => { try { localStorage.removeItem(k); } catch (_) {} });
-              const el = document.getElementById('ow-smoke-window');
-              if (el) {
-                el.style.setProperty('transform', 'none', 'important');
-                el.style.setProperty('right', 'auto', 'important');
-                el.style.setProperty('bottom', 'auto', 'important');
-                el.style.setProperty('left', '60px', 'important');
-                el.style.setProperty('top', '60px', 'important');
-                el.style.setProperty('width', '320px', 'important');
-                el.style.setProperty('height', '240px', 'important');
-              }
-            }""")
-            page.wait_for_timeout(320)  # let the ow-open transform fully clear before measuring
             # Tolerance-based drag/resize assertions (#783): headless trusted-pointer
             # simulation drifts a few px run-to-run (sub-pixel rounding + frame timing —
             # e.g. a +120px drag lands as +118 or +122, observed flips like x603->602 vs
@@ -1363,6 +1347,29 @@ def main() -> int:
             # opposite-signed, dozens of px from the expected delta). (DRAG_TOL is defined
             # once, above the F2 finale-drag check, and shared by every drag/resize band.)
             DRAG_DX, DRAG_DY = 120, 90  # intended titlebar-drag delta (see loop below)
+            # ORW-1680: the slot engine re-stacks an undragged window (and writes its !important top over the pin above) whenever the engine-status banner shows or clears, and
+            # on a slow runner that lands between the pin and the first read: the window then starts ~145 px lower, hits the bottom clamp, and "moves" 8 px. Measure the
+            # window's start AFTER a settle and re-pin when it is not where it was pinned (three tries). ONLY this setup retries: the drag and its dx/dy check below run once.
+            for _attempt in range(3):
+                page.evaluate("""() => {
+                  Object.keys(localStorage)
+                    .filter(k => /^(winsize-ow-smoke-window|winpos-ow-smoke-window|orwell-slot-offset:owsmoke)/.test(k))
+                    .forEach(k => { try { localStorage.removeItem(k); } catch (_) {} });
+                  const el = document.getElementById('ow-smoke-window');
+                  if (el) {
+                    el.style.setProperty('transform', 'none', 'important');
+                    el.style.setProperty('right', 'auto', 'important');
+                    el.style.setProperty('bottom', 'auto', 'important');
+                    el.style.setProperty('left', '60px', 'important');
+                    el.style.setProperty('top', '60px', 'important');
+                    el.style.setProperty('width', '320px', 'important');
+                    el.style.setProperty('height', '240px', 'important');
+                  }
+                }""")
+                page.wait_for_timeout(320)  # let the ow-open transform fully clear before measuring
+                _start = page.evaluate("document.getElementById('ow-smoke-window').getBoundingClientRect().toJSON()")
+                if abs(_start["y"] - 60) <= 4:
+                    break  # the window is where it was pinned
             kb = page.query_selector("#ow-smoke-window .ow-titlebar").bounding_box()
             page.mouse.move(kb["x"] + 40, kb["y"] + kb["height"] / 2)
             page.mouse.down()

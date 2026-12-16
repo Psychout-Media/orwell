@@ -31,7 +31,8 @@ PROMPT = (
     "You check a Big Brother narrator's reply against the true time of day. You are given NOW (the true part of the day and clock) and the reply's numbered sentences. Judge only the "
     "narrator's own words outside quotation marks. Report a sentence when it places the PRESENT moment in a part of the day that cannot be true at NOW: the light or sky of this "
     "moment (morning light, afternoon sun, evening glow, dusk, night dark, dawn), how far along the day is, or a meal or bedtime that is near. Do not report: a past or later moment, a "
-    "memory, a plan, a hypothetical, a question; words inside quotation marks; a loose phrase that fits NOW; a houseguest's name; an idiom or a figure of speech. If unsure, do not "
+    "memory, a plan, a hypothetical, a question; words inside quotation marks; a loose phrase that fits NOW; a houseguest's name; an idiom or a figure of speech. A sentence that only "
+    "wonders about or asks about a time of day, or uses a time word figuratively for something that is not the light or the hour, states no present time. If unsure, do not "
     "report. Report with the tool only; an empty list when there is nothing.")
 
 TOOL = {"type": "function", "function": {
