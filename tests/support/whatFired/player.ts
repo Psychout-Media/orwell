@@ -237,7 +237,7 @@ export const LATE_NIGHTS = 3;
 export const SOURCE_ASKS = 3;
 export const LATE_NIGHT_BEATS = 12;
 /** ORW-1633 slice 3: the measuring steps a season counts (SeasonRecord.steps). Each is the moment one or more flags act on; the report maps the flags to them. */
-export const MEASURE_STEPS = ["casting-interview", "narrator-read", "post-crown-read", "whereabouts-search", "open-morning", "assurance-heard", "heard-about-me", "doze", "walk-in", "drifted-confront", "liar-ask", "tie-touch", "couch", "private-word"] as const;
+export const MEASURE_STEPS = ["casting-interview", "narrator-read", "post-crown-read", "whereabouts-search", "open-morning", "assurance-heard", "heard-about-me", "doze", "walk-in", "drifted-confront", "liar-ask", "tie-touch", "couch", "private-word", "confide-sentence"] as const;
 export type MeasureStep = (typeof MEASURE_STEPS)[number];
 
 /**
@@ -261,6 +261,9 @@ export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }
   add("talk-break-in", tb?.brokeIn ?? 0);
   add("talk-pull-away", tb?.pulledAway ?? 0);
   add("talk-pull-stayed", tb?.pullStayed ?? 0);
+  const hh = (live as { heardHunches?: { made: number; used: number } } | undefined)?.heardHunches;
+  add("overheard-hunch", hh?.made ?? 0); // ORW-1656: overheard facts a houseguest holds with a heardAbout tag
+  add("overheard-hunch-used", hh?.used ?? 0); // ORW-1656: secret breaks whose subject that tag named
   add("phrase-echo", (live as { phraseEchoed?: string[] } | undefined)?.phraseEchoed?.length ?? 0);
   return rows;
 }
@@ -272,6 +275,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const rnd = mulberry(seed * 7919 + 13);
   const wordRoll = mulberry(seed * 4001 + 53); // ORW-1603: its own stream; drawn only by a measuring run, so every other run draws what it did before
   let word: { npc: string; left: number } | null = null;
+  let confided = false; // ORW-1664: the one fixed sentence the measuring player confides early in week 1
   const roam = mulberry(seed * 6007 + 29); // ORW-1569: its own stream, so a run without roaming draws exactly what it did before
   // the production clock (a fixed-epoch logical play-clock) in BOTH the in-memory and the durable run, so the only difference a comparison can see is the save and the restart
   const mk = (): Runtime => composeRuntime(opts.saveDir ? { saveStore: new FileSaveStore(opts.saveDir), seed } : { seed });
@@ -595,6 +599,19 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     return true;
   };
 
+  /** ORW-1664: once, early in week 1, the player confides one fixed sentence to a houseguest (typed through resolvePlayerMove so the exact words are kept, then recorded as their own secret), so the phrase echo (ORW-52) can come back to them second-hand and the report can show it across seeds. True when it used the turn. */
+  const confideSentence = async (present: string[]): Promise<boolean> => {
+    if (confided || present.length === 0 || week > 1) return false;
+    const npc = present[0]!;
+    const name = ((sess().house?.npcs ?? []) as Array<{ id: string; name: string }>).find((n) => n.id === npc)?.name;
+    if (!name) return false;
+    confided = true;
+    step("confide-sentence");
+    await social("resolvePlayerMove", { text: `Okay, quick. ${name}, I would rather lose the veto than let anyone see my real plan this week. Anyway.` });
+    await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "a private word about the plan", ownSecret: true });
+    return true;
+  };
+
   const talk = async (t: number): Promise<void> => {
     let wa = await read("whereabouts", {});
     if (opts.roams === true && roam() < ROAM_CHANCE) {
@@ -603,6 +620,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     }
     const present: string[] = (wa?.present ?? []).map((x: { id: string }) => x.id).filter((id: string) => id !== "player");
     if (opts.measureMore === true) await measureTurn(t, present);
+    if (opts.measureMore === true && await confideSentence(present)) return;
     if (opts.measureMore === true && await privateWord(present)) return;
     // answer an approach first: a houseguest who came to the player is spoken to (a bonding approach warmly, a probing one carefully)
     const inits = (await read("socialInitiatives", {})) as Array<{ houseguest: { id: string }; motive: string }> | null;
@@ -670,6 +688,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
 
   rec.stopped = "cap";
   let roomWas: { me: string; here: Set<string> } | null = null, hourWas: number | null = null, roomChanges = 0, gameHours = 0;
+  let wanderChanges = 0; const movedBy = new Map<string, string>(); // ORW-1243: the last reason a houseguest was moved by the engine since the last sample (production and a summons are not the house wandering)
   for (; msg < maxMessages && !finished; msg++) {
     await must("noteMessage", { messageId: `m${msg}` }, msg);
     if (opts.saveDir && msg % 10 === 0) await new Promise<void>((r) => setImmediate(r)); // the durable store syncs in the background: let it, or its files pile up in a loop that never yields
@@ -695,11 +714,13 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const out = !!sess().live?.evictionOrder?.includes(sess().house?.player?.id);
     if (out && rec.playerOutWeek === undefined) rec.playerOutWeek = week;
     while (stampedUpTo < evs.length) stamp[stampedUpTo++] = { msg, week, out };
+    { const ss = sess(); if (ss && !ss.__moveTag1243 && typeof ss.engineMoveNpc === "function") { ss.__moveTag1243 = true; const orig = ss.engineMoveNpc.bind(ss); ss.engineMoveNpc = (id: string, to: string, cause: { category?: string }, opts?: unknown) => { const r = orig(id, to, cause, opts); if (r !== false && cause?.category) movedBy.set(id, cause.category); return r; }; } } // ORW-1243: read-only tag of why the engine moved someone; the move itself is untouched (a restart builds a new session, tagged again here)
     { // ORW-1243 (TC-2.3, acceptance 4): entrances and exits of the player's room, and the game hours they happened over; counts only, read off the presence map whatever path moved people
       const me = sess().house?.player?.id, pres = sess().presence as Map<string, string> | undefined, h = sess().inGameAbsHour?.() as number | undefined;
       if (me !== undefined && pres) {
         const here = new Set<string>([...pres].filter(([id, r]) => id !== me && r === pres.get(me)).map(([id]) => id));
-        if (roomWas !== null && roomWas.me === pres.get(me)) for (const id of new Set([...here, ...roomWas.here])) if (here.has(id) !== roomWas.here.has(id)) roomChanges++;
+        if (roomWas !== null && roomWas.me === pres.get(me)) for (const id of new Set([...here, ...roomWas.here])) if (here.has(id) !== roomWas.here.has(id)) { roomChanges++; if (!["show-pacing", "summoned"].includes(movedBy.get(id) ?? "")) wanderChanges++; }
+        movedBy.clear();
         roomWas = { me: pres.get(me) as string, here };
       }
       if (h !== undefined) { if (hourWas !== null && h > hourWas && !out) gameHours += h - hourWas; hourWas = h; } // hours count only while the player is in the house: after an eviction their room changes stop, so spectator hours would dilute the rate
@@ -733,7 +754,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   }
   if (finished) rec.stopped = "finished";
   rec.milestones = milestonesOf(sess().snapshot()?.live ?? {}, finished ? await read("seasonRetrospective", {}) : null, rt.registry.sandboxFor(user).engine.knowledge.knownTo("player" as never));
-  rec.milestones = { ...rec.milestones, "player-room changes": roomChanges, "game hours played": Math.round(gameHours) };
+  rec.milestones = { ...rec.milestones, "player-room changes": roomChanges, "player-room changes wandering": wanderChanges, "game hours played": Math.round(gameHours) };
   await opts.after?.({ sess: sess(), engine: rt.registry.sandboxFor(user).engine, call });
   rec.finished = finished; rec.messages = msg; rec.week = week;
   const evs = events();

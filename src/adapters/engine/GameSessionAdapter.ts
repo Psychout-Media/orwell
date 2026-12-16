@@ -2561,7 +2561,7 @@ export class GameSessionAdapter implements GameSession {
     const room = living.filter((id) => !awake || awake.has(id));
     const seed = this.gameSeed ?? 0;
     // Every fact about a living houseguest, with who holds it and in what words (engine-only; never carried outward).
-    const byFact = new Map<string, { subject: EntityId; held: Array<{ holder: EntityId; content: string; confidence?: number }> }>();
+    const byFact = new Map<string, { subject: EntityId; hunch?: true; held: Array<{ holder: EntityId; content: string; confidence?: number }> }>();
     for (const h of npcs) {
       for (const k of knowledge.knownTo(h)) {
         const subject = k.subject ?? k.heardAbout; // ORW-756: a muffled overheard fragment is a hunch: the secret-break pass alone reads who it was about
@@ -2569,6 +2569,7 @@ export class GameSessionAdapter implements GameSession {
         if (subject === undefined || subject === h || !livingSet.has(subject) || done.has(factId) || factId.startsWith("canary:") || this.secretUsedAs[factId] === "exposed") continue;
         const row = byFact.get(factId) ?? { subject, held: [] };
         if (row.subject === subject && !row.held.some((x) => x.holder === h)) row.held.push({ holder: h, content: k.content, ...(k.confidence !== undefined ? { confidence: k.confidence } : {}) });
+        if (k.subject === undefined && row.subject === subject) row.hunch = true; // ORW-1656: this fact's subject came from the `heardAbout` tag alone
         byFact.set(factId, row);
       }
     }
@@ -2598,6 +2599,7 @@ export class GameSessionAdapter implements GameSession {
       const said = `: ${spoken}`;
       if ((this.record?.events() ?? []).some((e) => e.type === "secret-break" && e.content.endsWith(said) && e.content.startsWith(this.nameOf(subject)))) { (s.secretBreaks ??= []).push(factId); done.add(factId); continue; }
       this.stageSecretBreak(knowledge, { factId, subject, kind, spoken, holders: holders.map((x) => x.holder), room });
+      if (row.hunch) (s.heardHunches ??= { made: 0, used: 0 }).used += 1; // ORW-1656: a break whose subject was named by a heardAbout tag
       (s.secretBreaks ??= []).push(factId);
       if (s.sayItFirst?.factId === factId) delete s.sayItFirst; // ORW-743: the room said it first
       break; // one a night
@@ -6741,7 +6743,7 @@ export class GameSessionAdapter implements GameSession {
     if (ctx.prewarm) this.persist();
     else this.backgroundPersist();
 
-    return { accepted: true, applied };
+    return { accepted: true, applied, ...(layer.orientationProposals ? { orientationProposals: layer.orientationProposals } : {}) };
   }
 
   /**
@@ -10643,7 +10645,7 @@ export class GameSessionAdapter implements GameSession {
   private deferredApproachStale(a: { plan: PlannedAction; hostile: boolean }): boolean {
     const s = this.live, house = this.house, p = a.plan;
     if (!s || !house) return false;
-    const aimed = (p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id);
+    const aimed = (p.goalId || p.nightOwl || p.drawn || p.court) && p.with.includes(house.player.id); // ORW-1671: a court plan is an approach too
     if (aimed) {
       const character = this.agendaView(p.actor)?.character ?? this.agendaCharacterOf(p.actor);
       if (!this.desireClockEnabled || !(a.hostile || this.rel.edge(p.actor, house.player.id).trust >= DESIRE.goalMinTrust) || (character && tieAvoids(character).includes(house.player.id))) return true;
@@ -10665,7 +10667,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.deferredApproachStale(a)) return; // ORW-1629: the reason went stale during the wait: they walk in as a plain visitor, with no goal approach, aimed step or saved line
     const p = a.plan;
     const desire = a.hostile ? "probe" : desireForAction(p.kind);
-    const goalId = p.goalId ? p.goalId : p.nightOwl ? "night-owl" : p.drawn ? "attraction" : undefined;
+    const goalId = p.goalId ? p.goalId : p.nightOwl ? "night-owl" : p.drawn ? "attraction" : p.court ? "court" : undefined; // ORW-1671: the court plan is deferred with its approach too
     if (!goalId) return;
     const g: NonNullable<NonNullable<typeof s.goalApproaches>[string]> = { desire, goalId, hour: this.absHour() }; (s.goalApproaches ??= {})[p.actor] = g;
     if (p.goalId) this.noteAimedStep(p, a.hostile, a.day);
@@ -20335,7 +20337,7 @@ export class GameSessionAdapter implements GameSession {
     if (talkHeld) for (let i = plans.length - 1; i >= 0; i--) {
       const q = plans[i]!;
       if (q.actor === talkHeld.npc ? q.place !== talkHeld.room : this.roomKeptFrom(q.actor, q.place)) plans.splice(i, 1);
-      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { const aimed = (q.goalId || q.nightOwl || q.drawn) && q.with.includes(house.player.id); if (!aimed || approachAllowed(q)) this.deferTalkEntrant(q.actor, aimed ? { plan: q, hostile: hostileAtPlayer(q), day, salt: `${seed}:speech:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}` } : undefined); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
+      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { const aimed = (q.goalId || q.nightOwl || q.drawn || q.court) && q.with.includes(house.player.id); if (!aimed || approachAllowed(q)) this.deferTalkEntrant(q.actor, aimed ? { plan: q, hostile: hostileAtPlayer(q), day, salt: `${seed}:speech:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}` } : undefined); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
     }
     const partnersNow: ReadonlySet<EntityId> = this.minuteMapOn() && playerRoom !== undefined ? this.partnerIdsHere(playerRoom) : new Set<EntityId>(); // S5
     for (const p of plans) {
@@ -28596,6 +28598,11 @@ export class GameSessionAdapter implements GameSession {
   overheardSound(e: HeardScene & { id: string }): string | undefined {
     const lines = this.soundBank[heardTone(e)];
     return lines?.[hashSeed(`${this.gameSeed ?? ""}:overheard-sound:${e.id}`) % lines.length];
+  }
+
+  /** ORW-1656: an overheard fact was kept for a houseguest with its `heardAbout` tag (counted for the what-fired report only). */
+  noteHeardHunch(): void {
+    if (this.live) (this.live.heardHunches ??= { made: 0, used: 0 }).made += 1;
   }
 
   /** ORW-1526: what carries from that scene (see `overheardGist`): the speaker's public voice and a closed-door room decide how much. */

@@ -1,0 +1,260 @@
+{
+ "about": "ORW-1604: hand-labelled player messages for the reading call's typed `privateAbout` field: when the player asks ONE houseguest for a private word and says the word is ABOUT one other houseguest, `privateAbout` is that houseguest's id (roster order Alpha=npc:1 ... Foxtrot=npc:6). null for a near miss: a private ask with no third houseguest named, or one that is mentioned only in passing, as a condition, a warning or a question about something else, a houseguest named that is not what the word is about, or no private ask (said openly, or a question). Written fresh, roles only, no save content.",
+ "rows": [
+  {
+   "text": "\"Role Alpha, can I talk to you in private about Role Charlie?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": "npc:3"
+  },
+  {
+   "text": "\"Got a minute, Role Bravo? Just us. It's about Role Delta.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": "npc:4"
+  },
+  {
+   "text": "\"Role Echo, can we talk alone? I need to ask you something about Role Alpha.\"",
+   "roles": [
+    "Role Echo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": "npc:1"
+  },
+  {
+   "text": "\"Come with me, Role Delta, I want a private word about Role Foxtrot.\"",
+   "roles": [
+    "Role Delta",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": "npc:6"
+  },
+  {
+   "text": "\"Role Charlie, pull up a chair. Somewhere quiet. It is about Role Bravo.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": "npc:2"
+  },
+  {
+   "text": "\"Can I steal you for a second, Role Foxtrot? Away from everyone. It is about Role Echo.\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": "npc:5"
+  },
+  {
+   "text": "\"Role Bravo, a word in private? I keep hearing things about Role Alpha.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": "npc:1"
+  },
+  {
+   "text": "\"Role Alpha, can we talk privately? I want your read on Role Delta before the vote.\"",
+   "roles": [
+    "Role Alpha",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": "npc:4"
+  },
+  {
+   "text": "\"Role Charlie, can I talk to you in private?\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Role Bravo, let us find somewhere quiet. I want to tell you about my week.\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Can we talk alone, Role Delta? It is about the vote on Thursday.\"",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Role Echo, a private word? It is about us, and whether we are really good.\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Role Alpha, come to the bedroom with me, I want to talk about the game.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Role Foxtrot, can I talk to you in private? Role Bravo already knows, so you can speak freely.\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Role Charlie, can we talk alone? Do not tell Role Delta I asked.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"I was just talking with Role Bravo. Role Alpha, got a minute for a private chat about the competition?\"",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Role Delta, can I talk to you about Role Echo?\" (said out loud, in front of the room, with no wish for privacy)",
+   "roles": [
+    "Role Delta",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"What did Role Charlie say about Role Alpha in the kitchen?\"",
+   "roles": [
+    "Role Charlie",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Role Echo, I am not going to talk about Role Foxtrot with you, but can we talk alone?\"",
+   "roles": [
+    "Role Echo",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  },
+  {
+   "text": "\"Role Bravo, privately, I think Role Charlie is the one to watch. What do you think of that?\"",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ],
+   "privateAbout": null
+  }
+ ]
+}
