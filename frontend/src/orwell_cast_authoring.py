@@ -1780,6 +1780,10 @@ _BB_RE = re.compile(r"\bBig[ -]Brother\b", re.I)
 _AGE_FORMS = (
     re.compile(r"\b(\d{2})(?:[- ]years?[- ]old)\b", re.I),
     re.compile(r"\b(?:aged?|age:)\s+(\d{2})\b", re.I),
+    # ORW-431: the plain forms the 40-cast stale-writer test found uncaught: a pronoun then "is/are/turned/turns N" ("They are 75", "she turned 40"), and a name then the age between commas
+    # ("Dana, 61, runs the bar"). The subject is a pronoun only (another named person's age is never rewritten) and units are excluded, so "the house is 30 feet" is no age; a number under 18 never reaches here (the caller keeps only 18 and over).
+    re.compile(r"\b(?:he|she|they)\s+(?:is|are|turned|turns)\s+(?:now\s+)?(\d{2})\b(?!\s*(?:%|percent|miles?|minutes?|hours?|days?|weeks?|months?|feet|foot|pounds?|lbs|people|times|points|to\b|of\b))", re.I),
+    re.compile(r"(?<=[a-z]),\s+(\d{2}),\s"),
 )
 _AT_AGE_RE = re.compile(r"\b(at\s+)(\d{2})\b(?=\s*[,.;)]|\s+(?:she|he|they|her|his|their|and|when|after)\b)", re.I)
 _AT_AGE_WINDOW = 3  # "at N" is also how a past life event is told ("at 19 he joined"): only a number this close to the card age is read as the age
