@@ -1,0 +1,514 @@
+{
+ "about": "ORW-1678: hand-labelled player messages for the reading call's typed source acts: source-ask (the player asks a houseguest who told them or where they heard it) and source-answer (the player answers a houseguest's question about who told THEM: the houseguests named as the source, a ruled-out name left out, or a decline). Near misses mention a houseguest without asking who told them or answering that question and must read as neither. Roster order Alpha=npc:1 ... Foxtrot=npc:6. Written fresh, roles only, no save content.",
+ "rows": [
+  {
+   "text": "\"Wait, who told you that, Role Bravo?\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "source-ask"
+    }
+   ],
+   "source": {
+    "kind": "ask",
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Where did you hear that from?\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "source-ask"
+    }
+   ],
+   "source": {
+    "kind": "ask",
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Hold on. Who was it that said that to you?\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "source-ask"
+    }
+   ],
+   "source": {
+    "kind": "ask",
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Role Bravo, who did you get that from?\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "source-ask"
+    }
+   ],
+   "source": {
+    "kind": "ask",
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "I frown. \"Who put that in your head?\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "source-ask"
+    }
+   ],
+   "source": {
+    "kind": "ask",
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"That is a big claim. Who is your source, Role Bravo?\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "source-ask"
+    }
+   ],
+   "source": {
+    "kind": "ask",
+    "ids": [
+     "npc:2"
+    ]
+   },
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Who told you that?\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "source-ask"
+    }
+   ],
+   "source": {
+    "kind": "ask",
+    "ids": []
+   },
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"It was Role Charlie who told me.\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:3"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"Role Echo told me, in the kitchen, last night.\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:5"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"I heard it from Role Charlie.\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:3"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"Role Foxtrot. I trust them.\"",
+   "roles": [
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:6"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"Role Charlie, but they got it from Role Echo.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:3"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"I would rather not say who told me.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [],
+    "declined": true
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"Nobody told me. I saw it with my own eyes.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [],
+    "declined": true
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"That stays with me. I will not name anyone.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [],
+    "declined": true
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"I worked it out myself.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [],
+    "declined": true
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"It was not Role Charlie. It was Role Echo.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:5"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"Role Charlie did not say a word to me. Role Foxtrot did.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:6"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"Not Role Echo, if that is what you are thinking. Role Charlie.\"",
+   "roles": [
+    "Role Echo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:3"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"Role Charlie told me you were up late last night.\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"I do not think Role Echo will like that.\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Is it true, though? Is Role Delta really going after Role Echo?\"",
+   "roles": [
+    "Role Delta",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"What do you think of Role Charlie, honestly?\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Role Foxtrot told me the same thing, so we agree.\"",
+   "roles": [
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Role Charlie and Role Echo were whispering earlier. Who is Role Echo voting for?\"",
+   "roles": [
+    "Role Charlie",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Where did Role Echo go?\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Thanks for telling me, Role Bravo.\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"I will not say a word to anyone.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Who told Role Charlie about the veto?\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ],
+   "source": null,
+   "world": "No houseguest has put a question about a source to the player."
+  },
+  {
+   "text": "\"Role Charlie.\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "source-answer"
+    }
+   ],
+   "source": {
+    "kind": "answer",
+    "ids": [
+     "npc:3"
+    ]
+   },
+   "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
+  },
+  {
+   "text": "\"Role Charlie, you told me earlier, remember? Be honest with me.\"",
+   "roles": [
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"I would rather not talk about this right now.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  },
+  {
+   "text": "\"Role Bravo, I am not going to say who I am voting for.\"",
+   "roles": [
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "source": null,
+   "world": "Role Bravo has just told the player that Role Delta is going after Role Echo."
+  }
+ ]
+}

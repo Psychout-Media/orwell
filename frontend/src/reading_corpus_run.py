@@ -97,7 +97,7 @@ def gate_pass(changing: list, wrong_commits: int, p95_ms: float, rows: int) -> b
     return bool(total and rows and correct / total >= 0.95 and wrong_commits / rows <= 0.02 and p95_ms <= 2000)
 
 
-async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False, social: bool = False, stay: bool = False, about: bool = False, promise: bool = False, statement: bool = False) -> dict:
+async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False, social: bool = False, stay: bool = False, about: bool = False, source: bool = False, promise: bool = False, statement: bool = False) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
     from src import reading_baseline, reading_confirm
@@ -194,6 +194,9 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
     if about:  # ORW-1604: the private-about rows are scored by the typed `privateAbout` alone (the labelled id, or none), not by the first act
         sc = corpus.about_score_rows(rows, [r["proposals"] for r, _ms in results])
         correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+    if source:  # ORW-1678: the source rows are scored by the typed source act alone (kind, named ids, decline), not by the first act
+        sc = corpus.source_score_rows(rows, [r["proposals"] for r, _ms in results])
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
     if statement:  # ORW-781: the claim rows are scored by the typed `statement` alone (exactly the labelled one, or none), not by the first act
         sc = corpus.statement_score_rows(rows, [r["proposals"] for r, _ms in results])
         correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
@@ -262,6 +265,7 @@ async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
                 "social": await run(0, call=call, rows=_corpus().social_rows(), model_override=model, confirm=conf, baseline=base, social=True),
                 "stay": await run(0, call=call, rows=_corpus().stay_rows(), model_override=model, confirm=conf, baseline=base, stay=True),
                 "about": await run(0, call=call, rows=_corpus().about_rows(), model_override=model, confirm=conf, baseline=base, about=True),
+                "source": await run(0, call=call, rows=_corpus().source_rows(), model_override=model, confirm=conf, baseline=base, source=True),
                 "promise": await run(0, call=call, rows=_corpus().promise_rows(), model_override=model, confirm=conf, baseline=base, promise=True),
                 "statement": await run(0, call=call, rows=_corpus().statement_rows(), model_override=model, confirm=conf, baseline=base, statement=True)}  # ORW-781: the claim rows, reported separately; a statement on a question or hypothetical is a wrong commit. # ORW-899: the 35 promise rows, reported separately (bare reassurances that must be recorded; chatter, hedges and conditions that must not); ORW-1604: the 20 private-about rows, reported separately; ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts                "statement": await run(0, call=call, rows=_corpus().statement_rows(), model_override=model, confirm=conf, baseline=base, statement=True)}  # ORW-781: the claim rows, reported separately; a statement on a question or hypothetical is a wrong commit. ORW-1604: the 20 private-about rows, reported separately; ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts
     return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)

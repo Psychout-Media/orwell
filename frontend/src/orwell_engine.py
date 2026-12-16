@@ -2636,7 +2636,27 @@ def last_pending(user=None):
     return _LAST_PENDING.get(user or "")
 
 
-async def resolve_player_move(text: str, idempotency_key: str | None = None, user: str | None = None, previous_reply: str | None = None, skip: list | None = None, max_legs: int | None = None, bed: dict | None = None) -> dict:
+_SOURCE_READ: dict = {}  # ORW-1678: user -> (client message id, the reading's source ask/answer for that message)
+
+
+def note_source_read(user: str | None, client_msg_id: str | None, source: dict | None) -> None:
+    """ORW-1678 (0151): the turn's reading said what the player did about a source (`ask`, `answer` or `none`). The engine's text resolvers for THIS message (the `move:<id>` call) are handed it, so they read
+    no words for a source. A message with no reading leaves nothing here and the engine reads the words as before."""
+    key = user or ""
+    if client_msg_id and isinstance(source, dict):
+        _SOURCE_READ[key] = (str(client_msg_id), source)
+    else:
+        _SOURCE_READ.pop(key, None)
+
+
+def _source_for(user: str | None, idempotency_key: str | None) -> dict | None:
+    got = _SOURCE_READ.get(user or "")
+    if got and idempotency_key and idempotency_key == f"move:{got[0]}":
+        return got[1]
+    return None
+
+
+async def resolve_player_move(text: str, idempotency_key: str | None = None, user: str | None = None, previous_reply: str | None = None, skip: list | None = None, max_legs: int | None = None, bed: dict | None = None, source: dict | None = None) -> dict:
     """ORW-419 (intent-first moves): ask the engine to resolve the PLAYER'S OWN move from their message text, BEFORE the
     narrator runs. The engine parses the words, moves the player through the same code as ``moveTo`` (a comp/ceremony pin
     refuses it in fiction) and records the Vault-free ``playerMove`` ``{from, to}`` / ``{refused, reason}`` on the turn
@@ -2652,6 +2672,10 @@ async def resolve_player_move(text: str, idempotency_key: str | None = None, use
     if bed:  # ORW-1659: the turn's reading made this bed claim (a bedroom id, a single/double when said): the engine reads no bed intent from the words when it is present
         args["bed"] = ({"kind": bed["ask"], "who": str(bed.get("who"))} if bed.get("ask") in ("swap", "near") else  # ORW-1666: a swap ask or a bed near a houseguest, by id
                        {"kind": "claim", "room": str(bed.get("room")), **({"prefer": bed["prefer"]} if bed.get("prefer") in ("single", "double") else {})})
+    source = source if source is not None else _source_for(user, idempotency_key)
+    if isinstance(source, dict) and source.get("kind") in ("ask", "answer", "none"):  # ORW-1678: what the reading made of the player's words about a source; the engine reads no words for it when present
+        args["source"] = ({"kind": "ask", "who": [str(x) for x in (source.get("who") or [])]} if source["kind"] == "ask" else
+                          {"kind": "answer", "named": [str(x) for x in (source.get("named") or [])], **({"declined": True} if source.get("declined") else {})} if source["kind"] == "answer" else {"kind": "none"})
     if max_legs is not None:  # ORW-1135: the act-first caller caps the legs of the search it commits (and takes the 'right here' result for a target already in the room)
         args["maxLegs"] = int(max_legs)
     return await _call("resolvePlayerMove", args, user=user)

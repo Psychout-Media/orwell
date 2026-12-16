@@ -814,7 +814,7 @@ async def decide(text: str, rooms, *, ctx: dict, fence: str, room_note: str = ""
 
 # ── ORW-1649: the act-first answer taken from the turn's ONE reading call (no second model round) ─────────────────────────────
 #: Reading kinds that are speech or a social act with its own door (`reading_dispose`, `summon_call`, the hang-out): they carry no act-first tool, and never cancel one beside them (a noAction would).
-_READING_NO_TOOL = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "ask-privacy", "listen-in", "interrupt", "call-over", "other"})
+_READING_NO_TOOL = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "ask-privacy", "listen-in", "interrupt", "call-over", "source-ask", "source-answer", "other"})
 
 
 def calls_from_reading(proposals: Any, *, ctx: dict, roster: dict) -> list:

@@ -330,6 +330,52 @@ def about_score_rows(rs: list, proposals: list) -> dict:
     return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
 
 
+SOURCE_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1678_source.json")
+
+
+def source_rows() -> list:
+    """ORW-1678: the labelled rows for the reading's source acts (`source-ask`, `source-answer`) and the near misses (a houseguest mentioned, no source asked or answered) that must read as neither."""
+    with open(SOURCE_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def _source_read(props) -> dict | None:
+    """What the engine would be handed for these proposals (the same rule as `reading_dispose.source_from`, ids kept as read): the first source act, else none."""
+    for p in props or []:
+        if isinstance(p, dict) and p.get("kind") in ("source-ask", "source-answer"):
+            ids = sorted({i for i in ((p.get("targets") or {}).get("ids") or []) if isinstance(i, str)})
+            return {"kind": "ask", "ids": ids} if p["kind"] == "source-ask" else {"kind": "answer", "ids": ids, **({"declined": True} if p.get("declined") is True else {})}
+    return None
+
+
+def source_score_rows(rs: list, proposals: list) -> dict:
+    """A row is right when the reading's source act is exactly the label: the kind, for an answer the named ids and the decline flag, for an ask the asked ids when the row names them; a row labelled null is right when there is none. A wrong commit is any source act on a row
+    that is not labelled with it, or a different kind, other ids or a different decline: the engine would read that as the player's answer or ask. Row numbers only."""
+    correct, wrong, missed = 0, [], []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said, want = _source_read(props), r.get("source")
+        if want is None:
+            ok = said is None
+        elif said is None:
+            ok = False
+        elif want["kind"] == "ask":
+            ok = said["kind"] == "ask" and (not want["ids"] or said["ids"] == sorted(want["ids"]))
+        else:
+            ok = said["kind"] == "answer" and said["ids"] == sorted(want["ids"]) and bool(said.get("declined")) == bool(want.get("declined"))
+        correct += ok
+        if said is not None and not ok:
+            wrong.append(i)
+        elif said is None and want is not None:
+            missed.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+
+
+def source_score(read) -> dict:
+    """`read(row) -> proposals`. See `source_score_rows`."""
+    rs = source_rows()
+    return source_score_rows(rs, [read(r) for r in rs])
+
+
 def about_score(read) -> dict:
     """`read(row) -> proposals`. See `about_score_rows`."""
     rs = about_rows()
