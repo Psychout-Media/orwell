@@ -943,6 +943,8 @@ export function renderGameContext(view: GameStateView): string {
     }
     return lines.join("\n");
   }
+  // ORW-1663: the Day-1 curiosity needle, dealt by the engine (seeded; generic, Vault-free). The standing needle rule above says how to voice it.
+  const needleLine = view.curiosityNeedle ? [`- THE CURIOSITY NEEDLE for this season (tease it ONCE, in your own words, never recite it; it names no one): ${view.curiosityNeedle}`] : [];
   // B61: each ACTIVE houseguest's curated public facets ride along — the voice anchor the
   // model narrates from (seed-stable, so voices stay consistent across the whole season).
   // The departed are name + seat only; their voices return at the finale via the jury.
@@ -1427,6 +1429,7 @@ export function renderGameContext(view: GameStateView): string {
     ...presentKnowledgeLines,
     ...discretionLines,
     ...premiereLines,
+    ...needleLine, // ORW-1663: only through the premiere (the view carries it only then)
     ...(view.napOpen ? ["- NAP (open now): if the player naps or lies down, call nap {hours} (0.5-3 from their words, else 1). An event wakes them; if refused, voice the `why`. On waking, voice only the WHILE YOU SLEPT line."] : []),
     ...(view.houseMeeting ? [`- HOUSE MEETING (engine truth; the player is in the room and heard it): ${houseMeetingLine(view.houseMeeting)}.${view.houseMeeting.answer === undefined ? "" : " Voice the accusation and the answer as the speakers' own words; do not say whether either is true, why the caller called it, or how anyone took it."}`] : []),
     // ORW-743 (0204 part 2): ONE bit - people are talking about the player. Never what, who or how many; the player may get ahead of it in their own words, never the narrator's.

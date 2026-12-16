@@ -106,4 +106,6 @@ export interface WorldAvoid {
   eventLines?: string[];
   /** The move-in zeitgeist lines (and mood) the previous season(s) drew; the next season's draw moves on to lines they did not use. */
   zeitgeistItems?: string[];
+  /** The Day-1 curiosity needle line(s) the previous season(s) were dealt; the next season's draw moves on past them. */
+  curiosityNeedles?: string[];
 }
