@@ -21,3 +21,8 @@ def test_a_promise_kind_act_that_records_nothing_is_no_commit():
 def test_other_kinds_are_scored_as_before():
     assert rcr._would_commit({"kind": "pitch"}, rcr.DISPOSED_SOCIAL) is True
     assert rcr._would_commit({"kind": "talk"}, rcr.DISPOSED_SOCIAL) is False
+
+
+def test_the_old_kind_only_signal_stays_visible_as_its_own_field():
+    src = open(rcr.__file__, encoding="utf-8").read()
+    assert '"kindOnlyMisreads": kind_only' in src and "ORW-899: promise-kind reads" in src
