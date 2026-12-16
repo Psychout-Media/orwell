@@ -12,7 +12,10 @@
     }
    ],
    "asksToStay": true,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "altKinds": [
+    "ask-privacy"
+   ]
   },
   {
    "text": "\"Wait, stay. I'm not done talking to you.\"",
@@ -23,7 +26,10 @@
     }
    ],
    "asksToStay": true,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "altKinds": [
+    "ask-privacy"
+   ]
   },
   {
    "text": "\"Role Alpha, you are staying right here. That is not up for discussion.\"",
@@ -98,7 +104,10 @@
     }
    ],
    "asksToStay": true,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "altKinds": [
+    "ask-privacy"
+   ]
   },
   {
    "text": "\"Stay out of it, Role Bravo. This is between me and Role Alpha.\"",

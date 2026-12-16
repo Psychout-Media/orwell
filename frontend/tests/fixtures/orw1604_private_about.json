@@ -12,7 +12,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": "npc:3"
+   "privateAbout": "npc:3",
+   "private": true
   },
   {
    "text": "\"Got a minute, Role Bravo? Just us. It's about Role Delta.\"",
@@ -25,7 +26,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": "npc:4"
+   "privateAbout": "npc:4",
+   "private": true
   },
   {
    "text": "\"Role Echo, can we talk alone? I need to ask you something about Role Alpha.\"",
@@ -38,7 +40,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": "npc:1"
+   "privateAbout": "npc:1",
+   "private": true
   },
   {
    "text": "\"Come with me, Role Delta, I want a private word about Role Foxtrot.\"",
@@ -51,7 +54,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": "npc:6"
+   "privateAbout": "npc:6",
+   "private": true
   },
   {
    "text": "\"Role Charlie, pull up a chair. Somewhere quiet. It is about Role Bravo.\"",
@@ -64,7 +68,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": "npc:2"
+   "privateAbout": "npc:2",
+   "private": true
   },
   {
    "text": "\"Can I steal you for a second, Role Foxtrot? Away from everyone. It is about Role Echo.\"",
@@ -77,7 +82,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": "npc:5"
+   "privateAbout": "npc:5",
+   "private": true
   },
   {
    "text": "\"Role Bravo, a word in private? I keep hearing things about Role Alpha.\"",
@@ -90,7 +96,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": "npc:1"
+   "privateAbout": "npc:1",
+   "private": true
   },
   {
    "text": "\"Role Alpha, can we talk privately? I want your read on Role Delta before the vote.\"",
@@ -103,7 +110,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": "npc:4"
+   "privateAbout": "npc:4",
+   "private": true
   },
   {
    "text": "\"Role Charlie, can I talk to you in private?\"",
@@ -115,7 +123,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"Role Bravo, let us find somewhere quiet. I want to tell you about my week.\"",
@@ -127,7 +136,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"Can we talk alone, Role Delta? It is about the vote on Thursday.\"",
@@ -139,7 +149,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"Role Echo, a private word? It is about us, and whether we are really good.\"",
@@ -151,7 +162,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"Role Alpha, come to the bedroom with me, I want to talk about the game.\"",
@@ -163,7 +175,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"Role Foxtrot, can I talk to you in private? Role Bravo already knows, so you can speak freely.\"",
@@ -176,7 +189,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"Role Charlie, can we talk alone? Do not tell Role Delta I asked.\"",
@@ -189,7 +203,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"I was just talking with Role Bravo. Role Alpha, got a minute for a private chat about the competition?\"",
@@ -202,7 +217,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"Role Delta, can I talk to you about Role Echo?\" (said out loud, in front of the room, with no wish for privacy)",
@@ -241,7 +257,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   },
   {
    "text": "\"Role Bravo, privately, I think Role Charlie is the one to watch. What do you think of that?\"",
@@ -254,7 +271,8 @@
      "kind": "call-over"
     }
    ],
-   "privateAbout": null
+   "privateAbout": null,
+   "private": true
   }
  ]
 }

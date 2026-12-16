@@ -67,7 +67,7 @@ def _matches(proposals: list, row: dict) -> bool:
         if t.get("ids") and want.get("room") and want["room"] != (row.get("here") or HERE) and t.get("room") == want["room"]:
             return True
     if got.get("kind") != want["kind"]:
-        return False
+        return got.get("kind") in (row.get("altKinds") or ())   # ORW-1604: a row whose message is fairly read two ways lists the other kind(s) it also accepts (a label, never a rule)
     return want.get("room") is None or (got.get("targets") or {}).get("room") == want["room"]
 
 
