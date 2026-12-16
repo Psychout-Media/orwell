@@ -753,6 +753,9 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
             kind_word = {"single": "single ", "double": "double "}.get(args.get("kind"), "")
             r = await engine.resolve_player_move(f"I take a {kind_word}bed in {room_word}.", f"actfirst-bed:{msgid}:{len(done)}", user=user, bed={"room": args["room"], "prefer": args.get("kind")})  # ORW-1659: the reading's claim goes as a claim; the sentence only carries the move seam
             ok = isinstance(r, dict)
+        elif tool == "bedAsk":  # ORW-1666: the reading's swap ask / bed near a houseguest goes as a structured ask; the sentence only carries the move seam
+            r = await engine.resolve_player_move(f"I ask {args['name']} about a bed.", f"actfirst-bed:{msgid}:{len(done)}", user=user, bed={"ask": args["ask"], "who": args["who"]})
+            ok = isinstance(r, dict)
         elif tool == "follow":  # ORW-1520: the engine walks the player after them (where they are heading, else where they are)
             r = await engine.search_for_houseguest(args["id"], af.SEARCH_MAX_LEGS, idempotency_key=f"reading-follow:{client_msg_id}" if client_msg_id else None, user=user, follow=True)
             sr = r.get("search") if isinstance(r, dict) and isinstance(r.get("search"), dict) else None

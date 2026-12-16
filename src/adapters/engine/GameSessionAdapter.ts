@@ -11836,7 +11836,11 @@ export class GameSessionAdapter implements GameSession {
   private bedIntentOf(text: string, given?: ResolvePlayerMoveReq["bed"]): ReturnType<typeof parsePlayerBedIntent> {
     if (!this.house) return null;
     // ORW-1659: the turn's reading made the claim (a bedroom it named by meaning): that IS the intent. Only a real bedroom counts; nothing is read from the words.
-    if (given) return BEDROOM_LAYOUT.some((r) => r.room === given.room) ? { kind: "claim", room: given.room as Room, ...(given.prefer ? { prefer: given.prefer } : {}) } : null;
+    if (given) {
+      if (given.kind === "claim") return BEDROOM_LAYOUT.some((r) => r.room === given.room) ? { kind: "claim", room: given.room as Room, ...(given.prefer ? { prefer: given.prefer } : {}) } : null;
+      // ORW-1666: a swap ask or a bed near a houseguest, by id: only a living houseguest counts
+      return this.house.npcs.some((n) => n.id === given.who && this.livingIds().includes(n.id)) ? { kind: given.kind, who: given.who as EntityId } : null;
+    }
     const living = new Set(this.livingIds());
     const theme = this.live?.houseTheme;
     const aliases = themedRoomAliases(theme);

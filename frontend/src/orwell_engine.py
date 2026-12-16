@@ -2650,7 +2650,8 @@ async def resolve_player_move(text: str, idempotency_key: str | None = None, use
     if skip:  # ORW-1014: the act-first round already decided this message's move and/or bed claim; the other resolvers in the seam still run
         args["skip"] = [str(x) for x in skip if x in ("move", "bed")]
     if bed:  # ORW-1659: the turn's reading made this bed claim (a bedroom id, a single/double when said): the engine reads no bed intent from the words when it is present
-        args["bed"] = {"kind": "claim", "room": str(bed.get("room")), **({"prefer": bed["prefer"]} if bed.get("prefer") in ("single", "double") else {})}
+        args["bed"] = ({"kind": bed["ask"], "who": str(bed.get("who"))} if bed.get("ask") in ("swap", "near") else  # ORW-1666: a swap ask or a bed near a houseguest, by id
+                       {"kind": "claim", "room": str(bed.get("room")), **({"prefer": bed["prefer"]} if bed.get("prefer") in ("single", "double") else {})})
     if max_legs is not None:  # ORW-1135: the act-first caller caps the legs of the search it commits (and takes the 'right here' result for a target already in the room)
         args["maxLegs"] = int(max_legs)
     return await _call("resolvePlayerMove", args, user=user)

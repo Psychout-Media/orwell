@@ -248,6 +248,10 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str], company: Op
             if not room:
                 return None
             acts.append(("claimBed", {"room": room, "kind": "any"}))
+        elif kind in ("swap-bed", "bed-near"):  # ORW-1666: a swap ask or a bed near ONE houseguest on the roster; the engine decides, the owner answers from how they feel
+            if len(ids) != 1 or ids[0] not in roster:
+                return None
+            acts.append(("bedAsk", {"who": ids[0], "ask": "swap" if kind == "swap-bed" else "near", "name": roster[ids[0]]}))
         elif kind == "call-over":
             continue  # ORW-1300: the summon rule's (`summon_call`), after the player's own act
         else:  # anything new: not this slice's
