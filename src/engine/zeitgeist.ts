@@ -128,7 +128,13 @@ const MOOD_POOL: readonly string[] = [
 ];
 
 /** A seeded sample of `n` distinct items from a pool (order-stable; never exceeds the pool). */
-function sample(pool: readonly string[], n: number, rng: RandomnessSource): string[] {
+function sample(pool: readonly string[], n: number, rng: RandomnessSource, avoid?: ReadonlySet<string>): string[] {
+  // ORW-509: lines the previous season(s) used go behind the fresh ones; the draw stays inside the fresh set while it can still fill `n`. No `avoid` ⇒ the pool as given (byte-identical).
+  if (avoid && avoid.size > 0) {
+    const fresh = pool.filter((l) => !avoid.has(l));
+    if (fresh.length >= n) pool = fresh;
+    else pool = [...fresh, ...pool.filter((l) => avoid.has(l))];
+  }
   const idx = pool.map((_, i) => i);
   // Partial Fisher–Yates over the index list (deterministic under the seeded rng).
   for (let i = 0; i < Math.min(n, idx.length); i++) {
@@ -149,6 +155,8 @@ export interface BuildWorldSnapshotOpts {
   lagDays?: number;
   /** The fail-soft tier (§8): defaults to `model-framed` (the deterministic, no-live-search build). */
   source?: ZeitgeistSource;
+  /** ORW-509: the previous season(s)' drawn lines and mood (explicit input, default empty); the draw moves on to lines they did not use. */
+  avoid?: readonly string[];
 }
 
 /**
@@ -170,7 +178,9 @@ export function buildWorldSnapshot(opts: BuildWorldSnapshotOpts): WorldSnapshot 
   }
   // A dedicated, isolated sub-stream — NEVER the shared house/competition stream (#338).
   const rng = new SeededRandom(hashSeed(`${opts.seed}:zeitgeist`));
-  const draw = (slice: ZeitgeistSlice): string[] => sample(POOLS[slice], ZEITGEIST.itemsPerSlice, rng);
+  const skip = new Set(opts.avoid ?? []);
+  const draw = (slice: ZeitgeistSlice): string[] => sample(POOLS[slice], ZEITGEIST.itemsPerSlice, rng, skip);
+  const moods = skip.size > 0 && MOOD_POOL.some((m) => !skip.has(m)) ? MOOD_POOL.filter((m) => !skip.has(m)) : MOOD_POOL;
   return {
     capturedFor: opts.capturedFor, capturedAt, lagDays, source,
     slices: {
@@ -179,7 +189,7 @@ export function buildWorldSnapshot(opts: BuildWorldSnapshotOpts): WorldSnapshot 
       sports: draw("sports"),
       news: draw("news"),
       internet: draw("internet"),
-      mood: MOOD_POOL[rng.int(MOOD_POOL.length)]!,
+      mood: moods[rng.int(moods.length)]!,
     },
   };
 }

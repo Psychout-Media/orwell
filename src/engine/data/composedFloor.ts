@@ -104,4 +104,6 @@ export interface WorldAvoid {
   houseThemes?: string[];
   /** House-event lines (without the week stamp) used by the previous season(s). */
   eventLines?: string[];
+  /** The move-in zeitgeist lines (and mood) the previous season(s) drew; the next season's draw moves on to lines they did not use. */
+  zeitgeistItems?: string[];
 }
