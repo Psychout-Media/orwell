@@ -218,6 +218,9 @@ export const LEVER_PROBES = ["makeDeal", "makeDeal", "makeDeal", "accuseTie", "a
 /** ORW-1575: the nightly report's extra seeds, played by the social player (`active`) because that player reached the end in them. A game change can move them; the report's weeks-with-the-player line shows it. */
 export const ACTIVE_SEEDS: readonly number[] = [12, 30];
 
+/** ORW-1603 (`measureMore`): how often (per talk turn) the player asks someone for a private word, and how many of the next talk turns it keeps talking to them there (a break-in needs the word to last). Its own stream. */
+export const PRIVATE_WORD_CHANCE = 0.06;
+export const PRIVATE_WORD_TURNS = 6;
 /** ORW-1569: how often (per talk turn) a roaming player goes next door. */
 export const ROAM_CHANCE = 0.15;
 /** ORW-1633 (`measureMore`): every Nth talk turn reads what the narrator is handed; every Mth asks the house where someone out of view is. */
@@ -234,7 +237,7 @@ export const LATE_NIGHTS = 3;
 export const SOURCE_ASKS = 3;
 export const LATE_NIGHT_BEATS = 12;
 /** ORW-1633 slice 3: the measuring steps a season counts (SeasonRecord.steps). Each is the moment one or more flags act on; the report maps the flags to them. */
-export const MEASURE_STEPS = ["casting-interview", "narrator-read", "post-crown-read", "whereabouts-search", "open-morning", "assurance-heard", "heard-about-me", "doze", "walk-in", "drifted-confront", "liar-ask", "tie-touch", "couch"] as const;
+export const MEASURE_STEPS = ["casting-interview", "narrator-read", "post-crown-read", "whereabouts-search", "open-morning", "assurance-heard", "heard-about-me", "doze", "walk-in", "drifted-confront", "liar-ask", "tie-touch", "couch", "private-word"] as const;
 export type MeasureStep = (typeof MEASURE_STEPS)[number];
 
 /**
@@ -267,6 +270,8 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const maxMessages = opts.maxMessages ?? 40000, advEvery = opts.advanceEvery ?? 6, talkEvery = opts.talkEvery ?? 2, sampleEvery = opts.sampleEvery ?? 25;
   const user = opts.user ?? `wf-${seed}`;
   const rnd = mulberry(seed * 7919 + 13);
+  const wordRoll = mulberry(seed * 4001 + 53); // ORW-1603: its own stream; drawn only by a measuring run, so every other run draws what it did before
+  let word: { npc: string; left: number } | null = null;
   const roam = mulberry(seed * 6007 + 29); // ORW-1569: its own stream, so a run without roaming draws exactly what it did before
   // the production clock (a fixed-epoch logical play-clock) in BOTH the in-memory and the durable run, so the only difference a comparison can see is the save and the restart
   const mk = (): Runtime => composeRuntime(opts.saveDir ? { saveStore: new FileSaveStore(opts.saveDir), seed } : { seed });
@@ -574,6 +579,22 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     }
   };
 
+  /** ORW-1603: now and then the player asks someone for a private word (askToTalkAlone) and keeps talking to them there for a few turns, as a real player does, so a break-in on a private word can come. True when it used the turn. */
+  const privateWord = async (present: string[]): Promise<boolean> => {
+    if (word && word.left > 0 && present.includes(word.npc)) {
+      word.left--;
+      await social("recordInteraction", { initiator: "player", witnessSet: ["player", word.npc], content: "we keep our voices down and talk it through", kind: "strategy" });
+      return true;
+    }
+    word = null;
+    if (present.length === 0 || wordRoll() >= PRIVATE_WORD_CHANCE) return false;
+    const npc = present[Math.floor(wordRoll() * present.length)]!;
+    step("private-word");
+    const r = await social("askToTalkAlone", { npcId: npc });
+    if (r && r.accepted !== false && typeof r.refused !== "string") word = { npc, left: PRIVATE_WORD_TURNS };
+    return true;
+  };
+
   const talk = async (t: number): Promise<void> => {
     let wa = await read("whereabouts", {});
     if (opts.roams === true && roam() < ROAM_CHANCE) {
@@ -582,6 +603,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     }
     const present: string[] = (wa?.present ?? []).map((x: { id: string }) => x.id).filter((id: string) => id !== "player");
     if (opts.measureMore === true) await measureTurn(t, present);
+    if (opts.measureMore === true && await privateWord(present)) return;
     // answer an approach first: a houseguest who came to the player is spoken to (a bonding approach warmly, a probing one carefully)
     const inits = (await read("socialInitiatives", {})) as Array<{ houseguest: { id: string }; motive: string }> | null;
     if (inits?.length) { const a = inits[0]!; await social("recordInteraction", { initiator: a.houseguest.id, witnessSet: ["player", a.houseguest.id], content: a.motive === "bond" ? "they came over to talk and we got along" : "they came over to feel me out and I gave little away", kind: a.motive === "bond" ? "bonding" : "strategy" }); }
