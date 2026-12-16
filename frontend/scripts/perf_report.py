@@ -15,7 +15,7 @@ It prints a small table, writes JSON (`--out`, default perf-report.json) and app
 $GITHUB_STEP_SUMMARY when set. By default it never gates: it exits 0 even if a number is bad, and non-zero (2) only if the
 harness itself could not run, so a silent dead harness is visible.
 
-ORW-181: with `--enforce-budget` the three DETERMINISTIC request-count measures are a gate (exit 3 on a breach): idle requests per
+ORW-181/189: with `--enforce-budget` the DETERMINISTIC measures (the three request counts, plus the loaded JS/CSS gzip bytes and JS file count) are a gate (exit 3 on a breach): idle requests per
 minute, the largest one-second idle burst, and requests to first settle. CPU/frame timings stay report-only (runner noise).
 The budgets below come from measurements, not guesses: three runs on a test runner read idle 12.0/min, burst 2, 176 requests to
 settle (identical each time), so each budget is ~2.5x the measured idle value / ~1.3x the load value. The prod flood that motivated
@@ -42,6 +42,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # frontend/
 IDLE_BUDGET_REQUESTS_PER_MINUTE = 30.0
 IDLE_BUDGET_MAX_BURST_PER_SECOND = 6
 LOAD_BUDGET_REQUESTS_TO_SETTLE = 230
+# ORW-189: the SIZE of what the page loads is as deterministic as the request counts (same bytes on every run: main's last runs read 4,458,5xx raw / 1,353,8xx gzip JS in 92 files and
+# 509,335 raw / 85,357 gzip CSS in 7), so it gates too. About 1.1x the measured gzip value (a vendored library or a doubled bundle trips it; ordinary growth has room). Raise only with a measurement.
+LOAD_BUDGET_JS_GZIP_BYTES = 1_500_000
+LOAD_BUDGET_CSS_GZIP_BYTES = 100_000
+LOAD_BUDGET_JS_FILES = 110
 
 
 def budget_violations(res: dict) -> list:
@@ -54,6 +59,9 @@ def budget_violations(res: dict) -> list:
         out.append(f"idle largest 1-second burst {idle['max_burst_per_second']} > budget {IDLE_BUDGET_MAX_BURST_PER_SECOND}")
     if load.get("requests", 0) > LOAD_BUDGET_REQUESTS_TO_SETTLE:
         out.append(f"requests to settle {load['requests']} > budget {LOAD_BUDGET_REQUESTS_TO_SETTLE}")
+    for key, limit, label in (("js_gzip_bytes", LOAD_BUDGET_JS_GZIP_BYTES, "JS gzip bytes"), ("css_gzip_bytes", LOAD_BUDGET_CSS_GZIP_BYTES, "CSS gzip bytes"), ("js_files", LOAD_BUDGET_JS_FILES, "JS files")):
+        if load.get(key, 0) > limit:
+            out.append(f"{label} {load[key]} > budget {limit}")
     return out
 
 
