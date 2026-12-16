@@ -6,9 +6,12 @@ import os
 SMOKE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "browser_smoke.py")
 
 
-def test_the_trusted_drag_check_re_pins_and_retries_when_the_window_was_re_stacked_after_the_pin():
+def test_only_the_setup_retries_and_the_drag_with_its_check_runs_once():
     src = open(SMOKE, encoding="utf-8").read()
     i = src.index("kit: trusted drag moves the window")
-    block = src[src.rindex("for _attempt in range(3):", 0, i):i]
-    assert "_start" in block and 'abs(_start["y"] - 60) > 4' in block and "continue" in block  # not where it was pinned: pin again
-    assert "break" in block and "k_dx - DRAG_DX" in block  # a drag that lands in the band ends the tries; the check below judges the last one
+    j = src.rindex("for _attempt in range(3):", 0, i)
+    loop_end = src.index('kb = page.query_selector("#ow-smoke-window .ow-titlebar")', j)
+    loop, after = src[j:loop_end], src[loop_end:i]
+    assert 'abs(_start["y"] - 60) <= 4' in loop and "break" in loop  # re-pin until the window is where it was pinned
+    assert "mouse.down" not in loop and "k_dx" not in loop  # the drag is not inside the retry
+    assert after.count("mouse.down()") == 1 and "k_dx, k_dy" in after  # it runs once, then the check judges it

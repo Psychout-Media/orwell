@@ -1349,7 +1349,7 @@ def main() -> int:
             DRAG_DX, DRAG_DY = 120, 90  # intended titlebar-drag delta (see loop below)
             # ORW-1680: the slot engine re-stacks an undragged window (and writes its !important top over the pin above) whenever the engine-status banner shows or clears, and
             # on a slow runner that lands between the pin and the first read: the window then starts ~145 px lower, hits the bottom clamp, and "moves" 8 px. Measure the
-            # window's start AFTER a settle, re-pin and retry when it is not where it was pinned (three tries; a real drag regression fails all three).
+            # window's start AFTER a settle and re-pin when it is not where it was pinned (three tries). ONLY this setup retries: the drag and its dx/dy check below run once.
             for _attempt in range(3):
                 page.evaluate("""() => {
                   Object.keys(localStorage)
@@ -1368,19 +1368,17 @@ def main() -> int:
                 }""")
                 page.wait_for_timeout(320)  # let the ow-open transform fully clear before measuring
                 _start = page.evaluate("document.getElementById('ow-smoke-window').getBoundingClientRect().toJSON()")
-                if abs(_start["y"] - 60) > 4 and _attempt < 2:
-                    continue  # re-stacked after the pin: pin again
-                kb = page.query_selector("#ow-smoke-window .ow-titlebar").bounding_box()
-                page.mouse.move(kb["x"] + 40, kb["y"] + kb["height"] / 2)
-                page.mouse.down()
-                for i in range(1, 7):
-                    page.mouse.move(kb["x"] + 40 + DRAG_DX * i / 6, kb["y"] + kb["height"] / 2 + DRAG_DY * i / 6)
-                page.mouse.up()
-                page.wait_for_timeout(150)
-                kmoved = page.evaluate("document.getElementById('ow-smoke-window').getBoundingClientRect().toJSON()")
-                k_dx, k_dy = kmoved["x"] - kb["x"], kmoved["y"] - kb["y"]
-                if abs(k_dx - DRAG_DX) <= DRAG_TOL and abs(k_dy - DRAG_DY) <= DRAG_TOL:
-                    break
+                if abs(_start["y"] - 60) <= 4:
+                    break  # the window is where it was pinned
+            kb = page.query_selector("#ow-smoke-window .ow-titlebar").bounding_box()
+            page.mouse.move(kb["x"] + 40, kb["y"] + kb["height"] / 2)
+            page.mouse.down()
+            for i in range(1, 7):
+                page.mouse.move(kb["x"] + 40 + DRAG_DX * i / 6, kb["y"] + kb["height"] / 2 + DRAG_DY * i / 6)
+            page.mouse.up()
+            page.wait_for_timeout(150)
+            kmoved = page.evaluate("document.getElementById('ow-smoke-window').getBoundingClientRect().toJSON()")
+            k_dx, k_dy = kmoved["x"] - kb["x"], kmoved["y"] - kb["y"]
             check(abs(k_dx - DRAG_DX) <= DRAG_TOL and abs(k_dy - DRAG_DY) <= DRAG_TOL,
                   f"kit: trusted drag moves the window by ~the drag delta "
                   f"(dx {k_dx:.0f}~{DRAG_DX}, dy {k_dy:.0f}~{DRAG_DY}, tol +/-{DRAG_TOL})")
