@@ -53,7 +53,8 @@ def _check(text, snap=EVENING, attempt=0):
     return asyncio.run(one_check.run_check(ctx, text, attempt=attempt))
 
 
-def test_it_ships_counting_and_makes_no_call_on_a_player_turn(monkeypatch):
+def test_out_of_the_go_live_list_it_only_counts_and_makes_no_call_on_a_player_turn(monkeypatch):
+    _settings(monkeypatch, game_one_check_go_live_rules=[])  # the rollback
     call = _Call(2)
     _model(monkeypatch, call)
     assert one_check.rule_mode(nt.RULE) == one_check.MODE_COUNT
@@ -97,7 +98,8 @@ def test_the_labelled_narration_rows_hold_both_labels_and_known_clocks():
         assert r["label"] in ("must_catch", "keep") and r["clock"] in doc["clocks"], r["id"]
 
 
-def test_the_trigger_file_runs_the_narration_set_only_when_it_names_it(tmp_path):
+def test_the_trigger_file_runs_the_narration_set_only_when_it_names_it(tmp_path, monkeypatch):
+    _settings(monkeypatch, game_one_check_go_live_rules=[])  # the measurement leaves the mode alone: out of the list it stays counting
     from src import one_check_speech_run as run
     with open(run.FIXTURE, encoding="utf-8") as fh:
         doc = json.load(fh)
@@ -123,3 +125,17 @@ def test_the_trigger_file_runs_the_narration_set_only_when_it_names_it(tmp_path)
     (tmp_path / run.REQUEST_FLAG).write_text("")  # an empty flag is still the speech set
     assert asyncio.run(run.serve_ops_flag(str(tmp_path), call=perfect, endpoint=EP)) is True
     assert json.loads((tmp_path / run.RESULT_FILE).read_text())["set"] == "speech"
+
+
+def test_it_is_in_the_default_go_live_list_and_taking_it_out_is_the_rollback(monkeypatch):
+    """ORW-1679 went live after its dev measurement (recall 1.0, precision 0.9). It acts (one rewrite) when named; out of the list it only counts and makes no call."""
+    from src.settings import DEFAULT_SETTINGS, _PRIOR_GO_LIVE_DEFAULTS
+    assert nt.RULE in DEFAULT_SETTINGS["game_one_check_go_live_rules"] and DEFAULT_SETTINGS["game_one_check_go_live_rules_version"] >= 4
+    assert set(_PRIOR_GO_LIVE_DEFAULTS[-1]) == set(DEFAULT_SETTINGS["game_one_check_go_live_rules"]) - {nt.RULE}  # the outgoing default is kept, so a box that never edited its list is upgraded
+    _settings(monkeypatch, game_one_check=True)
+    call = _Call(2)
+    _model(monkeypatch, call)
+    assert one_check.rule_mode(nt.RULE) == one_check.MODE_ONCE and len(_check(TEXT).findings) == 1  # as shipped it acts: one rewrite
+    _settings(monkeypatch, game_one_check_go_live_rules=[])
+    n = len(call.bodies)
+    assert not _check(TEXT).findings and len(call.bodies) == n  # the rollback: no call, nothing acted on
