@@ -3095,6 +3095,7 @@ def intake_status(user: Optional[str]) -> dict:
         # (atomically, so a listed option is always whole), with a version token in its ref.
         "options": studio_options(user),
         "job": studio_job(user),
+        "moreLeft": max(0, STUDIO_MORE_MAX - studio_more_used(user)),  # ORW-1669: "Generate 3 more" batches left this season
     }
 
 
@@ -3285,6 +3286,25 @@ _STUDIO_VARIANTS = (
 _STUDIO_RUNS: dict = {}   # user -> the asyncio task making the current set
 _STUDIO_JOBS: dict = {}   # user -> {id, rid, state, made, total, reason, started, ended}
 STUDIO_OPTIONS = 3
+# ORW-1669: "Generate 3 more" is capped per account per season: the first 3 options plus this many more batches (an admin is exempt).
+# Each batch buys 3 images, and before this the button could be pressed without limit. The count lives in the season's photo ledger (restart-proof).
+STUDIO_MORE_MAX = 5
+STUDIO_CAP_REASON = "That's the last batch for this season; pick your favourite"
+
+
+def studio_more_used(user: Optional[str]) -> int:
+    from src import orwell_warm_ledger
+    return int(orwell_warm_ledger.photos(user, _photo_season(user)).get("studioMore") or 0)
+
+
+def _studio_more_count(user: Optional[str]) -> None:
+    from src import orwell_warm_ledger
+
+    def _f(p):
+        p["studioMore"] = int(p.get("studioMore") or 0) + 1
+    orwell_warm_ledger.update_photos(user, _photo_season(user), _f)
+
+
 STUDIO_HOLD_S = 2.0       # the start request waits this long for a fast run, then answers "running"
 
 
@@ -3350,6 +3370,7 @@ def studio_snapshot(user: Optional[str]) -> dict:
             "state": "running" if running else ((job or {}).get("state") or ("done" if opts else "idle"))}
     if not running and not opts and job and job.get("reason"):
         snap["reason"] = job["reason"]
+    snap["moreLeft"] = max(0, STUDIO_MORE_MAX - studio_more_used(user))  # ORW-1669: the page disables "Generate 3 more" at 0 (an admin is never held to it)
     return snap
 
 
@@ -3373,7 +3394,7 @@ def _start_studio_run(user: Optional[str], n: int, rid: str = "") -> asyncio.Tas
 
 
 def start_studio_job(user: Optional[str], n: int = STUDIO_OPTIONS, *, more: bool = False,
-                     seen: Optional[int] = None, rid: str = "") -> dict:
+                     seen: Optional[int] = None, rid: str = "", exempt: bool = False) -> dict:
     """Start (or join) the player's studio job and return at once: {"started": bool, "why": str}. Images are bought
     only when the rule in the block above allows it; every other call is a read."""
     k = _safe_user(user)
@@ -3391,6 +3412,10 @@ def start_studio_job(user: Optional[str], n: int = STUDIO_OPTIONS, *, more: bool
         _STUDIO_JOBS[k] = {"id": secrets.token_hex(6), "rid": rid or "", "state": "failed", "made": 0, "failed": 0,
                            "total": 0, "reason": "upload a photo first", "started": time.time(), "ended": time.time()}
         return {"started": False, "why": "no-photo"}
+    if have and not exempt and studio_more_used(user) >= STUDIO_MORE_MAX:  # ORW-1669: the cap on "Generate 3 more" (a player's explicit ask; the first batch is never counted)
+        return {"started": False, "why": "studio-cap"}
+    if have:
+        _studio_more_count(user)
     _start_studio_run(user, n, rid)
     return {"started": True, "why": "more" if have else "first"}
 

@@ -34,7 +34,7 @@ WHITELIST: "dict[str, tuple[str, ...]]" = {
     "speech-clock": ("part_of_day",),  # ORW-1530: a houseguest's spoken time
     "persona": (),  # ORW-1309: the correction is the houseguest's own public card line, passed as the subject and checked against the frame's own list
     "canon": (),  # ORW-1315: the correction is an established line the player already heard or can see, passed as the subject and checked against the frame's own list
-    "must-voice": ("arrived", "left", "hoh_room_opened", "hoh_letter", "hoh_room_open"),  # ORW-1286 (R2-3): the new HOH whose room opened this turn / whose photos and letter were shown / whose room is open to the house now. ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
+    "must-voice": ("arrived", "left", "hoh_room_opened", "hoh_letter", "hoh_room_open", "heard_words"),  # ORW-1664: the houseguest picked to use the player's own words back (their name only; the words are never in a note).  # ORW-1286 (R2-3): the new HOH whose room opened this turn / whose photos and letter were shown / whose room is open to the house now. ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
 }
 PLAIN_KEYS = ("present", "part_of_day", "outcomes")  # plain_line reads these facts and no others
 
@@ -363,6 +363,9 @@ def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> 
                 out["arrived"] = sorted(arrived)
             if left:
                 out["left"] = sorted(left)
+            hw = _wft.heard_words_item(ctx.owner)  # ORW-1664: the picked phrase echo (the holder's name is public: the block went to the narrator)
+            if hw:
+                out["heard_words"] = [hw["name"]]
             hr = _wft.hoh_room_items(ctx.owner)  # ORW-1286 (R2-3): the crown's HOH-room facts the block handed over (public: the block went to the narrator)
             if hr:
                 if "open" in hr["mustVoice"]:
@@ -422,6 +425,8 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
             return f"{subject} won Head of Household and their room was opened to the whole house this turn: show the house going up to it, in a clause, before anything else happens."
         if subject and subject in (f.get("hoh_letter") or []):
             return f"{subject}'s photos and letter from home were shown in their HOH room this turn: show that moment, in a clause."
+        if subject and subject in (f.get("heard_words") or []):
+            return f"{subject} had heard the player's own words second-hand and was to use them back, once: have {subject} say them now, in their own voice, word for word, in a clause."
         if subject and subject in (f.get("hoh_room_open") or []):
             return f"{subject}'s HOH room is open to the house right now: it is not shut, locked or empty."
         return "show every arrival and departure the THIS TURN block lists, once, before anything else happens."

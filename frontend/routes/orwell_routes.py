@@ -565,7 +565,12 @@ def _etag_json_response(request: Request, body):
     revalidate every poll (the 304 is what saves the payload), never serve a stale state."""
     import hashlib
     from fastapi.encoders import jsonable_encoder
-    resp = JSONResponse(content=jsonable_encoder(body))
+    # ORW-1658: the engine's projection is already plain JSON, so render it straight (json.dumps runs in C; `jsonable_encoder` is a pure-Python walk that held the event loop ~100 ms
+    # per MB of state). Anything not plain JSON (a date, a model, a set) falls back to the encoder, so the bytes, and the ETag, are what they always were.
+    try:
+        resp = JSONResponse(content=body)
+    except (TypeError, ValueError):
+        resp = JSONResponse(content=jsonable_encoder(body))
     etag = 'W/"' + hashlib.sha1(resp.body).hexdigest() + '"'  # nosec B324 - a cache validator, not a security hash
     headers = {"ETag": etag, "Cache-Control": "no-cache"}
     inm = request.headers.get("if-none-match")
@@ -1824,7 +1829,12 @@ def setup_orwell_routes() -> APIRouter:
 
     @router.get("/portrait/intake")
     async def orwell_portrait_intake_status(request: Request):
-        return orwell_portraits.intake_status(_current_user(request))
+        st = orwell_portraits.intake_status(_current_user(request))
+        auth_mgr = getattr(request.app.state, "auth_manager", None)  # ORW-1669: an admin is never held to the studio cap
+        user = _current_user(request)
+        if auth_mgr is not None and getattr(auth_mgr, "is_configured", False) and user and auth_mgr.is_admin(user):
+            st["moreLeft"] = orwell_portraits.STUDIO_MORE_MAX
+        return st
 
     @router.delete("/portrait/intake")
     async def orwell_portrait_intake_clear(request: Request):
@@ -1881,10 +1891,16 @@ def setup_orwell_routes() -> APIRouter:
         id: a repeat of a request already served never starts a second job."""
         user = _current_user(request)
         try:
-            orwell_portraits.start_studio_job(user, orwell_portraits.STUDIO_OPTIONS, more=more and not reuse,
-                                              seen=seen, rid=(rid or "")[:64])
+            auth_mgr = getattr(request.app.state, "auth_manager", None)  # ORW-1669: an admin is exempt from the cap on "Generate 3 more"
+            exempt = bool(auth_mgr is not None and getattr(auth_mgr, "is_configured", False) and user and auth_mgr.is_admin(user))
+            started = orwell_portraits.start_studio_job(user, orwell_portraits.STUDIO_OPTIONS, more=more and not reuse,
+                                                        seen=seen, rid=(rid or "")[:64], exempt=exempt)
             await orwell_portraits.wait_studio_job(user)
             snap = orwell_portraits.studio_snapshot(user)
+            if exempt:
+                snap["moreLeft"] = orwell_portraits.STUDIO_MORE_MAX
+            if started.get("why") == "studio-cap":
+                snap["reason"] = orwell_portraits.STUDIO_CAP_REASON
         except Exception as e:
             logger.warning(f"[orwell] studio generate failed: {e}")
             return {"generated": 0, "state": "failed", "reason": "the photo service is offline"}

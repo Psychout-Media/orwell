@@ -26,6 +26,9 @@ export const PROTECT_PLAYER_WEIGHT = 0.5;
 export const PROTECT_MIN = 0.05;
 export const PROTECT_MAX = 0.9;
 
+/** ORW-1664 acceptance 4: the most a houseguest's cunning (0..1) makes them name someone else as the person they heard the player's own words from. A bounded chance, never certain. */
+export const ECHO_LIE_MAX = 0.4;
+
 export type SourceAnswer = "name" | "protect" | "witnessed" | "slip";
 
 /**
