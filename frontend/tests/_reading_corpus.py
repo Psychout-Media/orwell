@@ -222,6 +222,39 @@ def stay_score(read) -> dict:
     return stay_score_rows(rs, [read(r) for r in rs])
 
 
+STATEMENT_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw781_statement.json")
+
+
+def statement_rows() -> list:
+    """ORW-781: the labelled rows for the reading's typed `statement` (a claim the player tells a houseguest) and the near misses that must leave it out."""
+    with open(STATEMENT_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def statement_score_rows(rs: list, proposals: list) -> dict:
+    """A row is right when the reading's `statement` is exactly the labelled one (to, about, kind, and object when labelled) on some proposal, or none on a null row. A wrong commit is a statement set on a null row (a question, hypothetical, wish, joke or unsure read) or set
+    to another houseguest or claim kind: the engine would log a claim the player never made. Row numbers only in `wrong` and `missed`."""
+    correct, wrong, missed = 0, [], []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said = [p["statement"] for p in (props or []) if isinstance(p, dict) and isinstance(p.get("statement"), dict)]
+        want = r["statement"]
+        def same(s):
+            return want and s.get("to") == want["to"] and s.get("about") == want["about"] and s.get("kind") == want["kind"] and s.get("object") == want.get("object")
+        ok = any(same(s) for s in said) if want else not said
+        correct += ok
+        if any(not same(s) for s in said):
+            wrong.append(i)
+        elif want and not said:
+            missed.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+
+
+def statement_score(read) -> dict:
+    """`read(row) -> proposals`. See `statement_score_rows`."""
+    rs = statement_rows()
+    return statement_score_rows(rs, [read(r) for r in rs])
+
+
 ABOUT_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1604_private_about.json")
 
 

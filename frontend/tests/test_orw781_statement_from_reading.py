@@ -101,3 +101,32 @@ def test_a_scene_with_someone_else_or_no_reading_claim_carries_none(sent):
     rd.note_statement("u", "Hello.", [])
     _record()
     assert all("statement" not in c for c in sent)
+
+
+# ---- the dev corpus block (measured like source and promise): a statement on a question or hypothetical is a wrong commit ----------
+from tests._reading_corpus import statement_rows, statement_score_rows
+
+
+def test_the_statement_corpus_has_told_claims_and_every_near_miss_shape():
+    rs = statement_rows()
+    told = [r for r in rs if r["statement"]]
+    notes = {r.get("note") for r in rs if not r["statement"]}
+    assert len(told) >= 14 and len(rs) - len(told) >= 18
+    assert {"question", "hypothetical", "wish", "joke", "unsure"} <= {n.split(",")[0] for n in notes}
+    assert {r["statement"]["kind"] for r in told} == set(rc.STATEMENT_KINDS) - {"has-reputation"}
+
+
+def test_the_scorer_counts_a_claim_on_a_question_and_a_wrong_target_as_wrong_commits():
+    rs = statement_rows()
+    right = [[{"statement": dict(r["statement"])}] if r["statement"] else [] for r in rs]
+    assert statement_score_rows(rs, right)["wrongCommits"] == 0 and statement_score_rows(rs, right)["rate"] == 1.0
+    q = next(i for i, r in enumerate(rs) if not r["statement"])
+    t = next(i for i, r in enumerate(rs) if r["statement"])
+    bad = [list(x) for x in right]
+    bad[q] = [{"statement": dict(rs[t]["statement"])}]
+    bad[t] = [{"statement": {**rs[t]["statement"], "about": "npc:6" if rs[t]["statement"]["about"] != "npc:6" else "npc:5"}}]
+    sc = statement_score_rows(rs, bad)
+    assert sc["wrong"] == sorted({q, t})
+    missed = [list(x) for x in right]
+    missed[t] = []
+    assert statement_score_rows(rs, missed)["missed"] == [t] and statement_score_rows(rs, missed)["wrongCommits"] == 0
