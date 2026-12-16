@@ -694,6 +694,17 @@ jobs:
         run: cd frontend && python3 scripts/boot_smoke.py
       - name: browser smoke — keep-set UI loads, no broken modules (feature 0032)
         run: cd frontend && python3 scripts/browser_smoke.py
+        env:
+          ORWELL_SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/fe-browser-evidence
+      # ORW-1652's evidence rule, for this smoke too: a failed check keeps a screenshot of the page, its label and the front-end's log. Failure only;
+      # the app is a throwaway one with no model, no real data and no keys.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: fe-browser-smoke-failure
+          path: ${{ runner.temp }}/fe-browser-evidence/
+          retention-days: 14
+          if-no-files-found: ignore
 
   # ORW-189-lite + ORW-181: front-end performance job (4x CPU throttle: long tasks while a ~2,000-char reply streams,
   # idle requests/min, JS+CSS bytes). Prints a table to the job summary and uploads perf-report.json. The CPU/frame timings are
