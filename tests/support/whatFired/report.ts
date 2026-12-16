@@ -77,12 +77,40 @@ export function reachOf(envKey: string, seasons: ReadonlyArray<Pick<SeasonRecord
   const m = seasons.filter((r) => s.steps.some((x) => (r.steps?.[x] ?? 0) > 0)).length;
   return n > 0 ? `yes: ${s.what}; taken ${n} times in ${m} of ${seasons.length} seasons and it changed nothing` : `yes, by ${s.what}; the moment never came up in these seasons`;
 }
+export interface Survival { seeds: number; meanWeeks: number; outByWeek2: number; reachLate: number; reachLateShare: number }
+/** The player's survival over a night's seasons (ORW-1683). `reachLate` counts the seasons the player was still in at HOSTILE_FROM_WEEK. */
+export function survivalOf(seasons: Summary["seasons"]): Survival {
+  const n = seasons.length;
+  const mean = n ? seasons.reduce((t, x) => t + x.playerWeeks, 0) / n : 0;
+  const late = seasons.filter((x) => (x.playerOutWeek ?? x.week) >= HOSTILE_FROM_WEEK).length;
+  return { seeds: n, meanWeeks: Math.round(mean * 100) / 100, outByWeek2: seasons.filter((x) => x.playerOutWeek !== null && x.playerOutWeek <= 2).length, reachLate: late, reachLateShare: n ? Math.round((late / n) * 100) / 100 : 0 };
+}
+
+/** The nightlies the band needs before it speaks, and the seeds a night must have to count as one of them (the 8-seed nights before ORW-1683 have a different spread). */
+export const SURVIVAL_BAND = { minNights: 3, maxNights: 5, minSeeds: 16, floorWeeks: 1.0, sigmas: 2 } as const;
+
+/** ORW-1683: a line when this night's mean weeks moved beyond the normal spread of the last nightlies' means (mean +/- max(2 standard deviations, 1 week)); null when it did not or when there are not enough comparable nights yet. */
+export function survivalMoved(history: Summary[], cur: Summary): string | null {
+  const c = cur.survival;
+  if (!c || c.seeds < SURVIVAL_BAND.minSeeds) return null;
+  const past = history.map((h) => h.survival).filter((x): x is Survival => !!x && x.seeds >= SURVIVAL_BAND.minSeeds).slice(0, SURVIVAL_BAND.maxNights);
+  if (past.length < SURVIVAL_BAND.minNights) return null;
+  const means = past.map((x) => x.meanWeeks);
+  const mu = means.reduce((a, b) => a + b, 0) / means.length;
+  const sd = Math.sqrt(means.reduce((a, b) => a + (b - mu) ** 2, 0) / means.length);
+  const band = Math.max(SURVIVAL_BAND.sigmas * sd, SURVIVAL_BAND.floorWeeks);
+  if (Math.abs(c.meanWeeks - mu) <= band) return null;
+  return `mean weeks with the player ${c.meanWeeks.toFixed(1)} against ${mu.toFixed(1)} over the last ${past.length} nights (normal spread +/- ${band.toFixed(1)} weeks); out by week 2: ${c.outByWeek2} of ${c.seeds}, reaching week ${HOSTILE_FROM_WEEK}: ${c.reachLate} of ${c.seeds}`;
+}
+
 export interface FlagRow { envKey: string; source: string; defaultOn: boolean; verdict: FlagVerdict; firedIn: number; measuredIn: number; firstFire: number | null; specs: string[]; themes: string[]; reach?: string }
 export interface Summary {
   date: string;
   seeds: number[];
   /** `playerWeeks` (ORW-1575): the game week the player was evicted in, or the week the run ended when they never were (`playerStayed`); late-game features are measured with the player only that far */
   seasons: Array<{ seed: number; stopped: string; messages: number; week: number; events: number; playerOutWeek: number | null; playerWeeks: number; playerStayed: boolean; active: boolean }>;
+  /** ORW-1683: how long the scripted player lasts, over every played seed: the mean weeks with the player, how many were out by week 2, and the share still in at week HOSTILE_FROM_WEEK. One night's total moves with any change to the script (one extra message re-rolls every season), so only a move of the mean beyond its recent spread is a finding. */
+  survival?: Survival;
   flags: FlagRow[];
   specs: Array<{ id: string; title: string; flags: string[]; verdict: FlagVerdict | "no-flag" }>;
   themes: Array<{ theme: string; flags: number; zero: string[] }>;
@@ -149,10 +177,12 @@ export function buildSummary(inp: Inputs): Summary {
   const byWeek = (scenes: MixScene[]): MixRow[] => [...new Set(scenes.map((s) => s.week))].sort((a, b) => a - b).map((w) => { const m = mixShares(scenes.filter((s) => s.week === w)); return { week: w, n: m.n, bonding: +m.bonding.toFixed(1), strategy: +m.strategy.toFixed(1), gossip: +m.gossip.toFixed(1), conflict: +m.conflict.toFixed(1) }; });
   const mixByWeek = byWeek(everyScene.filter((s) => !s.playerOut)), mixByWeekAll = byWeek(everyScene);
   const ev = perSeason(rs, (r) => r.eventTypes), hl = perSeason(rs, (r) => r.houseLifeActions);
+  const seasonRows: Summary["seasons"] = rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: r.eventCount ?? Object.values(r.eventTypes).reduce((a, b) => a + b, 0), playerWeeks: r.playerOutWeek ?? r.week, playerStayed: r.playerOutWeek === undefined, playerOutWeek: r.playerOutWeek ?? null, active: r.active === true }));
   return {
     date: inp.date,
     seeds: rs.map((r) => r.seed),
-    seasons: rs.map((r) => ({ seed: r.seed, stopped: r.stopped, messages: r.messages, week: r.week, events: r.eventCount ?? Object.values(r.eventTypes).reduce((a, b) => a + b, 0), playerWeeks: r.playerOutWeek ?? r.week, playerStayed: r.playerOutWeek === undefined, playerOutWeek: r.playerOutWeek ?? null, active: r.active === true })),
+    seasons: seasonRows,
+    survival: survivalOf(seasonRows),
     flags, specs, themes,
     eventTypes: ev.map((e) => ({ type: e.k, perSeason: e.perSeason, seasons: e.seasons })),
     houseLifeActions: hl.map((e) => ({ action: e.k, perSeason: e.perSeason, seasons: e.seasons })),
@@ -166,11 +196,11 @@ export function buildSummary(inp: Inputs): Summary {
   };
 }
 
-export interface Diff { newZeros: string[]; clearedZeros: string[]; newFaults: string[]; newCrashes: string[]; newLoops: string[]; newRestartDifferences: string[]; vanishedEventTypes: string[]; newEmptyStateKeys: string[] }
+export interface Diff { newZeros: string[]; clearedZeros: string[]; newFaults: string[]; newCrashes: string[]; newLoops: string[]; newRestartDifferences: string[]; vanishedEventTypes: string[]; newEmptyStateKeys: string[]; survivalMoved: string[] }
 
 /** The short diff against the last report: only what got WORSE or changed kind, so the Coordinator can turn each line into a card. */
-export function diffSummaries(prev: Summary | null, cur: Summary): Diff {
-  const d: Diff = { newZeros: [], clearedZeros: [], newFaults: [], newCrashes: [], newLoops: [], newRestartDifferences: [], vanishedEventTypes: [], newEmptyStateKeys: [] };
+export function diffSummaries(prev: Summary | null, cur: Summary, history: Summary[] = []): Diff {
+  const d: Diff = { newZeros: [], clearedZeros: [], newFaults: [], newCrashes: [], newLoops: [], newRestartDifferences: [], vanishedEventTypes: [], newEmptyStateKeys: [], survivalMoved: [] };
   const zeros = (s: Summary): Set<string> => new Set(s.flags.filter((f) => f.verdict === "ZERO").map((f) => f.envKey));
   const cz = zeros(cur), pz = prev ? zeros(prev) : new Set<string>();
   d.newZeros = [...cz].filter((k) => !pz.has(k)).sort();
@@ -187,6 +217,7 @@ export function diffSummaries(prev: Summary | null, cur: Summary): Diff {
     const pe = new Set(prev.stateKeysNeverPopulated);
     d.newEmptyStateKeys = cur.stateKeysNeverPopulated.filter((k) => !pe.has(k));
   }
+  const moved = survivalMoved(history, cur); if (moved) d.survivalMoved = [moved];
   return d;
 }
 
@@ -205,9 +236,10 @@ export function renderMarkdown(s: Summary, d: Diff): string {
   L.push(`# What fired report ${s.date}`, "", `Played seasons: ${s.seasons.length} (seeds ${s.seeds.join(", ")}); a scripted player, no model calls. Flags discovered: ${s.flags.length} (fires ${fires.length}, ZERO ${zero.length}, not measured ${nm.length}).`, "");
   const weeks = s.seasons.map((x) => x.playerWeeks);
   L.push(`Weeks with the player per seed: ${s.seasons.map((x) => `${x.seed}: ${x.playerWeeks}${x.playerStayed ? " (never evicted)" : ""}${x.active ? " [social]" : ""}`).join(", ")}. Range ${weeks.length ? `${Math.min(...weeks)}-${Math.max(...weeks)}` : "-"}.`, "");
+  if (s.survival) L.push(`Player survival over ${s.survival.seeds} seeds: mean ${s.survival.meanWeeks.toFixed(1)} weeks, out by week 2 in ${s.survival.outByWeek2}, still in at week ${HOSTILE_FROM_WEEK} in ${s.survival.reachLate} (${Math.round(s.survival.reachLateShare * 100)}%). One night is noisy (one extra scripted message re-rolls every season); the alarm is the mean leaving its recent band, below.`, "");
   L.push("## Diff against the last report", "");
   const dl = (t: string, xs: string[]): void => { L.push(`- ${t}: ${xs.length ? xs.join("; ") : "none"}`); };
-  dl("new zeros (built but never fired)", d.newZeros); dl("zeros that now fire", d.clearedZeros); dl("new faults", d.newFaults); dl("new crashes", d.newCrashes); dl("new loops or stalls", d.newLoops); dl("new restart differences", d.newRestartDifferences); dl("event types that stopped appearing", d.vanishedEventTypes); dl("state keys newly never populated", d.newEmptyStateKeys);
+  dl("player survival moved beyond its normal spread (ORW-1683)", d.survivalMoved); dl("new zeros (built but never fired)", d.newZeros); dl("zeros that now fire", d.clearedZeros); dl("new faults", d.newFaults); dl("new crashes", d.newCrashes); dl("new loops or stalls", d.newLoops); dl("new restart differences", d.newRestartDifferences); dl("event types that stopped appearing", d.vanishedEventTypes); dl("state keys newly never populated", d.newEmptyStateKeys);
   L.push("", "## 2. Crashes, stalls and loops", "");
   L.push(tbl(["seed", "stopped", "messages", "week", "events", "player out in week"], s.seasons.map((x) => [x.seed, x.stopped, x.messages, x.week, x.events, x.playerOutWeek ?? "never"])), "");
   // ORW-1563: a ZERO or a vanished event type that needs a surviving player means nothing when the player left early, so the report says how many seasons got there

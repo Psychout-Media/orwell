@@ -110,7 +110,12 @@ async function report(dirs: string[], out: string): Promise<void> {
   const s = buildSummary({ date, seasons, ablations, restarts, determinism, flags: discoverFlags(), features: discoverFeatures() });
   const prevPath = arg("previous");
   const prev = prevPath && existsSync(prevPath) ? readJson<import("../tests/support/whatFired/report").Summary>(prevPath) : null;
-  const md = renderMarkdown(s, diffSummaries(prev, s));
+  // ORW-1683: the summaries of the last few scheduled nights (each dir holds a summary.json), newest first, for the survival band
+  const histDir = arg("history");
+  const history: Array<import("../tests/support/whatFired/report").Summary> = histDir && existsSync(histDir)
+    ? readdirSync(histDir).sort().reverse().map((d) => join(histDir, d, "summary.json")).filter((p) => existsSync(p)).map((p) => readJson<import("../tests/support/whatFired/report").Summary>(p))
+    : [];
+  const md = renderMarkdown(s, diffSummaries(prev, s, history));
   assertClean(md);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, `${date}.md`), md); writeJson(join(out, "summary.json"), s);
