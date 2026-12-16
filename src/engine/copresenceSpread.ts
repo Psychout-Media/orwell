@@ -93,11 +93,25 @@ export const SEEK = { minMotive: 0.5, k: 1 } as const;
  * no rng, no writes, no knowledge mutation. The adapter uses it to lean the holder's MOVEMENT toward the right audience (the same pull channel as the A10 want), never to tell anything.
  */
 export function seekTargets(holder: EntityId, listeners: readonly EntityId[], d: Pick<SpreadDeps, "knowledge" | "told" | "affinity" | "threat" | "network">): Array<{ listener: EntityId; motive: number }> {
+  if (seekStatsOn) {
+    const t0 = performance.now();
+    try { return seekTargetsPlain(holder, listeners, d); } finally { seekStats.calls++; seekStats.ms += performance.now() - t0; }
+  }
+  return seekTargetsPlain(holder, listeners, d);
+}
+
+/** ORW-844 slice 0 (measurement only, no behavior change): work counters for `seekTargets`, off unless a test or script turns them on with `setSeekStats(true)`. A module setter, never an env var. */
+export const seekStats = { calls: 0, pairs: 0, candidates: 0, motiveCalls: 0, ms: 0 };
+let seekStatsOn = false;
+export function setSeekStats(on: boolean): void { seekStatsOn = on; if (on) { seekStats.calls = 0; seekStats.pairs = 0; seekStats.candidates = 0; seekStats.motiveCalls = 0; seekStats.ms = 0; } }
+
+function seekTargetsPlain(holder: EntityId, listeners: readonly EntityId[], d: Pick<SpreadDeps, "knowledge" | "told" | "affinity" | "threat" | "network">): Array<{ listener: EntityId; motive: number }> {
   const out: Array<{ listener: EntityId; motive: number }> = [];
   const mine = d.knowledge.knownTo(holder);
   for (const listener of listeners) {
     if (listener === holder) continue;
     const cands = d.told.undecided(holder, listener, heldCandidates(mine, d.knowledge.knownTo(listener)));
+    if (seekStatsOn) { seekStats.pairs++; seekStats.candidates += cands.length; seekStats.motiveCalls += cands.length; }
     if (cands.length === 0) continue;
     out.push({ listener, motive: Math.max(...cands.map((c) => shapedMotive(c, holder, listener, d))) }); // 0179: the house's shape draws movement as it moves telling
   }
