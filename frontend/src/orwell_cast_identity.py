@@ -127,8 +127,8 @@ _SYSTEM = (
     f"SEXUALITY follows real U.S. rates by age (Gallup, 2025): {_LGBTQ_PCT_OVERALL:g}% of adults overall are LGBTQ+; "
     f"{_LGBTQ_PCT_UNDER_30:g}% of adults under 30, {_LGBTQ_PCT_30_TO_49:g}% at ages 30 to 49, and "
     f"{_LGBTQ_PCT_50_PLUS_UPPER_BOUND:g}% or less at 50 and older. Most people are \"straight\". The engine rolls each "
-    "houseguest's orientation from these rates by age on its own seeded stream and makes the final call: it keeps a "
-    "non-straight word only for a houseguest its roll allows, so write the word that fits the person.\n"
+    "houseguest's orientation from these rates by age on its own seeded stream and makes the final call: a "
+    "non-straight orientation is accepted only for a houseguest the roll allows, so write the word that fits the person.\n"
     # ORW-1471: the real rates, not an allowance (an allowance reads as a target: 10 of 11 saved casts had a nonbinary houseguest).
     f"NONBINARY is rare and MOST CASTS HAVE NONE. Real U.S. rates (Pew Research Center, 2022): about "
     f"{_NONBINARY_PCT_UNDER_30:g}% of adults under 30 are nonbinary; at ages 30 to 49 at most "
