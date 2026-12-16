@@ -10632,7 +10632,7 @@ export class GameSessionAdapter implements GameSession {
   private deferredApproachStale(a: { plan: PlannedAction; hostile: boolean }): boolean {
     const s = this.live, house = this.house, p = a.plan;
     if (!s || !house) return false;
-    const aimed = (p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id);
+    const aimed = (p.goalId || p.nightOwl || p.drawn || p.court) && p.with.includes(house.player.id); // ORW-1671: a court plan is an approach too
     if (aimed) {
       const character = this.agendaView(p.actor)?.character ?? this.agendaCharacterOf(p.actor);
       if (!this.desireClockEnabled || !(a.hostile || this.rel.edge(p.actor, house.player.id).trust >= DESIRE.goalMinTrust) || (character && tieAvoids(character).includes(house.player.id))) return true;
@@ -10654,7 +10654,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.deferredApproachStale(a)) return; // ORW-1629: the reason went stale during the wait: they walk in as a plain visitor, with no goal approach, aimed step or saved line
     const p = a.plan;
     const desire = a.hostile ? "probe" : desireForAction(p.kind);
-    const goalId = p.goalId ? p.goalId : p.nightOwl ? "night-owl" : p.drawn ? "attraction" : undefined;
+    const goalId = p.goalId ? p.goalId : p.nightOwl ? "night-owl" : p.drawn ? "attraction" : p.court ? "court" : undefined; // ORW-1671: the court plan is deferred with its approach too
     if (!goalId) return;
     const g: NonNullable<NonNullable<typeof s.goalApproaches>[string]> = { desire, goalId, hour: this.absHour() }; (s.goalApproaches ??= {})[p.actor] = g;
     if (p.goalId) this.noteAimedStep(p, a.hostile, a.day);
@@ -20278,7 +20278,7 @@ export class GameSessionAdapter implements GameSession {
     if (talkHeld) for (let i = plans.length - 1; i >= 0; i--) {
       const q = plans[i]!;
       if (q.actor === talkHeld.npc ? q.place !== talkHeld.room : this.roomKeptFrom(q.actor, q.place)) plans.splice(i, 1);
-      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { const aimed = (q.goalId || q.nightOwl || q.drawn) && q.with.includes(house.player.id); if (!aimed || approachAllowed(q)) this.deferTalkEntrant(q.actor, aimed ? { plan: q, hostile: hostileAtPlayer(q), day, salt: `${seed}:speech:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}` } : undefined); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
+      else if (arrivingTalk && q.place === talkHeld.room && q.actor !== PLAYER && presence.get(q.actor) !== talkHeld.room) { const aimed = (q.goalId || q.nightOwl || q.drawn || q.court) && q.with.includes(house.player.id); if (!aimed || approachAllowed(q)) this.deferTalkEntrant(q.actor, aimed ? { plan: q, hostile: hostileAtPlayer(q), day, salt: `${seed}:speech:${day}:${hour}${repeat > 0 ? `r${repeat}` : ""}` } : undefined); plans.splice(i, 1); } // ORW-1599: not now; one stretch later, through a normal entrance
     }
     const partnersNow: ReadonlySet<EntityId> = this.minuteMapOn() && playerRoom !== undefined ? this.partnerIdsHere(playerRoom) : new Set<EntityId>(); // S5
     for (const p of plans) {
