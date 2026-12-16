@@ -347,6 +347,7 @@ import {
   producerForSeed, renderProducerVoice, mergeProducer, validateProducerProfile,
   type Producer, type ProducerProfileOverlay,
 } from "../../engine/producerPersona";
+import { composedCuriosityNeedle } from "../../engine/curiosityNeedleComposed";
 import { buildWorldSnapshot, renderZeitgeist, hasZeitgeist, ZEITGEIST, ZEITGEIST_SLICES, type WorldSnapshot, type ZeitgeistSlice } from "../../engine/zeitgeist";
 import type { CompetitionType, Intent } from "../../domain/competitionOutcome";
 import { strain as triggerStrain, shouldFire, eruptionEvent } from "../../engine/triggers";
@@ -17099,6 +17100,11 @@ export class GameSessionAdapter implements GameSession {
    * ORW-509: what THIS season used from the non-character world lists, for the caller's recent-seasons ledger to hand to the NEXT season as `avoidWorld`.
    * Pure read (no rng). Competition themes are the worlds both phases drew for the first 16 weeks (a season's reach, cycles included).
    */
+  /** ORW-1663: this season's Day-1 curiosity needle (seed + the carried memory; nothing stored, so a restore deals the same line). */
+  private seasonCuriosityNeedle(): string | null {
+    return this.gameSeed === null ? null : composedCuriosityNeedle(this.gameSeed, this.worldAvoid.curiosityNeedles ?? []);
+  }
+
   worldMemory(): WorldAvoid {
     const compThemes = new Set<string>();
     if (this.gameSeed !== null) {
@@ -17107,11 +17113,13 @@ export class GameSessionAdapter implements GameSession {
     const house = houseThemeById(this.live?.houseTheme);
     const eventLines = (this.record?.events() ?? []).filter((e) => e.type === "house-event").map((e) => String(e.content).replace(/^Week \d+(, day \d+)?: /, ""));
     const hist = this.live?.compHistory;
+    const needle = this.seasonCuriosityNeedle();
     const zs = this.worldSnapshot;
     const zeitgeistItems = zs && hasZeitgeist(zs) ? [...ZEITGEIST_SLICES.flatMap((k) => zs.slices[k]), ...(zs.slices.mood ? [zs.slices.mood] : [])] : [];
     return {
       compThemes: [...compThemes],
       ...(zeitgeistItems.length > 0 ? { zeitgeistItems } : {}),
+      ...(needle ? { curiosityNeedles: [needle] } : {}),
       ...(hist && (hist.hoh.length + hist.veto.length) > 0 ? { compMechanics: [...hist.hoh, ...hist.veto] } : {}),
       allianceNames: this.alliances.all().map((a) => a.name),
       compThemeTitles: [...(this.live?.recentCompThemes ?? [])],
@@ -17139,6 +17147,7 @@ export class GameSessionAdapter implements GameSession {
       houseRoomNames: merge(now.houseRoomNames, prev.houseRoomNames, 80),
       eventLines: merge(now.eventLines, prev.eventLines, 240),
       zeitgeistItems: merge(now.zeitgeistItems, prev.zeitgeistItems, 120),
+      curiosityNeedles: merge(now.curiosityNeedles, prev.curiosityNeedles, 12),
     };
   }
 
@@ -28781,6 +28790,7 @@ export class GameSessionAdapter implements GameSession {
       // eviction-vote ballot surfaced only on gameStatus and state-keyed consumers
       // silently missed it).
       pending: this.pendingView(),
+      ...(this.inPremiere() && this.seasonCuriosityNeedle() ? { curiosityNeedle: this.seasonCuriosityNeedle()! } : {}), // ORW-1663
       eviction: this.evictionView(),
       ...(this.live?.dealOffer || this.live?.votePitch ? { openDealOffer: this.openDealOfferView() } : {}), // 0123: voiced in-scene, never a card
       ...(this.openTalkAskView() ? { openTalkAsk: this.openTalkAskView() } : {}), // ORW-727b
