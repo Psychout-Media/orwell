@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { resolvePending } from "../../features/support/answerPending";
-import { previouslyOnBlock, previouslyOnEnabled, PREVIOUSLY_ON_MAX_CHARS, PREVIOUSLY_ON_WEEKS } from "../../src/engine/previouslyOn";
+import { previouslyOnBlock, PREVIOUSLY_ON_MAX_CHARS, PREVIOUSLY_ON_WEEKS } from "../../src/engine/previouslyOn";
 import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 
 /**
@@ -21,11 +21,6 @@ describe("ORW-279: the previously-on block", () => {
     expect(b.length).toBeLessThanOrEqual(PREVIOUSLY_ON_MAX_CHARS);
     expect(b).toContain("Role C went home");
   });
-  it("ships on, and 0 is the kill switch", () => {
-    expect(previouslyOnEnabled({})).toBe(true);
-    expect(previouslyOnEnabled({ ORWELL_PREVIOUSLY_ON: "0" })).toBe(false);
-  });
-
   function played(): GameSessionAdapter {
     const s = new GameSessionRegistry().sandboxFor(`prev-${Math.random()}`).session as GameSessionAdapter;
     s.createCharacter({ playerName: "P", seed: 5 });

@@ -4,16 +4,10 @@
  * (who held power, who sat on the block, the veto, who left): no relationship, soul, hidden or Vault state, no rng, no pacing target, no outcome. It needs neither product decision (3)
  * nor (4) of ORW-279, touches no 0103 foreshadow code, and ships ON (`ORWELL_PREVIOUSLY_ON=0` is the kill switch).
  */
-import { flagDefaultOn } from "../domain/flagDefaults";
-
 export const PREVIOUSLY_ON_WEEKS = 4;
 export const PREVIOUSLY_ON_MAX_CHARS = 700;
 
 export interface PreviouslyWeek { week: number; hoh: string | null; nominees: readonly string[]; vetoHolder: string | null; vetoUsed: boolean; evicted: string | null }
-
-export function previouslyOnEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  return flagDefaultOn("ORWELL_PREVIOUSLY_ON", env);
-}
 
 const list = (xs: readonly string[]): string => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
