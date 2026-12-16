@@ -26,4 +26,6 @@ Hidden (never in the event, the prompt or the player's knowledge): the goal, its
 
 ## Deferred (ORW-825)
 
-Trajectory folds for room steps (the orchestrator feeds them for hidden scenes only); a room act that makes a houseguest leave because the player walked in; two houseguests whispering as a distinct observable beat.
+Trajectory folds for room steps (the orchestrator feeds them for hidden scenes only); two houseguests whispering as a distinct observable beat.
+
+A houseguest leaving because the player walked in is covered elsewhere, so it is not a slice of this spec: walking in on a private talk gives each houseguest present the privacy answer leaves, lingers or listens (0192, ORW-473, `talkWalkIn.ts`), and a houseguest who breaks in on the player's talk may pull the partner away (ORW-1603 and its follow-ups). A room act in this spec is witnessed by definition, so there is nothing for a houseguest to hide by leaving. (ORW-825)
