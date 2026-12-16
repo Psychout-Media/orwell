@@ -63,7 +63,8 @@ def _outside_quotes_sentences(text: str) -> "tuple[list, dict]":
 async def read_narration(text: str, sheet: str, *, owner=None) -> "Optional[list[tuple[int, int, str]]]":
     """[(sentence number, offset, sentence)] the model reports, or None when it could not read (fail-open)."""
     from src.one_check_rules.fact_judge import _cost, timeout_s
-    sents, bare = _outside_quotes_sentences(text)
+    import asyncio
+    sents, bare = await asyncio.to_thread(_outside_quotes_sentences, text)  # the split of a long reply is CPU work: off the event loop (ORW-1493)
     if not sents:
         return []
     ov = OVERRIDE.get()
