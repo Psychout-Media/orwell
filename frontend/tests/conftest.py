@@ -547,6 +547,7 @@ ENGINE_STASHES = (  # cleared (empty = a fresh process)
     "_PLAYER_LINE",         # ORW-1336: the player line per user (rides getMomentPrompt)
     "_ZONE_AWARE_NEXT",     # ORW-1357: users whose next noteMessage is zone-aware (a set)
     "_ENGINE_FLAGS",        # 0121 R2: the health-probe flag cache (empty = every flag at its default, as before the first probe)
+    "_SOURCE_READ",         # ORW-1678: the reading's source ask/answer per user, until the move call takes it
     "_NOTED_MESSAGE_ID",    # ORW-1250: the message id the engine heard per user (names the shown reply for the texture recorder)
     "_LAST_PENDING",        # the last pending reply per user
 )
