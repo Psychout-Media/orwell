@@ -45,6 +45,8 @@ def _would_commit(p: dict, gated) -> bool:
     """A move with no room commits nothing (the scene asks where, ORW-1347): a recall miss, never a wrong commit."""
     if p["kind"] == "move" and not (p.get("targets") or {}).get("room"):
         return False
+    if p["kind"] == "promise":  # ORW-899: a promise-kind act commits only what the engine would RECORD (a typed pledge, not a condition, said to someone); the bare kind alone commits nothing
+        return bool(_corpus()._promise_commit([p]))
     return p["kind"] in gated
 
 
