@@ -3134,7 +3134,7 @@ def main() -> int:
                   const n = [...r.querySelectorAll('.icon-rail-btn')]
                     .filter(b => getComputedStyle(b).display !== 'none' && b.getClientRects().length > 0).length;
                   if (n !== window.__g13RailN) { window.__g13RailN = n; window.__g13RailAt = performance.now(); return false; }
-                  return performance.now() - window.__g13RailAt >= 300;
+                  return n >= 3 && performance.now() - window.__g13RailAt >= 300;   // ORW-414: a rail steady at ONE icon is the not-yet-synced state (main's own #4478 run read exactly that), not a settled one; the check below wants three
                 }""", timeout=8000, polling=100)
             except Exception:  # never settled: the check below reports the state it found
                 pass
