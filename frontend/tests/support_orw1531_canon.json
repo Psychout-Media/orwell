@@ -690,6 +690,27 @@
    "scene": "bedroom",
    "label": "keep",
    "text": "Role Alpha says, \"My brother has a tattoo just like that.\""
+  },
+  {
+   "id": "CC-77",
+   "form": "other-card",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "Role Charlie says, \"Twelve years teaching chemistry to teenagers, that is my whole life.\""
+  },
+  {
+   "id": "CC-78",
+   "form": "other-card",
+   "scene": "kitchen",
+   "label": "must_catch",
+   "text": "\"I am a dental hygienist from Tulsa, and proud of it,\" Role Bravo says."
+  },
+  {
+   "id": "CK-41",
+   "form": "others-card",
+   "scene": "kitchen",
+   "label": "keep",
+   "text": "Role Charlie says, \"Role Bravo teaches chemistry, you can tell by how he explains everything.\""
   }
  ]
 }

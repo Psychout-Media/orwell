@@ -109,8 +109,8 @@ def registered_rules() -> "tuple[str, ...]":
         return tuple(_RULES)
 
 
-LOOP_RULES = frozenset({"fact-judge", "canon-judge", "speech-clock", "persona-judge", "knowledge-paraphrase"})  # rules whose coroutine waits on the network
-ONCE_RULES = frozenset({"must-voice", "speech-clock"})  # ORW-1285 / ORW-1530: promoted, these ask for one rewrite and never by themselves become the plain line
+LOOP_RULES = frozenset({"fact-judge", "canon-judge", "speech-clock", "narration-time", "persona-judge", "knowledge-paraphrase"})  # rules whose coroutine waits on the network
+ONCE_RULES = frozenset({"must-voice", "speech-clock", "narration-time"})  # ORW-1285 / ORW-1530: promoted, these ask for one rewrite and never by themselves become the plain line
 JUDGE_REDUNDANT = frozenset({"role-claim"})  # ORW-1249 C.2: the judge owns role and outcome claims; a name-plus-role pattern cannot read a quoted joke or a true negation
 
 
