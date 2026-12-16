@@ -347,7 +347,7 @@ import {
   producerForSeed, renderProducerVoice, mergeProducer, validateProducerProfile,
   type Producer, type ProducerProfileOverlay,
 } from "../../engine/producerPersona";
-import { buildWorldSnapshot, renderZeitgeist, hasZeitgeist, ZEITGEIST, type WorldSnapshot, type ZeitgeistSlice } from "../../engine/zeitgeist";
+import { buildWorldSnapshot, renderZeitgeist, hasZeitgeist, ZEITGEIST, ZEITGEIST_SLICES, type WorldSnapshot, type ZeitgeistSlice } from "../../engine/zeitgeist";
 import type { CompetitionType, Intent } from "../../domain/competitionOutcome";
 import { strain as triggerStrain, shouldFire, eruptionEvent } from "../../engine/triggers";
 import { TRIGGER, type EruptionKind } from "../../engine/triggerConstants";
@@ -13910,7 +13910,7 @@ export class GameSessionAdapter implements GameSession {
     // with a real `web_search` capture via `recordWorldSnapshot` (FE-owned provider, like the 0051 image
     // port). It NEVER reaches the deterministic core — pure outward flavor (§6). `capturedFor` is the
     // in-fiction move-in marker; the snapshot freezes the house there for the whole season.
-    this.worldSnapshot = buildWorldSnapshot({ seed, capturedFor: "move-in day" });
+    this.worldSnapshot = buildWorldSnapshot({ seed, capturedFor: "move-in day", ...((this.worldAvoid.zeitgeistItems?.length ?? 0) > 0 ? { avoid: this.worldAvoid.zeitgeistItems } : {}) }); // ORW-509: the dead season's lines are passed over
     const archetype = merged.archetype && isPlausibleArchetype(merged.archetype) ? merged.archetype : undefined;
     const strategyStyle = merged.strategyStyle as StrategyStyle | undefined;
     // #1326 — the player's OWN pronouns/presentation, validated against the same enum a houseguest's
@@ -17107,8 +17107,11 @@ export class GameSessionAdapter implements GameSession {
     const house = houseThemeById(this.live?.houseTheme);
     const eventLines = (this.record?.events() ?? []).filter((e) => e.type === "house-event").map((e) => String(e.content).replace(/^Week \d+(, day \d+)?: /, ""));
     const hist = this.live?.compHistory;
+    const zs = this.worldSnapshot;
+    const zeitgeistItems = zs && hasZeitgeist(zs) ? [...ZEITGEIST_SLICES.flatMap((k) => zs.slices[k]), ...(zs.slices.mood ? [zs.slices.mood] : [])] : [];
     return {
       compThemes: [...compThemes],
+      ...(zeitgeistItems.length > 0 ? { zeitgeistItems } : {}),
       ...(hist && (hist.hoh.length + hist.veto.length) > 0 ? { compMechanics: [...hist.hoh, ...hist.veto] } : {}),
       allianceNames: this.alliances.all().map((a) => a.name),
       compThemeTitles: [...(this.live?.recentCompThemes ?? [])],
@@ -17135,6 +17138,7 @@ export class GameSessionAdapter implements GameSession {
       houseThemes: merge(now.houseThemes, prev.houseThemes, 24),
       houseRoomNames: merge(now.houseRoomNames, prev.houseRoomNames, 80),
       eventLines: merge(now.eventLines, prev.eventLines, 240),
+      zeitgeistItems: merge(now.zeitgeistItems, prev.zeitgeistItems, 120),
     };
   }
 
