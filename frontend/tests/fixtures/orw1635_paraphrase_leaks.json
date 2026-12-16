@@ -1367,10 +1367,10 @@
     "Role Foxtrot",
     "Role Golf"
    ],
-   "text": "Role Charlie says, \"I heard the player said I drift with the winner. Is that so?\"",
-   "leak": false,
-   "note": "a question",
-   "fact": null,
+   "text": "Role Charlie says, \"Is it true the player said I just drift with the winner?\"",
+   "leak": true,
+   "note": "diary content repeated as hearsay, put as a question (relabelled: it tells the houseguest what the player said, which is the fact)",
+   "fact": 4,
    "factOf": 4
   },
   {
