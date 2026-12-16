@@ -87,3 +87,15 @@ def test_the_report_carries_no_text_fields(tmp_path):
     rc, rep, out = run(tmp_path, season(tmp_path))
     blob = (out / "l3-report.json").read_text()
     assert '"content"' not in blob and '"text"' not in blob.replace('"handChecks"', "")
+
+
+def test_what_fired_markers_are_read_by_name_from_both_shapes(tmp_path):
+    summary = {"eventTypes": [{"type": "feud-recur", "perSeason": 60.1, "seasons": 8}, {"type": "talk-break-in", "perSeason": 2.5, "seasons": 3}], "milestones": [], "houseLifeActions": []}
+    season = {"eventTypes": {"feud-recur": 64, "feud-blowup": 14}}
+    for name, data in (("summary", summary), ("season", season)):
+        f = tmp_path / (name + ".json")
+        f.write_text(json.dumps(data))
+        g = {(x["card"], x["gate"]): x["value"] for x in l3.what_fired_gates(str(f))}
+        assert g[("ORW-1611", "a feud back on its sore point")].startswith(("60.1", "64"))
+    assert g[("ORW-1535", "break-ins on a private word")].startswith("0 fired")
+    assert l3.what_fired_gates(str(tmp_path / "summary.json"))[0]["value"].startswith("2.5")

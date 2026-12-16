@@ -177,33 +177,43 @@ def llm_io_gates(path: str | None) -> list[dict]:
             _gate("ORW-1491", "narration input tokens, last tenth vs first", last <= first * TOKEN_CURVE_MAX_GROWTH, "first tenth %d, last tenth %d (%.2fx) over %d calls" % (first, last, last / first if first else 0, len(ins)), "<= %.2fx, flat after the 60-row trim" % TOKEN_CURVE_MAX_GROWTH)]
 
 
-def what_fired_gates(path: str | None) -> list[dict]:
-    """The nightly what-fired report's own rates (ORW-1535 break-ins, ORW-1611 feud repeat, ORW-1603): read as the report names them; the file shape is read by key only."""
-    names = [("ORW-1535", "break-ins on a private word", r"break-?in"), ("ORW-1603", "break-in takes the partner away", r"take|partner"), ("ORW-1611", "feud repeats across days", r"feud")]
-    if not path or not os.path.exists(path):
-        return [_gate(c, n, None, "no what-fired report given", "see card") for c, n, _ in names]
-    try:
-        data = json.load(open(path))
-    except (OSError, ValueError):
-        return [_gate(c, n, None, "what-fired report unreadable", "see card") for c, n, _ in names]
-    flat: dict[str, Any] = {}
+WHAT_FIRED_ROWS = (("ORW-1535", "break-ins on a private word", "talk-break-in"), ("ORW-1603", "break-in then the pair left together", "talk-pull-away"),
+                   ("ORW-1603", "break-in then the partner stayed", "talk-pull-stayed"), ("ORW-1611", "a feud back on its sore point", "feud-recur"),
+                   ("ORW-1611", "a feud boiling over", "feud-blowup"), ("ORW-52", "a second-hand holder picked the player's words", "phrase-echo"))
 
-    def walk(x: Any, p: str = "") -> None:
-        if isinstance(x, dict):
-            for k, v in x.items():
-                walk(v, p + "/" + str(k))
-        elif isinstance(x, list):
-            for i, v in enumerate(x):
-                walk(v, p + "/%d" % i)
-        elif isinstance(x, (int, float)) and not isinstance(x, bool):
-            flat[p] = x
 
-    walk(data)
-    out = []
-    for c, n, pat in names:
-        hits = {k: v for k, v in flat.items() if re.search(pat, k, re.I)}
-        out.append(_gate(c, n, None, ", ".join("%s=%s" % (k.rsplit("/", 2)[-2] + "/" + k.rsplit("/", 1)[-1], v) for k, v in sorted(hits.items())[:8]) or "no matching key in the report", "read against the card's bar"))
+def what_fired_counts(data: Any) -> dict[str, float]:
+    """Marker rows by name from either shape of the what-fired output: a season file (``eventTypes`` is {name: count}) or the nightly summary (``eventTypes``, ``milestones``
+    and ``houseLifeActions`` are lists of {type|name|action, perSeason, seasons}; the value read is per season). A marker that never fired is not written at all."""
+    out: dict[str, float] = {}
+    if not isinstance(data, dict):
+        return out
+    for sec in ("eventTypes", "milestones", "houseLifeActions"):
+        v = data.get(sec)
+        if isinstance(v, dict):
+            for k, n in v.items():
+                if isinstance(n, (int, float)) and not isinstance(n, bool):
+                    out[str(k)] = out.get(str(k), 0) + n
+        elif isinstance(v, list):
+            for e in v:
+                if isinstance(e, dict):
+                    k = e.get("type") or e.get("name") or e.get("action")
+                    n = e.get("perSeason")
+                    if k and isinstance(n, (int, float)) and not isinstance(n, bool):
+                        out[str(k)] = out.get(str(k), 0) + n
     return out
+
+
+def what_fired_gates(path: str | None) -> list[dict]:
+    """ORW-1535 / 1603 / 1611 (and the phrase echo): the played markers, read by their own names. A marker absent from a readable report is reported as 0 fired (the report
+    writes no zero rows), never as a pass: the card's bar decides, so the status stays n/a."""
+    if not path or not os.path.exists(path):
+        return [_gate(c, n, None, "no what-fired report given", "see card") for c, n, _ in WHAT_FIRED_ROWS]
+    try:
+        counts = what_fired_counts(json.load(open(path)))
+    except (OSError, ValueError):
+        return [_gate(c, n, None, "what-fired report unreadable", "see card") for c, n, _ in WHAT_FIRED_ROWS]
+    return [_gate(c, n, None, ("%s fired (per season in the nightly summary, per run in a season file)" % counts[k]) if k in counts else "0 fired (not in the report)", "read against the card's bar") for c, n, k in WHAT_FIRED_ROWS]
 
 
 def parse_cards(path: str | None) -> list[tuple[str, str]]:
