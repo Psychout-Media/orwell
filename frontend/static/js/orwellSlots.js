@@ -329,7 +329,11 @@
       const off = entry.key ? loadOffset(entry.key) : null;
       const dx = off && Number.isFinite(off.dx) ? off.dx : 0;
       const dy = off && Number.isFinite(off.dy) ? off.dy : 0;
-      const pos = clampPos(baseLeft + dx, baseTop + dy, w, h);
+      // A window the player dragged stays where they put it when a top banner comes or goes: its offset is
+      // kept from the base WITHOUT the banner, and the clamp's top floor alone keeps it clear of a banner.
+      // (An undragged window still stacks below the banner, #758.)
+      const lift = off && top !== null ? bannerInset() : 0;
+      const pos = clampPos(baseLeft + dx, baseTop - lift + dy, w, h);
       setStyle(el, "left", pos.left + "px");
       setStyle(el, "top", pos.top + "px");
       setStyle(el, "right", "auto");
@@ -390,7 +394,9 @@
           if (k) { try { localStorage.removeItem(k); } catch (_) {} }
           restackSlot(slotName);
           const base = el.getBoundingClientRect();
-          saveOffset(o.key, rect.left - base.left, rect.top - base.top);
+          // Measured from the no-banner base (see restackSlot), so the saved place does not move with a banner.
+          const lift = slotName.startsWith("top") ? bannerInset() : 0;
+          saveOffset(o.key, rect.left - base.left, rect.top - (base.top - lift));
           restackSlot(slotName);
         } finally { _restacking = false; }
       },

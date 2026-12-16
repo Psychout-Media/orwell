@@ -1375,6 +1375,24 @@ def main() -> int:
             check(abs(k_dx - DRAG_DX) <= DRAG_TOL and abs(k_dy - DRAG_DY) <= DRAG_TOL,
                   f"kit: trusted drag moves the window by ~the drag delta "
                   f"(dx {k_dx:.0f}~{DRAG_DX}, dy {k_dy:.0f}~{DRAG_DY}, tol +/-{DRAG_TOL})")
+            # A dragged window stays where the player put it when a top banner comes or goes (it used to ride the
+            # banner's height up or down with the slot stack; the engine-status banner flipping mid-smoke failed the
+            # drag check above). Show then clear an 80px banner inset and re-read: the window must not move.
+            k_banner = page.evaluate("""async () => {
+              const el = document.getElementById('ow-smoke-window');
+              const at = () => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; };
+              const frames = () => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(res)));
+              const prev = document.body.style.getPropertyValue('--on-banner-inset');
+              const set = (v) => { if (v) document.body.style.setProperty('--on-banner-inset', v); else document.body.style.removeProperty('--on-banner-inset');
+                                   window.dispatchEvent(new Event('orwell:banner-inset')); };
+              const before = at();
+              set('80px'); await frames(); const shown = at();
+              set(''); await frames(); const cleared = at();
+              set(prev); await frames();
+              return { before, shown, cleared };
+            }""")
+            check(k_banner["shown"] == k_banner["before"] and k_banner["cleared"] == k_banner["before"],
+                  f"kit: a dragged window keeps its place when a top banner shows or clears ({k_banner})")
 
             # L11: every kit window resizes from the SIDE and the CORNER on
             # desktop (edge-proximity grips), and the size persists under the
