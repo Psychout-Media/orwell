@@ -27,6 +27,8 @@ export const PLAYER_FACT = {
   maxContent: 600,
   /** ORW-52: the player's own words kept with a confidence: one sentence, at most this many words. */
   phraseWords: 20,
+  /** ORW-52 slice 2: a holder who heard the words second-hand may use them back at the player. Rare: a floor, plus how cunning they are, plus how little they like the player. A friendly holder still can (a warning). */
+  echo: { base: 0.04, perCunning: 0.12, perDislike: 0.08, max: 0.3 },
 } as const;
 
 export interface PlayerFactSheet { archetype?: string; strategyStyle?: string; /** How much they like the player, 0..1. */ affinity: number }
@@ -104,4 +106,10 @@ export function keptPhrase(text: string, names: readonly string[]): string | und
   if (words.length <= PLAYER_FACT.phraseWords) return chosen;
   const last = words[PLAYER_FACT.phraseWords - 1]!;
   return chosen.slice(0, last.index! + last[0].length);
+}
+
+/** ORW-52 slice 2: the chance, on one off-screen tick, that this second-hand holder picks the player's own words to use back at them. Keyed rolls elsewhere; this is only the bar. */
+export function echoChance(s: PlayerFactSheet): number {
+  const k = PLAYER_FACT.echo;
+  return Math.max(0, Math.min(k.max, k.base + k.perCunning * cunningOf(s.archetype) + k.perDislike * (1 - clamp01(s.affinity))));
 }

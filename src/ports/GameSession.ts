@@ -2732,6 +2732,8 @@ export interface NpcVoiceView {
   tells?: ReadonlyArray<{ kind: string; band: string; channel: string }>;
   /** A54 (#2017 M5, ORWELL_NPC_MEMORY_SPEECH, default ON): up to 3 plain facts this houseguest holds about the PLAYER (words + a recency word; never a kind slug, severity or number). Absent flag-off or when they hold none. */
   rememberedAboutYou?: string[];
+  /** ORW-52 slice 2: the PLAYER'S OWN words (one sentence, verbatim), which this houseguest heard second-hand; present only on the one message the engine picked the echo for them. They may use the words back in character; the engine says nothing of who told them. */
+  heardYourWords?: string;
   /**
    * ORW-317 (ORW-253 slice 4): what this houseguest holds about OTHER houseguests in the room with them, first person, public names filled
    * in, with a recency word. ONLY memories of things the whole house saw (nominations, the veto used or withheld, being named the replacement),

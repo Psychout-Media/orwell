@@ -241,6 +241,7 @@ export type MeasureStep = (typeof MEASURE_STEPS)[number];
  * The marker rows of the event-kind table: kinds the engine marks on an event (or counts in its own state) that are not event types of their own, so they add a row and never an event.
  * ORW-1611 (ORW-48): `feud-recur` / `feud-blowup`, a chore feud back on its sore point and its boiling-over. ORW-821: `night-wind-down`, a spent houseguest's easy night; `fight-to-bed`
  * (a night fight moved that houseguest's bedtime an hour) and `fight-to-bed-capped` (they were already pulled tonight, so the one-hour cap held), counted apart from the social-fatigue switch.
+ * ORW-52 slice 2: `phrase-echo`, a second-hand holder picked the player's own words to use back (one per holder and fact, from the saved list).
  */
 export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }>, live: unknown): Record<string, number> {
   const rows: Record<string, number> = {};
@@ -252,6 +253,7 @@ export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }
   const ftb = (live as { fightToBed?: { pulled: number; capped: number } } | undefined)?.fightToBed;
   add("fight-to-bed", ftb?.pulled ?? 0);
   add("fight-to-bed-capped", ftb?.capped ?? 0);
+  add("phrase-echo", (live as { phraseEchoed?: string[] } | undefined)?.phraseEchoed?.length ?? 0);
   return rows;
 }
 

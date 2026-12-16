@@ -2018,6 +2018,8 @@ function withMemorySpeechInstruction(base: string): string {
   return base.replace(anchor, anchor + "\n" +
     "    If the voice carries `rememberedAboutYou`, those are the ONLY things this houseguest remembers about the player: let them colour how they speak, never invent another past between them. Raise one aloud, unprompted,\n" +
     "    ONLY when `bringUp` is true (the engine decided this beat); otherwise let it show in tone, not in words.\n" +
+    "    If the voice carries `heardYourWords`, this houseguest has heard the PLAYER'S OWN words second-hand (the engine picked this beat for it): they may use those words back at the player in character, once, as a jab, a test or a warning that fits who\n" +
+    "    they are; never recite it as a line, never change the words, and do not say who told them unless the player asks.\n" +
     "    If the voice carries `rememberedAboutOthers`, those are things this houseguest holds about others in the room (all things the whole house saw): they may\n" +
     "    bring one up with that person when it fits the moment, in their own words; never invent another past between them.");
 }
