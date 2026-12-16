@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parsePlayerMoveIntent, parsePlayerPersonIntent, parsePlayerOwnBedMove, matchHouseguestName } from "../../src/engine/playerMoveIntent";
-import { parsePlayerBedIntent, bedroomNames } from "../../src/engine/bedClaims";
 import { themedRoomAliases } from "../../src/engine/roomLabels";
 import { roomDisplayName, type Room } from "../../src/domain/house";
 
@@ -18,7 +17,7 @@ const themed = [...themedRoomAliases("ocean-depths"), ["palmetto room", "bedroom
 const list = (xs: string[]) => { if (process.env.ORW1008_LIST) console.log(xs.join("\n")); };
 
 // the measured ceilings (misreads allowed); lower them as each slice lands
-export const CEILING = { move: 0, person: 0, bed: 0, probes: 0 }; // every row passes. ORW-1347: the last open rows (a place by nickname or part, a bare bedroom, go see a room by a short word, a passed-on bed request) get no phrase rows: the reading call reads them by meaning and asks when unsettled // A3 baseline on main: move 76, person 129, bed 19, probes 88. What is left is mostly rows where the corpus and the probes disagree (sprint/dash/come), the person parser (the engine matches its phrase to the roster, so a stray phrase moves nobody), and themed names the season does not have
+export const CEILING = { move: 0, person: 0, probes: 0 }; // every row passes. ORW-1347: the last open rows (a place by nickname or part, a bare bedroom, go see a room by a short word, a passed-on bed request) get no phrase rows: the reading call reads them by meaning and asks when unsettled // A3 baseline on main: move 76, person 129, bed 19, probes 88. What is left is mostly rows where the corpus and the probes disagree (sprint/dash/come), the person parser (the engine matches its phrase to the roster, so a stray phrase moves nobody), and themed names the season does not have
 
 describe("ORW-1008 audit A3 corpus", () => {
   it("move parser: misreads on the corpus", () => {
@@ -55,19 +54,6 @@ describe("ORW-1008 audit A3 corpus", () => {
       if (exp === null && parsePlayerOwnBedMove(text!)) bad.push(`${cls} ${text}`);
     }
     list(bad); expect(bad.length).toBe(0);
-  });
-  it("bed parser: misreads on the bed corpus", () => {
-    const people = [["dana", "Dana Reyes"], ["jake", "Jake Morrison"], ["kit", "Kit Alvarez"], ["lou", "Lou Park"], ["hal", "Hal Brandt"], ["dia", "Dia Santos"]].map(([id, n]) => ({ id: id!, names: [n!, n!.split(" ")[0]!] }));
-    const rooms = (["bedroom-a", "bedroom-b", "bedroom-c"] as const).map((r) => ({ room: r as Room, names: [...new Set([...bedroomNames(r, roomDisplayName(r)), ...themed.filter(([, x]) => x === r).map(([a]) => a)])] }));
-    const bad: string[] = [];
-    for (const l of lines("bedcorpus.txt")) {
-      const [cls, text, exp] = l.split("|");
-      const g = parsePlayerBedIntent(text!, rooms, people);
-      const gs = g === null ? "-" : g.kind === "claim" ? `claim:${g.room}${g.prefer ? ":" + g.prefer : ""}` : `${g.kind}:${people.find((p) => p.id === (g as { who: string }).who)!.names[1]}`;
-      if (gs !== exp) bad.push(`${cls} ${text} exp=${exp} got=${gs}`);
-    }
-    list(bad); console.log("bed misreads", bad.length);
-    expect(bad.length).toBeLessThanOrEqual(CEILING.bed);
   });
   it("probes: structure misreads", () => {
     const bad: string[] = [];

@@ -68,7 +68,7 @@ describe("the move-in bed pick (ORW-466 slice 2)", () => {
     const s = premiere();
     circleClosed(s);
     const room = "bedroom-c";
-    s.resolvePlayerMove({ text: `I'll take the bed by the window in ${roomDisplayName(room)}.` });
+    s.resolvePlayerMove({ text: `I'll take the bed by the window in ${roomDisplayName(room)}.`, bed: { kind: "claim", room: room } });
     expect(roomOfBed(liveOf(s).beds!.owner["player"]!)).toBe(room);
     const prompt = s.getMomentPrompt({}).systemPrompt;
     expect(prompt).toContain("- BEDS (engine truth");
@@ -83,7 +83,7 @@ describe("the move-in bed pick (ORW-466 slice 2)", () => {
     const room = "bedroom-a";
     const themed = roomNamesFor(theme.id)![room]!; // ORW-968: the shown name says the plain word
     const alias = themedRoomAliases(theme.id).filter(([, r]) => r === room).map(([a]) => a).sort((x, y) => x.length - y.length)[0]!;
-    s.resolvePlayerMove({ text: `I'll take a bed in ${alias}.` });
+    s.resolvePlayerMove({ text: `I'll take a bed in ${alias}.`, bed: { kind: "claim", room } });
     expect(roomOfBed(liveOf(s).beds!.owner["player"]!), `"${alias}" names ${themed}`).toBe(room);
     const prompt = s.getMomentPrompt({}).systemPrompt;
     const bedsLine = prompt.split("\n").find((l) => l.includes("- BEDS (engine truth"))!;
@@ -99,7 +99,7 @@ describe("the move-in bed pick (ORW-466 slice 2)", () => {
       const owner = Object.keys(beds.owner).find((id) => id !== "player")!;
       const theirs = beds.owner[owner]!;
       relOf(s).edge(owner, "player").affinity = affinity;
-      s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?` });
+      s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?`, bed: { kind: "swap", who: owner } });
       expect(beds.owner["player"] === theirs, `swap ${yes ? "accepted" : "refused"}`).toBe(yes);
       expect(beds.owner[owner] === theirs).toBe(!yes);
       expect(s.getMomentPrompt({}).systemPrompt).toContain(yes ? "said YES" : "said NO");
@@ -117,11 +117,11 @@ describe("the move-in bed pick (ORW-466 slice 2)", () => {
     relOf(s).edge(a!, b!).affinity = 0.25;
     relOf(s).edge(a!, "player").affinity = 0.95; // the spot's owner likes the player
     relOf(s).edge(b!, "player").affinity = 0; // the other half does not: they say no
-    s.resolvePlayerMove({ text: `Could I swap beds with ${nameOf(s, a!)}?` });
+    s.resolvePlayerMove({ text: `Could I swap beds with ${nameOf(s, a!)}?`, bed: { kind: "swap", who: a! } });
     expect(beds.owner["player"], "the other half said no: no swap").not.toBe("bedroom-c#d1:1");
     expect(beds.owner[a!]).toBe("bedroom-c#d1:1");
     relOf(s).edge(b!, "player").affinity = 0.95; // now the other half is warm too
-    s.resolvePlayerMove({ text: `Could I swap beds with ${nameOf(s, a!)}?` });
+    s.resolvePlayerMove({ text: `Could I swap beds with ${nameOf(s, a!)}?`, bed: { kind: "swap", who: a! } });
     expect(beds.owner["player"], "both agreed: the player is in the double now").toBe("bedroom-c#d1:1");
     expect(beds.owner[b!], "the other half keeps their spot").toBe("bedroom-c#d1:2");
   });
@@ -134,7 +134,7 @@ describe("the move-in bed pick (ORW-466 slice 2)", () => {
     const seat = (who: string, spot: string) => { const held = Object.keys(beds.owner).find((o) => beds.owner[o] === spot); if (held && held !== who) beds.owner[held] = beds.owner[who]!; beds.owner[who] = spot; };
     seat(a!, "bedroom-c#d1:1"); seat("player", "bedroom-c#d1:2");
     relOf(s).edge(a!, "player").affinity = 0.95;
-    s.resolvePlayerMove({ text: `Could I swap beds with ${nameOf(s, a!)}?` });
+    s.resolvePlayerMove({ text: `Could I swap beds with ${nameOf(s, a!)}?`, bed: { kind: "swap", who: a! } });
     expect(beds.owner["player"], "sharing the double never vetoes the player's own ask").toBe("bedroom-c#d1:1");
     expect(beds.claims.slice(-2).map((c) => c.why)).toEqual(["swap", "swap"]);
   });

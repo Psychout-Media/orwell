@@ -51,15 +51,15 @@ describe("the bed rush: nothing before the toast, and a claim needs the room", (
   it("no NPC claims on walking in or on the first message, and the player's claim before the circle closes is refused", () => {
     const s = start(7);
     expect(liveOf(s).beds?.claims.length ?? 0).toBe(0);
-    s.resolvePlayerMove({ text: "I take a bed in bedroom A" });
+    s.resolvePlayerMove({ text: "I take a bed in bedroom A", bed: { kind: "claim", room: "bedroom-a" } });
     expect(liveOf(s).beds?.owner["player"], "the player cannot claim before the circle closes").toBeUndefined();
     toCircleClosed(s);
   });
   it("a claim attempt from the common area is refused; NPC claims land only on or after their arrival tick", () => {
     const s = start(7);
     toCircleClosed(s);
-    const priv = s as unknown as { resolvePlayerBed(t: string): boolean };
-    expect(priv.resolvePlayerBed("I take a bed in bedroom A"), "the player stands in the common area").toBe(false);
+    const priv = s as unknown as { resolvePlayerBed(t: string, g?: unknown): boolean };
+    expect(priv.resolvePlayerBed("I take a bed in bedroom A", { kind: "claim", room: "bedroom-a" }), "the player stands in the common area").toBe(false);
     expect(liveOf(s).beds?.owner["player"]).toBeUndefined();
     for (let i = 0; i < BED_RUSH.ticks + BED_RUSH.graceTicks && !liveOf(s).bedRush?.done; i++) {
       step(s);
@@ -107,7 +107,7 @@ describe("the bed rush: the player always keeps a real choice", () => {
       }
       // the player arrives late and still claims where they like among the open rooms
       const open = [...new Set(spots(s).map((b) => roomOfBed(b)))];
-      s.resolvePlayerMove({ text: `I run to ${open[0]!.replace("-", " ")} and take a bed there` });
+      s.resolvePlayerMove({ text: `I run to ${open[0]!.replace("-", " ")} and take a bed there`, bed: { kind: "claim", room: open[0]! } });
       expect(liveOf(s).beds!.owner["player"], `seed ${seed}: the late player got a bed in a room they chose`).toBeDefined();
       expect(roomOfBed(liveOf(s).beds!.owner["player"]!)).toBe(open[0]);
     }
@@ -118,7 +118,7 @@ describe("the bed rush: a whole premiere", () => {
   it("everyone is bedded exactly once, 16 beds, the player included, when the player rushes in", () => {
     const s = start(7);
     toCircleClosed(s);
-    s.resolvePlayerMove({ text: "I sprint to bedroom B and take a bed there" });
+    s.resolvePlayerMove({ text: "I sprint to bedroom B and take a bed there", bed: { kind: "claim", room: "bedroom-b" } });
     expect(liveOf(s).beds!.owner["player"], "the player rushed and claimed straight away").toBeDefined();
     for (let i = 0; i < 12 && !liveOf(s).bedRush?.done; i++) step(s);
     const l = liveOf(s);

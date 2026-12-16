@@ -3,8 +3,6 @@ import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { resolvePending } from "../../features/support/answerPending";
 import { freeBeds, roomOfBed, type BedsState } from "../../src/engine/beds";
-import { parsePlayerBedIntent, bedroomNames } from "../../src/engine/bedClaims";
-import { roomDisplayName } from "../../src/domain/house";
 
 /**
  * ORW-1179: the player's bed changes only on the player's own act (a claim, a trade they asked for and the owner agreed, the leftover at their first bedtime). A remark, a look, a seat, someone
@@ -25,30 +23,13 @@ function seated() {
   s.bedsTick();
   const living = new Set(s.livingIds());
   const room = roomOfBed(freeBeds(liveOf(s).beds!, living)[0]!);
-  s.resolvePlayerMove({ text: `I'll take a bed in ${roomDisplayName(room)}.` });
+  s.resolvePlayerMove({ text: "I take a bed.", bed: { kind: "claim", room } }); // ORW-1667: the reading makes the ask
   const beds = liveOf(s).beds!;
   expect(beds.owner["player"], "positive control: the player's own claim lands").toBeDefined();
   const owner = Object.keys(beds.owner).find((o) => o !== "player" && roomOfBed(beds.owner[o]!) === roomOfBed(beds.owner["player"]!))!;
   for (const o of Object.keys(beds.owner)) if (o !== "player") relOf(s).edge(o, "player").affinity = 0.95; // everyone would say yes to a swap
   return { s, beds, owner };
 }
-
-const rooms = [{ room: "bedroom-c" as never, names: bedroomNames("bedroom-c" as never, "barrel bedroom") }];
-const people = [{ id: "npc:3", names: ["Victor", "Victor Burdette"] }, { id: "npc:8", names: ["Daphne", "Daphne Chance"] }];
-
-describe("ORW-1179: the parser reads the player's own ask, never a remark or a question", () => {
-  for (const text of ["Victor's bed looks nice", "I sit on Victor's bed", "Is that Victor's bed?", "Whose bed is Victor's?", "Tell Victor to swap beds with Daphne", "Does Victor's bed have a view?", "I lie on Victor's bed and talk to him"]) {
-    it(`never swaps on: ${text}`, () => { expect(parsePlayerBedIntent(text, rooms, people)).toBeNull(); });
-  }
-  for (const text of ["Im staying in the Barrel room right?", "Am I in the barrel bedroom bed?", "Are we all staying in the barrel bedroom?", "Is the double in the barrel bedroom still free?"]) {
-    it(`a question about one's bed never claims: ${text}`, () => { expect(parsePlayerBedIntent(text, rooms, people)).toBeNull(); });
-  }
-  it("positive control: a plain first-person ask still reads", () => {
-    expect(parsePlayerBedIntent("Can I swap beds with Victor?", rooms, people)).toMatchObject({ kind: "swap", who: "npc:3" });
-    expect(parsePlayerBedIntent("I want Victor's bed", rooms, people)).toMatchObject({ kind: "swap", who: "npc:3" });
-    expect(parsePlayerBedIntent("I'll take a bed in the barrel bedroom.", rooms, people)).toMatchObject({ kind: "claim", room: "bedroom-c" });
-  });
-});
 
 describe("ORW-1179: the engine never moves the player without their act", () => {
   it("a remark, a seat or a question about a houseguest's bed leaves the player's bed alone, even when that houseguest would say yes", () => {
@@ -77,7 +58,7 @@ describe("ORW-1179: the engine never moves the player without their act", () => 
     const { s, beds, owner } = seated();
     const mine = beds.owner["player"]!, theirs = beds.owner[owner]!;
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?` });
+    s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?`, bed: { kind: "swap", who: owner } });
     const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[orwell] bed-change"));
     log.mockRestore();
     expect(beds.owner["player"], "positive control: an asked, agreed trade happens").toBe(theirs);
@@ -91,7 +72,7 @@ describe("ORW-1179: the engine never moves the player without their act", () => 
 describe("ORW-1179: an engine restart never changes the owner map", () => {
   it("save, restart into a fresh session, and the owners and claims are identical; a turn after the restart leaves the player's bed alone", () => {
     const { s, beds, owner } = seated();
-    s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?` }); // a real change first, so the map is not the trivial one
+    s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?`, bed: { kind: "swap", who: owner } }); // a real change first, so the map is not the trivial one
     const ownersBefore = JSON.parse(JSON.stringify(beds.owner)) as Record<string, string>;
     const claimsBefore = JSON.parse(JSON.stringify(beds.claims)) as unknown[];
     const core = JSON.parse(JSON.stringify(s.snapshot()));
