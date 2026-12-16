@@ -193,7 +193,7 @@ def test_shipped_defaults_the_check_and_the_judge_are_on_and_only_the_go_live_ru
     assert "game_one_check_no_stitch" in DEFAULT_SETTINGS and DEFAULT_SETTINGS["game_one_check_no_stitch"] is None  # ORW-1306: listed so the settings route saves it; unset follows the deployment
     register_all()
     acting = {r for r in one_check.registered_rules() if one_check.rule_mode(r) != one_check.MODE_COUNT}
-    assert acting == {"fact-judge", "scene-breaker", "player-voice", "canon-judge", "persona-judge", "knowledge-wall", "invented-confession", "tell-faithfulness", "presence-wall"}  # ORW-1309: persona-judge is `once` too but runs off production only (its own deployment switch); ORW-1315: the texture judge asks for one rewrite, outside the go-live list; ORW-1253: player-voice; ORW-1304: the secret rules
+    assert acting == {"fact-judge", "scene-breaker", "player-voice", "canon-judge", "persona-judge", "knowledge-wall", "invented-confession", "tell-faithfulness", "presence-wall", "knowledge-paraphrase"}  # ORW-1635: the paraphrase rule went live (one rewrite); ORW-1309: persona-judge is `once` too but runs off production only (its own deployment switch); ORW-1315: the texture judge asks for one rewrite, outside the go-live list; ORW-1253: player-voice; ORW-1304: the secret rules
 
 
 @pytest.mark.parametrize("saved,want", [
