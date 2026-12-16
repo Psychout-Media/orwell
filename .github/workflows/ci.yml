@@ -348,6 +348,9 @@ jobs:
           # ORW-551 slice 4: the 12-season house-mix guard (replaces the 2-seed unit guard). About two minutes of play in one process.
           - leg: house-mix
             scripts: "house-mix"
+          # ORW-844: the seek index must answer exactly as the plain computation on every call of five whole played seasons (shadow mode throws on the first difference); two legs of the same file.
+          - leg: seek-identity
+            scripts: "seek-identity-a seek-identity-b"
           # ORW-741: the real-path tests (a feature reached in a PLAYED season, no hand-set state, and gone when switched off). A few minutes of play in all.
           # Three shards (ORW-702 unblocked it with two; ORW-410 made it three): A and B are explicit file lists balanced on measured times; C is every other realPath file, so a new file lands in C.
           - leg: real-path-a
