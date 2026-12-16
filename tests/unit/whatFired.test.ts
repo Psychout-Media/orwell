@@ -294,3 +294,28 @@ describe("ORW-1243: the room-change rate separates the house wandering from prod
   });
 });
 
+
+describe("the player's survival is a mean with a band, not one night's total (ORW-1683)", () => {
+  const night = (weeks: number[]) => buildSummary(inputs({ seasons: weeks.map((w, i) => season(i + 1, { week: 14, playerOutWeek: w >= 14 ? undefined : w })) }));
+  const sixteen = (m: number): number[] => Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? m + 2 : m - 2));
+  it("reports the mean weeks, the count out by week 2 and the share reaching the late weeks", () => {
+    const s = night([1, 2, 3, 9, 12, 14]);
+    expect(s.survival).toMatchObject({ seeds: 6, outByWeek2: 2 });
+    expect(s.survival!.meanWeeks).toBeCloseTo(6.83, 1);
+    expect(s.survival!.reachLate).toBe(s.seasons.filter((x) => (x.playerOutWeek ?? x.week) >= 9).length);
+    expect(renderMarkdown(s, diffSummaries(null, s))).toContain("Player survival over 6 seeds");
+  });
+  it("one night moving a lot inside the recent spread is not a finding; a mean outside it is", () => {
+    const hist = [8, 9, 7, 8.5, 8].map((m) => night(sixteen(m)));
+    expect(diffSummaries(hist[0]!, night(sixteen(8.4)), hist).survivalMoved).toEqual([]);   // inside the band
+    expect(diffSummaries(hist[0]!, night(sixteen(5)), hist).survivalMoved).toHaveLength(1); // well below
+    expect(diffSummaries(hist[0]!, night(sixteen(11.5)), hist).survivalMoved).toHaveLength(1); // well above
+  });
+  it("the band stays quiet with fewer than three comparable nights, and ignores nights of fewer than sixteen seeds", () => {
+    const two = [8, 9].map((m) => night(sixteen(m)));
+    expect(diffSummaries(null, night(sixteen(3)), two).survivalMoved).toEqual([]);
+    const eightSeed = [8, 9, 7, 8, 8].map((m) => night(sixteen(m).slice(0, 8)));
+    expect(diffSummaries(null, night(sixteen(3)), eightSeed).survivalMoved).toEqual([]);
+    expect(diffSummaries(null, night(sixteen(3).slice(0, 8)), [8, 9, 7].map((m) => night(sixteen(m)))).survivalMoved).toEqual([]); // tonight is an 8-seed night: no verdict
+  });
+});

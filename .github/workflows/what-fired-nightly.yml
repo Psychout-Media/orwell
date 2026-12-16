@@ -47,7 +47,8 @@ jobs:
       fail-fast: false
       matrix:
         # 12 and 30 are played by the social player (ACTIVE_SEEDS in tests/support/whatFired/player.ts), which reaches the late weeks in them (ORW-1575)
-        seed: [1, 2, 3, 4, 5, 6, 12, 30]
+        # ORW-1683: sixteen seasons, so the player's survival is read as a mean (one night over eight seeds moved by 19 weeks on one extra scripted message)
+        seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 30]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -137,10 +138,19 @@ jobs:
           mkdir -p tmp/wf-prev
           id=$(gh run list --workflow what-fired-nightly.yml --branch "${{ github.ref_name }}" --event schedule --status completed --limit 5 --json databaseId,conclusion -q '.[] | select(.databaseId != ${{ github.run_id }}) | .databaseId' | head -1 || true)
           if [ -n "$id" ]; then gh run download "$id" --name what-fired-report --dir tmp/wf-prev || true; fi
+      # ORW-1683: the summaries of the last five scheduled nights, so the player-survival alarm reads the mean against its own recent spread (a first run or an expired artifact has fewer, and the alarm stays quiet)
+      - name: fetch the last five reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p tmp/wf-hist
+          for id in $(gh run list --workflow what-fired-nightly.yml --branch "${{ github.ref_name }}" --event schedule --status completed --limit 6 --json databaseId -q '.[] | select(.databaseId != ${{ github.run_id }}) | .databaseId' | head -5); do
+            gh run download "$id" --name what-fired-report --dir "tmp/wf-hist/$id" || true
+          done
       - name: merge, render and diff
         run: |
           dirs=$(find tmp/wf-in -mindepth 1 -maxdepth 1 -type d | paste -sd, -)
-          npx tsx scripts/what-fired.ts report --in "$dirs" --out tmp/what-fired --previous tmp/wf-prev/summary.json
+          npx tsx scripts/what-fired.ts report --in "$dirs" --out tmp/what-fired --previous tmp/wf-prev/summary.json --history tmp/wf-hist
       - name: summary
         run: |
           d=$(ls tmp/what-fired/*.md | head -1)
