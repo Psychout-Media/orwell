@@ -356,6 +356,14 @@ def private_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optio
     return ids[0] if len(ids) == 1 and ids[0] in roster and t.get("room") in (None, here) else None
 
 
+def private_about(proposals: list, *, roster: dict, alone_with: str) -> list:
+    """ORW-1604: whom the private word is about, as the reading read it (`privateAbout` on the one private ask): a roster id other than the one asked, or nothing."""
+    for p in proposals if isinstance(proposals, list) else []:
+        if isinstance(p, dict) and p.get("private") and p.get("kind") in ("move", "call-over") and isinstance(p.get("privateAbout"), str) and p["privateAbout"] in roster and p["privateAbout"] != alone_with:
+            return [p["privateAbout"]]
+    return []
+
+
 _PITCH_DISPOSED: set = set()  # users whose CURRENT message's pitch the engine already answered (the post-reply deal extraction stands down for it)
 
 
@@ -686,7 +694,8 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             ast = await engine.game_status(user=user)
             apend = ((ast or {}).get("pending") or {}) if isinstance(ast, dict) else {}
             if not (isinstance(apend, dict) and (apend.get("kind") or "").strip()) and await pm.private_ask(alone_with, roster[alone_with], None, text=text, here=here, user=user,
-                                                                                                         client_msg_id=client_msg_id, engine=engine, previous_reply=previous_reply):
+                                                                                                         client_msg_id=client_msg_id, engine=engine, previous_reply=previous_reply,
+                                                                                                         about=private_about(res.get("proposals") or [], roster=roster, alone_with=alone_with)):
                 await _accuse(accuse_later)
                 ans_p = answer_from(res.get("proposals"), roster=roster)  # ORW-1248: "Yes, deal. Can we talk alone?" answers the offer too
                 offer_p = state.get("openDealOffer") if isinstance(state, dict) else None
