@@ -33,7 +33,8 @@ PROMPT = (
     "numbered sentences. Report a pair (sentence, fact) only when, in that sentence, a houseguest who is listed as NOT knowing that fact says it or acts on it as something they know: "
     "the sentence states the fact's meaning, in any wording, as that houseguest's own knowledge. Do not report: a question; a guess, a worry, a suspicion or a hedge (maybe, I wonder, "
     "someone might); a sentence about a different fact that merely shares a topic or a name; the player's own words; a houseguest who is not listed as not knowing that fact; "
-    "a sentence that gives only part of the topic without the fact's content. If unsure, do not report. Report with the tool only; an empty list when there is none.")
+    "a sentence that gives only part of the topic without the fact's content; a houseguest's own opinion, impression or general remark about someone, even one that resembles what the fact says (the fact is "
+    "something that was said, done or decided, not a view anyone may hold). If unsure, do not report. Report with the tool only; an empty list when there is none.")
 
 TOOL = {"type": "function", "function": {
     "name": TOOL_NAME,
