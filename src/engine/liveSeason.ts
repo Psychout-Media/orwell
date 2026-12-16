@@ -1132,6 +1132,12 @@ export interface LiveSeasonState {
   phraseEchoed?: string[];
   /** ORW-52 slice 2 (engine-only, persisted, chat-side): the echo picked on the last tick, offered to that holder's voice for the ONE next message only (`msg` = the message it was picked after). */
   phraseEchoNext?: { holder: string; words: string; msg: string };
+  /** ORW-1664 acceptance 4 (engine-only, persisted, played games): for each echoed fact (`factId`), the chain of who heard it from whom, starting at the houseguest who echoed it and walking back toward the player (the last id may be the player). */
+  echoChains?: Record<string, string[]>;
+  /** ORW-1664 acceptance 4 (engine-only, persisted): how many members of that chain the player may now ask "who told you that?" (starts at 1, the echoer; each true answer reveals one more). */
+  echoReveal?: Record<string, number>;
+  /** ORW-1664 acceptance 4 (engine-only, persisted; counted for the what-fired report): a houseguest named someone else as their teller. A recorded lie, never shown. */
+  echoLies?: Array<{ factId: string; holder: string; said: string }>;
   /** ORW-727b (engine-only, persisted, played games only): a houseguest's OWN ask for a private word, standing until the hour it lapses; the player accepts it through the same lever (the room, when the houseguest has one in mind). */
   talkAsk?: { npc: string; until: number; /** ORW-1174: the room they have in mind (a new HOH's own room); the player's yes goes there unless they name another. */ room?: string };
   /** ORW-701 (engine-only, persisted): the running sequence that keeps every aimed-at-player record's id unique. Only ever grows. */
