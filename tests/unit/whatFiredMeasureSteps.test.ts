@@ -50,7 +50,7 @@ describe("ORW-1633 slice 3: a short measuring season takes the early steps, and 
     const found = await firstSeedWhere(async (seed) => {
       const o = await playOne(seed);
       return (o.r.steps?.["tie-touch"] ?? 0) > 0 ? o : undefined;
-    }, { from: 1, to: 60, hint: 12, sandbox: (seed) => `wf-${seed}`, what: "a short season in which a pushing pre-show tie is held by the sitting HOH" });
+    }, { from: 1, to: 12, hint: 12, sandbox: (seed) => `wf-${seed}`, what: "a short season in which a pushing pre-show tie is held by the sitting HOH", wide: { maxSeasons: 12, reason: "ORW-1682: a pushing tie held by the sitting HOH is rare (the 12-16 catalog: 12 and 3), so the range is 1..12 and the scan may play all of it; the old 1..60 range, played from 60 down, never reached a qualifier inside the bound" } });
     tieRec = found.at.r;
   }, 400_000);
 

@@ -1,5 +1,5 @@
 """ORW-1679: the narrator places the present in the wrong part of the day ("the pale morning light lies along the deck" at 5:45pm). The older screen (`part_of_day_conflict` in
-`predisplay_check.py`) is a list of phrases that only fires for the night bands; this rule asks the utility model what the narration's present-tense light and part of day MEAN and
+`predisplay_check.py`, a phrase list that only fired for the night bands) was retired when this rule went live; it asks the utility model what the narration's present-tense light and part of day MEAN and
 compares that with NOW (the engine's part of day and clock). It is `speech-clock`'s sibling for the narrator's own words outside quotation marks, and it reuses that rule's helpers, its
 measured set runner and its ops-file trigger (`one_check_speech_run`, set `narration`).
 
@@ -31,7 +31,8 @@ PROMPT = (
     "You check a Big Brother narrator's reply against the true time of day. You are given NOW (the true part of the day and clock) and the reply's numbered sentences. Judge only the "
     "narrator's own words outside quotation marks. Report a sentence when it places the PRESENT moment in a part of the day that cannot be true at NOW: the light or sky of this "
     "moment (morning light, afternoon sun, evening glow, dusk, night dark, dawn), how far along the day is, or a meal or bedtime that is near. Do not report: a past or later moment, a "
-    "memory, a plan, a hypothetical, a question; words inside quotation marks; a loose phrase that fits NOW; a houseguest's name; an idiom or a figure of speech. If unsure, do not "
+    "memory, a plan, a hypothetical, a question; words inside quotation marks; a loose phrase that fits NOW; a houseguest's name; an idiom or a figure of speech. A sentence that only "
+    "wonders about or asks about a time of day, or uses a time word figuratively for something that is not the light or the hour, states no present time. If unsure, do not "
     "report. Report with the tool only; an empty list when there is nothing.")
 
 TOOL = {"type": "function", "function": {
@@ -63,7 +64,8 @@ def _outside_quotes_sentences(text: str) -> "tuple[list, dict]":
 async def read_narration(text: str, sheet: str, *, owner=None) -> "Optional[list[tuple[int, int, str]]]":
     """[(sentence number, offset, sentence)] the model reports, or None when it could not read (fail-open)."""
     from src.one_check_rules.fact_judge import _cost, timeout_s
-    sents, bare = _outside_quotes_sentences(text)
+    import asyncio
+    sents, bare = await asyncio.to_thread(_outside_quotes_sentences, text)  # the split of a long reply is CPU work: off the event loop (ORW-1493)
     if not sents:
         return []
     ov = OVERRIDE.get()

@@ -81,7 +81,7 @@ describe("B3-4: only a genuinely hostile approach folds a fight; a kind answer f
       m.goal = new Set(Object.keys(s.live.goalApproaches ?? {}));
       return hit;
     };
-    const at = await firstStop(milestoneAskOnOpenRecord, wfScan([7, 10, 11, 12], "a milestone ask by a houseguest who holds an open record"));
+    const at = await firstStop(milestoneAskOnOpenRecord, { ...wfScan([7, 10, 11, 12], "a milestone ask by a houseguest who holds an open record"), wide: { maxSeasons: 12, budgetMs: 1_800_000, reason: "ORW-1682: few seeds in 1..12 reach the ask (the 12-16 catalog: 2 and 4), so the reversed-order check (12 down) needs most of the range; the normal order tries the catalog seeds first" } });
     expect(seen, "the stop recorded the ask").toBeDefined();
     const recs = ((at.sess as Sess).live.aimedAtPlayer ?? []).filter((r) => seen!.open.includes(r.id));
     expect(recs.length).toBe(seen!.open.length);

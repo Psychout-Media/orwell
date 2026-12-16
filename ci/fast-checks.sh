@@ -45,6 +45,9 @@ run env PYTHON="$PY" node ci/verify_narrator_rule_tests.mjs
 step "every pinned front-end dependency installs on the Python production runs (ORW-955, ci/prod_python_version)"
 run python3 ci/check_lock_prod_python.py
 
+step "the CI shard tables are fresh (a warning only: a stale table makes a leg slower, never wrong)"
+python3 ci/check_durations_fresh.py
+
 step "typecheck"
 run npx tsc --noEmit
 

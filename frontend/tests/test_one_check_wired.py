@@ -261,7 +261,6 @@ CLASSES = [
     ("presence", 'Bo Lane says, "I was never gone." ', BOARD, "presence-wall"),
     ("asleep", "Sleeper Role walks into the kitchen. ", BOARD, "predisplay-asleep"),
     ("clock", "It's 8:15 in the morning. ", BOARD, "predisplay-clock"),
-    ("part of day", "The night wears on and the kitchen empties. ", {"timeOfDay": "evening"}, "predisplay-part-of-day"),
     ("bed", "You were told the double is yours. ", {"timeOfDay": "night", "whereabouts": {"room": "bedroom-c", "present": [], "bedLayout": {"singles": 5, "doubles": 0}}}, "predisplay-bed"),
     ("schedule", "The nominations happen tonight. ", {"daySchedule": {"next": "nominations", "tomorrow": True}}, "predisplay-schedule"),
     ("veto", "\"I'm not using it,\" Alpha Holder says flatly. ", {"ceremony": _ceremony({"made": False})}, "predisplay-outcome"),
