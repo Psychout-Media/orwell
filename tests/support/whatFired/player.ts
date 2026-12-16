@@ -237,7 +237,7 @@ export const LATE_NIGHTS = 3;
 export const SOURCE_ASKS = 3;
 export const LATE_NIGHT_BEATS = 12;
 /** ORW-1633 slice 3: the measuring steps a season counts (SeasonRecord.steps). Each is the moment one or more flags act on; the report maps the flags to them. */
-export const MEASURE_STEPS = ["casting-interview", "narrator-read", "post-crown-read", "whereabouts-search", "open-morning", "assurance-heard", "heard-about-me", "doze", "walk-in", "drifted-confront", "liar-ask", "tie-touch", "couch", "private-word", "confide-sentence"] as const;
+export const MEASURE_STEPS = ["casting-interview", "narrator-read", "post-crown-read", "whereabouts-search", "open-morning", "assurance-heard", "heard-about-me", "doze", "walk-in", "walk-in-group", "drifted-confront", "liar-ask", "tie-touch", "couch", "private-word", "confide-sentence"] as const;
 export type MeasureStep = (typeof MEASURE_STEPS)[number];
 
 /**
@@ -513,15 +513,20 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   /** ORW-1633: the reads and moves `measureMore` adds to a talk turn. Reads go through `read` (traced in the narrator view, not counted as tried); moves through `social`. */
   /** ORW-1633: the player walks into the room where a late talk of the still-awake house just happened (a night-owl talk is walked in on only with WALKIN_GROUPS on; the harness reads the record to find it, a person would hear it). True when it moved. */
   const walkIn = async (): Promise<boolean> => {
-    const s = sess(), mine = s.presence?.get("player"), awake = new Set<string>(s.awakeAmong(s.livingIds().filter((id: string) => id !== "player")));
+    const s = sess();
+    // ORW-1670: a player who has left the house cannot walk anywhere (`moveTo` throws) and each failed try burned one of WALK_TRIES: the tries wait for a player who is in
+    if (s.presence?.get("player") === undefined || (s.live?.evictionOrder ?? []).includes("player")) return false;
+    const mine = s.presence?.get("player"), awake = new Set<string>(s.awakeAmong(s.livingIds().filter((id: string) => id !== "player")));
     const evs = events(), recent = evs.slice(Math.max(0, evs.length - 40)).reverse();
-    const talk = recent.find((e: any) => e.hidden && e.houseLife?.nightOwl === true && e.houseLife.place && e.houseLife.place !== mine
-      && e.witnessSet.filter((x: string) => x !== "player").length >= 2 && e.witnessSet.every((x: string) => x === "player" || (awake.has(x) && s.presence?.get(x) === e.houseLife.place)));
+    const catchable = (e: any, least: number): boolean => e.hidden && e.houseLife?.nightOwl === true && e.houseLife.place && e.houseLife.place !== mine
+      && e.witnessSet.filter((x: string) => x !== "player").length >= least && e.witnessSet.every((x: string) => x === "player" || (awake.has(x) && s.presence?.get(x) === e.houseLife.place));
+    // ORW-1670: a talk of THREE or more is looked for first: that is the only talk ORWELL_WALKIN_GROUPS changes (a pair is walked in on with it on or off), so a script that took only pairs measured nothing for the flag
+    const talk = recent.find((e: any) => catchable(e, 3)) ?? recent.find((e: any) => catchable(e, 2));
     if (!talk) return false;
     walks++;
     const before = (s.walkInDone ?? []).length;
     await social("moveTo", { room: talk.houseLife.place });
-    if ((sess().walkInDone ?? []).length > before) { rec.walkIns = (rec.walkIns ?? 0) + 1; step("walk-in"); }
+    if ((sess().walkInDone ?? []).length > before) { rec.walkIns = (rec.walkIns ?? 0) + 1; step("walk-in"); if (talk.witnessSet.filter((x: string) => x !== "player").length >= 3) step("walk-in-group"); }
     return true;
   };
   const confronted = new Set<string>(), tieSeen = new Set<string>(), askedLiars = new Set<string>();

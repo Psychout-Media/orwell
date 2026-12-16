@@ -56,7 +56,7 @@ export const SCRIPT_STEPS: Readonly<Record<string, { steps: readonly MeasureStep
   ORWELL_MEMORY_PROMISES: { steps: ["assurance-heard"], what: "an assurance with a second houseguest listening" },
   ORWELL_HEARD_ABOUT_ME: { steps: ["heard-about-me"], what: "a houseguest telling the room what they heard about the player" },
   ORWELL_DOZE_BACK_TO_BED: { steps: ["doze"], what: "going back to bed before the wake-up call" },
-  ORWELL_WALKIN_GROUPS: { steps: ["walk-in"], what: "walking in on a late talk" },
+  ORWELL_WALKIN_GROUPS: { steps: ["walk-in-group"], what: "walking in on a late talk of three or more (a pair is walked in on with the flag on or off)" },
   ORWELL_GOSSIP_CONSEQUENCE: { steps: ["drifted-confront"], what: "confronting the subject of a drifted tale" },
   ORWELL_COVER_SLIPS: { steps: ["liar-ask"], what: "asking a liar \"who told you that?\"" },
   ORWELL_TIE_BEHAVIOR: { steps: ["tie-touch"], what: "a pushing pre-show tie at a nomination or a vote" },

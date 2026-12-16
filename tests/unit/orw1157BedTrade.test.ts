@@ -68,7 +68,7 @@ describe("a bed trade in a played season (ORW-1157)", () => {
     s.bedsTick();
     const living0 = new Set(s.livingIds());
     const room = roomOfBed(freeBeds(liveOf(s).beds!, living0)[0]!);
-    s.resolvePlayerMove({ text: `I'll take a bed in ${roomDisplayName(room)}.` }); // the house is now full: no free spot to move into
+    s.resolvePlayerMove({ text: `I'll take a bed in ${roomDisplayName(room)}.`, bed: { kind: "claim", room: room } }); // the house is now full: no free spot to move into
     const beds = liveOf(s).beds!;
     expect(freeBeds(beds, new Set(s.livingIds()))).toHaveLength(0);
     const npcs = Object.keys(beds.owner).filter((o) => o !== "player");
@@ -107,7 +107,7 @@ describe("a bed trade in a played season (ORW-1157)", () => {
     const living = new Set(s.livingIds());
     const doubleFree = freeBeds(beds, living).find((b) => /#d\d+:\d$/.test(b));
     expect(doubleFree, "this seed leaves a double half free for the player").toBeDefined();
-    s.resolvePlayerMove({ text: `I'll take the other half of the double in ${roomDisplayName(roomOfBed(doubleFree!))}.` });
+    s.resolvePlayerMove({ text: `I'll take the other half of the double in ${roomDisplayName(roomOfBed(doubleFree!))}.`, bed: { kind: "claim", room: roomOfBed(doubleFree!) } });
     while (freeBeds(beds, new Set(s.livingIds())).length > 0) { // fill the house so no free spot is left to move into
       const f = freeBeds(beds, new Set(s.livingIds()))[0]!; const who = s.livingIds().find((i) => !beds.owner[i] && i !== "player"); if (!who) break; beds.owner[who] = f;
     }

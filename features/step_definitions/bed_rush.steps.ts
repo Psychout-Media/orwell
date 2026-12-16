@@ -29,12 +29,12 @@ Given("bed rush: a played premiere where the player rushes to a room", function 
 Given("bed rush: a played premiere with the rush off", function () { s = open(7, false); });
 
 Then("bed rush: nobody owns a bed through the entrances and the toast, and the player's own claim is refused", function () {
-  s.resolvePlayerMove({ text: "I take a bed in bedroom A" });
+  s.resolvePlayerMove({ text: "I take a bed in bedroom A", bed: { kind: "claim", room: "bedroom-a" } });
   closeCircle(s, () => assert.equal(liveOf(s).beds?.claims.length ?? 0, 0));
   assert.equal(liveOf(s).beds?.owner["player"], undefined);
 });
 Then("bed rush: a claim from the common area is refused and every houseguest claims only once their arrival tick has come", function () {
-  assert.equal((s as unknown as { resolvePlayerBed(t: string): boolean }).resolvePlayerBed("I take a bed in bedroom A"), false);
+  assert.equal((s as unknown as { resolvePlayerBed(t: string, g?: unknown): boolean }).resolvePlayerBed("I take a bed in bedroom A", { kind: "claim", room: "bedroom-a" }), false);
   for (let i = 0; i < BED_RUSH.ticks + BED_RUSH.graceTicks && !liveOf(s).bedRush?.done; i++) {
     step(s);
     const br = liveOf(s).bedRush!;
@@ -53,7 +53,7 @@ Then("bed rush: at every heat at least the floor of beds stays open across at le
   }
 });
 Then("bed rush: sixteen distinct beds are owned, nobody claimed twice, and the rush is over within its window", function () {
-  s.resolvePlayerMove({ text: "I sprint to bedroom B and take a bed there" });
+  s.resolvePlayerMove({ text: "I sprint to bedroom B and take a bed there", bed: { kind: "claim", room: "bedroom-b" } });
   for (let i = 0; i < 12 && !liveOf(s).bedRush?.done; i++) step(s);
   const l = liveOf(s);
   assert.equal(l.bedRush!.done, true);

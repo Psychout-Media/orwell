@@ -270,7 +270,7 @@ describe("ORW-1633 slice 3: for each ZERO flag the report says whether the scrip
   it("tells a step that ran and changed nothing from a moment that never came up, and prints it beside the ZERO", () => {
     const seasons = [season(1, { steps: { doze: 2 } }), season(2, { steps: { doze: 1 } }), season(3)];
     expect(reachOf("ORWELL_DOZE_BACK_TO_BED", seasons)).toBe("yes: going back to bed before the wake-up call; taken 3 times in 2 of 3 seasons and it changed nothing");
-    expect(reachOf("ORWELL_WALKIN_GROUPS", seasons)).toBe("yes, by walking in on a late talk; the moment never came up in these seasons");
+    expect(reachOf("ORWELL_WALKIN_GROUPS", seasons)).toBe("yes, by walking in on a late talk of three or more (a pair is walked in on with the flag on or off); the moment never came up in these seasons");
     expect(reachOf("ORWELL_SHOWRUNNER", seasons)).toBe("-");
     const s = buildSummary(inputs({ seasons, ablations: ablate(["ORWELL_DOZE_BACK_TO_BED", "ORWELL_ROOM_CANON"]) }));
     const md = renderMarkdown(s, diffSummaries(null, s));

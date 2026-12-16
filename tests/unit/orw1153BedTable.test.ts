@@ -7,7 +7,7 @@ import { resolvePending } from "../../features/support/answerPending";
 
 /** ORW-1153: the narrator's only bed facts are an engine per-bed table (each single, each half of a double, its owner or "free", the free count), and a named-room double claim lands there or is refused with what is free. Roles only. */
 type Live = { premiereEntrance?: { stage: string }; beds: { owner: Record<string, string>; claims: unknown[] }; bedRush?: { tick: number; done?: boolean } };
-type Priv = { live: Live; livingIds(): string[]; roomName(r: string): string; resolvePlayerBed(t: string): boolean; bedsLine(): string | undefined; playerBedNote: string | null };
+type Priv = { live: Live; livingIds(): string[]; roomName(r: string): string; resolvePlayerBed(t: string, g?: unknown): boolean; bedsLine(): string | undefined; playerBedNote: string | null };
 const priv = (s: GameSessionAdapter) => s as unknown as Priv;
 const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 let n = 0;
@@ -62,7 +62,7 @@ describe("ORW-1153: the player's claim of a named room's double", () => {
     board(s, ["bedroom-c#d1:2", "bedroom-a#s1"]);
     presentIn(s, "bedroom-c"); // mid-rush: the claim needs the player in the room
     const room = priv(s).roomName("bedroom-c").toLowerCase().replace(/ bedroom$/, "");
-    expect(priv(s).resolvePlayerBed(`I will pick the double in the ${room} room.`)).toBe(true);
+    expect(priv(s).resolvePlayerBed(`I will pick the double in the ${room} room.`, { kind: "claim", room: "bedroom-c", prefer: "double" })).toBe(true);
     expect(priv(s).live.beds.owner["player"]).toBe("bedroom-c#d1:2");
   });
   it("a double that is full in that room is refused, naming what is free (never a silent single)", () => {
@@ -70,7 +70,7 @@ describe("ORW-1153: the player's claim of a named room's double", () => {
     board(s, ["bedroom-c#s1", "bedroom-a#d1:2"]);
     presentIn(s, "bedroom-c");
     const room = priv(s).roomName("bedroom-c").toLowerCase().replace(/ bedroom$/, "");
-    expect(priv(s).resolvePlayerBed(`I will pick the double in the ${room} room.`)).toBe(false);
+    expect(priv(s).resolvePlayerBed(`I will pick the double in the ${room} room.`, { kind: "claim", room: "bedroom-c", prefer: "double" })).toBe(false);
     expect(priv(s).live.beds.owner["player"], "no single handed over in place of the double").toBeUndefined();
     expect(priv(s).playerBedNote).toMatch(/none free there/);
     expect(priv(s).playerBedNote).toContain("single 1");

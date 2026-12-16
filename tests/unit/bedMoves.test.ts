@@ -28,7 +28,7 @@ const living = (s: GameSessionAdapter) => new Set(s.livingIds());
 /** The player claims the one spot left after move-in. */
 const playerTakesLeftover = (s: GameSessionAdapter) => {
   const room = roomOfBed(freeBeds(liveOf(s).beds!, living(s))[0]!);
-  s.resolvePlayerMove({ text: `I'll take a bed in ${roomDisplayName(room)}.` });
+  s.resolvePlayerMove({ text: `I'll take a bed in ${roomDisplayName(room)}.`, bed: { kind: "claim", room: room } });
   expect(liveOf(s).beds!.owner["player"]).toBeDefined();
 };
 /** Evict an NPC sleeping in a room other than `not` (a test seam: the evicted list is what "in the house" reads). */
@@ -46,7 +46,7 @@ describe("later bed moves (ORW-466 slice 3)", () => {
     const mine = liveOf(s).beds!.owner["player"]!;
     const gone = evictOne(s, roomOfBed(mine));
     const target = roomOfBed(liveOf(s).beds!.owner[gone]!);
-    s.resolvePlayerMove({ text: `I'm going to grab the empty bed in ${roomDisplayName(target)}.` });
+    s.resolvePlayerMove({ text: `I'm going to grab the empty bed in ${roomDisplayName(target)}.`, bed: { kind: "claim", room: target } });
     const beds = liveOf(s).beds!;
     expect(roomOfBed(beds.owner["player"]!)).toBe(target);
     expect(beds.claims.at(-1)).toMatchObject({ who: "player", why: "move" });
@@ -61,7 +61,7 @@ describe("later bed moves (ORW-466 slice 3)", () => {
       const owner = Object.keys(beds.owner).find((o) => o !== "player" && roomOfBed(beds.owner[o]!) === roomOfBed(beds.owner["player"]!))!;
       const theirs = beds.owner[owner]!;
       relOf(s).edge(owner, "player").affinity = affinity;
-      s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?` });
+      s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?`, bed: { kind: "swap", who: owner } });
       expect(beds.owner["player"] === theirs, `swap ${yes ? "accepted" : "refused"}`).toBe(yes);
       if (yes) expect(beds.claims.at(-1)?.why).toBe("swap");
     }
@@ -74,7 +74,7 @@ describe("later bed moves (ORW-466 slice 3)", () => {
     const gone = evictOne(s, roomOfBed(beds.owner["player"]!));
     const spot = beds.owner[gone]!;
     for (const o of Object.keys(beds.owner)) if (o !== "player") relOf(s).edge(o, "player").affinity = 0; // nobody would say yes to a swap
-    s.resolvePlayerMove({ text: `I'll take the evicted houseguest's old bed in ${roomDisplayName(roomOfBed(spot))}.` });
+    s.resolvePlayerMove({ text: `I'll take the evicted houseguest's old bed in ${roomDisplayName(roomOfBed(spot))}.`, bed: { kind: "claim", room: roomOfBed(spot) } });
     expect(roomOfBed(beds.owner["player"]!)).toBe(roomOfBed(spot));
     expect(beds.claims.at(-1)).toMatchObject({ who: "player", why: "move" });
   });
@@ -85,7 +85,7 @@ describe("later bed moves (ORW-466 slice 3)", () => {
     const gone = evictOne(s, roomOfBed(liveOf(s).beds!.owner["player"]!));
     const spot = liveOf(s).beds!.owner[gone]!;
     for (const o of Object.keys(liveOf(s).beds!.owner)) if (o !== "player") relOf(s).edge(o, "player").affinity = 0;
-    s.resolvePlayerMove({ text: `I'll take the evicted houseguest's old bed in ${roomDisplayName(roomOfBed(spot))}.` });
+    s.resolvePlayerMove({ text: `I'll take the evicted houseguest's old bed in ${roomDisplayName(roomOfBed(spot))}.`, bed: { kind: "claim", room: roomOfBed(spot) } });
     s.bedsTick();
     expect(events.queryAll().filter((e) => e.type === "bed-claim" && e.content.includes("sits empty")).length).toBe(0);
   });
@@ -99,7 +99,7 @@ describe("later bed moves (ORW-466 slice 3)", () => {
     const calls: string[] = [];
     const orig = (s as any).foldBedMove.bind(s);
     (s as any).foldBedMove = (m: string, ...r: unknown[]) => { calls.push(m); return orig(m, ...r); };
-    s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?` });
+    s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?`, bed: { kind: "swap", who: owner } });
     expect(beds.claims.at(-1)?.why).toBe("swap");
     expect(calls.sort()).toEqual([owner, "player"].sort());
   });

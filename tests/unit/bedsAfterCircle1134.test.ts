@@ -42,7 +42,7 @@ describe("ORW-1134: beds open after the circle", () => {
     step(s); // the first heat of the rush
     const living = new Set(s.getGameState().house.map((h) => h.id));
     const room = [...new Set(freeBeds(liveOf(s).beds as never, living).map((b) => roomOfBed(b)))][0]!;
-    s.resolvePlayerMove({ text: `I run to ${room.replace("-", " ")} and take a bed there` });
+    s.resolvePlayerMove({ text: `I run to ${room.replace("-", " ")} and take a bed there`, bed: { kind: "claim", room } });
     expect(liveOf(s).beds!.owner["player"], "the player holds a bed in the room they ran to").toBeDefined();
     for (let i = 0; i < BED_RUSH.ticks + BED_RUSH.graceTicks + 2 && !liveOf(s).bedRush?.done; i++) step(s);
     expect(liveOf(s).bedRush?.done, "the rush is over").toBe(true);
@@ -61,7 +61,7 @@ describe("ORW-1134: beds open after the circle", () => {
       toToast(s);
       (s as unknown as { ensureBeds(): unknown }).ensureBeds(); // the empty table exists before the close; no claim is made
       const room = aRoom(s);
-      s.resolvePlayerMove({ text: `I run to ${room.replace("-", " ")} and take a bed there` });
+      s.resolvePlayerMove({ text: `I run to ${room.replace("-", " ")} and take a bed there`, bed: { kind: "claim", room } });
       expect(liveOf(s).beds?.owner["player"], "the player holds no bed while the circle is open").toBeUndefined();
       expect(held(s), "and nobody else does").toBe(0);
     });

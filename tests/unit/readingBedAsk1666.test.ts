@@ -3,7 +3,6 @@ import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { resolvePending } from "../../features/support/answerPending";
 import { freeBeds, roomOfBed, type BedsState } from "../../src/engine/beds";
-import { parsePlayerBedIntent, bedroomNames } from "../../src/engine/bedClaims";
 import { roomDisplayName } from "../../src/domain/house";
 
 /**
@@ -26,7 +25,7 @@ function seated() {
   s.bedsTick();
   const living = new Set(s.livingIds());
   const room = roomOfBed(freeBeds(liveOf(s).beds!, living)[0]!);
-  s.resolvePlayerMove({ text: `I'll take a bed in ${roomDisplayName(room)}.` });
+  s.resolvePlayerMove({ text: `I'll take a bed in ${roomDisplayName(room)}.`, bed: { kind: "claim", room: room } });
   const beds = liveOf(s).beds!;
   expect(beds.owner["player"], "positive control: the player's own claim lands").toBeDefined();
   const owner = Object.keys(beds.owner).find((o) => o !== "player" && roomOfBed(beds.owner[o]!) === roomOfBed(beds.owner["player"]!))!;
