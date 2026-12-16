@@ -14,6 +14,7 @@ from tests.test_oobe_observability import post_reset_settings, rhino_is_admin  #
 from tests.test_oobe_default_endpoint_fix import _seed_single_openrouter_endpoint
 
 SEED = 41
+_REAL_DEFER = RP.defer_now  # the autouse fixture below swaps it for a recorder; the end-to-end test below needs the real persisted list
 
 
 def _run(coro):
@@ -200,3 +201,27 @@ def test_an_answer_that_is_only_an_id_is_not_an_authored_slot(monkeypatch):
     m = Model(plan); w = Writes(); _install(monkeypatch, m, w)
     _run(G._run_genesis_once(ROSTER, SEED, "u", write=w))
     assert G.slots_owed("u") == ["npc:3"]
+
+
+def test_a_slot_owed_when_the_game_starts_is_dropped_from_the_retry_list_without_authoring_into_the_running_game(monkeypatch, tmp_path):
+    """ORW-1655: the worker's drop after the game has started, end to end through the real retry list: the slot is listed, the game starts, one worker pass drops the entry, the model is not asked and
+    nothing is written into the running game, and a second pass finds nothing (no loop)."""
+    monkeypatch.setattr(RP, "RETRY_LIST_PATH", tmp_path / "list.json")
+    monkeypatch.setattr(RP, "defer_now", _REAL_DEFER)
+    m = _model([1]); w = Writes(); _install(monkeypatch, m, w)
+    _run(G._run_genesis_once(ROSTER, SEED, "u", write=w))
+    listed = [f for f in RP.open_faults() if f["kind"] == G.SLOT_KIND]
+    assert [f["item"] for f in listed] == [f"{SEED}:npc:3"], "positive control: the owed slot is on the persisted list"
+    asked, written = sum(m.calls.values()), len(w.sent)
+    import src.orwell_engine as E
+
+    async def started(user=None, **k):
+        return {"started": True}
+    monkeypatch.setattr(E, "get_game_state", started)
+    m.plan = lambda hid, n: _npc(hid, idx(hid))                                 # the provider is back: were the slot asked now, it would be authored into the running game
+    import time
+    first = _run(RP.drain_once(now=time.time() + 10 ** 6))
+    assert list(first.values()) == ["dropped"]
+    assert not [f for f in RP.open_faults() if f["kind"] == G.SLOT_KIND]       # the entry is gone from the list
+    assert sum(m.calls.values()) == asked and len(w.sent) == written           # no model call, no write into the running game
+    assert _run(RP.drain_once(now=time.time() + 2 * 10 ** 6)) == {}            # and nothing is left to loop on

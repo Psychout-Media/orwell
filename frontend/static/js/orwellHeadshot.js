@@ -388,6 +388,7 @@
 
     // One answer from the server (the start POST): options so far + whether the job still runs.
     function applyStudio(d, op) {
+      if (typeof d.moreLeft === "number") st.moreLeft = d.moreLeft; // ORW-1669: the season's cap on "Generate 3 more"
       const running = d.state === "running" || !!d.generating;
       if (d.candidates) takeOptions(d.candidates);
       st.pending = running ? (jobPending(d.job) || Math.max(0, 3 - (d.job ? d.job.made || 0 : 0))) : 0;
@@ -448,6 +449,7 @@
 
     async function refreshStatus() {
       status = (await jget("/api/orwell/portrait/intake")) || status;
+      if (typeof status.moreLeft === "number") st.moreLeft = status.moreLeft; // ORW-1669
       const lib = await jget("/api/orwell/portrait/library");
       st.library = (lib && lib.headshots) || [];
       // G32: a generated-but-unpicked photoset must survive a refresh/new session. The candidate images persist
@@ -572,7 +574,7 @@
         // still being made, and ADDS options (nothing on screen is thrown away).
         const pending = Math.max(0, st.pending || 0);
         body.innerHTML = lib + `
-          <div class="hs-msg-line">${esc(_msg || "Tap the one you want — or generate 3 more.")}</div>
+          <div class="hs-msg-line">${esc(st.moreLeft === 0 ? "That's the last batch for this season; pick your favourite" : (_msg || "Tap the one you want — or generate 3 more."))}</div>
           <div class="hs-grid">${st.candidates.map((c, _n) =>
             `<button type="button" class="hs-cand hs-loading is-loading ow-portrait ow-portrait-tile${st.selected === c.index ? " sel is-selected" : ""}" data-i="${c.index}" aria-pressed="${st.selected === c.index ? "true" : "false"}" aria-label="Use portrait option ${_n + 1}"><img src="${esc(c.ref)}" alt=""></button>`).join("")}${
             Array.from({ length: pending }, () => `<div class="hs-cand hs-loading is-loading ow-portrait ow-portrait-tile hs-pending" aria-hidden="true"></div>`).join("")}</div>
@@ -580,7 +582,7 @@
             <button type="button" class="ow-btn ow-btn-secondary" id="hs-new">Upload a different photo</button>
           </div>
           <div class="hs-actions hs-more-row">
-            <button type="button" class="ow-btn ow-btn-secondary" id="hs-more" ${pending ? "disabled" : ""}>Generate 3 more</button>
+            <button type="button" class="ow-btn ow-btn-secondary" id="hs-more" ${pending || st.moreLeft === 0 ? "disabled" : ""}>Generate 3 more</button>
           </div>`;
         wireThumbStates(body);
         body.querySelectorAll("button.hs-cand").forEach((d) => d.addEventListener("click", () => { st.selected = parseInt(d.dataset.i, 10); finalizeSelected(); }));

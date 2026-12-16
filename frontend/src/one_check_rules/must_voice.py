@@ -135,11 +135,30 @@ def _hoh_room_hits(text: str, owner) -> list:
     return out
 
 
+def _fold(s: str) -> str:
+    """Lower-cased words only: quotes, dashes and punctuation dropped, spaces collapsed, so a quoted echo matches however it is punctuated."""
+    return " ".join(re.sub(r"[^\w\s]", " ", (s or "").replace("\u2019", "'").replace("'", ""), flags=re.UNICODE).lower().split())
+
+
+def heard_words_unvoiced(text: str, words: str) -> bool:
+    """ORW-1664: True when the reply never carries the player's own words, word for word (the holder was told never to change them)."""
+    w = _fold(words)
+    return bool(w) and w not in _fold(text)
+
+
+def _heard_words_hits(text: str, owner) -> list:
+    from src import world_first_turn
+    hw = world_first_turn.heard_words_item(owner)
+    if hw and heard_words_unvoiced(text, hw["words"]):
+        return [one_check.Hit(0, (0, 0), "", key="heard_words", subject=hw["name"], source=("worldBlockItems",))]
+    return []
+
+
 def must_voice_hits(text: str, snap: dict, ctx):
     from src import world_first_turn
     if not (text or "").strip():
         return []
-    out = _hoh_room_hits(text, ctx.owner)
+    out = _hoh_room_hits(text, ctx.owner) + _heard_words_hits(text, ctx.owner)
     items = world_first_turn.must_voice_items(ctx.owner)
     if not items:
         return out

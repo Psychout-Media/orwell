@@ -2258,7 +2258,9 @@ def setup_chat_routes(
             _see_operator = viewer_sees_operator_details(request)  # ORW-1657: a player's live events (and so the mirror and the resume replay, built from them) carry no model tags, as their stored rows do
             try:
                 async for chunk in _guarded:
-                    yield viewer_stream_chunk(chunk, admin=_see_operator)
+                    _shown = viewer_stream_chunk(chunk, admin=_see_operator)
+                    if _shown is not None:  # ORW-1668: a player's stream carries no model-fallback notice
+                        yield _shown
             finally:
                 await _guarded.aclose()
                 _active_streams.pop(session, None)
