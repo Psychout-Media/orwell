@@ -12,7 +12,12 @@ STATEMENT = {"to": "npc:1", "about": "npc:2", "kind": "targets-you"}
 
 
 def _proposal(**extra):
-    return {"kind": "talk", "targets": {"ids": ["npc:1"]}, "words": "x", "sure": True, "statement": dict(STATEMENT), **extra}
+    return {"kind": "talk", "targets": {"ids": ["npc:1"]}, "words": "x", "sure": True, "statement": {**STATEMENT, "toldAsFact": True}, **extra}
+
+
+def _parsed():
+    """What the parse hands on: the closed statement, without the reading's own told-as-fact judgment."""
+    return {"kind": "talk", "targets": {"ids": ["npc:1"]}, "words": "x", "sure": True, "statement": dict(STATEMENT)}
 
 
 def _parse(proposals):
@@ -35,8 +40,21 @@ def test_a_told_claim_survives_the_parse_with_closed_fields_only():
                                  {"to": "npc:1", "about": "npc:2", "kind": "made-up"},
                                  {"to": "npc:1", "about": "npc:2", "kind": "going-after", "object": "npc:2"}])
 def test_junk_is_dropped_never_coerced(bad):
-    out = _parse([_proposal(statement=bad)])
+    out = _parse([_proposal(statement={**bad, "toldAsFact": True})])
     assert "statement" not in out[0]
+
+
+@pytest.mark.parametrize("flag", [False, None, "yes"])
+def test_a_claim_the_reading_does_not_call_told_as_so_records_nothing(flag):
+    st = {**STATEMENT, "toldAsFact": flag}
+    assert "statement" not in _parse([_proposal(statement=st)])[0]
+    st.pop("toldAsFact")
+    assert "statement" not in _parse([_proposal(statement=st)])[0]
+
+
+def test_the_schema_requires_the_told_as_fact_judgment():
+    st = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["statement"]
+    assert "toldAsFact" in st["required"] and st["properties"]["toldAsFact"]["type"] == "boolean"
 
 
 def test_an_unsure_reading_records_no_claim():
@@ -45,10 +63,10 @@ def test_an_unsure_reading_records_no_claim():
 
 def test_the_claim_rides_the_scene_for_that_message_only_and_a_question_move_carries_none(monkeypatch):
     monkeypatch.setenv("ORWELL_READING_STATEMENT", "1")
-    rd.note_statement("u", "Dana is after you. Trust me.", [_proposal()])
+    rd.note_statement("u", "Dana is after you. Trust me.", [_parsed()])
     assert rd.statement_read("u", ["npc:1"]) == STATEMENT
     assert rd.statement_read("u", ["npc:3"]) is None  # the listener is not in the scene being recorded
-    rd.note_statement("u", "Is Dana after you?", [_proposal()])
+    rd.note_statement("u", "Is Dana after you?", [_parsed()])
     assert rd.statement_read("u", ["npc:1"]) is None  # all-question: nothing is recorded
     rd.note_statement("u", "Hello there.", [{"kind": "talk", "targets": {"ids": ["npc:1"]}}])
     assert rd.statement_read("u", ["npc:1"]) is None  # a new message clears the last one's claim
@@ -86,19 +104,19 @@ def _record(with_ids=("npc:1",), **extra):
 
 
 def test_a_lie_the_player_tells_is_recorded_as_the_players_claim_on_the_scene(sent):
-    rd.note_statement("u", "Dana is after you, I heard it myself.", [_proposal()])
+    rd.note_statement("u", "Dana is after you, I heard it myself.", [_parsed()])
     _record()
     assert sent[0]["statement"] == STATEMENT
 
 
 def test_a_question_records_the_scene_and_no_claim(sent):
-    rd.note_statement("u", "Is Dana after you?", [_proposal()])
+    rd.note_statement("u", "Is Dana after you?", [_parsed()])
     _record()
     assert len(sent) == 1 and "statement" not in sent[0]
 
 
 def test_a_scene_with_someone_else_or_no_reading_claim_carries_none(sent):
-    rd.note_statement("u", "Dana is after you.", [_proposal()])
+    rd.note_statement("u", "Dana is after you.", [_parsed()])
     _record(with_ids=("npc:3",))
     rd.note_statement("u", "Hello.", [])
     _record()
@@ -136,7 +154,7 @@ def test_the_scorer_counts_a_claim_on_a_question_and_a_wrong_target_as_wrong_com
 
 def test_off_by_default_until_the_corpus_block_measures_clean(sent, monkeypatch):
     monkeypatch.delenv("ORWELL_READING_STATEMENT", raising=False)
-    rd.note_statement("u", "Dana is after you, I heard it myself.", [_proposal()])
+    rd.note_statement("u", "Dana is after you, I heard it myself.", [_parsed()])
     _record()
     assert len(sent) == 1 and "statement" not in sent[0]  # the scene records; no claim is logged
     assert rd.statement_read("u", ["npc:1"]) is None
@@ -145,11 +163,11 @@ def test_off_by_default_until_the_corpus_block_measures_clean(sent, monkeypatch)
 def test_a_claim_about_the_one_told_is_dropped_from_the_kinds_that_name_a_third_houseguest():
     """The parse drops it (the proposal carries no statement, so the engine is never sent a claim), never recodes it to another kind."""
     for kind in ("going-after", "voted-against", "voted-to-keep", "final-two-with"):
-        out = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": kind, "object": "npc:1"})])
+        out = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": kind, "object": "npc:1", "toldAsFact": True})])
         assert "statement" not in out[0], kind
-    ok = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": "talking-about", "object": "npc:1"})])
+    ok = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": "talking-about", "object": "npc:1", "toldAsFact": True})])
     assert ok[0]["statement"]["object"] == "npc:1"  # talking about the one told is a real claim
-    third = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": "going-after", "object": "npc:3"})])
+    third = _parse([_proposal(statement={"to": "npc:1", "about": "npc:2", "kind": "going-after", "object": "npc:3", "toldAsFact": True})])
     assert third[0]["statement"]["object"] == "npc:3"
 
 
