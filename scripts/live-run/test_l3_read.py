@@ -99,3 +99,14 @@ def test_what_fired_markers_are_read_by_name_from_both_shapes(tmp_path):
         assert g[("ORW-1611", "a feud back on its sore point")].startswith(("60.1", "64"))
     assert g[("ORW-1535", "break-ins on a private word")].startswith("0 fired")
     assert l3.what_fired_gates(str(tmp_path / "summary.json"))[0]["value"].startswith("2.5")
+
+
+def test_the_archive_shape_usage_under_response_and_only_narration_calls(tmp_path):
+    p = tmp_path / "io.jsonl"
+    rows = []
+    for i in range(120):
+        rows.append({"callClass": "narration", "response": {"usage": {"input_tokens": 1000, "prompt_tokens_details": {"cached_tokens": 950}}}})
+        rows.append({"callClass": "utility-extraction", "response": {"usage": {"input_tokens": 50000}}})   # must not move the narrator's curve
+    p.write_text("\n".join(json.dumps(r) for r in rows))
+    g = {x["card"]: x for x in l3.llm_io_gates(str(p))}
+    assert g["ORW-555"]["status"] == "pass" and g["ORW-1491"]["status"] == "pass" and "120 calls" in g["ORW-555"]["value"]

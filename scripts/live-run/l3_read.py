@@ -158,7 +158,11 @@ def llm_io_gates(path: str | None) -> list[dict]:
                 j = json.loads(line)
             except ValueError:
                 continue
-            u = j.get("usage") if isinstance(j, dict) else None
+            if not isinstance(j, dict) or j.get("callClass") not in (None, "narration"):
+                continue   # the archive's own `callClass`: the narrator's calls only (the readings and extractions are cheap utility calls, not the curve ORW-1491 reads)
+            u = j.get("usage")
+            if not isinstance(u, dict):
+                u = (j.get("response") or {}).get("usage") if isinstance(j.get("response"), dict) else None   # the archive keeps the usage under `response`
             if not isinstance(u, dict):
                 continue
             i = u.get("input_tokens", u.get("prompt_tokens"))
@@ -168,8 +172,8 @@ def llm_io_gates(path: str | None) -> list[dict]:
             ins.append(i)
             total += i
             cached += ct if isinstance(ct, int) and not isinstance(ct, bool) else 0
-    if len(ins) < 20:
-        return [_gate("ORW-555", "prompt cache hit rate", None, "%d model calls with usage" % len(ins), ">= 90%"), _gate("ORW-1491", "narration input tokens, last tenth vs first", None, "%d model calls with usage" % len(ins), "needs 100+")]
+    if len(ins) < 100:
+        return [_gate("ORW-555", "prompt cache hit rate", None, "%d model calls with usage" % len(ins), ">= 90%"), _gate("ORW-1491", "narration input tokens, last tenth vs first", None, "%d model calls with usage" % len(ins), "needs 100+ narration calls")]
     k = max(1, len(ins) // 10)
     first, last = sum(ins[:k]) / k, sum(ins[-k:]) / k
     hit = cached / total if total else None

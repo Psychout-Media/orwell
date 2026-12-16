@@ -261,8 +261,11 @@ class LiveWorld:
             raise RuntimeError(f"{method} {path} -> {type(e.reason).__name__}") from None
         return resp if stream else json.load(resp)
 
+    no_login = False   # ORW-1674: a local stack booted with the front end's own auth off (the stub-narrator proof) has no account to log in to
+
     def login(self):
-        self._req("POST", "/api/auth/login", {"username": self._user, "password": self._pw, "remember": False})
+        if not self.no_login:
+            self._req("POST", "/api/auth/login", {"username": self._user, "password": self._pw, "remember": False})
         self._pw = None   # not needed again: the session cookie carries the login
         sid = (self._req("GET", "/api/orwell/game-session") or {}).get("sessionId")
         if not sid:
@@ -303,6 +306,8 @@ class LiveWorld:
             try:
                 resp = self._req("POST", "/api/chat_stream", body, stream=True, timeout=self.timeout)
                 reply = parse_sse(resp)
+                if self.transport == "auto" and reply.error and ("ws-only" in str(reply.error) or "426" in str(reply.error)):
+                    reply = None   # ORW-1674: the game build answers 200 with an error EVENT (ws-only, 426) on the SSE route; fall through to the socket
             except RuntimeError as e:
                 if self.transport == "sse" or "426" not in str(e):
                     reply = Reply()
@@ -324,23 +329,47 @@ class LiveWorld:
         cookie = "; ".join(f"{c.name}={c.value}" for c in self.jar)
         url = re.sub(r"^http", "ws", self.base) + "/api/ws/session"
         frames = []
+        deadline = time.time() + self.timeout
+
+        def until_ack(ws, cid):   # ORW-1674: the order and the acks of frontend/tests/_ws_turn_driver.py, the driver the browser gates run on; frames for other cids and pushes are skipped
+            while True:
+                left = deadline - time.time()
+                if left <= 0:
+                    raise TimeoutError("ack")
+                f = json.loads(ws.recv(timeout=left))
+                if f.get("cid") == cid and f.get("t") in ("ack", "error"):
+                    if f.get("t") == "error":
+                        raise RuntimeError("refused")
+                    return f.get("d") or {}
+
         try:
-            with connect(url, additional_headers={"Cookie": cookie, "Origin": self.base}, open_timeout=30, max_size=None) as ws:
-                ws.send(json.dumps({"t": "hello", "cid": "c_00", "d": {"perTabId": self.session, "protocol": 1}}))
-                ack = json.loads(ws.recv(timeout=30))
-                beat = ((ack.get("d") or {}).get("beatSeq"))
-                ws.send(json.dumps({"t": "subscribe", "ch": "chat", "cid": "c_01", "d": {"fromSeq": 0}}))
-                ws.send(json.dumps({"t": "turn", "ch": "chat", "cid": "c_09", "d": {"message": message, "clientMsgId": cmid, "expectedBeatSeq": beat, "attachments": [], "mode": "agent"}}))
-                t0 = time.time()
-                while time.time() - t0 < self.timeout:
-                    f = json.loads(ws.recv(timeout=60))
+            hdrs = {"Origin": self.base}
+            if cookie:
+                hdrs["Cookie"] = cookie
+            with connect(url, additional_headers=hdrs, open_timeout=30, max_size=None, ping_interval=None) as ws:
+                ws.send(json.dumps({"t": "hello", "cid": "h0", "d": {"perTabId": self.session, "protocol": 1}}))
+                ack = until_ack(ws, "h0")
+                turn = {"message": message, "clientMsgId": cmid, "attachments": [], "mode": "agent"}
+                if ack.get("beatSeq") is not None:
+                    turn["expectedBeatSeq"] = ack["beatSeq"]
+                ws.send(json.dumps({"t": "turn", "ch": "chat", "cid": "t0", "d": turn}))
+                until_ack(ws, "t0")
+                ws.send(json.dumps({"t": "subscribe", "ch": "chat", "cid": "s0", "d": {"fromSeq": 0}}))
+                until_ack(ws, "s0")
+                while True:
+                    left = deadline - time.time()
+                    if left <= 0:
+                        raise TimeoutError("turn")
+                    f = json.loads(ws.recv(timeout=left))
                     if f.get("t") == "ping":
                         ws.send(json.dumps({"t": "pong"}))
                         continue
-                    if f.get("t") == "event" and f.get("d", {}).get("type") == "message_saved" and not frames:
-                        continue
-                    frames.append(f)
-                    if f.get("t") == "error" or (f.get("t") == "event" and (f.get("d") or {}).get("done")):
+                    if f.get("t") == "event" and f.get("ch") == "chat":
+                        frames.append(f)
+                        if (f.get("d") or {}).get("done"):
+                            break
+                    elif f.get("t") == "error" and f.get("ch") == "chat":
+                        frames.append(f)
                         break
         except Exception as e:  # noqa: BLE001 - a transport failure is a no-reply turn
             r = parse_ws_frames(frames)
@@ -543,6 +572,7 @@ EXIT = {"PASS": 0, "NOTE": 0, "FAIL": 1, "COULD NOT RUN": 2, "CAPPED": 4}
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--no-login", action="store_true", help="skip the login (only for a local stack booted with AUTH_ENABLED=false; the stub-narrator proof)")
     ap.add_argument("--creds", help="the account file (server, username, password); read in code, never printed")
     ap.add_argument("--base-url", help="the front end's base URL (default: the creds file's server)")
     ap.add_argument("--out", default=None, help="the report directory (default ./live-full-<utc>)")
@@ -572,6 +602,7 @@ def main(argv=None):
     try:
         server, user, pw = load_creds(a.creds)
         world = LiveWorld(a.base_url or server, user, pw, a.transport)
+        world.no_login = bool(a.no_login)
         world.login()
     except Exception as e:  # noqa: BLE001
         print("LIVE-FULL COULD-NOT-RUN", ev.scrub_all(f"{type(e).__name__}: {e}", (), (user if "user" in dir() else "", pw if "pw" in dir() else "")))

@@ -5,10 +5,19 @@
 # --read-only RUN_DIR skips staging and playing and only re-reads a finished run (the ledger, timing file and model-call archive in that run's front-end data).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); KIT=${ORWELL_KIT:-$HERE/../rehearsal-kit}
-read_run() {  # RUN_DIR FE_DATA
+read_run() {  # RUN_DIR FE_DATA [LLM_IO]
   local out="$1/l3"; mkdir -p "$out"
-  python3 "$HERE/l3_read.py" --fe-data "$2" --llm-io "$2/llm-io.jsonl" ${L3_WHAT_FIRED:+--what-fired "$L3_WHAT_FIRED"} ${L3_CARDS:+--cards "$L3_CARDS"} --out "$out"
+  python3 "$HERE/l3_read.py" --fe-data "$2" --llm-io "${3:-$2/llm-io.jsonl}" ${L3_WHAT_FIRED:+--what-fired "$L3_WHAT_FIRED"} ${L3_CARDS:+--cards "$L3_CARDS"} --out "$out"
 }
+if [ "${1:-}" = "--stub" ]; then   # ORW-1674: the whole chain on a local stack with a fake narrator: boot, play N turns with live_full.py over the real front end, read, stop. No model, no spend.
+  ST=${2:?stack dir}; TURNS=${L3_STUB_TURNS:-120}; ROOT=$(cd "$HERE/../.." && pwd)
+  bash "$HERE/l3_stub_stack.sh" up "$ST" || exit 2
+  PYV="$ROOT/frontend/.venv/bin/python3"; [ -x "$PYV" ] || PYV=python3
+  "$PYV" "$HERE/live_full.py" --creds "$ST/creds.json" --max-spend 5 --max-turns "$TURNS" --out "$ST/play" > "$ST/play.out" 2>&1; RC=$?
+  read_run "$ST" "$ROOT/frontend/data" "$ST/fe/llm-io.jsonl"; RR=$?
+  bash "$HERE/l3_stub_stack.sh" down "$ST" >/dev/null
+  echo "L3 STUB play=$RC read=$RR $ST/l3/l3-report.md"; exit 0   # the stub narrates nothing real, so its verdicts are about the chain, never about the game
+fi
 if [ "${1:-}" = "--read-only" ]; then
   RUN=${2:?run dir}; read_run "$RUN" "${L3_FE_DATA:-$RUN/frontend-data}"; exit $?
 fi
