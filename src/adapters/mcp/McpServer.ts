@@ -8,6 +8,7 @@ import type { SummaryService } from "../../services/SummaryService";
 import type { EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq } from "../../ports/EngineCommands";
 import type { EntityId } from "../../domain/ids";
 import { ASK_TOPICS } from "../../ports/GameSession";
+import type { ResolvePlayerMoveReq } from "../../ports/GameSession";
 import type { GameSession, RecordTextureReq, ConfideResult, DisposeAskReq, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordToastsShownReq, RecordOpenLedgerReq, RecordHeldAssuranceReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordCardRepairReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, AskForPrivacyReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
 
 
@@ -272,7 +273,9 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["maxLegs"] !== undefined && (typeof args["maxLegs"] !== "number" || !Number.isInteger(args["maxLegs"]) || args["maxLegs"] < 1)) refuse("maxLegs", "a whole number of legs, at least 1, when present"); // ORW-1135
       if (args["bed"] !== undefined) { // ORW-1659: the reading's bed claim
         const b = args["bed"] as Record<string, unknown> | null;
-        if (b === null || typeof b !== "object" || b["kind"] !== "claim" || !isStr(b["room"]) || (b["prefer"] !== undefined && b["prefer"] !== "single" && b["prefer"] !== "double")) refuse("bed", "an object {kind: \"claim\", room, prefer?: \"single\" | \"double\"} when present");
+        const okClaim = b !== null && typeof b === "object" && b["kind"] === "claim" && isStr(b["room"]) && (b["prefer"] === undefined || b["prefer"] === "single" || b["prefer"] === "double");
+        const okWho = b !== null && typeof b === "object" && (b["kind"] === "swap" || b["kind"] === "near") && isStr(b["who"]);
+        if (!okClaim && !okWho) refuse("bed", "an object {kind: \"claim\", room, prefer?} or {kind: \"swap\" | \"near\", who} when present");
       }
       guardSyncFields(true); // optional expectedBeatSeq + idempotencyKey
       return;
@@ -1013,7 +1016,7 @@ export class McpServer {
           ...(typeof args["idempotencyKey"] === "string" && args["idempotencyKey"] !== "" ? { idempotencyKey: args["idempotencyKey"] } : {}),
           ...(Array.isArray(args["skip"]) ? { skip: (args["skip"] as unknown[]).filter((x): x is "move" | "bed" => x === "move" || x === "bed") } : {}),
           ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
-          ...(args["bed"] !== undefined ? { bed: { kind: "claim" as const, room: String((args["bed"] as Record<string, unknown>)["room"]), ...((args["bed"] as Record<string, unknown>)["prefer"] ? { prefer: (args["bed"] as Record<string, unknown>)["prefer"] as "single" | "double" } : {}) } } : {}), // ORW-1659
+          ...(args["bed"] !== undefined ? { bed: bedArg(args["bed"] as Record<string, unknown>) } : {}), // ORW-1659 / ORW-1666
         });
       case "noteReplyDelivered":
         // ORW-1160 - FE infra: the reply reached the player; the houseguest moves it named are now shown.
@@ -1112,4 +1115,10 @@ export class McpServer {
         throw new Error(`unhandled tool "${name}"`);
     }
   }
+}
+
+/** ORW-1659 / ORW-1666: the reading's bed ask, already shape-checked by `requireShape`. */
+function bedArg(b: Record<string, unknown>): NonNullable<ResolvePlayerMoveReq["bed"]> {
+  if (b["kind"] === "claim") return { kind: "claim", room: String(b["room"]), ...(b["prefer"] ? { prefer: b["prefer"] as "single" | "double" } : {}) };
+  return { kind: b["kind"] as "swap" | "near", who: String(b["who"]) };
 }
