@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -33,12 +34,30 @@ PY = os.environ.get("PYTHON", sys.executable)
 PORT = int(os.environ.get("ORWELL_FE_BROWSER_PORT", "8195"))
 
 _fails: list[str] = []
+# A failed check keeps its evidence (CI uploads this dir on failure): a screenshot of the page in front and the label, so a flake
+# that does not reproduce locally can still be read. The app is a throwaway one with no model, no real data and no keys.
+EVIDENCE_DIR = os.environ.get("ORWELL_SMOKE_EVIDENCE_DIR", f"/tmp/fe-browser-evidence-{PORT}")
+_pages: list = []
+
+
+def _keep_evidence(label: str) -> None:
+    try:
+        os.makedirs(EVIDENCE_DIR, exist_ok=True)
+        n = len(_fails)
+        with open(os.path.join(EVIDENCE_DIR, "failures.txt"), "a", encoding="utf-8") as fh:
+            fh.write(f"{n:03d} {label}\n")
+        page = next((p for p in reversed(_pages) if not p.is_closed()), None)
+        if page is not None:
+            page.screenshot(path=os.path.join(EVIDENCE_DIR, f"fail-{n:03d}.png"), timeout=5000)
+    except Exception as exc:  # evidence is best-effort; it never changes the verdict
+        print(f"  (evidence not kept: {exc})")
 
 
 def check(cond: bool, label: str) -> None:
     print(("  ok  — " if cond else "  FAIL — ") + label)
     if not cond:
         _fails.append(label)
+        _keep_evidence(label)
 
 
 # #737 — THE PLAYER-TIER SURFACE REGISTRY (part of the #660 'all UI into kits' epic).
@@ -91,6 +110,7 @@ def new_page(browser, **kw):
     headless backdrop-filter rendering."""
     page = browser.new_page(**kw)
     page.add_init_script(_SEED_NO_FROST_THEME)
+    _pages.append(page)
     return page
 
 
@@ -3102,8 +3122,22 @@ def main() -> int:
             # row hidden under the build yields no rail icon).
             with open(os.path.join(ROOT, "static", "css", "game-trim.css"), encoding="utf-8") as _fh:
                 g13_trimmed_ids = sorted(set(_re.findall(r"#([A-Za-z][\w-]*)", _fh.read().split("{", 1)[0])))
-            page.click("#hamburger-btn")
-            page.wait_for_timeout(400)
+            # Collapse only if the sidebar is expanded, then wait for the rail to settle (collapsed, shown, and its
+            # visible set no longer changing) instead of a fixed 0.4 s: under load the rail was read mid-sync with one icon shown.
+            g13_was_expanded = page.evaluate("() => !document.getElementById('sidebar').classList.contains('hidden')")
+            if g13_was_expanded:
+                page.click("#hamburger-btn")
+            try:
+                page.wait_for_function("""() => {
+                  const s = document.getElementById('sidebar'), r = document.getElementById('icon-rail');
+                  if (!s || !r || !s.classList.contains('hidden') || getComputedStyle(r).display === 'none') return false;
+                  const n = [...r.querySelectorAll('.icon-rail-btn')]
+                    .filter(b => getComputedStyle(b).display !== 'none' && b.getClientRects().length > 0).length;
+                  if (n !== window.__g13RailN) { window.__g13RailN = n; window.__g13RailAt = performance.now(); return false; }
+                  return performance.now() - window.__g13RailAt >= 300;
+                }""", timeout=8000, polling=100)
+            except Exception:  # never settled: the check below reports the state it found
+                pass
             g13_rail = page.evaluate("""(trimmed) => {
               const vis = el => el && getComputedStyle(el).display !== 'none' && el.getClientRects().length > 0;
               return {
@@ -3111,13 +3145,17 @@ def main() -> int:
                 rail: [...document.querySelectorAll('#icon-rail .icon-rail-btn')].filter(vis)
                   .map(b => ((b.id || '') + ' ' + (b.title || b.getAttribute('aria-label') || '')).trim()),
                 trimmedVisible: trimmed.filter(id => vis(document.getElementById(id))),
+                collapsed: !!document.getElementById('sidebar')?.classList.contains('hidden'),
+                hiddenIds: [...document.querySelectorAll('#icon-rail .icon-rail-btn')].filter(b => !vis(b)).map(b => b.id),
               };
             }""", g13_trimmed_ids)
             check(g13_rail["railShown"] is True and len(g13_rail["rail"]) >= 3 and g13_zombies(g13_rail["rail"]) == [],
-                  f"G13: no visible rail icon names a dropped vertical ({g13_zombies(g13_rail['rail']) or g13_rail['rail']})")
+                  f"G13: no visible rail icon names a dropped vertical ({g13_zombies(g13_rail['rail']) or g13_rail['rail']}; "
+                  f"collapsed={g13_rail['collapsed']}, hidden={g13_rail['hiddenIds']})")
             check(g13_rail["trimmedVisible"] == [],
                   f"G13: every game-trim'd launcher stays invisible ({g13_rail['trimmedVisible']})")
-            page.click("#hamburger-btn")  # restore the expanded sidebar
+            if g13_was_expanded:
+                page.click("#hamburger-btn")  # restore the expanded sidebar
             page.wait_for_timeout(250)
 
             # G17 (refresh-persistence audit F3/F5/F7 + F4): the composer draft survives
@@ -3413,6 +3451,10 @@ def main() -> int:
 
     print()
     if _fails:
+        try:  # the front-end's own log goes with the screenshots
+            shutil.copy(f"/tmp/fe-browser-{PORT}.log", EVIDENCE_DIR)
+        except Exception:
+            pass
         print(f"FE BROWSER SMOKE FAILED ({len(_fails)})")
         return 1
     print("FE BROWSER SMOKE PASSED")
