@@ -5218,6 +5218,13 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
                 _note_validator_drop("scene-promise", _p_unfit)
                 assurance = promise = None
         statement = _validate_statement(obj.get("statement"), ids, valid)
+        try:  # ORW-781: the turn reading's claim (from the meaning of what the player said) outranks the extraction's guess
+            from src import reading_call as _rc781, reading_dispose as _rd781
+            _rs = _rd781.statement_read(owner, ids) if _rc781.enabled() else None
+            if _rs:
+                statement = _validate_statement(_rs, ids, valid) or statement
+        except Exception:  # failsoft-ok: the extraction's own proposal stands
+            pass
         if statement and _player_move_is_only_questions(last_user):
             statement = None  # ORW-781: a question is not something the player told anyone; the scene still records, no claim is logged
         # 0065 Part A: attach the CAS token + refresh last-seen from the response. A single stale 409

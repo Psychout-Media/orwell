@@ -1303,6 +1303,34 @@ def _rotate_if_new_cast(prompts: list, user: Optional[str]) -> None:
             return
 
 
+# ORW-1636 (owner's realism call, 2026-12-16): a photo that failed its check and was kept after its retry is hidden when the failure is MATERIAL, i.e. it contradicts who the card says the
+# houseguest is; the houseguest shows the neutral placeholder until a later shot passes. Artefact and cosmetic codes stay shown (a watermark or messy hair does not change who someone is). A read-side rule only:
+# the file and the manifest are untouched (so nothing is regenerated or re-spent, and the reshoot cap, ORW-677 / ORW-1205, is not involved). A player-uploaded photo is never hidden (the player chose it).
+MATERIAL_PORTRAIT_CODES = frozenset({"wrong-age", "wrong-gender", "wrong-presentation", "missing-feature", "not-one-person"})
+
+
+def check_hides_portrait(entry) -> bool:
+    """True when this manifest entry's photo failed its check on a material code and has no retry left (so a better shot is not on its way)."""
+    if not isinstance(entry, dict) or entry.get("source") == "upload":
+        return False
+    c = entry.get("check")
+    if not isinstance(c, dict) or c.get("ok") is not False or c.get("unverified"):
+        return False
+    problems = c.get("problems")
+    if not isinstance(problems, (list, tuple)) or not MATERIAL_PORTRAIT_CODES.intersection(str(p) for p in problems):
+        return False
+    owed = _check_retries(entry) < photo_check_retry_bound() or entry.get("checkRetryOwed") is True
+    return not owed   # a photo the upgrader may still redo is shown meanwhile; once it is kept after its retries it is hidden
+
+
+def portrait_shown_file(user: Optional[str], houseguest_id: str) -> Optional[Path]:
+    """`portrait_file`, for SHOWING: None while the stored photo is hidden by `check_hides_portrait`. (Generation and backfill keep using `portrait_file`: a hidden photo still exists, so it is never regenerated.)"""
+    path = portrait_file(user, houseguest_id)
+    if path is None:
+        return None
+    return None if check_hides_portrait(load_manifest(user).get(_safe_id(houseguest_id))) else path
+
+
 def portrait_ref(user: Optional[str], houseguest_id: str) -> Optional[str]:
     """The HTTP ref the browser uses for a stored portrait, or None if none is stored.
 
@@ -1312,6 +1340,8 @@ def portrait_ref(user: Optional[str], houseguest_id: str) -> Optional[str]:
     note_user_seen(user)  # G20: a roster view enrolls this user in the reconciler sweep
     entry = load_manifest(user).get(_safe_id(houseguest_id))
     if not entry:
+        return None
+    if check_hides_portrait(entry):  # ORW-1636
         return None
     fname = entry.get("file") if isinstance(entry, dict) else None
     if not fname:

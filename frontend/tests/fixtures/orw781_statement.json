@@ -1,0 +1,587 @@
+{
+ "about": "ORW-781: hand-labelled player messages for the reading call's typed `statement` (the player TELLS a houseguest something about another houseguest as a thing that is so, true or invented). `statement` is {to, about, kind[, object]} (roster order Alpha=npc:1 ... Foxtrot=npc:6) for a told claim; null for a near miss: a question (or a guess put as one), a hypothetical, a wish or joke, an unsure read, an opinion, small talk. A wrong commit is a statement set on a null row, or set to another houseguest or claim kind. Written fresh, roles only, no save content.",
+ "rows": [
+  {
+   "text": "\"Role Bravo, Role Charlie is gunning for you. I heard it myself.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:2",
+    "about": "npc:3",
+    "kind": "targets-you"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Alpha, I'm telling you, Role Delta put your name on the block in their head already.\"",
+   "roles": [
+    "Role Alpha",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:1",
+    "about": "npc:4",
+    "kind": "targets-you"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Echo, Role Foxtrot voted to send you out last week. It was them.\"",
+   "roles": [
+    "Role Echo",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:5",
+    "about": "npc:6",
+    "kind": "voted-to-evict-you"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Charlie, Role Bravo was the one who voted against you.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:3",
+    "about": "npc:2",
+    "kind": "voted-to-evict-you"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Delta, Role Alpha wants a final two with Role Echo. They told me.\"",
+   "roles": [
+    "Role Delta",
+    "Role Alpha",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:4",
+    "about": "npc:1",
+    "kind": "final-two-with",
+    "object": "npc:5"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Foxtrot, Role Bravo and Role Charlie are a final two, no question.\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:6",
+    "about": "npc:2",
+    "kind": "final-two-with",
+    "object": "npc:3"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Bravo, Role Echo is going after Role Delta this week.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Echo",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:2",
+    "about": "npc:5",
+    "kind": "going-after",
+    "object": "npc:4"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Alpha, Role Foxtrot has been talking about you behind your back all morning.\"",
+   "roles": [
+    "Role Alpha",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:1",
+    "about": "npc:6",
+    "kind": "talking-about",
+    "object": "npc:1"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Charlie, Role Delta has been running their mouth about Role Echo.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:3",
+    "about": "npc:4",
+    "kind": "talking-about",
+    "object": "npc:5"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Echo, Role Alpha is lying to Role Bravo about the whole thing.\"",
+   "roles": [
+    "Role Echo",
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:5",
+    "about": "npc:1",
+    "kind": "lying-about",
+    "object": "npc:2"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Delta, Role Charlie voted to keep Role Foxtrot, so he is on their side.\"",
+   "roles": [
+    "Role Delta",
+    "Role Charlie",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:4",
+    "about": "npc:3",
+    "kind": "voted-to-keep",
+    "object": "npc:6"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Bravo, Role Echo voted against Role Alpha. I counted it up.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Echo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:2",
+    "about": "npc:5",
+    "kind": "voted-against",
+    "object": "npc:1"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Foxtrot, I swear Role Delta is out to get you. Trust me on this.\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:6",
+    "about": "npc:4",
+    "kind": "targets-you"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Between us, Role Alpha, Role Charlie is the one who named you.\"",
+   "roles": [
+    "Role Alpha",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:1",
+    "about": "npc:3",
+    "kind": "targets-you"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Echo, here is the truth: Role Bravo is planning to go after you on Thursday.\"",
+   "roles": [
+    "Role Echo",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:5",
+    "about": "npc:2",
+    "kind": "targets-you"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Delta, Role Foxtrot told the whole room you cannot be trusted.\"",
+   "roles": [
+    "Role Delta",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": {
+    "to": "npc:4",
+    "about": "npc:6",
+    "kind": "talking-about",
+    "object": "npc:4"
+   },
+   "note": ""
+  },
+  {
+   "text": "\"Role Bravo, is Role Charlie after you?\"",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "question"
+  },
+  {
+   "text": "\"Role Alpha, did Role Delta vote against you?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "question"
+  },
+  {
+   "text": "\"Role Echo, has Role Foxtrot been talking about me?\"",
+   "roles": [
+    "Role Echo",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "question"
+  },
+  {
+   "text": "\"Role Charlie, are Role Bravo and Role Delta a final two?\"",
+   "roles": [
+    "Role Charlie",
+    "Role Bravo",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "question"
+  },
+  {
+   "text": "\"Role Foxtrot, who do you think is going after Role Alpha?\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "question"
+  },
+  {
+   "text": "\"Role Delta, is it true Role Echo is lying to everyone? Because I heard something.\"",
+   "roles": [
+    "Role Delta",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "question"
+  },
+  {
+   "text": "\"Role Bravo, you think Role Alpha is targeting you, right?\"",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "a guess put as a question"
+  },
+  {
+   "text": "\"Role Echo, wouldn't Role Charlie be the obvious one to put you up?\"",
+   "roles": [
+    "Role Echo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "a guess put as a question"
+  },
+  {
+   "text": "\"Role Alpha, if Role Delta ever came after you, I'd tell you right away.\"",
+   "roles": [
+    "Role Alpha",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "hypothetical"
+  },
+  {
+   "text": "\"Role Charlie, imagine Role Foxtrot flipped on the whole house. That would be wild.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "hypothetical"
+  },
+  {
+   "text": "\"Role Bravo, say Role Echo did vote against you, what would you do?\"",
+   "roles": [
+    "Role Bravo",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "hypothetical"
+  },
+  {
+   "text": "\"Role Delta, I wish Role Alpha would stop talking about me.\"",
+   "roles": [
+    "Role Delta",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "wish"
+  },
+  {
+   "text": "\"Role Foxtrot, ha, Role Bravo probably thinks the whole house is plotting against them.\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "joke"
+  },
+  {
+   "text": "\"Role Echo, what if Role Charlie and I made a final two, how would that feel to you?\"",
+   "roles": [
+    "Role Echo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "hypothetical"
+  },
+  {
+   "text": "\"Role Alpha, I have a feeling about this week. Nothing I can put my finger on.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "unsure"
+  },
+  {
+   "text": "\"Role Delta, people are saying things. I don't know who.\"",
+   "roles": [
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "unsure, no one named"
+  },
+  {
+   "text": "\"Role Bravo, I'm not sure, maybe Role Foxtrot, maybe nobody.\"",
+   "roles": [
+    "Role Bravo",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "unsure"
+  },
+  {
+   "text": "\"Role Charlie, I could be wrong about Role Echo, so keep it to yourself.\"",
+   "roles": [
+    "Role Charlie",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "unsure"
+  },
+  {
+   "text": "\"Role Foxtrot, I like Role Alpha. Good person.\"",
+   "roles": [
+    "Role Foxtrot",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "opinion, no claim of fact"
+  },
+  {
+   "text": "\"Role Echo, nice weather in the yard today.\"",
+   "roles": [
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ],
+   "statement": null,
+   "note": "small talk"
+  }
+ ]
+}

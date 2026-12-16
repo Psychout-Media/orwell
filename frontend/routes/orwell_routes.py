@@ -2028,7 +2028,7 @@ def setup_orwell_routes() -> APIRouter:
                 # shielded waiting for the stuck worker); limiter → the leaked worker is confined to
                 # the small dedicated pool, so a stall storm can't exhaust the shared threadpool.
                 anyio.to_thread.run_sync(
-                    orwell_portraits.portrait_file, user, houseguest_id,
+                    orwell_portraits.portrait_shown_file, user, houseguest_id,
                     abandon_on_cancel=True, limiter=_PORTRAIT_RESOLVE_LIMITER,
                 ),
                 timeout=_PORTRAIT_RESOLVE_TIMEOUT_S,

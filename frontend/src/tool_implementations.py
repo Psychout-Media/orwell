@@ -4746,11 +4746,22 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     from src.agent_loop import _reading_promised
     if _assurance and "from" not in _assurance and not _actor and _reading_promised(owner):
         _assurance = None
+    _statement = None
+    if not _actor:
+        try:  # ORW-781: the claim the reading found the player telling rides this scene (a question is never one; an all-question move never carries it)
+            from src import reading_call as _rc, reading_dispose as _rd
+            from src.agent_loop import _validate_statement
+            _read = _rd.statement_read(owner, _with) if _rc.enabled() else None
+            if _read:  # the reading already checked every id against the roster
+                _statement = _validate_statement(_read, list(_with or []), [i for i in (_read.get("about"), _read.get("object")) if i])
+        except Exception:  # failsoft-ok: the scene is recorded without a claim, as before
+            _statement = None
     if _promise and "from" not in _promise and not _actor and _reading_promised(owner):
         _promise = None  # ORW-899: the same rule for the model's own typed promise
     try:
         res = await orwell_engine.record_interaction(
             text, with_ids=args.get("withIds"), kind=args.get("kind"),
+            **({"statement": _statement} if _statement else {}),
             **({"initiator": _actor} if _actor else {}),
             consequence=_consequence, felt_minutes=_felt, user=owner,
             **({"assurance": _assurance} if _assurance else {}),
