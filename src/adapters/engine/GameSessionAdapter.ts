@@ -430,6 +430,7 @@ import {
   type SeasonPosition,
 } from "../../engine/deepProfile";
 import { THREAD } from "../../engine/threadConstants";
+import { previouslyOnBlock, previouslyOnEnabled } from "../../engine/previouslyOn";
 import { flagDefaultOn as flagDefaultOnIn } from "../../domain/flagDefaults";
 /** The engine's default-on flag read: the pure domain parser over the process env (the one ambient read lives here, in the adapter). */
 const flagDefaultOn = (name: string): boolean => flagDefaultOnIn(name, process.env);
@@ -28569,12 +28570,18 @@ export class GameSessionAdapter implements GameSession {
     // 6 exit). Hand the model the EXACT public finale facts so it voices them instead of embellishing.
     const tally = this.live?.finished ? this.finaleTally() : null;
     const playerSeason = this.live?.finished ? this.playerSeason() : null;
-    return renderStoryFacts(
+    const facts = renderStoryFacts(
       recent,
       winner ? { winner: winner.name, week: this.week, ...(tally ? { tally } : {}) } : null,
       playerSeason,
       moment === "post-season" ? this.ownCharacterChoices() : undefined,
     );
+    // ORW-279 slice 2: the previously-on block (re-entry only, ships off): the public result of each recent completed week
+    const prev = moment === "re-entry" && previouslyOnEnabled() ? previouslyOnBlock((this.live?.weekDigests ?? []).map((d) => ({
+      week: d.week, hoh: this.named(d.hoh ?? undefined)?.name ?? null, nominees: d.nominees.map((id) => this.named(id)?.name).filter((n): n is string => !!n),
+      vetoHolder: this.named(d.vetoHolder ?? undefined)?.name ?? null, vetoUsed: d.vetoUsed, evicted: this.named(d.evictee ?? undefined)?.name ?? null,
+    }))) : undefined;
+    return prev ? `${facts}\n${prev}` : facts;
   }
 
   /** How many of the player's own surfaced facts ride along on EVERY turn (SOC-1/4). Bounded so the
