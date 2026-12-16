@@ -38,9 +38,13 @@ def verdict(caught: int, must: int, fp: int, p95_ms, errors: dict) -> dict:
     return {"pass": not fails, "fails": fails, "precision": round(precision, 4), "recall": round(recall, 4), "bar": BAR}
 
 
-async def run(*, call=None, endpoint=None, path: str = FIXTURE) -> dict:
+SETS = ("speech", "narration")  # ORW-1679: the flag file may name a set (its text); empty means the speech set. `narration` measures the `narration-time` rule over the fixture's `narration` rows.
+
+
+async def run(*, call=None, endpoint=None, path: str = FIXTURE, set_key: str = "speech") -> dict:
     from src import one_check
-    from src.one_check_rules import speech_clock as sc
+    from src.one_check_rules import narration_time, speech_clock
+    sc = narration_time if set_key == "narration" else speech_clock
     if not os.path.exists(path):
         return {"error": "fixtures-missing"}
     with open(path, encoding="utf-8") as fh:
@@ -58,8 +62,8 @@ async def run(*, call=None, endpoint=None, path: str = FIXTURE) -> dict:
     missed, flagged, forms = [], [], {}
     t0 = time.monotonic()
     try:
-        sc.reset_stats()
-        for row in doc["sentences"]:
+        speech_clock.reset_stats()
+        for row in doc["narration" if set_key == "narration" else "sentences"]:
             snap = doc["clocks"][row["clock"]]
             hit = bool(await sc.judge_hits(row["text"], snap, one_check.CheckContext(OWNER, "game", reader=lambda o: snap)))
             f = forms.setdefault(row["form"], {"rows": 0, "flagged": 0})
@@ -75,12 +79,12 @@ async def run(*, call=None, endpoint=None, path: str = FIXTURE) -> dict:
                 fp += hit
                 if hit:
                     flagged.append(row["id"])
-        st = sc.stats()
+        st = speech_clock.stats()
     finally:
         sc.OVERRIDE.reset(token)
     rows = must + keep
     return {"model": endpoint[1], "mustCatch": must, "caught": caught, "keep": keep, "falsePositives": fp, "missedIds": missed, "flaggedKeepIds": flagged, "byForm": forms,
-            "judge": st, "seconds": round(time.monotonic() - t0, 1),
+            "set": set_key, "judge": st, "seconds": round(time.monotonic() - t0, 1),
             "costPerCallUsd": round(st["costUsd"] / rows, 7) if rows and not st["costUnknownCalls"] else None,
             "verdict": verdict(caught, must, fp, st["p95Ms"], st["errors"])}
 
@@ -91,12 +95,18 @@ async def serve_ops_flag(ops_dir: str, *, call=None, endpoint=None) -> bool:
     if not os.path.exists(flag):
         return False
     try:
+        with open(flag, encoding="utf-8") as fh:
+            want = fh.read(64).strip().lower()
+    except OSError:
+        want = ""
+    set_key = want if want in SETS else "speech"
+    try:
         os.remove(flag)
     except OSError:
         return False
     ops_run_status.started(ops_dir, RESULT_FILE)
     try:
-        ev = await run(call=call, endpoint=endpoint)
+        ev = await run(call=call, endpoint=endpoint, set_key=set_key)
     except Exception as e:  # failsoft-ok: the reason (class only) is the result
         ev = {"error": type(e).__name__}
     ev["finishedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

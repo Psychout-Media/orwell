@@ -514,10 +514,12 @@ CUE_CASES = [
     (16, "the nominees are|is", "The nominees are Other Delta and Nom Beta.", {}, "The nominees are Nom Alpha and Nom Beta.", {}),
     (23, "the houseguest (who is) leaving ... is", "The houseguest leaving tonight is Nom Beta.", {"phase": "eviction", "evictedNames": ["Nom Alpha"]},
      "The houseguest leaving tonight is Nom Alpha.", {"phase": "eviction", "evictedNames": ["Nom Alpha"]}),
+    (29, "ORW-728: I'm / she's / is on that wall", "Other Delta says she is on that wall this afternoon.", {}, "Nom Alpha says she is on that wall this afternoon.", {}),
 ]
 HYPOTHETICAL = {
     4: "If the veto holder is Other Delta, everything changes.", 5: "If Other Delta had the Power of Veto in her hand, nothing would stand.",
     6: "Whoever the Power of Veto hangs around, Other Delta wants it.", 11: "If the new HOH was Other Delta, she would sweat.", 12: "If the HOH goes to Other Delta, the house erupts.",
+    29: "If Other Delta were on that wall this afternoon, she would campaign.",
     16: "If the nominees are Other Delta and Nom Beta, they will campaign.", 23: "If the houseguest leaving tonight is Nom Beta, the house will cry.",
 }
 
@@ -640,3 +642,8 @@ def test_orw1258_true_title_claim_by_the_holder_passes():
     for text in ("You are the Head of Household.", "The power is yours."):
         kept, out, _ = stripped(text, sig(**{**_ROOM_SIG, "hohName": "Player Epsilon"}))
         assert out == [] and kept == text
+
+
+def test_orw728_the_wall_cue_leaves_a_physical_wall_alone():
+    for fine in ("Other Delta stands with both hands on the wall of the cold plunge pool.\n", "Other Delta leans on the wall by the door.\n", "Other Delta is on that wall of the climbing course, ten feet up.\n"):
+        assert not stripped(fine, sig())[1], fine
