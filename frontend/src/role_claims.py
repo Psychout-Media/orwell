@@ -96,6 +96,8 @@ _CUES: "list[tuple]" = [  # (role, regex, bind, gap[, dash_ok])
     ("evict-weak", re.compile(r"\b(?:good-?byes?|farewell|packing\s+(?:her|his|their)\s+bags|packs?\s+(?:her|his|their)\s+bags|packed\s+(?:her|his|their)\s+bags|"
                               r"walks?\s+out\s+(?:the|of\s+the)\s+(?:front\s+)?door|out\s+the\s+(?:front\s+)?door|bag\s+is\s+(?:already\s+)?at\s+the\s+door|"
                               r"the\s+door\s+(?:closes|clicks|shuts)\s+behind)\b", re.IGNORECASE), "both", 40),
+    # ORW-728: "I'm on that wall this afternoon" is the houseguests' own word for being nominated; only the BE-verb shape (never "hands on the wall")
+    ("nominee", re.compile(r"\b(?:(?:I|you|he|she|they|we)['\u2019](?:m|re|s)|(?:I|you|he|she|they|we)\s+(?:am|are|is)|is|are|was|were)\s+(?:also\s+|still\s+|now\s+)?on\s+(?:(?:that|this)\s+wall\b(?!\s+(?:of|by|near|behind|over|with|above|beside)\b)|(?:the|that|this|their|my|your)\s+nomination\s+wall\b)", re.IGNORECASE), "before", 40),
 ]
 
 # ballots — a READOUT of the secret ballot, judged only against the ENGINE's revealed-ballot count (unit-level, no binding)
