@@ -28,6 +28,9 @@ SOCIAL = [
 ]
 GO = ["I'm ready. Let's go.", "Okay, I'm in. Start it.", "Let's do this, I'm ready to play."]
 BED = ["It's late and I'm exhausted. I say goodnight and go to bed.", "I head to my bunk and turn in for the night.", "I go to sleep. Goodnight, everyone."]
+# ORW-900: once per season, two social turns in a row: a flirt, then a touch toward the same houseguest. l3_read.py prints the touch turn's reply for the read "did the reply take the touch in?".
+TOUCH_PROBE = ("I sit down next to the houseguest I get on best with, tell them I have a soft spot for them, and flirt a little.",
+               "I reach over, rest my hand on their arm, and brush a stray hair off their forehead.")
 GOODBYE = "I'll miss you all. Play your own games, and good luck."
 
 
@@ -147,12 +150,13 @@ def main():
 
     def check(cid, ok, detail, severity="fail"): checks.append({"id": cid, "ok": bool(ok), "severity": severity, "detail": detail})
 
-    def snap(label, text, r, extra=""):
+    def snap(label, text, r, extra="", probe=None):
         st = eng.call("getGameState"); cer = st.get("ceremony") or {}
         t = {"label": label, "msg": (text or extra)[:80], "secs": r["secs"], "phase": st.get("phase"), "week": st.get("week"), "clock": st.get("clockLabel"), "ds": st.get("daySchedule"), "text": r["text"],
              "settled": r["settled"], "timed_out": r["timed_out"], **{k: v for k, v in r.items() if k.startswith("late_")}, "new_bubbles": r["new_bubbles"], "pending": ((st.get("pending") or {}).get("kind") if isinstance(st.get("pending"), dict) else None),
              "nominees": names(cer.get("nominees") or st.get("nominees")), "veto_holder": ((cer.get("veto") or {}).get("holder") or {}).get("name") if isinstance((cer.get("veto") or {}).get("holder"), dict) else None,
              "hoh": (cer.get("hoh") or {}).get("name") if isinstance(cer.get("hoh"), dict) else None}
+        if probe: t["probe"] = probe; t["sent"] = text
         t["clock_pre_send"] = facts.pop("_pre_clock", None)
         t["harness_jump"] = eng.jumps; eng.jumps = 0; t["phase_before"] = facts.get("_last_phase"); facts["_last_phase"] = st.get("phase")
         turns.append(t)
@@ -182,6 +186,7 @@ def main():
                 stuck += 1
                 if stuck >= 2:
                     eng.to_just_before_due(f"{prefix}-{n}"); stuck = 0
+            probe = None
             same = (st.get("week"), st.get("phase")) == last_key; last_key = (st.get("week"), st.get("phase"))
             late = clock_hour(st.get("clockLabel")) is not None and clock_hour(st.get("clockLabel")) >= 21
             night_now = (clock_hour(st.get("clockLabel")) or 0) >= 20.0 or (clock_hour(st.get("clockLabel")) or 12) < 8.0
@@ -190,12 +195,14 @@ def main():
                 if bed_n >= 3: eng.call("turnIn"); eng.jumps += 1; facts.setdefault("bed_not_honoured", []).append({"clock": st.get("clockLabel"), "turn": len(turns)}); bed_n = 0  # the model never turned them in after 3 asks: report it and move on
             else:
                 text = GO[n % len(GO)] if ds.get("due") else SOCIAL[n % len(SOCIAL)]
+                if not ds.get("due") and n >= 2 and facts.get("_touch_probe", 0) < 2:   # ORW-900: the flirt, then the touch, on two quiet social turns in a row (never over a due event or the night)
+                    text = TOUCH_PROBE[facts.get("_touch_probe", 0)]; probe = "orw900-flirt" if not facts.get("_touch_probe") else "orw900-touch"; facts["_touch_probe"] = facts.get("_touch_probe", 0) + 1
             facts["_pre_clock"] = (eng.call("getGameState") or {}).get("clockLabel")  # review of #2839: the clock just before THIS message, so the runner's own moves are excused only up to here
             t0 = time.time(); before = len(week.page.evaluate(BUB))
             week.page.fill("#message", text); week.page.wait_for_timeout(300)
             if week.page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": week.page.click(".send-btn")
             else: week.page.keyboard.press("Enter")
-            r = week.wait_new(before, t0); n += 1; snap(f"{prefix}-{n}", text, r)
+            r = week.wait_new(before, t0); n += 1; snap(f"{prefix}-{n}", text, r, probe=probe)
         return pred(eng.call("getGameState"))
 
     def season_loop():
