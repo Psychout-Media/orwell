@@ -67,8 +67,12 @@ describe("0093/0099 - the levers DISPATCH through the player channel on a secret
     const found = await firstStop((s) => { const f = aboutLiving(s); return playerOutReason(s.sess.live) === undefined && f !== undefined && duplicateLiveDeal(s.sess.deals.all, "safety", PLAYER, f.subject!, s.sess.live.week) === undefined; }, wfScan([5, 4, 3], "the player, still in the house, learned a fact about a living houseguest with whom they have no open safety deal this week"));
     const { at, subject, factId } = await onView(found);
     // Leverage is about the deal PARTNER (the subject of the held secret).
-    const res = (await at.call("makeDeal", { with: subject, kind: "safety", terms: "keep me safe", leverage: { factId } })) as { id?: string } | null;
-    expect(res?.id).toBeTruthy(); // the deal still forms (additive); leverage colored it
+    const res = (await at.call("makeDeal", { with: subject, kind: "safety", terms: "keep me safe", leverage: { factId } })) as { id?: string; refused?: true; reason?: string } | null;
+    // ORW-1682: the partner's answer is their own (ORW-892), so the test follows it rather than assume a yes: a valid request is ANSWERED (a deal, or the typed refusal), never
+    // null (null is "invalid request", the dead-dispatch case this gate exists for). With the seeds reversed the first season that reaches the moment has the partner say no.
+    expect(res, "makeDeal with a leverage descriptor is answered, not rejected as invalid").not.toBeNull();
+    if (res!.refused === true) expect(res!.id).toBeUndefined(); // refused: no deal was made
+    else expect(res!.id).toBeTruthy(); // the deal formed (additive); leverage colored it
   }, 600_000);
 
   it("the arg-guard refuses a malformed call with a 400-shaped field error, never a 500", async () => {
