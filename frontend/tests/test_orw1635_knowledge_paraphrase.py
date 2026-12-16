@@ -143,11 +143,10 @@ def test_the_call_carries_the_manifest_and_names_and_nothing_hidden():
     assert user.startswith("FACTS:") and "(not known to:" in user and "REPLY:" in user and r["text"].split('"')[0].strip() in user
 
 
-def test_the_rule_is_registered_in_count_mode_and_not_in_the_default_go_live_set():
+def test_the_rule_is_registered_and_is_in_the_default_go_live_set():
     kp.register()
-    assert one_check.rule_mode(kp.RULE) == one_check.MODE_COUNT
     assert kp.RULE in one_check.LOOP_RULES
-    assert kp.RULE not in one_check.go_live_rules()
+    assert kp.RULE in one_check.go_live_rules()      # ORW-1635 went live once the labelled-precision gate cleared; taking it out of the list is the rollback (count only)
 
 
 def test_the_runner_writes_a_counts_only_result(tmp_path, monkeypatch):
@@ -211,10 +210,12 @@ def _loop(monkeypatch, promote):
     return shown, calls
 
 
-def test_in_count_mode_a_paraphrased_leak_is_counted_and_never_rewritten(monkeypatch):
+def test_with_the_rule_out_of_the_go_live_list_a_paraphrased_leak_is_counted_and_never_rewritten(monkeypatch):
     fj.reset_stats()
+    real = one_check.go_live_rules
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: tuple(r for r in real() if r != kp.RULE))   # the rollback
     shown, calls = _loop(monkeypatch, promote=False)
-    assert calls == [] and "lighthouse man" in shown            # the shipped default: the rule only counts, the reply stands
+    assert calls == [] and "lighthouse man" in shown            # count mode: the rule only counts, the reply stands
     assert fj.stats()["calls"] >= 1                              # ...and the model was asked about it
 
 
