@@ -44,7 +44,7 @@ describe("walking in on a late-night group of three or more (played)", () => {
     expect(walked!.with.length).toBeGreaterThanOrEqual(3);
     expect(walked!.reactions.length).toBe(walked!.with.length);
     // ORW-1670: the same season (same seed, same sandbox) with the switch off: the group is never walked in on, so the flag changes the outcome on a real-path season.
-    process.env.ORWELL_WALKIN_GROUPS = "0";
+    process.env.ORWELL_WALKIN_GROUPS = "0"; // not as shipped: the flag-off arm proves the switch changes what a played season reaches (set before the season starts, unset after)
     try { expect(() => reach(at.seed, at.sandbox), "the switch off: no group of three or more is walked in on").toThrow(NotReached); }
     finally { delete process.env.ORWELL_WALKIN_GROUPS; }
   }, 900_000);
