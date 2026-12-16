@@ -58,6 +58,10 @@ export class ToldLedger {
   private byHolder = new Map<string, number>();
   private byPair = new Map<string, number>();
   private cache: ToldSnapshot["entries"] | null = null;
+  /** ORW-844: bumped for a holder whenever one of ITS decisions is recorded or reopened, so a per-pair cache keyed on it never serves a candidate list that predates a decision. Not serialized. */
+  private versions = new Map<EntityId, number>();
+  version(holder: EntityId): number { return this.versions.get(holder) ?? 0; }
+  private bump(holder: EntityId): void { this.versions.set(holder, (this.versions.get(holder) ?? 0) + 1); }
   private tally(holder: EntityId, listener: EntityId, told: Told, by: 1 | -1): void {
     const h = `${holder}\u0001${told}`, p = `${holder}\u0001${listener}\u0001${told}`;
     this.byHolder.set(h, (this.byHolder.get(h) ?? 0) + by);
@@ -73,14 +77,14 @@ export class ToldLedger {
     const k = ToldLedger.key(holder, factId, listener);
     if (this.m.has(k)) return false;
     this.m.set(k, told);
-    this.tally(holder, listener, told, 1); this.cache = null;
+    this.tally(holder, listener, told, 1); this.cache = null; this.bump(holder);
     return true;
   }
   /** A superseded fact may be decided again for everyone (never deletes other facts). Returns how many were reopened. */
   reopen(holder: EntityId, factId: string): number {
     let n = 0;
     for (const [k, t] of [...this.m.entries()]) if (k.startsWith(`${holder}\u0001${factId}\u0001`)) { this.m.delete(k); this.tally(holder, k.split("\u0001")[2] as EntityId, t, -1); n++; }
-    if (n > 0) this.cache = null;
+    if (n > 0) { this.cache = null; this.bump(holder); }
     return n;
   }
   /** Facts to decide this scene: candidates the holder has not yet decided for THIS listener. */

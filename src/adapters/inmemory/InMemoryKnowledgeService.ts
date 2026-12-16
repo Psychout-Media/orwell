@@ -48,6 +48,9 @@ export class InMemoryKnowledgeService implements KnowledgeService {
   private readonly suspicions = new Map<EntityId, Suspicion[]>();
   private seq = 0;
   private tick = 0;
+  /** ORW-844: per-entity append counts, plus an epoch that a `load` moves, so `version(entity)` changes exactly when `knownTo(entity)` can. Not serialized. */
+  private versions = new Map<EntityId, number>();
+  private epoch = 0;
 
   /**
    * Serialize the whole knowledge layer (B40/audit C2): per-entity knowledge + suspicions AND the
@@ -66,6 +69,8 @@ export class InMemoryKnowledgeService implements KnowledgeService {
   load(snap: KnowledgeSnapshot): void {
     this.knowledge.clear();
     this.suspicions.clear();
+    this.versions.clear();
+    this.epoch++;
     for (const [k, v] of Object.entries(snap.knowledge)) this.knowledge.set(k, v.map((f) => ({ ...f })));
     for (const [k, v] of Object.entries(snap.suspicions)) this.suspicions.set(k, v.map((s) => ({ ...s })));
     this.seq = snap.seq;
@@ -79,6 +84,10 @@ export class InMemoryKnowledgeService implements KnowledgeService {
 
   knownTo(entity: EntityId): KnowledgeFact[] {
     return [...(this.knowledge.get(entity) ?? [])];
+  }
+
+  version(entity: EntityId): number {
+    return this.epoch * 1_000_000_000 + (this.versions.get(entity) ?? 0);
   }
 
   suspicionsOf(entity: EntityId): Suspicion[] {
@@ -246,6 +255,7 @@ export class InMemoryKnowledgeService implements KnowledgeService {
     const list = this.knowledge.get(entity) ?? [];
     list.push(k);
     this.knowledge.set(entity, list);
+    this.versions.set(entity, (this.versions.get(entity) ?? 0) + 1);
     return k;
   }
 }
