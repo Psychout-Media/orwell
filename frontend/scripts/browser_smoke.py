@@ -151,7 +151,20 @@ def main() -> int:
             page.on("response", on_response)
 
             page.goto(base + "/", wait_until="load", timeout=30000)
-            page.wait_for_timeout(6000)  # let module graph + async init settle
+            # ORW-414: wait for the page's own signals, not a fixed 6 s (too short on a loaded runner: the module-count check below then read a half-loaded graph; too long when idle): the composer is mounted,
+            # the network has been quiet, and the count of loaded static modules has stopped growing for 0.6 s. Capped, so a page that never settles still reaches the checks and fails on them.
+            page.wait_for_selector("textarea", state="attached", timeout=30000)
+            try:
+                page.wait_for_load_state("networkidle", timeout=30000)
+            except Exception:  # a page that keeps polling never goes idle: the stable-count wait below still bounds it
+                pass
+            _seen, _since, _cap = -1, time.time(), time.time() + 20
+            while time.time() < _cap:
+                if len(ok_js) != _seen:
+                    _seen, _since = len(ok_js), time.time()
+                elif time.time() - _since >= 0.6:
+                    break
+                page.wait_for_timeout(100)
 
             check(len(ok_js) > 50, f"keep-set JS modules load ({len(ok_js)} static .js, 200)")
             check(not bad_js, f"no broken/missing JS module (4xx: {sorted(set(bad_js))})")

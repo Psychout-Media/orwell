@@ -26,7 +26,7 @@ _SAMPLER = """() => {
       if (!txt && !hasThread) window.__empties.push({why, cls: e.className, html: e.outerHTML.slice(0, 300), t: Math.round(performance.now())});
     });
   };
-  new MutationObserver(() => probe('mut')).observe(document.getElementById('chat-history'), {childList: true, subtree: true, characterData: true, attributes: true});
+  new MutationObserver(() => { window.__lastMut = performance.now(); probe('mut'); }).observe(document.getElementById('chat-history'), {childList: true, subtree: true, characterData: true, attributes: true});
   setInterval(() => probe('tick'), 25);
 }"""
 
@@ -75,7 +75,11 @@ def _run(_stack, tag, script, reply, refresh):
             except Exception as ex:  # diagnostics must never mask the real failure
                 server["error"] = type(ex).__name__
             raise AssertionError(f"{e}\nDIAG page: {page_state}\nDIAG server: {server}\nDIAG console (last 25): {diag['console'][-25:]}")
-        page.wait_for_timeout(1200)
+        # ORW-414: settled means the chat DOM has been quiet for 0.6 s (the page's own signal), not a fixed 1.2 s that a loaded runner can outrun with a late mutation; capped so a page that never goes quiet still reaches the asserts.
+        try:
+            page.wait_for_function("() => performance.now() - (window.__lastMut || 0) > 600", timeout=15000)
+        except Exception:
+            pass
         empties = page.evaluate("() => window.__empties")
         n_reply = _count_containing(page, AI_BUBBLE, reply)
         dump = page.evaluate("([sel, t]) => Array.from(document.querySelectorAll(sel)).filter(e => (e.textContent||'').includes(t)).map(e => ({cls: e.className, id: e.id, data: Object.assign({}, e.dataset), parent: e.parentElement && e.parentElement.id, html: e.outerHTML.slice(0, 260)}))", [AI_BUBBLE, reply])
