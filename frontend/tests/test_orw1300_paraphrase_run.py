@@ -16,7 +16,7 @@ def test_the_paraphrase_set_is_ten_wordings_of_fourteen_intents():
 def test_one_trigger_gives_both_answers_with_no_message_text(tmp_path, monkeypatch):
     seen = []
 
-    async def fake_run(limit=0, *, call=None, rows=None, model_override=None, confirm=False, baseline=False, social=False, stay=False, about=False, promise=False):
+    async def fake_run(limit=0, *, call=None, rows=None, model_override=None, confirm=False, baseline=False, social=False, stay=False, about=False, promise=False, statement=False):
         seen.append(None if rows is None else len(rows))
         assert model_override is None and confirm is False and baseline is False  # an empty trigger file changes nothing
         return {"n": len(rows or [])}
@@ -26,7 +26,7 @@ def test_one_trigger_gives_both_answers_with_no_message_text(tmp_path, monkeypat
     assert seen == []
     (tmp_path / rcr.PARAPHRASE_FLAG).write_text("")
     assert asyncio.run(rcr.serve_paraphrase_flag(str(tmp_path))) is True
-    assert seen == [None, 140, 36, 20, 20, 35]  # the labelled corpus, the paraphrases, the ORW-1541 social rows, the ORW-1603 stay-plea rows, the ORW-1604 private-about rows, the ORW-899 promise rows
+    assert seen == [None, 140, 36, 20, 20, 35, 36]  # the labelled corpus, the paraphrases, the ORW-1541 social rows, the ORW-1603 stay-plea rows, the ORW-1604 private-about rows, the ORW-899 promise rows, the ORW-781 statement rows
     assert not (tmp_path / rcr.PARAPHRASE_FLAG).exists()  # one request, one run
     out = json.loads((tmp_path / rcr.PARAPHRASE_RESULT).read_text())
     assert set(out) >= {"pass", "corpus", "paraphrases", "social", "finishedAt"} and out["pass"] is False

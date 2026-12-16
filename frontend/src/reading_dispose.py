@@ -24,6 +24,31 @@ _NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie"
 #: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,
 #: so one promise is never decided twice. Cleared at the start of each message's reading.
 _PROMISE_TOOK: dict = {}
+#: ORW-781: the claim the reading found the player TELLING in the current message ({msg key, statement}); the scene record (the model's own, or the belt's) carries it to the engine, which decides whether it was true. Replaced each message.
+_STATEMENT_READ: dict = {}
+
+
+def note_statement(user: Optional[str], text: Any, proposals: Any) -> None:
+    """Keep the first statement the reading proposed for this message (none: clear last message's)."""
+    _STATEMENT_READ.pop(user or "default", None)
+    for p in (proposals if isinstance(proposals, list) else []):
+        if isinstance(p, dict) and isinstance(p.get("statement"), dict):
+            _STATEMENT_READ[user or "default"] = {"msg": _msg_key(text), "statement": dict(p["statement"]), "text": str(text or "")[:2000]}
+            return
+
+
+def statement_read(user: Optional[str], withIds: Any = None) -> Optional[dict]:
+    """The reading's statement for the owner's current message, only when its listener is in the scene being recorded (`withIds`); None otherwise."""
+    got = _STATEMENT_READ.get(user or "default")
+    if not got:
+        return None
+    st = got["statement"]
+    if isinstance(withIds, list) and st.get("to") not in withIds:
+        return None
+    from src.agent_loop import _player_move_is_only_questions  # ORW-781: a move that only asks tells nobody anything
+    if _player_move_is_only_questions(got.get("text")):
+        return None
+    return dict(st)
 
 
 def _msg_key(text: Any) -> str:
@@ -678,6 +703,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         pm._DECIDED.discard(user or "")  # ORW-1300: last message's move verdicts are over (the old slots that cleared them stand down on an owned message)
         pm._ESCORT_DECLINED.pop(user or "", None)
         seen = ri.put(user, text, res.get("proposals"), roster=roster, here=here)  # ORW-1300
+        note_statement(user, text, res.get("proposals"))  # ORW-781
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
         await dispose_stay(res.get("proposals") or [], user=user, text=text, client_msg_id=client_msg_id, engine=engine)  # ORW-1603: a plea to stay weighs into the partner's answer; it needs no move
         asks_first, asks_later = split_asks(res.get("proposals"))
