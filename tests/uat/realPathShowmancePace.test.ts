@@ -10,7 +10,7 @@ import { firstSeedWhereSync } from "../support/firstSeedWhere";
  * belongs to a romance the house started or a seeded one; its steps move one level at a time,
  * up or down; a step up never comes before the level it leaves has had its minimum days; the noticing step names who caught it;
  * no showmance is public before the earliest public day. With pacing off, the same seed played to the moment the first romance began keeps no pace record.
- * The seed is scanned (ORW-880) over 1..24, trying the hints 7, 9 and 12 first (re-hinted ORW-1620: the ask-around change moved the seasons and the old hints 3 and 21 stopped qualifying, so CI spent about nine minutes finding these in its seed rescue). The first seed whose season has a pair climb two levels wins; seed 21 still plays in its old sandbox "ps21". If the hints stop qualifying the scan is slow, not wrong.
+ * The seed is scanned (ORW-880) over 1..24, trying the hints 4, 12 and 8 first (re-hinted ORW-1677: the HOH letter held until the visit moved the seasons, so 7 and 9 stopped qualifying and the scan spent 15 minutes; re-hinted ORW-1620: the ask-around change moved the seasons and the old hints 3 and 21 stopped qualifying, so CI spent about nine minutes finding these in its seed rescue). The first seed whose season has a pair climb two levels wins; seed 21 still plays in its old sandbox "ps21". If the hints stop qualifying the scan is slow, not wrong.
  * HEAVY LANE (tests/uat/realPath*, the `real-path` leg): most of a played season, twice up to the first romance. Roles only.
  */
 type Pace = { level: number; since: number; steps: Array<{ day: number; from: number; to: number; seenBy: string[] }> };
@@ -37,7 +37,7 @@ describe("ORW-736 REAL PATH: a showmance builds slowly in a played season", () =
         for (const sm of p.seededRels.showmances ?? []) if (sm.stage === "visible" && day < SHOWMANCE_PACE.publicNotBeforeDay) early.push({ day, pair: `${sm.a}|${sm.b}` });
       }
       return climbedTwo() ? { p, early, first } : undefined;
-    }, { from: 1, to: 24, hint: [7, 9, 12], sandbox: (s) => (s === 21 ? "ps21" : `ps-${s}`), what: "a pair climbing two levels before the crown" });
+    }, { from: 1, to: 24, hint: [4, 12, 8], sandbox: (s) => (s === 21 ? "ps21" : `ps-${s}`), what: "a pair climbing two levels before the crown" });
     seed = found.seed; user = found.sandbox;
     publicBefore = found.at.early;
     seededPairs = (found.at.p.seededRels.showmances ?? []).map((x) => [x.a, x.b].sort().join("|"));
@@ -86,7 +86,9 @@ describe("ORW-842 REAL PATH: the player's own romance runs the same pace", () =>
   it("courting a houseguest through the player's own tools builds it level by level, never faster than the minimums", async () => {
     type Me = { live: Priv["live"] & { chemistry?: Record<string, number> }; house: { npcs: Array<{ id: string }> } };
     let got: { rec: Pace; since: number; seed: number } | undefined;
-    for (let seed = 1; seed <= 12 && !got; seed++) {
+    // the scan goes hinted seeds first (ORW-1677: seeds 1..11 each played a whole season to no climb and the test timed out; 12 climbs in about a thousand turns, 2 and 4 on main)
+    for (const seed of [12, 2, 4, 1, 3, 5, 6, 7, 8, 9, 10, 11]) {
+      if (got) break;
       const g = playedGame({ seed, user: `me-${seed}`, genderPresentation: seed % 2 ? "woman" : "man" });
       const p = g.s as unknown as Me;
       let courting: string | undefined, finished = false;

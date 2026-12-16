@@ -16,7 +16,7 @@ When a houseguest is crowned HOH, their room is opened to the WHOLE house, the p
   event with its direction (resentment or fear), never the strength, the mask or the true feeling; the HOH then thinks a little less of them (small, bounded).
 - Photos and letter: for a player who came up, one true fact about the HOH is revealed, a keyed pick over the facets that character itself carries (its vocation, hometown, background and biography sentences; never a draft biography, never a repeat). Nothing is
   authored by the engine beyond the stored fact; the narrator voices it.
-- The player as HOH: their room is opened too; NPC snubs and slips are observable facts the narrator voices. The player's own choice of whether to go up has no lever yet (deferred). (ORW-825)
+- The player as HOH: their room is opened too; NPC snubs and slips are observable facts the narrator voices. The player's own choice of whether to go up is movement (ORW-1076: they walk up, or they don't). (ORW-1677) The player's photos-and-letter fact is held until they walk up (the room is where the photos and the letter are), then handed over as a must-voice item; if the room's open hours pass with no visit, the HOH's read of the player takes the same bounded snub move an NPC's skip gets, once, and the house sees a "did not come up" line. A late visit still finds the letter.
 
 ## Wall
 

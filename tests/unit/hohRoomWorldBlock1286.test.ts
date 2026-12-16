@@ -22,6 +22,7 @@ async function crowned(seed: number, user: string, on: boolean, hostile = false)
   const hoh = npcs[0]!;
   if (hostile) for (const id of npcs.slice(1)) { const e = sess.rel.edge(id, hoh); e.affinity = -0.25; e.threat = 0.7; }
   sess.recordHohRoom(hoh); // the crown (the beat commit's own call)
+  if (on) sess.ceremony.hoh = hoh;   // (the room off records no crown at all, so the control game below sets nothing)
   const next = async (msg: string) => {
     await mcp.callTool("noteMessage", { messageId: msg, worldFirst: true });
     const v = sess.settleWorld({ messageId: msg, worldFirst: true });
@@ -31,13 +32,17 @@ async function crowned(seed: number, user: string, on: boolean, hostile = false)
 }
 
 describe("ORW-1286 R2-3: the crown's HOH-room events in the world block", () => {
-  it("the next settle hands over the open line and the letter as must-voice items, names the HOH, and says the room is open", async () => {
+  it("the next settle hands over the open line as must-voice, names the HOH, and says the room is open; the letter follows the player's walk up", async () => {
     const r = await crowned(5, "r23-a", true);
     const p = await r.next("m2");
     expect(p.worldBlock).toContain(`${r.hohName}'s room is opened to the whole house`);
     expect(p.worldBlock).toMatch(new RegExp(`${r.hohName}'s room is opened to the whole house[^;]*\\(must voice\\)`));
-    expect(p.worldBlock).toMatch(/photos and letter[^;]*\(must voice\)/);
-    expect(p.worldBlockItems?.hohRoom).toEqual({ hoh: r.hohName, open: true, mustVoice: ["open", "letter"] });
+    expect(p.worldBlock).not.toMatch(/photos and letter/);   // ORW-1677: the letter is in the room
+    expect(p.worldBlockItems?.hohRoom).toEqual({ hoh: r.hohName, open: true, mustVoice: ["open"] });
+    r.sess.noteHohVisit();                                   // the player walks up
+    const q = await r.next("m3");
+    expect(q.worldBlock).toMatch(/photos and letter[^;]*\(must voice\)/);
+    expect(q.worldBlockItems?.hohRoom).toEqual({ hoh: r.hohName, open: true, mustVoice: ["letter"] });
   }, 120_000);
 
   it("the lines are handed over once; the room stays open until its hours pass, then the block says nothing of it", async () => {
@@ -51,6 +56,25 @@ describe("ORW-1286 R2-3: the crown's HOH-room events in the world block", () => 
     const p4 = await r.next("m4");
     expect(p4.worldBlock ?? "").not.toContain("HOH room is open");
     expect(p4.worldBlockItems?.hohRoom).toBeUndefined();
+  }, 120_000);
+
+  it("ORW-1677: the room's hours pass with the player never up there: the HOH's read drops once and the house sees it (a player who walked up is spared)", async () => {
+    const r = await crowned(5, "r23-g", true);
+    await r.next("m2");
+    const a0 = r.sess.rel.peek(r.hoh, PLAYER).affinity;
+    r.sess.live.nightDepth = (r.sess.live.nightDepth ?? 9) + HOH_ROOM.openHours + 1;
+    await r.next("m3");
+    const a1 = r.sess.rel.peek(r.hoh, PLAYER).affinity;
+    expect(a1).toBeLessThan(a0);
+    await r.next("m4");
+    expect(r.sess.rel.peek(r.hoh, PLAYER).affinity).toBe(a1);   // once
+    const walked = await crowned(5, "r23-h", true);
+    await walked.next("m2");
+    walked.sess.noteHohVisit();
+    const b0 = walked.sess.rel.peek(walked.hoh, PLAYER).affinity;
+    walked.sess.live.nightDepth = (walked.sess.live.nightDepth ?? 9) + HOH_ROOM.openHours + 1;
+    await walked.next("m3");
+    expect(walked.sess.rel.peek(walked.hoh, PLAYER).affinity).toBe(b0);
   }, 120_000);
 
   it("snubs and slips are detail, never must-voice", async () => {
@@ -76,7 +100,7 @@ describe("ORW-1286 R2-3: the crown's HOH-room events in the world block", () => 
     const r = await crowned(5, "r23-e", true);
     const saved = JSON.parse(JSON.stringify(r.sess.snapshot()));
     expect(saved.worldFirst?.hohRoom?.pending?.length).toBeGreaterThan(0);
-    expect(Object.keys(saved.live.hohRoom).sort()).toEqual(["done", "used"]);
+    expect(Object.keys(saved.live.hohRoom).sort()).toEqual(["done", "held", "used"]);
   }, 120_000);
 
   it("HOH room off: the next prompt is byte-identical to a game with no crown at all", async () => {
