@@ -648,6 +648,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
 
   rec.stopped = "cap";
   let roomWas: { me: string; here: Set<string> } | null = null, hourWas: number | null = null, roomChanges = 0, gameHours = 0;
+  let wanderChanges = 0; const movedBy = new Map<string, string>(); // ORW-1243: the last reason a houseguest was moved by the engine since the last sample (production and a summons are not the house wandering)
   for (; msg < maxMessages && !finished; msg++) {
     await must("noteMessage", { messageId: `m${msg}` }, msg);
     if (opts.saveDir && msg % 10 === 0) await new Promise<void>((r) => setImmediate(r)); // the durable store syncs in the background: let it, or its files pile up in a loop that never yields
@@ -673,11 +674,13 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const out = !!sess().live?.evictionOrder?.includes(sess().house?.player?.id);
     if (out && rec.playerOutWeek === undefined) rec.playerOutWeek = week;
     while (stampedUpTo < evs.length) stamp[stampedUpTo++] = { msg, week, out };
+    { const ss = sess(); if (ss && !ss.__moveTag1243 && typeof ss.engineMoveNpc === "function") { ss.__moveTag1243 = true; const orig = ss.engineMoveNpc.bind(ss); ss.engineMoveNpc = (id: string, to: string, cause: { category?: string }, opts?: unknown) => { const r = orig(id, to, cause, opts); if (r !== false && cause?.category) movedBy.set(id, cause.category); return r; }; } } // ORW-1243: read-only tag of why the engine moved someone; the move itself is untouched (a restart builds a new session, tagged again here)
     { // ORW-1243 (TC-2.3, acceptance 4): entrances and exits of the player's room, and the game hours they happened over; counts only, read off the presence map whatever path moved people
       const me = sess().house?.player?.id, pres = sess().presence as Map<string, string> | undefined, h = sess().inGameAbsHour?.() as number | undefined;
       if (me !== undefined && pres) {
         const here = new Set<string>([...pres].filter(([id, r]) => id !== me && r === pres.get(me)).map(([id]) => id));
-        if (roomWas !== null && roomWas.me === pres.get(me)) for (const id of new Set([...here, ...roomWas.here])) if (here.has(id) !== roomWas.here.has(id)) roomChanges++;
+        if (roomWas !== null && roomWas.me === pres.get(me)) for (const id of new Set([...here, ...roomWas.here])) if (here.has(id) !== roomWas.here.has(id)) { roomChanges++; if (!["show-pacing", "summoned"].includes(movedBy.get(id) ?? "")) wanderChanges++; }
+        movedBy.clear();
         roomWas = { me: pres.get(me) as string, here };
       }
       if (h !== undefined) { if (hourWas !== null && h > hourWas && !out) gameHours += h - hourWas; hourWas = h; } // hours count only while the player is in the house: after an eviction their room changes stop, so spectator hours would dilute the rate
@@ -711,7 +714,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   }
   if (finished) rec.stopped = "finished";
   rec.milestones = milestonesOf(sess().snapshot()?.live ?? {}, finished ? await read("seasonRetrospective", {}) : null, rt.registry.sandboxFor(user).engine.knowledge.knownTo("player" as never));
-  rec.milestones = { ...rec.milestones, "player-room changes": roomChanges, "game hours played": Math.round(gameHours) };
+  rec.milestones = { ...rec.milestones, "player-room changes": roomChanges, "player-room changes wandering": wanderChanges, "game hours played": Math.round(gameHours) };
   await opts.after?.({ sess: sess(), engine: rt.registry.sandboxFor(user).engine, call });
   rec.finished = finished; rec.messages = msg; rec.week = week;
   const evs = events();

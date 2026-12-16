@@ -280,3 +280,17 @@ describe("ORW-1633 slice 3: for each ZERO flag the report says whether the scrip
     expect(() => assertClean(md)).not.toThrow();
   });
 });
+
+describe("ORW-1243: the room-change rate separates the house wandering from production and summons", () => {
+  it("the report gives the wandering rate beside the all-movers rate, and still says it is information only", () => {
+    const cur = buildSummary({ ...inputs(), seasons: [season(1, { milestones: { "player-room changes": 100, "player-room changes wandering": 80, "game hours played": 400 } })] });
+    const md = renderMarkdown(cur, diffSummaries(null, cur));
+    expect(md).toContain("0.25 per game hour with every mover counted");
+    expect(md).toContain("80 per season, 0.20 per game hour once the moves the engine made for production");
+    expect(md).toContain("Information only");
+    const old = buildSummary({ ...inputs(), seasons: [season(1, { milestones: { "player-room changes": 100, "game hours played": 400 } })] });
+    expect(renderMarkdown(old, diffSummaries(null, old))).not.toContain("wandering");
+    expect(() => assertClean(md)).not.toThrow();
+  });
+});
+
