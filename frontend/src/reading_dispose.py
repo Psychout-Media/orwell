@@ -12,6 +12,7 @@ Never raises.
 """
 from __future__ import annotations
 
+import os
 import logging
 from typing import Any, Optional
 
@@ -39,6 +40,8 @@ def note_statement(user: Optional[str], text: Any, proposals: Any) -> None:
 
 def statement_read(user: Optional[str], withIds: Any = None) -> Optional[dict]:
     """The reading's statement for the owner's current message, only when its listener is in the scene being recorded (`withIds`); None otherwise."""
+    if os.environ.get("ORWELL_READING_STATEMENT") != "1":  # ORW-781: OFF until the dev corpus block measures clean (7 of 36 wrong commits on 12-16): the scene records without a claim, as before
+        return None
     got = _STATEMENT_READ.get(user or "default")
     if not got:
         return None
