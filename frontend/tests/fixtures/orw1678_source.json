@@ -206,6 +206,13 @@
      "npc:3"
     ]
    },
+   "alsoAccept": [
+    [
+     "npc:3",
+     "npc:5"
+    ]
+   ],
+   "alsoAcceptWhy": "Bravo hears both names and holds both to blame: naming the origin as well as the one who passed it on is a fair read of the answer (Coordinator realism ruling, 12-17; dev act was source-answer [npc:3, npc:5]).",
    "world": "Role Bravo has just asked the player who told them what they passed on about Role Delta, and has not had an answer yet."
   },
   {

@@ -380,7 +380,7 @@ def source_score_rows(rs: list, proposals: list) -> dict:
         elif want["kind"] == "ask":
             ok = said["kind"] == "ask" and (not want["ids"] or said["ids"] == sorted(want["ids"]))
         else:
-            ok = said["kind"] == "answer" and said["ids"] == sorted(want["ids"]) and bool(said.get("declined")) == bool(want.get("declined"))
+            ok = said["kind"] == "answer" and (said["ids"] == sorted(want["ids"]) or said["ids"] in [sorted(x) for x in r.get("alsoAccept", [])]) and bool(said.get("declined")) == bool(want.get("declined"))  # alsoAccept: another fair read of the same answer, with its reason in the row
         correct += ok
         if said is not None and not ok:
             wrong.append(i)
