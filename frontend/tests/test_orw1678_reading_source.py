@@ -116,3 +116,20 @@ def test_the_source_kinds_are_described_by_meaning_so_a_report_or_a_third_party_
     system = rc.SYSTEM_PROMPT if hasattr(rc, "SYSTEM_PROMPT") else "".join(str(v) for v in vars(rc).values() if isinstance(v, str) and "source-ask" in v)
     assert "THIS houseguest got what they just said" in system and "who told THEM something is talk" in system and "ask" in system
     assert "never one they merely address or mention" in system
+
+
+def test_a_row_may_accept_another_fair_read_of_the_same_answer_with_its_reason():
+    """Dev row 11 returned the source and the origin both ([npc:3, npc:5]); Bravo holds both to blame, so that read is accepted, any other id set is still wrong."""
+    from tests._reading_corpus import source_rows, source_score_rows
+    rs = source_rows()
+    r = rs[11]
+    assert r["alsoAccept"] == [["npc:3", "npc:5"]] and r["alsoAcceptWhy"]
+    right = [[] for _ in rs]
+    def ans(ids): return [{"kind": "source-answer", "targets": {"ids": ids}}]
+    for i, row in enumerate(rs):
+        if row["source"]:
+            right[i] = [{"kind": row["source"]["kind"] == "ask" and "source-ask" or "source-answer", "targets": {"ids": list(row["source"]["ids"])}, **({"declined": True} if row["source"].get("declined") else {})}]
+    both = [list(x) for x in right]; both[11] = ans(["npc:3", "npc:5"])
+    assert 11 not in source_score_rows(rs, both)["wrong"]
+    other = [list(x) for x in right]; other[11] = ans(["npc:3", "npc:2"])
+    assert 11 in source_score_rows(rs, other)["wrong"]
