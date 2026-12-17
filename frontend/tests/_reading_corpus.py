@@ -450,3 +450,41 @@ def about_score(read) -> dict:
     """`read(row) -> proposals`. See `about_score_rows`."""
     rs = about_rows()
     return about_score_rows(rs, [read(r) for r in rs])
+
+
+MEETING_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1300_meeting_calls.json")
+
+
+def meeting_rows() -> list:
+    """ORW-1300 (the meeting call, slice 1): the labelled rows for the reading's typed `meeting-call` (a claim put to the gathered house, a gathering with no claim) and the near misses (venting, asking a few people along, talk of a meeting held or possible) that must read as none."""
+    with open(MEETING_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def _meeting_read(props) -> dict | None:
+    """What the engine would be handed for these proposals: the first meeting-call's typed `meeting` ({} for a call with no claim), else none."""
+    for p in props or []:
+        if isinstance(p, dict) and p.get("kind") == "meeting-call":
+            return dict(p.get("meeting") or {})
+    return None
+
+
+def meeting_score_rows(rs: list, proposals: list) -> dict:
+    """A row is right when the reading's meeting call is exactly the label (the accused, claim and object, or none for a plea), or none on a row labelled null. A wrong commit is any meeting call on a row not labelled with it, or a different accused, claim or object: the engine would
+    hold a meeting the player did not call, or over a claim they did not make. Row numbers only."""
+    correct, wrong, missed = 0, [], []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said, want = _meeting_read(props), r.get("meeting")
+        ok = said is None if want is None else said == want
+        correct += ok
+        if said is not None and not ok:
+            wrong.append(i)
+        elif said is None and want is not None:
+            missed.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
+
+
+def meeting_score(read) -> dict:
+    """`read(row) -> proposals`. See `meeting_score_rows`."""
+    rs = meeting_rows()
+    return meeting_score_rows(rs, [read(r) for r in rs])

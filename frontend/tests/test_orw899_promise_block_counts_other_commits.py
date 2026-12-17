@@ -71,7 +71,7 @@ def test_every_generic_wrong_reason_counts_and_is_reported_with_what_was_read():
 def test_every_own_scored_block_goes_through_the_one_count():
     src = open(rcr.__file__, encoding="utf-8").read()
     assert "sc = score_block(corpus, name, rows," in src and "return _with_other_commits(sc, wrong_rows)" in src
-    assert set(rcr.BLOCK_SCORERS) == {"social", "stay", "promise", "about", "source", "statement"}
+    assert set(rcr.BLOCK_SCORERS) == {"social", "stay", "promise", "about", "source", "statement", "meeting"}
 
 
 def test_the_two_stay_rows_the_dev_run_flagged_carry_the_true_read():
