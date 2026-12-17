@@ -36,7 +36,8 @@ TOKEN_CURVE_MAX_GROWTH = 1.25  # ORW-1491: the last tenth of calls against the f
 WAIT_P50_BASELINE_MS = 8600   # ORW-1561: the 12-08 reply wait median
 TOAST_WAIT_BASELINE_MS = 21000  # ORW-1561: the 12-08 wait on toast turns
 MIN_WAIT_TURNS = 30           # a median over fewer timed turns is not read (ORW-1561)
-MIN_TOAST_TURNS = 3
+MIN_TOAST_TURNS = 5           # ORW-1561: the toast-turn gate is n/a under 5 matched toast turns (Coordinator ruling 12-17)
+CHECK_P95_MAX_MS = 1500       # ORW-1536: the bar is p95 check_ms <= 1500 ms (Coordinator ruling 12-17); rewrite_ms is reported only
 MIN_RATE_TURNS = 50           # the held-per-turn floor the ledger itself uses (ORW-1531)
 PAUSE_MAX = 0.02              # ORW-1531: pause turns under the 2% alert
 CACHE_BASELINE = {"faith": 0.142, "condense": 0.0}  # ORW-1590: the 12-08 hit rates (14.2% and 0%)
@@ -261,8 +262,8 @@ def wait_gates(rows: list, ttfw_path: str | None) -> list[dict]:
         g.append(_gate("ORW-1561", "reply wait on toast turns, median", None, "no toast turn in the ledger (no premiere-arrival belt row)", bar2))
     else:
         tp = _pctile(toast_waits, 0.5)
-        g.append(_gate("ORW-1561", "reply wait on toast turns, median", None if not toast_waits else (len(toast_waits) >= MIN_TOAST_TURNS and tp <= TOAST_WAIT_BASELINE_MS),
-                       "p50 %s ms, max %s ms over %d toast turns (%d ledger rows, %d matched to a timing line)" % (tp, max(toast_waits) if toast_waits else None, len(toast_waits), len(toast_rows), len(toast_waits)), bar2))
+        g.append(_gate("ORW-1561", "reply wait on toast turns, median", None if len(toast_waits) < MIN_TOAST_TURNS else tp <= TOAST_WAIT_BASELINE_MS,
+                       "p50 %s ms, max %s ms over %d MATCHED toast turns (of %d ledger toast rows; n/a under %d matched)" % (tp, max(toast_waits) if toast_waits else None, len(toast_waits), len(toast_rows), MIN_TOAST_TURNS), bar2))
     return g
 
 
@@ -291,7 +292,7 @@ def token_ledger_gates(fe_data: str, llm_io: str | None) -> list[dict]:
             out.append(_gate("ORW-1590", name, None, "%d calls recorded at this site (needs %d+)" % (calls, MIN_SITE_CALLS), bar90))
         else:
             rate = hit / inp
-            out.append(_gate("ORW-1590", name, rate > CACHE_BASELINE[key], "%s of %d input tokens over %d calls" % (_pct(rate), inp, calls), bar90))
+            out.append(_gate("ORW-1590", name, rate > CACHE_BASELINE[key], "%s of %d input tokens over %d calls (for information: ORW-555 asks 90%%)" % (_pct(rate), inp, calls), bar90))
     # ORW-554: top five call sites by input, and the report's input total against the provider's counts as the model-call archive recorded them
     roll_path = os.path.join(fe_data, "orwell_token_ledger_rollup.json")
     sites: dict[str, list[int]] = {}
@@ -367,11 +368,11 @@ def log_gates(path: str | None, r: dict, rows: list) -> list[dict]:
             if "look-fallback" in line:
                 looks_fb += 1
     out: list[dict] = []
-    bar36 = "report: p50, p95 and max of each (the card owes the numbers; its trim decision follows them)"
+    bar36 = "report only (rewrite_ms has no bar)"
     if not check:
         out.append(_gate("ORW-1536", "check_ms and rewrite_ms", None, "no [one-check] line in the log", bar36))
     else:
-        out.append(_gate("ORW-1536", "check_ms p50, p95, max", None, "%s, %s, %s ms over %d checked turns" % (_pctile(check, .5), _pctile(check, .95), max(check), len(check)), bar36))
+        out.append(_gate("ORW-1536", "check_ms p50, p95, max", _pctile(check, .95) <= CHECK_P95_MAX_MS, "%s, %s, %s ms over %d checked turns" % (_pctile(check, .5), _pctile(check, .95), max(check), len(check)), "p95 check_ms <= %d ms" % CHECK_P95_MAX_MS))
         out.append(_gate("ORW-1536", "rewrite_ms p50, p95, max", None, ("%s, %s, %s ms over %d rewrites" % (_pctile(rew, .5), _pctile(rew, .95), max(rew), len(rew))) if rew else "no rewrite in the log", bar36))
     bar_rw = "rewrites < 5%% of checked turns, >= %d checked turns" % MIN_RATE_TURNS
     nrw = results.count("rewritten")

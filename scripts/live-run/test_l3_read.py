@@ -172,12 +172,18 @@ def _wait(tmp, waits, toast_waits=(), pre=True, n_toast=0):
 
 
 def test_orw1561_wait_median_and_toast_turns(tmp_path):
-    rep = _wait(tmp_path, [6000] * 40, toast_waits=[15000] * 4, n_toast=4)
+    rep = _wait(tmp_path, [6000] * 40, toast_waits=[15000] * 6, n_toast=6)
     assert status(rep, "ORW-1561") == ["pass", "pass"]
 
 
+def test_orw1561_toast_gate_is_na_under_five_matched_toast_turns(tmp_path):
+    rep = _wait(tmp_path, [6000] * 40, toast_waits=[15000] * 4, n_toast=4)
+    g = [x for x in rep["gates"] if x["card"] == "ORW-1561" and "toast" in x["gate"]][0]
+    assert g["status"] == "n/a" and "4 MATCHED" in g["value"]
+
+
 def test_orw1561_planted_slow_median_and_slow_toasts_fail(tmp_path):
-    rep = _wait(tmp_path, [12000] * 40, toast_waits=[30000] * 4, n_toast=4)
+    rep = _wait(tmp_path, [12000] * 40, toast_waits=[30000] * 6, n_toast=6)
     assert status(rep, "ORW-1561") == ["FAIL", "FAIL"]
 
 
@@ -253,6 +259,10 @@ def test_orw1536_check_and_rewrite_ms_percentiles_are_read_from_the_log(tmp_path
     rep = _rd(tmp_path, _log(tmp_path, rewrites=3))
     v = {g["gate"]: g["value"] for g in rep["gates"] if g["card"] == "ORW-1536"}
     assert v["check_ms p50, p95, max"].startswith("1300, 1570, 1590 ms over 60") and v["rewrite_ms p50, p95, max"].startswith("2300, 2300, 2300 ms over 3")
+    assert status(rep, "ORW-1536") == ["FAIL", "n/a"]   # p95 check_ms 1570 > the 1500 bar; rewrite_ms is reported only (Coordinator ruling 12-17)
+    q = tmp_path / "fast"
+    q.mkdir()
+    assert status(_rd(q, _log(q, checks=30, rewrites=2)), "ORW-1536") == ["pass", "n/a"]   # p95 1280 <= 1500
     d = tmp_path / "none"
     d.mkdir()
     rep = _rd(d, _log(d, checks=0))
