@@ -235,9 +235,11 @@ export const WALK_TRIES = 4;
 export const LATE_NIGHTS = 3;
 /** ORW-1638: lies told to the player that the measuring player asks the liar about ("who told you that?"), a season */
 export const SOURCE_ASKS = 3;
+/** ORW-1685: "who told you that?" asks a season of a houseguest who used the player's own words back (ORW-52), one step of the chain each, so the report can count the chain walked and the lies told (echoLies) */
+export const ECHO_ASKS = 3;
 export const LATE_NIGHT_BEATS = 12;
 /** ORW-1633 slice 3: the measuring steps a season counts (SeasonRecord.steps). Each is the moment one or more flags act on; the report maps the flags to them. */
-export const MEASURE_STEPS = ["casting-interview", "narrator-read", "post-crown-read", "whereabouts-search", "open-morning", "assurance-heard", "heard-about-me", "doze", "walk-in", "walk-in-group", "drifted-confront", "liar-ask", "tie-touch", "couch", "private-word", "confide-sentence"] as const;
+export const MEASURE_STEPS = ["casting-interview", "narrator-read", "post-crown-read", "whereabouts-search", "open-morning", "assurance-heard", "heard-about-me", "doze", "walk-in", "walk-in-group", "drifted-confront", "liar-ask", "tie-touch", "couch", "private-word", "confide-sentence", "echo-ask"] as const;
 export type MeasureStep = (typeof MEASURE_STEPS)[number];
 
 /**
@@ -246,6 +248,8 @@ export type MeasureStep = (typeof MEASURE_STEPS)[number];
  * (a night fight moved that houseguest's bedtime an hour) and `fight-to-bed-capped` (they were already pulled tonight, so the one-hour cap held), counted apart from the social-fatigue switch.
  * ORW-1603: `talk-break-in` (a houseguest broke in on a private word), `talk-pull-away` (the pair then left together) and `talk-pull-stayed` (the partner stayed, the asker's read cooled).
  * ORW-52 slice 2: `phrase-echo`, a second-hand holder picked the player's own words to use back (one per holder and fact, from the saved list).
+ * ORW-1685 (ORW-1664 leftovers): `echo-lie`, the times a cunning holder asked "who told you that?" about the player's own words named someone outside the chain (the engine's echoLies, never shown).
+ * Its sibling `echo-walk` (the steps walked back along a chain) is counted by the measuring player at the ask, not here: a later echo of the same fact starts its chain over.
  */
 export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }>, live: unknown): Record<string, number> {
   const rows: Record<string, number> = {};
@@ -265,6 +269,7 @@ export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }
   add("overheard-hunch", hh?.made ?? 0); // ORW-1656: overheard facts a houseguest holds with a heardAbout tag
   add("overheard-hunch-used", hh?.used ?? 0); // ORW-1656: secret breaks whose subject that tag named
   add("phrase-echo", (live as { phraseEchoed?: string[] } | undefined)?.phraseEchoed?.length ?? 0);
+  add("echo-lie", (live as { echoLies?: unknown[] } | undefined)?.echoLies?.length ?? 0);
   return rows;
 }
 
@@ -530,6 +535,8 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     return true;
   };
   const confronted = new Set<string>(), tieSeen = new Set<string>(), askedLiars = new Set<string>();
+  const echoAsked = new Set<string>(); // ORW-1685: a holder's answer about one fact is fixed (seeded), so each holder is asked about it once
+  let echoAsks = 0, echoWalked = 0; // ORW-1685: the walk is counted at the ask, since a later echo of the same fact starts its chain over (echoReveal back to 1)
   const measureTurn = async (t: number, present: readonly string[]): Promise<void> => {
     if (t % NARRATOR_READ_EVERY === 3) {
       step("narrator-read");
@@ -565,6 +572,16 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       const lie = ((lv?.claims?.items ?? []) as any[]).slice().reverse().find((c) => c.listener === "player" && c.intent === "mislead" && c.isTrue === false && here.has(c.speaker) && !askedLiars.has(c.id));
       const name = lie ? ((sess().house?.npcs ?? []) as Array<{ id: string; name: string }>).find((n) => n.id === lie.speaker)?.name : undefined;
       if (lie && name) { askedLiars.add(lie.id); step("liar-ask"); await social("resolvePlayerMove", { text: `${name}, who told you that?` }); return; }
+    }
+    // ORW-1685: a houseguest used the player's own words back (ORW-52) and the one the chain has reached so far is here: the player asks them "who told you that?". A true name lets the named teller be
+    // asked next, a cunning one may name someone else (echoLies). No hostile gate: the ask folds no read, it only walks the chain
+    if (echoAsks < ECHO_ASKS && present.length) {
+      const here = new Set(present), chains = lv?.echoChains as Record<string, string[]> | undefined;
+      const at = Object.keys(chains ?? {}).sort().map((f) => ({ f, id: chains![f]![((lv?.echoReveal as Record<string, number> | undefined)?.[f] ?? 1) - 1] })).find((x) => x.id !== undefined && x.id !== "player" && here.has(x.id) && !echoAsked.has(`${x.id}|${x.f}`));
+      const name = at ? ((sess().house?.npcs ?? []) as Array<{ id: string; name: string }>).find((n) => n.id === at.id)?.name : undefined;
+      if (at && name) { echoAsked.add(`${at.id}|${at.f}`); echoAsks++; step("echo-ask"); const reveal = (): number => Object.values((sess().live?.echoReveal ?? {}) as Record<string, number>).reduce((n, r) => n + r, 0), before = reveal();
+        await social("resolvePlayerMove", { text: `${name}, who told you that?` });
+        echoWalked += Math.max(0, reveal() - before); return; }
     }
     // who the HOH and the voters are tied to before the show, for the `+tie` ablation seed. TIE_BEHAVIOR moves a decision only through a PUSHING tie (family, rival, old friend: a nature with a non-zero
     // push in the tie table) between two houseguests: an NPC HOH and anyone they could nominate (counted once the HOH is crowned, before the shield or the push has picked the nominees), and an NPC voter and a nominee
@@ -774,6 +791,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     }
   }
   Object.assign(rec.eventTypes, markerRows(evs, sess().snapshot()?.live));
+  if (echoWalked > 0) rec.eventTypes["echo-walk"] = echoWalked; // ORW-1685
   evs.forEach((e, idx) => { if (!e.houseLife) return; const s = stamp[idx] ?? { msg: msg - 1, week, out: false }; rec.scenes.push({ type: e.type, action: String(e.houseLife.action), msg: s.msg, week: s.week, playerOut: s.out }); });
   rec.stateKeysPopulated = [...populated].sort(); rec.stateKeysSeen = [...seen].sort();
   return rec;
