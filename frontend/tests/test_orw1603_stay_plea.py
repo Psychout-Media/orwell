@@ -37,7 +37,11 @@ def test_the_flag_is_disposed_through_the_existing_privacy_tool_with_stay_and_no
     assert asyncio.run(rd.dispose_stay(plain, user="u", text="stay with me please", client_msg_id="m1", engine=Eng())) is False and calls == []
     flagged = _read(asksToStay=True)
     assert asyncio.run(rd.dispose_stay(flagged, user="u", text="x", client_msg_id="m1", engine=Eng())) is True
-    assert calls == [(None, {"stay": True, "idempotency_key": "stay:m1", "user": "u"})]
+    assert calls == [(["npc:a"], {"stay": True, "idempotency_key": "stay:m1", "user": "u"})]  # the plea goes to the houseguest the act names
+    calls.clear()
+    named = [{"kind": "talk", "targets": {"ids": ["npc:b"]}, "words": "x", "sure": True, "asksToStay": True}]
+    assert asyncio.run(rd.dispose_stay(named, user="u", text="x", client_msg_id="m2", engine=Eng())) is True
+    assert calls == [(["npc:b"], {"stay": True, "idempotency_key": "stay:m2", "user": "u"})]  # the plea goes to the houseguest the act names: the engine weighs it only when that is the one being taken away
 
 
 def test_the_engine_wrapper_sends_stay():
@@ -67,4 +71,4 @@ def test_the_stay_meaning_counts_only_a_plea_made_to_the_one_taken_away_and_neve
     """Dev stay rows 12 and 18 (acts: asksToStay true on a plea to someone not being taken away; and on the player saying they themselves will stay)."""
     from src import reading_call as rc
     d = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["asksToStay"]["description"]
-    assert "made TO the very houseguest who is being taken away" in d and "what THEY will do themselves" in d
+    assert "made TO the very houseguest who is being taken away" in d and "what THEY will do themselves" in d and "letting them go" in d

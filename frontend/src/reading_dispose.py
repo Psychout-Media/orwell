@@ -185,7 +185,8 @@ async def dispose_stay(proposals: Any, *, user: Optional[str], text: Any, client
         from src.ooc_aside import is_aside_only
         if is_aside_only(text):
             return False
-        res = await engine.ask_for_privacy(None, stay=True, idempotency_key=(f"stay:{client_msg_id}" if client_msg_id else None), user=user)
+        ids = list(dict.fromkeys(i for p in (proposals if isinstance(proposals, list) else []) if isinstance(p, dict) and p.get("asksToStay") is True for i in ((p.get("targets") or {}).get("ids") or []) if isinstance(i, str)))  # the plea goes to these houseguests: the engine weighs it only when one of them is the partner being taken away
+        res = await engine.ask_for_privacy(ids or None, stay=True, idempotency_key=(f"stay:{client_msg_id}" if client_msg_id else None), user=user)
         return isinstance(res, dict) and res.get("outcome") == "asked"
     except Exception as exc:  # failsoft-ok: the partner answers on their own reads, as if the player had not said it
         try:

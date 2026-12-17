@@ -119,6 +119,19 @@ describe("a break-in's pull, wired end to end on a prepared close case", () => {
     expect(c.sess.getGameState().takeAway?.state).toBe("stayed");
   }, 240_000);
 
+  it("(d) a plea made to someone other than the houseguest being taken away asks the partner nothing, and the partner's own plea still counts afterwards", async () => {
+    const { mcp, sess, partner, asker } = await prepared("orw1603-other-plea");
+    ask(sess, asker);
+    await mcp.callTool("noteMessage", { messageId: "d-0" }); // the beat after the ask
+    const before = sess.rel.peek(asker, partner).affinity;
+    const wrong = await mcp.callTool("askForPrivacy", { npcIds: [asker], stay: true }) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(wrong.outcome, "the plea names the asker, not the partner being taken away").toBe("nobody");
+    expect(sess.getGameState().takeAway?.state, "the ask still stands unanswered").toBe("asked");
+    expect(sess.rel.peek(asker, partner).affinity).toBe(before);
+    const right = await mcp.callTool("askForPrivacy", { npcIds: [partner], stay: true }) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(right.outcome, "the same plea to the partner is still weighed").toBe("asked");
+  }, 240_000);
+
   it("(c) a partner who was never asked is unmoved: words to stay with no ask outstanding change nothing", async () => {
     const { mcp, sess, partner, room, asker } = await prepared("orw1603-unasked");
     const before = sess.rel.peek(asker, partner).affinity;

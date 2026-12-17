@@ -9719,6 +9719,8 @@ export class GameSessionAdapter implements GameSession {
     const finish = (r: AskForPrivacyResult): AskForPrivacyResult => { r.beatSeq = this.beatSeqNow(); return idemKey ? this.rememberFoldIdempotent(idemKey, r) : r; };
     if (this.houseEventInSession()) return finish({ outcome: "gathered", answers: [] });
     if (req.stay === true) { // ORW-1603 slice 3: the player asks the partner to stay (the reading's `asksToStay`); weighs only while the partner is being asked to go, and only once
+      const taken = live.talkHold?.npc as EntityId | undefined;
+      if (req.npcIds?.length && (taken === undefined || !req.npcIds.includes(taken))) return finish({ outcome: "nobody", answers: [] }); // the plea was made to someone else than the houseguest being taken away: it asks the partner nothing
       const o = this.pullObjection();
       this.persist();
       return finish(o ? { outcome: "asked", answers: [{ id: o.id, name: o.name, left: o.went }] } : { outcome: "nobody", answers: [] });
