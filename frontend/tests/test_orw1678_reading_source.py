@@ -158,7 +158,7 @@ def test_a_pledge_of_silence_with_nobody_drawn_out_is_talk_not_confide():
     assert "with nobody invited to open up" in text and "is talk" in text
     item = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]
     what = item["properties"]["promise"]["properties"]["what"]["description"]
-    assert "drawing out about themselves" in what and "with nobody invited to open up, is kind talk" in what
+    assert "records nothing" in what and "reads it as talk" in what and "kind confide, not this" in what
     import json, os
     rows = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures", "orw1678_source.json"), encoding="utf-8"))["rows"]
     assert rows[27]["acts"][0]["kind"] == "talk" and rows[27]["source"] is None
