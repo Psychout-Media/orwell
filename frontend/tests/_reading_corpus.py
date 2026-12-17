@@ -385,7 +385,7 @@ def source_rows() -> list:
 def _source_read(props) -> dict | None:
     """What the engine would be handed for these proposals (the same rule as `reading_dispose.source_from`, ids kept as read): the first source act, else none."""
     for p in props or []:
-        if isinstance(p, dict) and p.get("kind") in ("source-ask", "source-answer"):
+        if isinstance(p, dict) and p.get("kind") in ("source-ask", "source-answer") and not (p["kind"] == "source-ask" and p.get("putAsQuestion") is not True):  # the engine is handed an ask only when the reading itself said it was put as a question (parse turns the rest into talk)
             ids = sorted({i for i in ((p.get("targets") or {}).get("ids") or []) if isinstance(i, str)})
             return {"kind": "ask", "ids": ids} if p["kind"] == "source-ask" else {"kind": "answer", "ids": ids, **({"declined": True} if p.get("declined") is True else {})}
     return None
