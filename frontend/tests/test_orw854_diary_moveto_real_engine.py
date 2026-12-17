@@ -11,6 +11,8 @@ import urllib.request
 
 import pytest
 
+pytestmark = pytest.mark.browser  # a real-stack file (the built engine): the browser lane builds `dist/` and allows no skip; fe-unit builds none and its skip ceiling is 0
+
 importlib.import_module("src.agent_tools")  # prime the agent_tools <-> tool_schemas cycle
 import src.orwell_engine as oe  # noqa: E402
 import src.tool_execution as te  # noqa: E402
