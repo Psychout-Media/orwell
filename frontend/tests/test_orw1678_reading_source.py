@@ -13,10 +13,12 @@ oe = importlib.import_module("src.orwell_engine")
 ROSTER = {"hg1": "Alpha Stone", "hg2": "Bravo Reed"}
 
 
-def _call(kind, ids=(), declined=None, sure=True):
+def _call(kind, ids=(), declined=None, sure=True, ask=True):
     p = {"kind": kind, "targets": {"ids": list(ids)}, "words": "x", "pressed": [], "sure": sure}
     if declined is not None:
         p["declined"] = declined
+    if kind == "source-ask" and ask is not False:
+        p["putAsQuestion"] = True
     return [{"name": rc.TOOL_NAME, "arguments": {"proposals": [p]}}]
 
 
@@ -91,7 +93,7 @@ def test_the_source_score_counts_a_wrong_act_as_a_wrong_commit_and_a_near_miss_r
         if s is None:
             perfect.append([{"kind": "talk", "targets": {"ids": []}}])
         elif s["kind"] == "ask":
-            perfect.append([{"kind": "source-ask", "targets": {"ids": s["ids"]}}])
+            perfect.append([{"kind": "source-ask", "putAsQuestion": True, "targets": {"ids": s["ids"]}}])
         else:
             perfect.append([{"kind": "source-answer", "targets": {"ids": s["ids"]}, **({"declined": True} if s.get("declined") else {})}])
     ok = c.source_score_rows(rows, perfect)
@@ -128,8 +130,20 @@ def test_a_row_may_accept_another_fair_read_of_the_same_answer_with_its_reason()
     def ans(ids): return [{"kind": "source-answer", "targets": {"ids": ids}}]
     for i, row in enumerate(rs):
         if row["source"]:
-            right[i] = [{"kind": row["source"]["kind"] == "ask" and "source-ask" or "source-answer", "targets": {"ids": list(row["source"]["ids"])}, **({"declined": True} if row["source"].get("declined") else {})}]
+            right[i] = [{"kind": row["source"]["kind"] == "ask" and "source-ask" or "source-answer", **({"putAsQuestion": True} if row["source"]["kind"] == "ask" else {}), "targets": {"ids": list(row["source"]["ids"])}, **({"declined": True} if row["source"].get("declined") else {})}]
     both = [list(x) for x in right]; both[11] = ans(["npc:3", "npc:5"])
     assert 11 not in source_score_rows(rs, both)["wrong"]
     other = [list(x) for x in right]; other[11] = ans(["npc:3", "npc:2"])
     assert 11 in source_score_rows(rs, other)["wrong"]
+
+
+def test_a_source_ask_needs_the_reading_to_say_it_is_a_question_put_to_the_houseguest():
+    """Dev row 19 (the player TELLS who told them; 4 of 9 runs read it as an ask put to the houseguest who had just passed something on): the flag is required like `toldAsFact`; without it the act is talk, the engine is handed no ask, and the scorer scores the same."""
+    told = rc.validate(_call("source-ask", ["hg2"], ask=False), roster=ROSTER, rooms=[])
+    assert told[0]["kind"] == "talk" and told[0]["targets"]["ids"] == ["hg2"]
+    assert rd.source_from(told, roster=ROSTER) == {"kind": "none"}
+    asked = rc.validate(_call("source-ask", ["hg2"]), roster=ROSTER, rooms=[])
+    assert asked[0]["kind"] == "source-ask" and rd.source_from(asked, roster=ROSTER) == {"kind": "ask", "who": ["hg2"]}
+    from tests._reading_corpus import _source_read
+    assert _source_read([{"kind": "source-ask", "targets": {"ids": ["npc:2"]}}]) is None  # no flag: the engine would not be handed an ask
+    assert _source_read([{"kind": "source-ask", "putAsQuestion": True, "targets": {"ids": ["npc:2"]}}]) == {"kind": "ask", "ids": ["npc:2"]}
