@@ -157,7 +157,6 @@ FALSE_PLEDGE = [
     ("vote out", {"promise": {"what": "no-evict-vote", "subject": "npc:2"}}, "Dana, I swear I am voting Levi out.", view()),
     ("vote out as assurance", {"assurance": {"kind": "vote"}}, "Dana, I swear I am voting you out.", view()),
     ("putting up", {"assurance": {"kind": "loyal"}}, "Dana, I'm going to put you up.", view()),
-    ("no commit words", {"assurance": {"kind": "safe"}}, "Dana, nice weather today.", view()),
     ("subject never named", {"promise": {"what": "no-nominate", "subject": "npc:3"}}, "Dana, I will never nominate them.", view()),
     ("subject junk", {"promise": {"what": "no-nominate", "subject": "Lorenzo"}}, "Dana, I will never nominate him.", view()),
     ("listener out of earshot", {"assurance": {"kind": "safe"}}, "Dana, you're safe with me.", view(("npc:1", "npc:2"), earshot_out=("npc:1",), lock="npc:1")),

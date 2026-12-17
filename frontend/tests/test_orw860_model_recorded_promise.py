@@ -1,18 +1,13 @@
-"""ORW-860 (kept pieces after ORW-1248 slice 3): the pre-filter that reads the player's own typed words for a commitment, and the detector for a recordInteraction call that already carried a promise. The after-reply back-fill that used them is gone; the engine disposes the player's promise from the reading."""
+"""ORW-860 (kept piece after ORW-1248 slice 3 and ORW-899 slice 2): the detector for a recordInteraction call that already carried a promise. The after-reply back-fill that used them is gone; the engine disposes the player's promise from the reading."""
 import importlib
 import json
 
 al = importlib.import_module("src.agent_loop")
 
 
-def test_commit_prefilter_reads_the_players_own_typed_words():
-    assert al._player_message_commits("You're safe with me this week, I promise.")
-    assert al._player_message_commits("I won't put you up.")
-    assert not al._player_message_commits("What do you think of the kitchen?")
-    assert not al._player_message_commits("")
-    assert not al._player_message_commits(None)
-
-
+def test_the_word_pre_filter_is_gone_the_engine_rule_decides():
+    """ORW-899 slice 2: no regex of commitment words stands between the player's message and the promise path; the reading's typed promise and the engine's own rule decide."""
+    assert not hasattr(al, "_PROMISE_COMMIT_RE") and not hasattr(al, "_player_message_commits")
 
 
 def test_model_carried_detection_reads_the_recordinteraction_args():
