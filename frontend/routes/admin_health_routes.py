@@ -2246,6 +2246,9 @@ def setup_admin_health_routes() -> APIRouter:
         try:
             from src import orwell_retry_policy, orwell_season_checklist
             out["jobs"] = orwell_retry_policy.running_count() + orwell_season_checklist.running_count()
+            from routes.admin_update_routes import _ops_dir
+            from src import ops_run_status
+            out["jobs"] += ops_run_status.running_count(_ops_dir())   # ORW-1687: a triggered ops run is a job the switch waits for
         except Exception:  # failsoft-ok: the count is advisory; the turn and cast signals stand
             pass
         if request.query_params.get("flush") == "1":
