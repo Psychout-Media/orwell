@@ -2517,6 +2517,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "world": "Role Alpha is Head of Household this week.",
    "acts": [
     {
      "kind": "move",
