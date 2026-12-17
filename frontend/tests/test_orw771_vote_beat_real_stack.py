@@ -13,6 +13,7 @@ import pytest
 from test_m0_3_midgen_join import _stack, _post_json  # noqa: F401  (the shared real-stack fixture)
 from test_p0h_day1_clock_e2e import _schedule, _engine, _send
 from _a64_walk import NOMINEE_SEEDS, _walk_seeded_week, _roles
+from _walk_snapshot import at_walked_state
 
 pytestmark = pytest.mark.browser
 
@@ -27,8 +28,14 @@ def _read(stack):
                 "minutes": (_schedule(stack)[0] or {}).get("minutesUntil")}
 
 
+def _at_the_eviction_ceremony(stack):
+    """ORW-414: the week walks once per module (to where the eviction ceremony opens, the player on the block); each test gets the engine back in exactly that state."""
+    return at_walked_state(stack, "orw790-eviction-ceremony", lambda s: _walk_seeded_week(s, NOMINEE_SEEDS, "block", "orw790", stop_at_eviction_ceremony=True, quick_day1=True)[0],
+                           lambda s: _read(s)[1])
+
+
 def test_a_press_that_carries_the_vote_beat_arms_the_cue_and_the_cue_turn_does_not_move_the_ceremony(_stack):  # noqa: F811
-    sid, _obs = _walk_seeded_week(_stack, NOMINEE_SEEDS, "block", "orw790", stop_at_eviction_ceremony=True, quick_day1=True)
+    sid = _at_the_eviction_ceremony(_stack)
     st, now = _read(_stack)
     assert now["pending"] == "ceremony-step" and now["roles"]["cer"] == "eviction", f"the walk did not stop at the eviction ceremony: {now}"
     assert now["roles"]["me"] in now["roles"]["nominees"], f"the player is not on the block: {now}"
@@ -62,7 +69,7 @@ def test_a_plea_typed_during_the_eviction_ceremony_never_moves_it(_stack):  # no
     """ORW-790 / ORW-738 (the plea turn at 01:23: the FE's forced stall advance during the ceremony ate the plea reply and the next turn jumped about 20 beats). With a narrator that calls NO tools, every typed plea
     during an open eviction ceremony - closing remarks like "That's all" and "I'm done" included - must leave the ceremony exactly where it was: no ballot read, no result, the same open card. The ceremony
     moves on the player's own Continue press only."""
-    sid, _obs = _walk_seeded_week(_stack, NOMINEE_SEEDS, "block", "orw790p", stop_at_eviction_ceremony=True, quick_day1=True)
+    sid = _at_the_eviction_ceremony(_stack)
     _, now = _read(_stack)
     assert now["pending"] == "ceremony-step" and now["roles"]["cer"] == "eviction" and not now["roles"]["out"], f"the walk did not stop at the open eviction ceremony: {now}"
     for i, plea in enumerate(PLEAS):

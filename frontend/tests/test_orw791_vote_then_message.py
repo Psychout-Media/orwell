@@ -12,6 +12,7 @@ import pytest
 from test_m0_3_midgen_join import _stack  # noqa: F401  (the shared real-stack fixture)
 from test_p0h_day1_clock_e2e import _engine, _schedule, _send
 from _a64_walk import VOTER_SEEDS, _decide, _walk_seeded_week
+from _walk_snapshot import at_walked_state
 
 pytestmark = pytest.mark.browser
 
@@ -23,12 +24,17 @@ def _read(stack):
             "out": sorted(h.get("id") for h in st.get("house") or [] if h.get("status") not in (None, "active")), "seq": st.get("beatSeq")}
 
 
-def _voter_after_own_vote(stack):
+def _walk_voter_after_own_vote(stack):
     sid, obs = _walk_seeded_week(stack, VOTER_SEEDS, "vote", "orw791", quick_day1=True)
     _, st = _schedule(stack)
     assert (st.get("pending") or {}).get("kind") == "eviction-vote", f"the walk did not end on the player's vote card: {st.get('pending')}"
     _decide(stack, st["pending"])
     return sid
+
+
+def _voter_after_own_vote(stack):
+    """ORW-414: the walk and the vote run once per module; each test gets the engine back in exactly that state (see _walk_snapshot)."""
+    return at_walked_state(stack, "orw791-after-own-vote", _walk_voter_after_own_vote, _read)
 
 
 def test_after_the_players_own_vote_a_continue_press_is_one_step(_stack):  # noqa: F811
