@@ -27,8 +27,8 @@ const nameOf = (s: GameSessionAdapter, id: string) => (s as unknown as { nameOf(
 const ASK = "Who told you that?";
 let n = 0;
 
-function ask(w: unknown, text = ASK): string | null {
-  sess(w).resolvePlayerMove({ text });
+function ask(w: unknown, text = ASK, who: string[] = []): string | null {
+  sess(w).resolvePlayerMove({ text, source: { kind: "ask", who } });
   return noteOf(sess(w));
 }
 /** The belief a speaker holds, recorded the way slice 1 writes it: from a second houseguest, a told belief with that source. */

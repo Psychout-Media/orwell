@@ -56,35 +56,6 @@ export function decideAsk(seed: number | string, asker: EntityId, claimId: strin
   return new SeededRandom(hashSeed(`${seed}:asks-source:${asker}:${claimId}`)).next() < askChance(trustInPlayer);
 }
 
-/** Does the player's reply decline to name anyone (will not say, no one told them, saw or worked it out themself)? A parse of their own words; a roster name always wins over it. */
-export function parseSourceDodge(text: string): boolean {
-  const t = String(text ?? "").toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, " ");
-  if (t.length === 0 || t.length > 600) return false;
-  return [
-    /\b(?:won't|wont|not going to|am not going to|i'm not gonna|not gonna|can't|cant|rather not|prefer not to|would rather not)\s+(?:to\s+)?(?:say|tell|name|share|go into|get into)\b/,
-    /\b(?:keeping|keep)\s+(?:that|it|this|them)\s+to myself\b/,
-    /\b(?:nobody|no one|no-one|not anyone)\s+(?:told|said|had to tell)\b/,
-    /\b(?:saw|heard|seen|worked out|figured|picked)\b[^.?!]{0,30}\b(?:myself|on my own|with my own)\b/,
-    /\bmy own (?:eyes|ears|read|gut)\b/,
-    /\bjust (?:know|heard|picked it up)\b/,
-    /\bit doesn't matter who\b/,
-  ].some((re) => re.test(t));
-}
-
-/** Which houseguests (other than the asker) the player's reply names, validated against the roster given. */
-export function namedSources(text: string, roster: ReadonlyArray<{ id: EntityId; name: string }>, asker: EntityId): EntityId[] {
-  return roster.filter((r) => r.id !== asker && namedInText(text, r.name) && !negatedName(text, r.name)).map((r) => r.id);
-}
-
-/** A name the player rules OUT ("it wasn't Sam", "not Sam", "never Sam") is not a name they gave as the source: it must read as nothing, never as a false name. A parse of their own words; a negation right before the name (within a few words) counts. */
-export function negatedName(text: string, fullName: string): boolean {
-  const fold = (x: string): string => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[‘’]/g, "'");
-  const t = fold(String(text ?? ""));
-  const esc = (x: string): string => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const names = [fullName, fullName.split(/\s+/)[0] ?? ""].map((n) => fold(n).trim()).filter((n) => n.length >= 2);
-  return names.some((n) => new RegExp("(?:\\b(?:not|never|no|isn't|wasn't|weren't|aren't|didn't|doesn't|don't|nor|without)\\b)[^.?!,;]{0,24}(?<![a-z0-9])" + esc(n) + "(?![a-z0-9])").test(t));
-}
-
 /**
  * The asker's read of the player's answer against the engine's own record. Names exactly the real teller: `matches`. Names one other houseguest (and not the real teller): `contradicted`. Names no one but
  * says plainly they will not say / saw it themself: `dodged`. Anything else (no sign it was an answer, or several names with the real teller among them) is `undefined`: nothing is read and nothing folds.

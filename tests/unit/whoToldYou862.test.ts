@@ -21,7 +21,7 @@ describe("who told you that: the engine always answers the narrator", () => {
     it(`a ${truth ? "true" : "false"} ${intent} claim with no source on record: a note that names no one`, () => {
       for (const seed of [1, 2, 3, 4]) {
         const { s, p } = season(seed, truth, intent);
-        s.resolvePlayerMove({ text: "Who told you that?" });
+        s.resolvePlayerMove({ text: "Who told you that?", source: { kind: "ask", who: [] } });
         expect(p.claimSourceNote, `seed ${seed}`).toBeTruthy();
         expect(p.claimSourceNote).toContain("names no one as a source");
         expect(p.claimSourceNote).toContain("never invent who");
@@ -32,7 +32,7 @@ describe("who told you that: the engine always answers the narrator", () => {
     const seen = new Set<string>();
     for (const seed of [1, 2, 3, 4, 5, 6]) {
       const { s, p } = season(seed, false, "mislead");
-      s.resolvePlayerMove({ text: "Who told you that?" });
+      s.resolvePlayerMove({ text: "Who told you that?", source: { kind: "ask", who: [] } });
       expect(p.claimSourceNote).toBeTruthy();
       expect(p.claimSourceNote).not.toContain("no record");
       seen.add(p.claimSourceNote!.includes("saw it themself") ? "saw" : p.claimSourceNote!.includes("will not say") ? "protect" : "slip");

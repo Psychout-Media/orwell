@@ -571,7 +571,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       const here = new Set(present);
       const lie = ((lv?.claims?.items ?? []) as any[]).slice().reverse().find((c) => c.listener === "player" && c.intent === "mislead" && c.isTrue === false && here.has(c.speaker) && !askedLiars.has(c.id));
       const name = lie ? ((sess().house?.npcs ?? []) as Array<{ id: string; name: string }>).find((n) => n.id === lie.speaker)?.name : undefined;
-      if (lie && name) { askedLiars.add(lie.id); step("liar-ask"); await social("resolvePlayerMove", { text: `${name}, who told you that?` }); return; }
+      if (lie && name) { askedLiars.add(lie.id); step("liar-ask"); await social("resolvePlayerMove", { text: `${name}, who told you that?`, source: { kind: "ask", who: [lie.speaker] } }); return; }
     }
     // ORW-1685: a houseguest used the player's own words back (ORW-52) and the one the chain has reached so far is here: the player asks them "who told you that?". A true name lets the named teller be
     // asked next, a cunning one may name someone else (echoLies). No hostile gate: the ask folds no read, it only walks the chain
@@ -580,7 +580,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       const at = Object.keys(chains ?? {}).sort().map((f) => ({ f, id: chains![f]![((lv?.echoReveal as Record<string, number> | undefined)?.[f] ?? 1) - 1] })).find((x) => x.id !== undefined && x.id !== "player" && here.has(x.id) && !echoAsked.has(`${x.id}|${x.f}`));
       const name = at ? ((sess().house?.npcs ?? []) as Array<{ id: string; name: string }>).find((n) => n.id === at.id)?.name : undefined;
       if (at && name) { echoAsked.add(`${at.id}|${at.f}`); echoAsks++; step("echo-ask"); const reveal = (): number => Object.values((sess().live?.echoReveal ?? {}) as Record<string, number>).reduce((n, r) => n + r, 0), before = reveal();
-        await social("resolvePlayerMove", { text: `${name}, who told you that?` });
+        await social("resolvePlayerMove", { text: `${name}, who told you that?`, source: { kind: "ask", who: [at.id] } });
         echoWalked += Math.max(0, reveal() - before); return; }
     }
     // who the HOH and the voters are tied to before the show, for the `+tie` ablation seed. TIE_BEHAVIOR moves a decision only through a PUSHING tie (family, rival, old friend: a nature with a non-zero

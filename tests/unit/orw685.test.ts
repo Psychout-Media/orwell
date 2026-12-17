@@ -64,7 +64,7 @@ describe("through the session: a planted lie, asked about", () => {
       const { s, a, p } = lieSeason(seed, true);
       const rel = (s as unknown as { rel: RelationshipModel }).rel;
       const before = rel.edge(a, PLAYER).threat;
-      s.resolvePlayerMove({ text: "Who told you that?" });
+      s.resolvePlayerMove({ text: "Who told you that?", source: { kind: "ask", who: [] } });
       const note = p.claimSourceNote!;
       expect(note).toBeTruthy();
       // The note carries the speaker's NAME, and a real given name can hold a leak word ("Julie" holds "lie"): ORW-1471 moved
@@ -76,7 +76,7 @@ describe("through the session: a planted lie, asked about", () => {
         expect(p.live.coverSlips).toHaveLength(1);
         const after = rel.edge(a, PLAYER).threat;
         expect(after).toBeGreaterThanOrEqual(before);
-        s.resolvePlayerMove({ text: "who told you that?" }); // asked again: same answer, nothing folds twice
+        s.resolvePlayerMove({ text: "who told you that?", source: { kind: "ask", who: [] } }); // asked again: same answer, nothing folds twice
         expect(p.claimSourceNote).toMatch(/does not hold together/);
         expect(p.live.coverSlips).toHaveLength(1);
         expect(rel.edge(a, PLAYER).threat).toBe(after);
@@ -89,7 +89,7 @@ describe("through the session: a planted lie, asked about", () => {
   it("flag off, or an unplayed game: always 'saw it themself', nothing recorded (today's behaviour)", () => {
     for (let seed = 1; seed <= 20; seed++) {
       const { s, p } = lieSeason(seed, false);
-      s.resolvePlayerMove({ text: "Who told you that?" });
+      s.resolvePlayerMove({ text: "Who told you that?", source: { kind: "ask", who: [] } });
       expect(p.claimSourceNote).toMatch(/saw it themself/);
       expect(p.live.coverSlips).toBeUndefined();
     }

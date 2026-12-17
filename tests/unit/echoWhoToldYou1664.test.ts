@@ -22,7 +22,7 @@ function season(seed: number) {
   return { s, p, echoer, teller, confidant, bystander };
 }
 const nm = (s: GameSessionAdapter, id: string): string => (s as unknown as { nameOf(i: string): string }).nameOf(id);
-const ask = (s: GameSessionAdapter, text = "Who told you that?") => s.resolvePlayerMove({ text });
+const ask = (s: GameSessionAdapter, text = "Who told you that?", who: string[] = []) => s.resolvePlayerMove({ text, source: { kind: "ask", who } });
 
 describe("ORW-1664 acceptance 4: who told you that, asked of someone who repeated the player's words", () => {
   it("the echoer names their OWN teller or will not say; never the original confidant", () => {
@@ -44,13 +44,13 @@ describe("ORW-1664 acceptance 4: who told you that, asked of someone who repeate
     for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
       const g = season(seed);
       g.p.fakingCunningOf = () => 0;
-      ask(g.s, `Who told you that, ${nm(g.s, g.teller)}?`); // not revealed yet: not read as an echo question
+      ask(g.s, `Who told you that, ${nm(g.s, g.teller)}?`, [g.teller]); // not revealed yet: not read as an echo question
       expect(g.p.claimSourceNote ?? "", `seed ${seed}: the teller is not askable before they are named`).not.toContain(nm(g.s, g.confidant));
       expect(g.p.live.echoReveal![FACT]).toBe(1);
-      ask(g.s, `Who told you that, ${nm(g.s, g.echoer)}?`);
+      ask(g.s, `Who told you that, ${nm(g.s, g.echoer)}?`, [g.echoer]);
       if (!(g.p.claimSourceNote ?? "").includes(nm(g.s, g.teller)) || (g.p.claimSourceNote ?? "").includes("will not say")) continue;
       expect(g.p.live.echoReveal![FACT], "the named teller can now be asked").toBe(2);
-      ask(g.s, `Who told you that, ${nm(g.s, g.teller)}?`);
+      ask(g.s, `Who told you that, ${nm(g.s, g.teller)}?`, [g.teller]);
       expect(g.p.live.echoReveal![FACT] >= 2).toBe(true);
       return;
     }
@@ -60,7 +60,7 @@ describe("ORW-1664 acceptance 4: who told you that, asked of someone who repeate
   it("the end of the chain is the player themself: the confidant says they heard it from the player", () => {
     const g = season(2);
     g.p.live.echoReveal = { [FACT]: 3 };
-    ask(g.s, `Who told you that, ${nm(g.s, g.confidant)}?`);
+    ask(g.s, `Who told you that, ${nm(g.s, g.confidant)}?`, [g.confidant]);
     expect(g.p.claimSourceNote).toContain("heard it from the player themself");
   });
 
