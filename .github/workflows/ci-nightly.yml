@@ -169,12 +169,45 @@ jobs:
           ORWELL_TEST_TIMEOUT_MS: "60000"
         run: npx vitest run ${{ matrix.file }}
 
+  # ORW-1689: test files no PR leg and no scheduled workflow ran (a test nothing runs rots unseen). Only those that pass on main and take under about 3 minutes are listed.
+  unrun-tests:
+    if: github.event_name != 'pull_request'   # nightly / manual only: never on a PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        file:
+          - tests/calibration/compRecurrenceReport530.test.ts
+          - tests/calibration/feudRepeatReport48.test.ts
+          - tests/calibration/grudgeVoteFlip.test.ts
+          - tests/property/juryReachShowrunnerReweight.property.test.ts
+          - tests/uat/approachRate1319.test.ts
+          - tests/uat/confideSentenceStep1664.test.ts
+          - tests/uat/fullGameUat.reweight.test.ts
+          - tests/uat/heardHunchCounted1656.test.ts
+          - tests/uat/hiddenTraces1321.test.ts
+          - tests/uat/unaskedEvents1325.test.ts
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: test file (${{ matrix.file }})
+        env:
+          ORWELL_TEST_TIMEOUT_MS: "60000"
+        run: npx vitest run ${{ matrix.file }}
+
   # Open or update the ONE tracking issue on a failing night. Plane is not reachable from GitHub-hosted runners, so the issue names each quarantine's
   # Plane card and the rule's card (ORW-229); whoever triages updates those cards.
   report:
-    needs: [quarantined, bed-wake-probe, season-sweeps]
+    needs: [quarantined, bed-wake-probe, season-sweeps, unrun-tests]
     # A cancelled run (a manual dispatch stopped by hand) is not a failing night: file only on a real failure.
-    if: always() && (needs.quarantined.result == 'failure' || needs.bed-wake-probe.result == 'failure' || needs.season-sweeps.result == 'failure') && github.event_name != 'pull_request'
+    if: always() && (needs.quarantined.result == 'failure' || needs.bed-wake-probe.result == 'failure' || needs.season-sweeps.result == 'failure' || needs.unrun-tests.result == 'failure') && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -189,6 +222,7 @@ jobs:
           RESULT: ${{ needs.quarantined.result }}
           PROBE: ${{ needs.bed-wake-probe.result }}
           SWEEPS: ${{ needs.season-sweeps.result }}
+          UNRUN: ${{ needs.unrun-tests.result }}
           CARDS: ${{ needs.quarantined.outputs.cards }}
         run: |
           set -euo pipefail
@@ -199,6 +233,7 @@ jobs:
           - quarantined tests: \`$RESULT\` (Plane cards: ${CARDS:-none})
           - bed / wake / week-crossover probe: \`$PROBE\` (Plane ORW-433; the failing checklist lines are in the run's summary)
           - whole-season sweeps, extra seeds: \`$SWEEPS\` (Plane ORW-1401; the failing file is the matrix leg's name)
+          - test files outside the PR gate: \`$UNRUN\` (Plane ORW-1689; the failing file is the matrix leg's name)
 
           Rule and triage: docs/CI.md (Plane ORW-229). Fix the test and close its card, or delete it; a quarantine expires after 7 days."
           n="$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')"
