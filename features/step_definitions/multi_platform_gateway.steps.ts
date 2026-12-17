@@ -61,7 +61,13 @@ function pythonEnv(testModule: string): string | null {
   return python;
 }
 
+/** ORW-414: test ids that already passed in this run. Each id costs a fresh pytest start (the FE imports are the bulk of it) and the tests are pure in-memory, so an id
+ *  that passed, or a wider one that contains it (a whole file, or a class holding the test), is not run again by a later step. Only passes are remembered. */
+const passedPy: string[] = [];
+const coveredByPass = (id: string): boolean => passedPy.some((p) => id === p || id.startsWith(`${p}::`));
+
 function runPyTests(testModule: string): void {
+  if (coveredByPass(testModule)) return;
   const python = pythonEnv(testModule);
   if (!python) return;
 
@@ -70,6 +76,7 @@ function runPyTests(testModule: string): void {
       `${python} -m pytest tests/${testModule} -x -q --tb=short 2>&1`,
       { cwd: FRONTEND_DIR, encoding: "utf8" }
     );
+    passedPy.push(testModule);
   } catch (err: unknown) {
     const output =
       (err as { stdout?: string; stderr?: string }).stdout ||
