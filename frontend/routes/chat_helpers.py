@@ -13585,7 +13585,7 @@ async def build_chat_context(
         # prompt is built below, so the briefing already shows the new room + `playerMove`. Fail-soft; unsure parses move nothing.
         from src.settings import game_build_enabled as _gbe_pm
         if _gbe_pm():
-            from src.orwell_player_move import resolve_player_move_before_narrator
+            from src.orwell_player_move import hand_engine_the_words_before_narrator
             _prev_reply = next((_game_narration(m.content) for m in reversed(_current_season_rows(getattr(sess, "history", None))) if getattr(m, "role", None) == "assistant" and isinstance(m.content, str)), None)
             from src.orwell_player_move import act_first_before_narrator
             # ORW-1168: an invitation along ("come with me", "invite her outside") commits the houseguest's walk as well as the player's, before the narrator speaks.
@@ -13614,7 +13614,7 @@ async def build_chat_context(
             # ORW-1300 (TC-3.12): no pattern gate stands between the player's words and the model's read (act-first's prefilter, cue and vetoes are gone). ORW-1649: on a turn the reading read, act-first takes its acts
             # from that reading's proposals (the same validators, no second model round); only a turn with no reading, or one whose reading did not come back, pays act-first's own forced round.
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
-                await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
+                await hand_engine_the_words_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
             # ORW-1357: the player's own zone follows the player (a zoned room): once per message, after the move slots, before the briefing is built. Fail-soft; ORWELL_ZONE_FOLLOWS_PLAYER turns it off.
             from src.orwell_player_move import join_conversation_before_narrator

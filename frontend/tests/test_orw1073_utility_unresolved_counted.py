@@ -72,7 +72,7 @@ def test_a_synthetic_owner_with_no_game_is_not_a_move_soft_failure(monkeypatch):
         async def resolve_player_move(self, *a, **k):
             raise EngineToolError("no active game for this user")
     for owner in ("internal-tool", "player-1"):
-        asyncio.run(pm.resolve_player_move_before_narrator("I go to the kitchen", owner, engine=NoGame()))
+        asyncio.run(pm.hand_engine_the_words_before_narrator("I go to the kitchen", owner, engine=NoGame()))
     assert seen == [("player-move:resolve-failed", "player-1")]
 
 
@@ -97,7 +97,7 @@ def test_only_the_missing_game_is_exempt_for_a_synthetic_owner_on_both_belts(mon
     seen = _soft(monkeypatch)
     no_game, other = EngineToolError("no active game for this user"), TimeoutError("engine read timed out")
     for owner, exc in (("internal-tool", no_game), ("internal-tool", other), ("player-1", no_game)):
-        asyncio.run(pm.resolve_player_move_before_narrator("I go to the kitchen", owner, engine=_engine_raising(exc)))
+        asyncio.run(pm.hand_engine_the_words_before_narrator("I go to the kitchen", owner, engine=_engine_raising(exc)))
         asyncio.run(pm.join_conversation_before_narrator("I join them", owner, engine=_engine_raising(exc)))
     assert seen == [("player-move:resolve-failed", "internal-tool"), ("zone-join:failed", "internal-tool"),
                     ("player-move:resolve-failed", "player-1"), ("zone-join:failed", "player-1")]
@@ -110,7 +110,7 @@ def test_an_exempt_missing_game_is_still_logged_at_debug(monkeypatch, caplog):
     from src.orwell_engine import EngineToolError
     _soft(monkeypatch)
     with caplog.at_level(logging.DEBUG, logger=pm.logger.name):
-        asyncio.run(pm.resolve_player_move_before_narrator("I go to the kitchen", "internal-tool", engine=_engine_raising(EngineToolError("no active game for this user"))))
+        asyncio.run(pm.hand_engine_the_words_before_narrator("I go to the kitchen", "internal-tool", engine=_engine_raising(EngineToolError("no active game for this user"))))
     assert any(r.levelno == logging.DEBUG and "not counted" in r.getMessage() for r in caplog.records)
 
 
