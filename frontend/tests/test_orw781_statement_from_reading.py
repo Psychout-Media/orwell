@@ -62,7 +62,6 @@ def test_an_unsure_reading_records_no_claim():
 
 
 def test_the_claim_rides_the_scene_for_that_message_only_and_a_question_move_carries_none(monkeypatch):
-    monkeypatch.setenv("ORWELL_READING_STATEMENT", "1")
     rd.note_statement("u", "Dana is after you. Trust me.", [_parsed()])
     assert rd.statement_read("u", ["npc:1"]) == STATEMENT
     assert rd.statement_read("u", ["npc:3"]) is None  # the listener is not in the scene being recorded
@@ -94,7 +93,6 @@ def sent(monkeypatch):
     monkeypatch.setattr(ti, "_refresh_after_model_progression", refresh)
     monkeypatch.setattr(rc, "enabled", lambda: True)
     monkeypatch.setattr(rd, "_STATEMENT_READ", {})
-    monkeypatch.setenv("ORWELL_READING_STATEMENT", "1")
     return calls
 
 
@@ -152,12 +150,14 @@ def test_the_scorer_counts_a_claim_on_a_question_and_a_wrong_target_as_wrong_com
     assert statement_score_rows(rs, missed)["missed"] == [t] and statement_score_rows(rs, missed)["wrongCommits"] == 0
 
 
-def test_off_by_default_until_the_corpus_block_measures_clean(sent, monkeypatch):
-    monkeypatch.delenv("ORWELL_READING_STATEMENT", raising=False)
+def test_the_engine_acts_on_the_statement_with_no_switch_left_behind(sent):
+    """ORW-781 slice 2: the dev corpus block measured 0 wrong commits, so the claim goes to the engine; the env switch is deleted, not defaulted."""
+    import pathlib
     rd.note_statement("u", "Dana is after you, I heard it myself.", [_parsed()])
     _record()
-    assert len(sent) == 1 and "statement" not in sent[0]  # the scene records; no claim is logged
-    assert rd.statement_read("u", ["npc:1"]) is None
+    assert len(sent) == 1 and sent[0]["statement"] == STATEMENT
+    for f in ("src/reading_dispose.py", "src/reading_call.py", "src/tool_implementations.py", "src/agent_loop.py"):
+        assert "ORWELL_READING_STATEMENT" not in (pathlib.Path(__file__).resolve().parents[1] / f).read_text()
 
 
 def test_a_claim_about_the_one_told_is_dropped_from_the_kinds_that_name_a_third_houseguest():
