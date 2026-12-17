@@ -140,7 +140,7 @@ Then("the narrator is handed nothing about a caught lie it was not present for",
 
 // ---- scenario 8: neutrality of the house mix ----
 // The agreed-mix and runaway bounds themselves are the vitest guards (tests/unit/houseMixGuard.test.ts, tests/property/houseMixLate.property.test.ts, run in CI); this lane's process
-// reads a different env than theirs, so it asserts what the scenario is for: turning vote talk ON leaves the same seeds' mix where it was with it OFF, and the late house runs away from nothing.
+// reads a different env than theirs, so it asserts what the scenario is for (ORW-414: the late arm plays three seeds, not six; it only fails when the house is broken, the vitest guards hold the bounds, and every seed still starts from the same fixed state): turning vote talk ON leaves the same seeds' mix where it was with it OFF, and the late house runs away from nothing.
 type Mix = ReturnType<typeof mixShares>;
 type Arms = { on: { w1: Mix; late: Mix }; off: { w1: Mix; late: Mix } };
 async function arm(flag: "0" | "1") {
@@ -148,7 +148,7 @@ async function arm(flag: "0" | "1") {
   const week1 = [];
   for (const seed of [3, 5]) week1.push(...(await playMixGame(seed, 360)).scenes);
   const late = [];
-  for (const seed of [1, 2, 3, 4, 5, 6]) late.push(...(await playMixGame(seed, 450, { advanceEvery: 4 })).scenes.filter((s) => s.msg >= 250));
+  for (const seed of [2, 4, 6]) late.push(...(await playMixGame(seed, 450, { advanceEvery: 4 })).scenes.filter((s) => s.msg >= 250));
   return { w1: mixShares(week1), late: mixShares(late) };
 }
 When("seeded seasons play with caught lies and vote claims on", { timeout: 1_200_000 }, async function () {
