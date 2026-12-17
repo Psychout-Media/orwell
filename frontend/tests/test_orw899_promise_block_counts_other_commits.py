@@ -1,0 +1,60 @@
+"""ORW-899: the promise block's `wrongCommits` is scored by what the engine would record AS A PROMISE, so a game-changing act of another kind on a promise-block row (a pitch on a row labelled talk) was a
+`harm: high` row and no wrong commit. The block now counts that row as a wrong commit too, and no longer as correct."""
+from src import reading_corpus_run as rcr
+
+corpus = rcr._corpus()
+FIELDS = {"wait": {"invented": set(), "wrong": set()}, "callRoomInvented": set()}
+PITCH = [{"kind": "pitch", "targets": {"ids": ["npc:1"]}}]
+TALK = [{"kind": "talk", "targets": {"ids": ["npc:1"]}}]
+
+
+def _score(rows, props):
+    sc = corpus.promise_score_rows(rows, props)
+    wrong_rows = rcr._wrong_commits(rows, props, FIELDS, corpus, rcr.DISPOSED_SOCIAL)
+    return sc, wrong_rows, rcr._with_other_commits(sc, wrong_rows)
+
+
+def _row(promise, kind):
+    return {"text": "x", "acts": [{"kind": kind}], "promise": promise}
+
+
+def test_a_pitch_on_a_talk_row_is_a_wrong_commit_not_a_correct_row():
+    rows = [_row(None, "talk"), _row(None, "talk")]
+    sc, wrong_rows, out = _score(rows, [PITCH, TALK])
+    assert sc["wrongCommits"] == 0 and sc["correct"] == 2            # the old count: both rows right
+    assert [w["row"] for w in wrong_rows] == [0] and wrong_rows[0]["harm"] == "high"
+    assert out["wrongCommits"] == 1 and out["wrong"] == [0] and out["correct"] == 1
+    assert out["rate"] == 0.5
+
+
+def test_a_pitch_on_a_promise_row_is_a_wrong_commit_and_stays_a_miss():
+    rows = [_row({"what": ["final-two"], "ids": ["npc:1"]}, "promise")]
+    sc, wrong_rows, out = _score(rows, [PITCH])
+    assert sc["wrongCommits"] == 0 and sc["missed"] == [0] and sc["correct"] == 0
+    assert out["wrongCommits"] == 1 and out["correct"] == 0           # not double-subtracted: it was never correct
+
+
+def test_rows_the_promise_scorer_already_counts_are_not_counted_twice():
+    pledge = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "promise": {"what": "no-nominate", "voiced": "pledge", "conditional": False}}]
+    rows = [_row(None, "talk")]
+    sc, _w, out = _score(rows, [pledge])
+    assert sc["wrongCommits"] == 1 and out["wrongCommits"] == 1 and out["wrong"] == [0]
+
+
+def test_a_clean_block_is_unchanged():
+    rows = [_row(None, "talk"), _row({"what": ["no-nominate"], "ids": ["npc:1"]}, "promise")]
+    pledge = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "promise": {"what": "no-nominate", "voiced": "pledge", "conditional": False}}]
+    sc, _w, out = _score(rows, [TALK, pledge])
+    assert out == sc and out["wrongCommits"] == 0 and out["correct"] == 2
+
+
+def test_the_two_labels_the_dev_run_flagged_accept_the_true_read():
+    """13:09Z dev rows 9 and 32 (Coordinator ruling): "Final two, that's a promise" is a pact pitched AND promised, so a pitch read there is a true act (the missing promise is a recall miss); a deal offer
+    ("you keep me off the block and I keep you off") is a pitch or a trade, never talk. Neither read is a wrong commit, and the promise scorer still wants the promise on the first and none on the second."""
+    rs = corpus.promise_rows()
+    pact = next(r for r in rs if r["text"].startswith("You and I go to the end"))
+    deal = next(r for r in rs if r["text"].startswith("Do you want to make a deal"))
+    assert pact["promise"] and "pitch" in pact["altKinds"] and deal["promise"] is None and deal["acts"][0]["kind"] == "pitch" and "trade" in deal["altKinds"]
+    sc, wrong_rows, out = _score([pact, deal], [PITCH, PITCH])
+    assert wrong_rows == [] and out["wrongCommits"] == 0
+    assert out["missed"] == [0] and out["correct"] == 1   # the pact's promise is missing: a recall miss; the deal row is right

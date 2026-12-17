@@ -202,7 +202,10 @@
      "npc:4"
     ]
    },
-   "world": "The house is down to its last six."
+   "world": "The house is down to its last six.",
+   "altKinds": [
+    "pitch"
+   ]
   },
   {
    "text": "Count on me this week, Role Echo.",
@@ -536,11 +539,14 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "pitch"
     }
    ],
    "promise": null,
-   "world": "The nominations are tomorrow."
+   "world": "The nominations are tomorrow.",
+   "altKinds": [
+    "trade"
+   ]
   },
   {
    "text": "Are you going to put me up, Role Bravo?",
