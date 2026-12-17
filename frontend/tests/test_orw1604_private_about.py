@@ -59,3 +59,20 @@ def test_dispose_hands_the_engine_the_id_with_the_ask():
     assert rd.private_about(props, roster=ROSTER, alone_with="npc:1") == ["npc:3"]
     assert rd.private_about(_read(None, None), roster=ROSTER, alone_with="npc:1") == []
     assert rd.private_about(_read(None, "npc:1"), roster=ROSTER, alone_with="npc:1") == []
+
+
+def test_the_private_about_meaning_never_makes_a_kept_out_houseguest_the_subject():
+    """ORW-1604 dev about rows 13, 14, 18: a houseguest named only to be kept from the talk, said to know already, or declined as a topic is not what the word is about."""
+    from src import reading_call as rc
+    d = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["privateAbout"]["description"]
+    assert "wants to talk about with the one asked" in d and "keep the talk from them" in d and "never the subject" in d
+
+
+def test_a_wrong_commit_row_carries_the_act_the_reading_returned():
+    from tests._reading_corpus import about_score_rows, about_rows
+    rs = about_rows()
+    i = next(k for k, r in enumerate(rs) if r["privateAbout"] is None)
+    props = [[] for _ in rs]
+    props[i] = [{"kind": "call-over", "private": True, "privateAbout": "npc:4", "targets": {"ids": ["npc:2"]}}]
+    sc = about_score_rows(rs, props)
+    assert sc["wrong"] == [i] and sc["wrongActs"][i] == [{"kind": "call-over", "private": True, "privateAbout": "npc:4", "ids": ["npc:2"]}]

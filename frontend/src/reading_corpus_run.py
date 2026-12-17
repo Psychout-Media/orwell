@@ -184,22 +184,22 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
                  if (act := corpus.judged(r["proposals"], row)) and act["kind"] == "promise" and not corpus.first_matches(r["proposals"], row) and not _would_commit(act, gated)]
     if social:  # ORW-1541: the social rows are scored by their own rules (socialKind enforced; a social act anywhere in the reading counts), not the generic scorer
         sc = corpus.social_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     if stay:  # ORW-1603: the stay-plea rows are scored by the typed flag alone (set exactly when labelled), not by the first act
         sc = corpus.stay_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     if promise:  # ORW-899: the promise rows are scored by what the engine would record alone (the kind and who it was said to, or nothing); a false pledge is a wrong commit
         sc = corpus.promise_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     if about:  # ORW-1604: the private-about rows are scored by the typed `privateAbout` alone (the labelled id, or none), not by the first act
         sc = corpus.about_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     if source:  # ORW-1678: the source rows are scored by the typed source act alone (kind, named ids, decline), not by the first act
         sc = corpus.source_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     if statement:  # ORW-781: the claim rows are scored by the typed `statement` alone (exactly the labelled one, or none), not by the first act
         sc = corpus.statement_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i} for i in sc["wrong"]]
+        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     return {"baseline": baseline, "movement": [sum(bool(corpus.first_matches(results[i][0]["proposals"], rows[i])) for i in moved), len(moved)],
             "movementWrongCommits": sum(1 for w in wrong_rows if w["act"] in reading_baseline.MOVEMENT_KINDS),
             "harm": {h: sum(1 for w in wrong_rows if w["harm"] == h) for h in ("high", "low")}, "kindOnlyMisreads": kind_only, "model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
