@@ -15,8 +15,9 @@ def _read(row, flag):
 def test_rows_are_well_formed_roles_only_and_balanced():
     rs = corpus.stay_rows()
     assert len(rs) == 20 and len({r["text"] for r in rs}) == 20
+    relabelled = {'"That was a great story, Role Alpha. Tell me more about your sister."': "confide", '"Role Alpha, stay safe this week. I have your back."': "promise"}  # ORW-899: the reading's true act on these two (Coordinator ruling), still no stay plea
     for r in rs:
-        assert r["acts"] == [{"kind": "talk"}] and isinstance(r["asksToStay"], bool), r
+        assert r["acts"] == [{"kind": relabelled.get(r["text"], "talk")}] and isinstance(r["asksToStay"], bool), r
         assert r["roles"] == list(dict.fromkeys("Role " + m for m in re.findall(r"Role (Alpha|Bravo|Charlie|Delta|Echo|Foxtrot|Golf|Hotel)", r["text"]))), r
         assert not re.search(r"\b(?!Role\b)[A-Z][a-z]+ (?:Alpha|Bravo|Charlie|Delta)", r["text"] + r.get("world", ""))
     assert sum(r["asksToStay"] for r in rs) == 8 and sum(not r["asksToStay"] for r in rs) == 12

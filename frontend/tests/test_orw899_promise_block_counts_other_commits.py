@@ -58,3 +58,27 @@ def test_the_two_labels_the_dev_run_flagged_accept_the_true_read():
     sc, wrong_rows, out = _score([pact, deal], [PITCH, PITCH])
     assert wrong_rows == [] and out["wrongCommits"] == 0
     assert out["missed"] == [0] and out["correct"] == 1   # the pact's promise is missing: a recall miss; the deal row is right
+
+
+def test_every_generic_wrong_reason_counts_and_is_reported_with_what_was_read():
+    sc = {"n": 3, "correct": 3, "rate": 1.0, "wrongCommits": 0, "wrong": [], "wrongActs": {}, "missed": []}
+    rows = [{"row": 1, "read": ["call-over"], "why": ["room-invented"], "harm": "low"}, {"row": 2, "read": ["pitch"], "why": ["kind"], "harm": "high"}]
+    out = rcr._with_other_commits(sc, rows)
+    assert out["wrong"] == [1, 2] and out["wrongCommits"] == 2 and out["correct"] == 1
+    assert out["wrongActs"][1] == [{"read": ["call-over"], "why": ["room-invented"]}]
+
+
+def test_the_stay_and_about_blocks_use_the_same_count():
+    src = open(rcr.__file__, encoding="utf-8").read()
+    for scorer in ("stay_score_rows", "about_score_rows", "promise_score_rows"):
+        i = src.index(f"corpus.{scorer}(")
+        assert "_with_other_commits(sc, wrong_rows)" in src[i:i + 300], scorer
+
+
+def test_the_two_stay_rows_the_dev_run_flagged_carry_the_true_read():
+    """13:41Z dev stay rows 15 and 19 (Coordinator ruling): "Tell me more about your sister" only invites the houseguest to open up (the `confide` lever records their disclosure, never a secret of the player's), and "stay safe this week. I have your back" is a bare reassurance, a promise like promise-block row 0. Neither is a stay plea."""
+    rs = corpus.stay_rows()
+    story = next(r for r in rs if r["text"].startswith('"That was a great story'))
+    safe = next(r for r in rs if r["text"].startswith('"Role Alpha, stay safe this week'))
+    assert story["acts"][0]["kind"] == "confide" and safe["acts"][0]["kind"] == "promise"
+    assert not story["asksToStay"] and not safe["asksToStay"]
