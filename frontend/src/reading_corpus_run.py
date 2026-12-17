@@ -62,6 +62,18 @@ def parse_flag(text: str) -> tuple:
     return (models[0] if models else None), "live" if "live" in tokens else "narrow" if "confirm-narrow" in tokens else "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
 
 
+def _got_shape(props: list, why: list) -> dict:
+    """ORW-899: what the reading attached beside its act, as shape only (the typed wait, the room), so a run on the stay and private-about rows shows what was read without a second round. Never text."""
+    out: dict = {}
+    wait = next((p["wait"] for p in props if isinstance(p.get("wait"), dict)), None)
+    if wait is not None and not any(w.startswith("wait") for w in why):
+        out["gotWait"] = wait
+    room = next(((p.get("targets") or {}).get("room") for p in props if (p.get("targets") or {}).get("room")), None)
+    if room:
+        out["gotRoom"] = room
+    return out
+
+
 def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
     """Every row behind the wrong-commit count and why: the first act's kind, an invented or wrong wait, or an invented room. Row numbers and typed fields only, never text."""
     out: list = []
@@ -72,7 +84,8 @@ def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> l
         if why:
             out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "act": (act or {}).get("kind"), "why": why, "harm": _harm([act["kind"]] if act else [p["kind"] for p in props], why),
                         **({"wantRoom": row["acts"][0]["room"], "gotRoom": ((act or {}).get("targets") or {}).get("room")} if row["acts"][0].get("room") else {}),
-                        **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {})})
+                        **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {}),
+                        **_got_shape(props, why)})
     return out
 
 
@@ -85,7 +98,7 @@ def _with_other_commits(sc: dict, wrong_rows: list) -> dict:
         return sc
     wrong = sorted(set(sc["wrong"]) | {w["row"] for w in extra})
     lost = sum(1 for w in extra if w["row"] not in sc["missed"])  # a missed row was already not correct; the others were scored right only because their own field was clean
-    acts = {**sc.get("wrongActs", {}), **{w["row"]: [{"read": w["read"], "why": w["why"]}] for w in extra}}
+    acts = {**sc.get("wrongActs", {}), **{w["row"]: [{"read": w["read"], "why": w["why"], **{k: w[k] for k in ("gotWait", "gotRoom") if k in w}}] for w in extra}}
     return {**sc, "wrong": wrong, "wrongCommits": len(wrong), "wrongActs": acts, "correct": sc["correct"] - lost, "rate": (sc["correct"] - lost) / sc["n"] if sc["n"] else 0.0}
 
 
