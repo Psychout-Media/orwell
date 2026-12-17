@@ -54,3 +54,10 @@ def test_the_engine_wrapper_sends_stay():
     finally:
         eng._call = orig
     assert sent["name"] == "askForPrivacy" and sent["args"] == {"stay": True}
+
+
+def test_the_pledge_meaning_leaves_out_a_question_and_the_players_own_plan_to_stay_or_wait():
+    """ORW-899: dev stay row 18 ("I will stay and wait for you") flickered into a promise; the player's own whereabouts are no pledge on a game matter."""
+    from src import reading_call as rc
+    pledge = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["promise"]["properties"]["voiced"]["description"]
+    assert "never a pledge" in pledge and "own plan, no pledge on a game matter" in pledge
