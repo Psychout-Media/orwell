@@ -250,12 +250,30 @@ def statement_rows() -> list:
         return json.load(fh)["rows"]
 
 
+
+def _recorded_statements(props) -> list:
+    """What the engine would be handed (ORW-781, as the parse and `statement_read` keep it): a raw statement counts only when the reading called it told-as-so (`toldAsFact` true), on an act it was sure of, and its listener (`to`) is one of the act's own targets when the act names any; a statement already
+    through the parse carries no `toldAsFact` and counts as it stands. Anything else records nothing."""
+    out = []
+    for p in props or []:
+        st = p.get("statement") if isinstance(p, dict) else None
+        if not isinstance(st, dict):
+            continue
+        if "toldAsFact" in st:
+            if st.get("toldAsFact") is not True or p.get("sure") is False:
+                continue
+            tids = ((p.get("targets") or {}).get("ids") or []) if isinstance(p.get("targets"), dict) else []
+            if tids and st.get("to") not in tids:
+                continue
+        out.append(st)
+    return out
+
 def statement_score_rows(rs: list, proposals: list) -> dict:
     """A row is right when the reading's `statement` is exactly the labelled one (to, about, kind, and object when labelled) on some proposal, or none on a null row. A wrong commit is a statement set on a null row (a question, hypothetical, wish, joke or unsure read) or set
     to another houseguest or claim kind: the engine would log a claim the player never made. Row numbers only in `wrong` and `missed`."""
     correct, wrong, missed = 0, [], []
     for i, (r, props) in enumerate(zip(rs, proposals)):
-        said = [p["statement"] for p in (props or []) if isinstance(p, dict) and isinstance(p.get("statement"), dict)]
+        said = _recorded_statements(props)
         want = r["statement"]
         def same(s):
             return want and s.get("to") == want["to"] and s.get("about") == want["about"] and s.get("kind") == want["kind"] and s.get("object") == want.get("object")
