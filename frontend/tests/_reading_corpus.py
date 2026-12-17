@@ -103,6 +103,9 @@ def score(read) -> dict:
     return {"n": len(rs), "correct": correct, "rate": correct / len(rs), "wrongCommits": wrong}
 
 
+OPEN_WAIT_ENDS = ("minutes", "clock", "restOfPartOfDay", "untilEvent", "event")
+
+
 def _wait_right(want: dict, got: dict) -> bool:
     """Does the typed wait say what the message says? Only what the label states is compared."""
     if "minutes" in want and got.get("minutes") != want["minutes"]:
@@ -120,7 +123,10 @@ def field_scores(rows: list, proposals: list, *, here: str = "living-room") -> d
     rooms: list = []
     for i, (row, props) in enumerate(zip(rows, proposals)):
         want, got = row.get("wait"), next((p["wait"] for p in props if isinstance(p.get("wait"), dict)), None)
-        if isinstance(want, dict):
+        if want == "open":  # ORW-899: a wait the player states with no end (they stay, think, wait for someone): none read, or an open one, is right; a span, an hour, the rest of the day or an event the player never gave is an invented end
+            if got is not None and any(k in got for k in OPEN_WAIT_ENDS):
+                wait["wrong"].append(i)
+        elif isinstance(want, dict):
             wait["labelled"] += 1
             if got is None:
                 wait["missed"].append(i)
