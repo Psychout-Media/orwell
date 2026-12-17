@@ -1,13 +1,26 @@
 """ORW-1687: an in-place update's switch waits for a triggered ops run. The standby's startup marks a `running` result interrupted and the retiring front end drops the task, so a run begun just before a deploy ended 'interrupted' with no blocks."""
 import json
 import os
+import importlib.util
 import sys
+from pathlib import Path
 import time
 
 from src import ops_run_status as ors
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "deploy"))
-import orwell_switch  # noqa: E402
+import pytest
+
+DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
+
+
+@pytest.fixture()
+def orwell_switch():
+    sys.path.insert(0, str(DEPLOY))   # the module imports its sibling files; a normalised path (ORW-1511), removed afterwards
+    spec = importlib.util.spec_from_file_location("orwell_switch_1687", DEPLOY / "orwell_switch.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    yield mod
+    sys.path.remove(str(DEPLOY))
 
 
 def test_a_running_result_counts_and_a_finished_one_does_not(tmp_path):
@@ -27,7 +40,7 @@ def test_missing_ops_dir_counts_zero(tmp_path):
     assert ors.running_count(str(tmp_path / "nope")) == 0
 
 
-def test_the_switch_is_not_quiet_while_a_run_counts_as_a_job(tmp_path):
+def test_the_switch_is_not_quiet_while_a_run_counts_as_a_job(tmp_path, orwell_switch):
     ors.started(str(tmp_path), "a-result.json")
     busy = {"turnsInFlight": 0, "jobs": ors.running_count(str(tmp_path)), "castActivityAgeS": None}
     assert orwell_switch.quiet(busy, 60) is False
