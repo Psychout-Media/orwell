@@ -56,3 +56,26 @@ def test_the_generic_blocks_count_wrong_commits_from_the_same_rows_as_harm():
 
 def test_the_exemption_table_is_empty_until_a_reason_is_written():
     assert EXEMPT == {}
+
+
+def test_the_statement_block_lists_which_rows_miss_the_typed_field_with_shapes_only():
+    """ORW-781: `correct` slid across a day with the kind score steady; the block now says which rows miss the typed `statement`, what the label wants, what the engine would take and, for a read the engine drops, why (flags)."""
+    rows = [
+        {"text": "x", "acts": [{"kind": "talk"}], "statement": {"to": "npc:1", "about": "npc:2", "kind": "targets-you"}},
+        {"text": "y", "acts": [{"kind": "talk"}], "statement": None},
+        {"text": "z", "acts": [{"kind": "talk"}], "statement": {"to": "npc:1", "about": "npc:2", "kind": "going-after"}},
+        {"text": "w", "acts": [{"kind": "talk"}], "statement": {"to": "npc:1", "about": "npc:2", "kind": "going-after"}},
+    ]
+    said = {"to": "npc:1", "about": "npc:2", "kind": "going-after", "toldAsFact": True}
+    props = [
+        [{"kind": "talk", "targets": {"ids": ["npc:1"]}, "statement": {"to": "npc:1", "about": "npc:2", "kind": "targets-you", "toldAsFact": False}}],   # read but not told as so: nothing recorded (a miss)
+        [{"kind": "talk", "targets": {"ids": ["npc:1"]}, "statement": {**said, "kind": "targets-you"}}],                                              # recorded on a null row (a wrong commit)
+        [{"kind": "talk", "targets": {"ids": ["npc:1"]}, "statement": said}],                                                                          # right
+        [{"kind": "talk", "targets": {"ids": ["npc:1"]}}],                                                                                              # no statement at all (a miss)
+    ]
+    out = corpus.statement_field_misses(rows, props)
+    assert [m["row"] for m in out] == [0, 1, 3]
+    assert out[0] == {"row": 0, "want": {"to": "npc:1", "about": "npc:2", "kind": "targets-you"}, "got": [], "raw": [{"kind": "targets-you", "toldAsFact": False, "sure": None, "toListed": True}]}
+    assert out[1]["want"] is None and out[1]["got"] == [{"to": "npc:1", "about": "npc:2", "kind": "targets-you"}]
+    assert out[2]["got"] == [] and "raw" not in out[2]
+    assert "text" not in str(out)
