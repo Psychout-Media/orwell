@@ -162,3 +162,15 @@ def test_a_pledge_of_silence_with_nobody_drawn_out_is_talk_not_confide():
     import json, os
     rows = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures", "orw1678_source.json"), encoding="utf-8"))["rows"]
     assert rows[27]["acts"][0]["kind"] == "talk" and rows[27]["source"] is None
+
+
+def test_corpus_row_178_is_a_wait_until_the_veto_competition_and_the_scorer_checks_the_named_event():
+    """ORW-1521: heading out to the veto competition when it is called is a wait until that event; a label that names the event is right only when the reading names that event."""
+    import json, os
+    from tests import _reading_corpus as corpus
+    rows = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures", "orw1289_reading_corpus.json"), encoding="utf-8"))["rows"]
+    assert rows[178]["wait"] == {"untilEvent": True, "event": "veto-competition"}
+    assert corpus._wait_right(rows[178]["wait"], {"untilEvent": True, "event": "veto-competition"})
+    assert not corpus._wait_right(rows[178]["wait"], {"untilEvent": True, "event": "eviction"})
+    assert not corpus._wait_right(rows[178]["wait"], {"minutes": 30})
+    assert corpus._wait_right({"untilEvent": True}, {"untilEvent": True, "event": "eviction"})  # an unnamed label still accepts any event

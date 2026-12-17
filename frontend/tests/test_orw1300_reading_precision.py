@@ -89,7 +89,7 @@ def test_the_labelled_fields_are_in_both_sets():
 
     corpus = rows()
     blank = field_scores(corpus, [[] for _ in corpus])
-    assert blank["wait"]["labelled"] == 27 and blank["private"]["labelled"] == 2 and not blank["commits"]
+    assert blank["wait"]["labelled"] == 28 and blank["private"]["labelled"] == 2 and not blank["commits"]
     path = os.path.join(os.path.dirname(__file__), "fixtures", "orw1300_paraphrases.json")
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
