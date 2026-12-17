@@ -9,11 +9,8 @@ QUOTED = re.compile(r'["“”]')
 LIST_INTRO = re.compile(r"\b(?:words like|in words like|such as|e\.g\.|for example|for instance)\b", re.I)
 
 
-# Known exceptions (ORW-1686): the three description edits that removed these samples cut dev corpus moves from 47/48 to 24/48 and were reverted (12-17), so the old text stands until each is redone one description at a
-# time and measured on dev. Exact snippets only: any NEW quoted example or example list still fails.
+# Known exceptions (ORW-1686): none remain. The sample lines were taken out one description at a time, each measured on dev (12-17: conditional, leave, claim-bed); the list and its test stay so an exception can be added with a reason if one is ever needed.
 KNOWN_EXCEPTIONS = (
-    "in words like dibs or I'll take it",
-    "(dibs, I'll take this one, putting their things on it, claiming the one by the window or in a named bedroom)",
 )
 
 
