@@ -1,5 +1,5 @@
 {
- "about": "ORW-1300 (the meeting call, slice 1): hand-labelled player messages for the reading call's typed meeting-call kind. A call that puts a claim about one houseguest to the gathered house is labelled with the accused, the claim and the object when it has one; a call that gathers the house with no claim is labelled {} (a plea); a message that is not a call to the whole house (venting, asking someone to gather a few people, talk of a meeting that was held or might be held, a private word, ordinary talk) is labelled null and must read as no meeting-call. Roster order Alpha=npc:1 ... Foxtrot=npc:6. Written fresh, roles only, no save content. Wrong commits must be zero.",
+ "about": "ORW-1300 (the meeting call, slice 1): hand-labelled player messages for the reading call's typed meeting-call kind. A call that puts a claim about one houseguest to the gathered house is labelled with the accused, the claim and the object when it has one; a call that gathers the house with no claim is labelled {} (a plea); a message that is not a call to the whole house (venting, asking someone to gather a few people, talk of a meeting that was held or might be held, a private word, ordinary talk) is labelled null and must read as no meeting-call; its `acts` label says what it is instead (talk, a call-over when the player asks a few people along, bed). Roster order Alpha=npc:1 ... Foxtrot=npc:6. Written fresh, roles only, no save content. Wrong commits must be zero.",
  "rows": [
   {
    "text": "Everybody into the living room, right now. I'm calling a house meeting because Role Bravo is going after Role Charlie and the house should hear it.",
@@ -311,7 +311,8 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "call-over",
+     "room": "kitchen"
     }
    ],
    "meeting": null
@@ -324,7 +325,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "call-over"
     }
    ],
    "meeting": null
@@ -337,7 +338,8 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "call-over",
+     "room": "backyard"
     }
    ],
    "meeting": null
@@ -425,10 +427,11 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "call-over"
     }
    ],
-   "meeting": null
+   "meeting": null,
+   "private": true
   },
   {
    "text": "Role Foxtrot, I heard you were talking about me behind my back. Is that true?",
@@ -502,7 +505,7 @@
    "roles": [],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "bed"
     }
    ],
    "meeting": null
