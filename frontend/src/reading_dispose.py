@@ -289,7 +289,7 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str], company: Op
                 continue
             if len(ids) != 1 or ids[0] not in roster:
                 return None
-            acts.append(("search", {"who": roster[ids[0]]}))
+            acts.append(("search", {"who": roster[ids[0]], "id": ids[0]}))
         elif kind == "bed":
             acts.append(("turnIn", {}))
         elif kind == "claim-bed":  # ORW-1651: a bed claimed in a bedroom the reading named; no room, no claim (the old paths)
@@ -384,7 +384,7 @@ async def _ask_which_place(rooms: list, *, proposals: list, roster: dict, wa: An
     note = (f"The player means to go somewhere (or to take someone there), but their words could mean {' or '.join(_ch.room_ref(r, names) for r in rooms)}: nobody moved and nothing changed. "
             "Do not pick for them; have it asked in the scene, as a person would ask which one they mean.")
     extra = {"previous_reply": previous_reply} if previous_reply else {}
-    await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)  # the other text resolvers still run; none may guess the room
+    await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], decided_by="reading", **extra)  # the other text resolvers still run; none may guess the room
     pm._DECIDED.add(user or "")
     pitch = pitch_from(proposals, roster=roster)
     if pitch is not None and await _dispose_pitch(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine):
@@ -798,7 +798,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             if acts == [] and (only_asking or (seen["called"] and not seen["invite_left"] and not any(isinstance(p, dict) and p.get("private") for p in res.get("proposals") or []))):
                 # ORW-1300: a plain call-over: the player stays where they are, so no old slot may read these words as a walk of theirs; the engine's other text resolvers still run
                 extra = {"previous_reply": previous_reply} if previous_reply else {}
-                await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)
+                await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], decided_by="reading", **extra)
                 pm._DECIDED.add(user or "")
                 return True
             return False

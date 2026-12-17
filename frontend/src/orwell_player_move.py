@@ -776,7 +776,7 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
                 af.note_commit("follow", True)
                 continue
         elif tool == "search":
-            r = await engine.resolve_player_move(f"I look for {args['who']}.", f"actfirst-search:{msgid}", user=user, max_legs=af.SEARCH_MAX_LEGS)  # ORW-1135: capped legs
+            r = await engine.resolve_player_move(f"I look for {args['who']}.", f"actfirst-search:{msgid}", user=user, max_legs=af.SEARCH_MAX_LEGS, **({"search_id": args["id"], "decided_by": "reading"} if args.get("id") else {}))  # ORW-1300: the reading's search carries the houseguest's id, so the engine reads no words for it  # ORW-1135: capped legs
             sr = r.get("search") if isinstance(r, dict) and isinstance(r.get("search"), dict) else None
             ok = isinstance(r, dict) and bool(sr or r.get("playerMove"))
             if sr is not None and sr.get("outcome") == "found" and not sr.get("legs"):

@@ -39,7 +39,7 @@ class Eng:
     async def get_game_state(self, user=None, **k):
         return {"started": True, "house": [{"id": i, "name": n, "status": "active"} for i, n in ROSTER.items()]}
 
-    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None):
+    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None, **_kw):
         self.calls.append((text, key, skip))
         return {"playerMove": None, "whereabouts": {}, "search": {"target": "x", "outcome": "found", "legs": [1]}}
 
@@ -77,7 +77,7 @@ def test_acts_from_table():
     assert f(P("move", room="living-room")) == []                       # already there
     assert f(P("move", ids=["hg1"], room="kitchen")) == [("escort", {"id": "hg1", "name": "Alpha Stone", "room": "kitchen"})]  # a walk with one houseguest: the escort commit
     assert f(P("move")) is None                                         # no place named
-    assert f(P("search", ids=["hg2"])) == [("search", {"who": "Bravo Reed"})]
+    assert f(P("search", ids=["hg2"])) == [("search", {"who": "Bravo Reed", "id": "hg2"})]
     assert f(P("search", ids=["hg1", "hg2"])) is None
     assert f(P("bed")) == [("turnIn", {})]
     assert f(P("talk"), P("ask", ids=["hg1"])) == []                   # speech commits nothing here

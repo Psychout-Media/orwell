@@ -51,7 +51,7 @@ class Eng:
     async def get_game_state(self, user=None, **k):
         return {"started": True, "openTalkAsk": self.open_ask, "house": [{"id": i, "name": n, "status": "active"} for i, n in ROSTER.items()]}
 
-    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None):
+    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None, **_kw):
         self.resolved.append((text, skip))
         return {"playerMove": None}
 
