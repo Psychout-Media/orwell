@@ -108,3 +108,11 @@ def test_the_source_score_counts_a_wrong_act_as_a_wrong_commit_and_a_near_miss_r
     bad3[ans] = [{"kind": "talk", "targets": {"ids": []}}]
     s3 = c.source_score_rows(rows, bad3)
     assert s3["missed"] == [ans] and s3["wrongCommits"] == 0
+
+
+def test_the_source_kinds_are_described_by_meaning_so_a_report_or_a_third_party_question_is_no_source_act():
+    """Dev rows 19 (the player says who told THEM: talk) and 28 (who told another houseguest: ask), and 11 (the answer names the source, never the houseguest addressed)."""
+    from src import reading_call as rc
+    system = rc.SYSTEM_PROMPT if hasattr(rc, "SYSTEM_PROMPT") else "".join(str(v) for v in vars(rc).values() if isinstance(v, str) and "source-ask" in v)
+    assert "THIS houseguest got what they just said" in system and "who told THEM something is talk" in system and "ask" in system
+    assert "never one they merely address or mention" in system
