@@ -130,9 +130,16 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
     const r = await playUntilHeld(39, "probe39");
     const goalId = r.d.plan.goalId!;
     expectHeldOutside(r, goalId);
-    // read the line when the approach is first raised: a later hour's plan may replace it while they are still on the way
-    for (let i = 0; i < 12 && r.s.live.goalApproaches?.[r.d.visitor]?.goalId !== goalId; i++) await r.msg();
-    expect(r.s.live.goalApproaches?.[r.d.visitor]).toMatchObject({ goalId, say: { kind: r.d.plan.kind, truthful: r.d.plan.truthful } });
+    // read the line as the held approach is raised, which is when they land (the planner may set the same goal with its own line while they are still on the way)
+    let raisedAs: unknown;
+    const raise = r.s.raiseDeferredApproach.bind(r.s); // observed, not changed
+    r.s.raiseDeferredApproach = (id: string): void => {
+      const held = id === r.d.visitor && r.s.live.talkHold?.deferredApproach?.[id];
+      raise(id);
+      if (held) raisedAs = structuredClone(r.s.live.goalApproaches?.[id]);
+    };
+    for (let i = 0; i < 12 && raisedAs === undefined; i++) await r.msg();
+    expect(raisedAs).toMatchObject({ goalId, say: { kind: r.d.plan.kind, truthful: r.d.plan.truthful } });
     await waitForEntrance(r);
     expect(r.inPlayersRoom(r.d.visitor), "they came in").toBe(true);
     expect(r.s.live.goalApproaches?.[r.d.visitor]?.say).toBeDefined();
@@ -150,26 +157,30 @@ describe("ORW-1671 through play: a court visitor held back from the player HOH's
   }, 240_000);
 });
 
-describe("ORW-1688 finding: an entrance that queues and is then dropped loses the visitor", () => {
-  /**
-   * KNOWN BUG, pinned as it behaves today so this is a minimal reproduction; when it is fixed, the last block turns red and should be turned round. The sweep's `engineMoveNpc` returns false when the
-   * entrance is queued (the room-rate bound), and `talkWalkInSweep` then takes the visitor off `hold.deferred` and raises the approach at once. If the queued move is later dropped (`moved-since`:
-   * the house's own movement moved them first), nothing brings them in: they are off the list, and their approach (with its saved line) stands for a visit that never happened.
-   */
-  it("today: the visitor is neither in the room nor waiting to come, yet their approach stands", async () => {
+describe("ORW-1629 through play: an entrance that queues and is then dropped keeps the visitor held", () => {
+  it("nothing is raised while they are outside: they stay held, and their approach comes only with them", async () => {
     const r = await playUntilHeld(32, "probe32");
     const v = r.d.visitor;
+    let atRaise: { inside: boolean } | undefined;
+    const raise = r.s.raiseDeferredApproach.bind(r.s); // observed, not changed
+    r.s.raiseDeferredApproach = (id: string): void => {
+      if (id === v && r.s.live.talkHold?.deferredApproach?.[v]) atRaise = { inside: r.s.presence.get(v) === r.s.live.talkHold.room };
+      raise(id);
+    };
     const queued = (): boolean => r.s.deferredRoomMoves.some((m: { id: string }) => m.id === v);
     let wasQueued = false;
-    for (let i = 0; i < 12 && !(wasQueued && !queued()); i++) { await r.msg(); wasQueued ||= queued(); }
+    for (let i = 0; i < 12 && !(wasQueued && !queued()); i++) {
+      await r.msg();
+      wasQueued ||= queued();
+      if (queued()) {
+        expect(r.s.live.talkHold?.deferred, "still held while on the way").toContain(v);
+        expect(atRaise, "nothing raised while on the way").toBeUndefined();
+      }
+    }
     expect(wasQueued, "the entrance queued").toBe(true);
-    expect(queued(), "and the queued move is gone").toBe(false);
-    expect(r.s.deferredStats.droppedByReason["moved-since"], "dropped, not fired").toBeGreaterThan(0);
-    expect(r.s.live.goalApproaches?.[v], "the approach was raised").toBeDefined();
-    await waitForEntrance(r, 40);
-    // the lost visitor
-    expect(r.inPlayersRoom(v)).toBe(false);
-    expect(r.s.live.talkHold?.deferred ?? []).not.toContain(v);
-    expect(queued()).toBe(false);
+    for (let i = 0; i < 40 && !atRaise && r.s.live.talkHold?.deferred?.includes(v); i++) await r.msg();
+    // the talk may end first; either they came in and it was raised then, or nothing was raised at all
+    if (atRaise) expect(atRaise).toEqual({ inside: true });
+    else expect(r.s.live.talkHold?.deferredApproach?.[v] !== undefined || r.s.live.talkHold?.deferred?.includes(v) !== true).toBe(true);
   }, 240_000);
 });
