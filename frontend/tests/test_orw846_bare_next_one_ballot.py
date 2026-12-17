@@ -10,6 +10,7 @@ import pytest
 from test_m0_3_midgen_join import _stack  # noqa: F401  (the shared real-stack fixture)
 from test_p0h_day1_clock_e2e import _schedule, _send
 from _a64_walk import VOTER_SEEDS, _decide, _walk_seeded_week
+from _walk_snapshot import at_walked_state
 
 pytestmark = pytest.mark.browser
 
@@ -21,7 +22,7 @@ def _read(stack):
             "out": sorted(h.get("id") for h in st.get("house") or [] if h.get("status") not in (None, "active"))}
 
 
-def _at_ballot_step_after_own_vote(stack):
+def _walk_to_ballot_step_after_own_vote(stack):
     sid, _obs = _walk_seeded_week(stack, VOTER_SEEDS, "vote", "orw846", quick_day1=True)
     _, st = _schedule(stack)
     assert (st.get("pending") or {}).get("kind") == "eviction-vote", f"the walk did not end on the player's vote card: {st.get('pending')}"
@@ -30,6 +31,11 @@ def _at_ballot_step_after_own_vote(stack):
     if (now["pending"] or {}).get("kind") != "ceremony-step":
         pytest.skip("the engine does not yet leave the voted player a ballot step (ORW-791 not on this base)")
     return sid
+
+
+def _at_ballot_step_after_own_vote(stack):
+    """ORW-414: the walk runs once per module; every test then gets the engine back in exactly that state (see _walk_snapshot)."""
+    return at_walked_state(stack, "orw846-ballot-step", _walk_to_ballot_step_after_own_vote, _read)
 
 
 def test_bare_next_reads_exactly_one_ballot(_stack):  # noqa: F811

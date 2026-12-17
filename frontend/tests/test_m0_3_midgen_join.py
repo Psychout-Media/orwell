@@ -246,8 +246,10 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
     threading.Thread(target=stub.serve_forever, daemon=True).start()
 
     # ORW-1606: each server takes its port per start attempt and is started again on a lost port race (see `_ports.boot_server`).
+    engine_data = engine_data_dir or tempfile.mkdtemp(prefix="orwell-m03-engine-")  # ORW-414: one dir for the whole stack, so a snapshot helper can stop/restore/restart the engine on it
+
     def _spawn_engine(port):
-        env = dict(os.environ, ORWELL_DATA_DIR=engine_data_dir or tempfile.mkdtemp(prefix="orwell-m03-engine-"), ORWELL_ENGINE_PORT=str(port), **(engine_env_extra or {}))
+        env = dict(os.environ, ORWELL_DATA_DIR=engine_data, ORWELL_ENGINE_PORT=str(port), **(engine_env_extra or {}))
         log = f"/tmp/m03-engine-{port}.log"
         return subprocess.Popen(["node", dist], cwd=REPO, env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT), log
 
@@ -290,6 +292,7 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
         _close_stub()
         raise AssertionError(f"front-end never came up: {exc}")
     fe_log = fe_logs[-1]
+    engine_ref = [engine]  # ORW-414: the CURRENT engine process (a walk-snapshot restart swaps it); teardown stops whatever is in here
     try:
         auth = {}
         if auth_user:
@@ -351,7 +354,8 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
                 raise RuntimeError(f"createCharacter failed: {r}")
 
         yield {"fe": fbase, "engine": ebase, "settings": sfile, "prior": prior_settings,
-               "endpoint_id": ep["id"], "fe_data": fe_data, "fe_log": fe_log, "auth": auth}
+               "endpoint_id": ep["id"], "fe_data": fe_data, "fe_log": fe_log, "auth": auth,
+               "engine_data": engine_data, "engine_ref": engine_ref, "engine_spawn": _spawn_engine}
     finally:
         # Restore the shared settings file — the stub endpoint/model must not leak into
         # later tests or dirty the checkout (the golden driver's shared-frontend/data lesson).
@@ -362,7 +366,7 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
             os.replace(tmp2, sfile)
         except Exception:
             pass
-        for p in (fe, engine):
+        for p in (fe, engine_ref[0]):
             p.terminate()
             try:
                 p.wait(timeout=10)
