@@ -28,7 +28,7 @@ def test_the_two_kinds_are_known_and_game_changing():
 
 def test_validate_keeps_roster_ids_and_a_sure_decline_only():
     ans = rc.validate(_call("source-answer", ["hg1", "ghost"], declined=True), roster=ROSTER, rooms=[])
-    assert ans[0]["targets"]["ids"] == ["hg1"] and ans[0]["declined"] is True
+    assert ans[0]["targets"]["ids"] == [] and ans[0]["declined"] is True  # declined plus a named id contradicts itself: the id is dropped (dev source row 14)
     guess = rc.validate(_call("source-answer", [], declined=True, sure=False), roster=ROSTER, rooms=[])
     assert guess[0]["kind"] == "talk" and "declined" not in guess[0]  # a guess is no answer
 
