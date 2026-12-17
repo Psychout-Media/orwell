@@ -248,6 +248,7 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 item["secretAbout"] = p["secretAbout"]  # ORW-1541
             if p["kind"] == "source-answer" and p.get("declined") is True and p.get("sure") is not False:
                 item["declined"] = True  # ORW-1678: the player will not say who; a typed flag, never a keyword read
+                item["targets"] = {**item["targets"], "ids": []}  # a decline names no one: ids beside it contradict it, so they are dropped (dev source row 14)
             st = p.get("statement") if isinstance(p.get("statement"), dict) else None
             if st and p["kind"] in ("talk", "confide", "confront", "expose", "trade") and st.get("kind") in STATEMENT_KINDS and st.get("toldAsFact") is True and p.get("sure") is not False:  # ORW-781: the reading itself must say it was put as so; a wish, hedge, opinion or hypothetical records nothing
                 to_, ab_, ob_ = st.get("to"), st.get("about"), st.get("object")
