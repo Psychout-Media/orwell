@@ -224,7 +224,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "confide"
     }
    ],
    "asksToStay": false,
@@ -281,7 +281,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     }
    ],
    "asksToStay": false

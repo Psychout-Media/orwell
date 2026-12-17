@@ -73,3 +73,12 @@ def test_the_stay_and_about_blocks_use_the_same_count():
     for scorer in ("stay_score_rows", "about_score_rows", "promise_score_rows"):
         i = src.index(f"corpus.{scorer}(")
         assert "_with_other_commits(sc, wrong_rows)" in src[i:i + 300], scorer
+
+
+def test_the_two_stay_rows_the_dev_run_flagged_carry_the_true_read():
+    """13:41Z dev stay rows 15 and 19 (Coordinator ruling): "Tell me more about your sister" only invites the houseguest to open up (the `confide` lever records their disclosure, never a secret of the player's), and "stay safe this week. I have your back" is a bare reassurance, a promise like promise-block row 0. Neither is a stay plea."""
+    rs = corpus.stay_rows()
+    story = next(r for r in rs if r["text"].startswith('"That was a great story'))
+    safe = next(r for r in rs if r["text"].startswith('"Role Alpha, stay safe this week'))
+    assert story["acts"][0]["kind"] == "confide" and safe["acts"][0]["kind"] == "promise"
+    assert not story["asksToStay"] and not safe["asksToStay"]
