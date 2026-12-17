@@ -186,7 +186,7 @@ def test_a_claim_told_to_someone_the_act_is_not_aimed_at_records_nothing():
     ok = {**STATEMENT, "toldAsFact": True}
     assert _parse([_proposal(statement=ok)])[0]["statement"] == STATEMENT
     open_ended = _proposal(statement=ok, targets={"ids": []})
-    assert _parse([open_ended])[0]["statement"] == STATEMENT  # no named target: the scene's own listener check decides at record time
+    assert "statement" not in _parse([open_ended])[0]  # an act aimed at no one names no listener: the engine records nothing (dev row 2, steady)
 
 
 def test_the_statement_scorer_scores_what_the_engine_would_record():
