@@ -2636,6 +2636,25 @@ def last_pending(user=None):
     return _LAST_PENDING.get(user or "")
 
 
+_MEETING_READ: dict = {}  # ORW-1300: user -> (client message id, the house meeting the reading says the player calls)
+
+
+def note_meeting_read(user: str | None, client_msg_id: str | None, meeting: dict | None) -> None:
+    """ORW-1300: the turn's reading says the player calls a house meeting. The engine call for THIS message (`move:<id>`) carries it; no reading, or no meeting, leaves nothing and no meeting is held."""
+    key = user or ""
+    if client_msg_id and isinstance(meeting, dict):
+        _MEETING_READ[key] = (str(client_msg_id), meeting)
+    else:
+        _MEETING_READ.pop(key, None)
+
+
+def _meeting_for(user: str | None, idempotency_key: str | None) -> dict | None:
+    got = _MEETING_READ.get(user or "")
+    if got and idempotency_key and idempotency_key == f"move:{got[0]}":
+        return got[1]
+    return None
+
+
 _SOURCE_READ: dict = {}  # ORW-1678: user -> (client message id, the reading's source ask/answer for that message)
 
 
@@ -2676,6 +2695,9 @@ async def resolve_player_move(text: str, idempotency_key: str | None = None, use
     if isinstance(source, dict) and source.get("kind") in ("ask", "answer", "none"):  # ORW-1678: what the reading made of the player's words about a source; the engine reads no words for it when present
         args["source"] = ({"kind": "ask", "who": [str(x) for x in (source.get("who") or [])]} if source["kind"] == "ask" else
                           {"kind": "answer", "named": [str(x) for x in (source.get("named") or [])], **({"declined": True} if source.get("declined") else {})} if source["kind"] == "answer" else {"kind": "none"})
+    meeting = _meeting_for(user, idempotency_key)
+    if meeting is not None:  # ORW-1300: the reading's typed meeting call; the engine reads none from the words
+        args["meeting"] = dict(meeting)
     if search_id:  # ORW-1300: the turn's reading says who the player is looking for (a houseguest id): the engine reads no search from the words
         args["search"] = {"who": str(search_id)}
     if max_legs is not None:  # ORW-1135: the act-first caller caps the legs of the search it commits (and takes the 'right here' result for a target already in the room)

@@ -135,6 +135,14 @@ def source_from(proposals: Any, *, roster: dict) -> dict:
     return {"kind": "none"}
 
 
+def meeting_from(proposals: Any) -> Optional[dict]:
+    """ORW-1300: the house meeting the reading says the player calls: the first meeting-call's typed `meeting` ({} with no claim), or None."""
+    for p in proposals if isinstance(proposals, list) else []:
+        if isinstance(p, dict) and p.get("kind") == "meeting-call":
+            return dict(p.get("meeting") or {})
+    return None
+
+
 def split_asks(proposals: Any) -> tuple:
     """The questions asked before the player's first act of another sort, and those asked after it, as (index, proposal): a question is answered where the player was when they put it."""
     before: list = []
@@ -733,6 +741,9 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         _note = getattr(engine, "note_source_read", None)
         if _note is not None:
             _note(user, client_msg_id, source_from(res.get("proposals"), roster=roster))  # ORW-1678: the engine's text resolvers for this message read the reading's source ask or answer, not the words
+        _note_meeting = getattr(engine, "note_meeting_read", None)
+        if _note_meeting is not None:
+            _note_meeting(user, client_msg_id, meeting_from(res.get("proposals")))  # ORW-1300: the engine holds the meeting the reading says the player calls
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
         await dispose_stay(res.get("proposals") or [], user=user, text=text, client_msg_id=client_msg_id, engine=engine)  # ORW-1603: a plea to stay weighs into the partner's answer; it needs no move
         asks_first, asks_later = split_asks(res.get("proposals"))

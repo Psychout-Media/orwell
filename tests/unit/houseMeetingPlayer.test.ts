@@ -13,13 +13,17 @@ function season() {
   const names = s.getGameState().house.filter((h) => h.id !== PLAYER).map((h) => h.name.split(/\s+/)[0]!);
   return { s, a: names[0]!, b: names[1]! };
 }
+/** ORW-1300: the turn's reading says the player calls a meeting; names become ids here, as the reading's targets are ids. */
+const idNamed = (s: GameSessionAdapter, name: string): string => s.getGameState().house.find((h) => h.name === name || h.name.split(/\s+/)[0] === name)!.id;
+const callOver = (s: GameSessionAdapter, accused: string, claim: "going-after" | "lying-about", object: string) =>
+  s.resolvePlayerMove({ text: "x", meeting: { accused: idNamed(s, accused), claim, object: idNamed(s, object) } });
 const meetingLine = (s: GameSessionAdapter) => s.getMomentPrompt({}).systemPrompt.split("\n").find((l) => l.includes("HOUSE MEETING"));
 
 describe("the player's house-meeting call and the narrator seam (0156 slice 7b)", () => {
   it("a named accusation held in the player's own words reaches the narrator as one HOUSE MEETING line", () => {
     const { s, a, b } = season();
     expect(meetingLine(s)).toBeUndefined();
-    s.resolvePlayerMove({ text: `I call a house meeting. ${a} is going after ${b}.` });
+    callOver(s, a, "going-after", b);
     const line = meetingLine(s)!;
     expect(line).toContain(a);
     expect(line).toContain(b);
@@ -27,9 +31,9 @@ describe("the player's house-meeting call and the narrator seam (0156 slice 7b)"
     expect(line).toMatch(/speakers' own words/);
   });
 
-  it("nothing is held for unrelated words, a negation, or a claim without a call", () => {
+  it("nothing is held without the reading's typed call, whatever the words say (ORW-1300)", () => {
     const { s, a, b } = season();
-    for (const text of ["I go to the kitchen.", "I won't call a house meeting.", `${a} is going after ${b}.`]) {
+    for (const text of ["I go to the kitchen.", `I call a house meeting. ${a} is going after ${b}.`]) {
       s.resolvePlayerMove({ text });
       expect(s.houseMeetingThePlayerHeard(), text).toBeUndefined();
       expect(meetingLine(s), text).toBeUndefined();
@@ -39,7 +43,7 @@ describe("the player's house-meeting call and the narrator seam (0156 slice 7b)"
   it("is one turn: a retry of the same turn still carries it, the next message does not", () => {
     const { s, a, b } = season();
     s.noteMessage({ messageId: "m1" });
-    s.resolvePlayerMove({ text: `I call a house meeting: ${a} is going after ${b}.` });
+    callOver(s, a, "going-after", b);
     expect(meetingLine(s)).toBeDefined();
     expect(meetingLine(s), "a retry of the same turn").toBeDefined();
     s.noteMessage({ messageId: "m2" });
@@ -59,7 +63,7 @@ describe("the player's house-meeting call and the narrator seam (0156 slice 7b)"
 
   it("Vault sentinels: the rendered line and the heard view carry only the listed keys and no engine-only token", () => {
     const { s, a, b } = season();
-    s.resolvePlayerMove({ text: `I call a house meeting. ${a} is going after ${b}.` });
+    callOver(s, a, "going-after", b);
     const heard = s.houseMeetingThePlayerHeard()!;
     expect(Object.keys(heard).sort()).toEqual(["accused", "answer", "caller", "claim"].concat("redirectTo" in heard ? ["redirectTo"] : []).sort());
     expect(Object.keys(heard.claim).sort()).toEqual(["kind", "object", "subject"].filter((k) => k in heard.claim).sort());
