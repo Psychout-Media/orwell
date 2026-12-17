@@ -80,7 +80,7 @@ describe("ORW-1167 case A: 'go somewhere alone' (no one named) takes the player 
   it("leaving the room ends it", () => {
     const { s, here } = inCompany(2);
     s.askToTalkAlone({ npcId: undefined as never, alone: true });
-    s.resolvePlayerMove({ text: `I head back to the ${here.replace(/-/g, " ")}.` });
+    s.movePlayer(here); // ORW-1300 slice 2: the move is typed (movePlayer), not read from words
     expect(s.whereabouts()!.alone).toBeUndefined();
   });
 });

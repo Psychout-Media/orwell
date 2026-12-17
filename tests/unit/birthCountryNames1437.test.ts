@@ -8,7 +8,7 @@ import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import { birthCountryNameList, drawBirthCountryName, hasBirthCountryName, BIRTH_COUNTRY_NAME_MIN_ARRIVAL } from "../../src/engine/data/birthCountryNames";
 import table from "../../src/engine/data/world/birth-country-names.json";
-import { matchHouseguestName, parsePlayerPersonIntent } from "../../src/engine/playerMoveIntent";
+import { matchHouseguestName } from "../../src/engine/houseguestName";
 import abroad from "../../src/engine/data/world/born-abroad.json";
 
 const SEEDS = Array.from({ length: 200 }, (_, i) => 1000 + 7919 * i);
@@ -77,7 +77,6 @@ describe("ORW-1437 birth-country given names", () => {
       const roster = [{ name: `${n} Surname` }, { name: "Other Person" }];
       expect(matchHouseguestName(n, roster)?.name, n).toBe(roster[0]!.name);
       expect(matchHouseguestName(n.replace(/['’]/g, ""), roster)?.name, n).toBe(roster[0]!.name);
-      expect(parsePlayerPersonIntent(`follow ${n}`, null), n).not.toBeNull();
     }
   });
 

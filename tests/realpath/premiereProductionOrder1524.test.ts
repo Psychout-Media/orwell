@@ -63,9 +63,8 @@ describe("ORW-1524: the scripted premiere logs the nine beats in order, spaced i
           expect(refused.moveRefused?.reason).toBe("bedroom-locked");
           expect(refused.moveRefused?.detail).toMatch(/locked/);
           expect(s.whereabouts().room).toBe(here);
-          const words = s.resolvePlayerMove({ text: "I go to bedroom B" });
-          expect(words.playerMove).toMatchObject({ refused: true });
-          expect(words.playerMove.reason).toMatch(/locked/);
+          const other = s.movePlayer("bedroom-b"); // ORW-1300 slice 2: the typed move, not words
+          expect(other.moveRefused?.reason).toBe("bedroom-locked");
           expect(s.movePlayer("backyard").room, "the rest of the house is theirs to walk").toBe("backyard");
         }
       }

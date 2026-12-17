@@ -38,12 +38,6 @@ const say = (s: ReturnType<typeof start>["s"], text: string) => {
 };
 
 describe("ORW-1181 plain named-target walks commit a move", () => {
-  it.each(["walk with NAME", "lets go NAME", "let's go NAME", "go join NAME", "Yeah lets go NAME", "I go join NAME", "sure I'll walk with NAME!"])("%s walks to the room the sighted houseguest is in", (tpl) => {
-    const { s, put } = start();
-    const first = put(0, "kitchen");
-    expect(say(s, tpl.replace("NAME", first)).playerMove).toMatchObject({ from: "living-room", to: "kitchen" });
-    expect(s.whereabouts()!.room).toBe("kitchen");
-  });
   it("a houseguest in the player's own room: no move, no refusal", () => {
     const { s, put } = start();
     const first = put(0, "living-room");

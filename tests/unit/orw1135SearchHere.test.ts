@@ -22,7 +22,7 @@ describe("ORW-1135/1136 act-first search commit", () => {
     const t = start(21);
     t.s.movePlayer("living-room");
     t.p.presence.set(t.x, "storage-room");
-    const r = t.s.resolvePlayerMove({ text: `I look for ${t.first}.`, maxLegs: 2 });
+    const r = t.s.resolvePlayerMove({ text: `I look for ${t.first}.`, search: { who: t.x }, decidedBy: "reading", maxLegs: 2 });
     expect(r.search?.legs.length).toBe(2);
     expect(r.search?.outcome).toBe("stopped");
   });
@@ -31,7 +31,7 @@ describe("ORW-1135/1136 act-first search commit", () => {
     const t = start(22);
     t.s.movePlayer("bedroom-c");
     t.p.presence.set(t.x, "bedroom-c");
-    const r = t.s.resolvePlayerMove({ text: `I look for ${t.first}.`, maxLegs: 3 });
+    const r = t.s.resolvePlayerMove({ text: `I look for ${t.first}.`, search: { who: t.x }, decidedBy: "reading", maxLegs: 3 });
     expect(r.search?.outcome).toBe("found");
     expect(r.search?.legs).toEqual([]);
     expect(r.search?.reason).toMatch(/right here/);
@@ -45,7 +45,7 @@ describe("ORW-1135/1136 act-first search commit", () => {
     t.s.movePlayer("bedroom-c");
     t.p.live.beds = { owner: { ...(t.p.live.beds?.owner ?? {}), [t.x]: "bedroom-c#s1" }, claims: t.p.live.beds?.claims ?? [] };
     t.p.presence.set(t.x, "kitchen");
-    const r = t.s.resolvePlayerMove({ text: `I look for ${t.first}.`, maxLegs: 3 });
+    const r = t.s.resolvePlayerMove({ text: `I look for ${t.first}.`, search: { who: t.x }, decidedBy: "reading", maxLegs: 3 });
     expect(r.search?.legs).toEqual([]);
     expect(r.search?.reason).toMatch(/bed is in this room/);
     expect(r.playerMove).toBeNull();
@@ -57,15 +57,5 @@ describe("ORW-1135/1136 act-first search commit", () => {
     t.s.movePlayer("bedroom-c");
     t.p.presence.set(t.x, "bedroom-c");
     expect(t.s.resolvePlayerMove({ text: `I look for ${t.first}.` }).search).toBeUndefined();
-  });
-});
-
-import { parseSearchIntent } from "../../src/engine/playerMoveIntent";
-
-describe("ORW-1135 the ordinary parser: a question about a bed is not a search", () => {
-  it("where X sleeps or whose bed is not a search; where is X still is", () => {
-    for (const q of ["Where is Dana sleeping tonight?", "Where is Dana's bed?", "so where is Dana going to sleep", "Where is Dana sleeping?"]) expect(parseSearchIntent(q, "bedroom-c"), q).toBeNull();
-    expect(parseSearchIntent("Where is Dana?", "bedroom-c")).toBe("dana");
-    expect(parseSearchIntent("I look for Dana.", "bedroom-c")).toBe("dana");
   });
 });

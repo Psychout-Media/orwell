@@ -60,7 +60,7 @@ function start() {
       clock.atSearch = p.live.nightDepth; // the clock as the message's own step left it, just before the search walks
       others.forEach((id) => p.presence.set(id, PARK));
       p.presence.set(x, script[0]!); // the turn's own tick re-seats the house; the target stands where the plan puts them as the search begins
-      return s.resolvePlayerMove({ text });
+      return s.resolvePlayerMove({ text, search: { who: x }, decidedBy: "reading" }); // ORW-1300: the turn's reading names the target by id; the words are not read
     },
   };
 }
@@ -95,14 +95,6 @@ describe("ORW-934 searching for a houseguest plays out leg by leg", () => {
     expectNoTeleport("living-room", r.search!.legs, t.p.presence.get(t.p.house.player.id)!);
     const state = t.s.getGameState() as { playerSearch?: { legs: unknown[] } } | null;
     expect(state?.playerSearch?.legs).toHaveLength(2); // the narrator is handed the same legs, on this message only
-  });
-
-  it("'where is X' commits the same search", () => {
-    const t = start();
-    t.plan(["bedroom-a"], "hallway");
-    const r = t.say(`Where is ${t.firstName}?`);
-    expect(r.search?.outcome).toBe("found");
-    expect(t.s.whereabouts()!.room).toBe("bedroom-a");
   });
 
   it("a stale tip is followed and the search CONTINUES (the player does not have to steer room by room)", () => {
