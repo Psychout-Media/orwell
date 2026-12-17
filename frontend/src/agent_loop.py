@@ -5203,7 +5203,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
         # ORW-988: the player confided something about themself. Only the closed `true` crosses, and never from a turn where a houseguest acted or the player only asked questions.
         own_secret = obj.get("ownSecret") is True and not actor and not _player_move_is_only_questions(last_user)
         promise = _validate_promise(obj.get("promise"), ids, valid)
-        if _reading_promised(owner, last_user):  # ORW-1294: the engine already disposed the player's own promise from the reading: this scene record never writes a second one (a houseguest's own promise is untouched)
+        if _reading_promised(owner, last_user) or _reading_read_message(owner, last_user):  # ORW-1294 / ORW-1069 slice 3: the engine already disposed the player's own promise from the reading: this scene record never writes a second one (a houseguest's own promise is untouched)
             if assurance and "from" not in assurance:
                 assurance = None
             if promise and "from" not in promise:
@@ -5309,6 +5309,19 @@ def _model_recorded_a_promise(tool_events) -> bool:
         if isinstance(a, dict) and (isinstance(a.get("assurance"), dict) or isinstance(a.get("promise"), dict)):
             return True
     return False
+
+
+def _reading_read_message(owner, text=None) -> bool:
+    """ORW-1069 slice 3: the turn reading was read for THIS message (a usable read, a promise or none). Its typed meaning decides whether the PLAYER promised, so the belts never write the player's own promise or
+    assurance on this message and no polarity / hedge / condition word list second-guesses it. A houseguest's own promise is untouched (the reading reads only the player's words). False when the reading is off or failed."""
+    try:
+        from src import reading_call as _rc
+        if not _rc.enabled():
+            return False
+        from src import reading_dispose as _rd
+        return _rd.read_decided(owner, text)
+    except Exception:  # failsoft-ok: the belts run as before
+        return False
 
 
 def _reading_promised(owner, text=None) -> bool:
