@@ -174,3 +174,15 @@ def test_corpus_row_178_is_a_wait_until_the_veto_competition_and_the_scorer_chec
     assert not corpus._wait_right(rows[178]["wait"], {"untilEvent": True, "event": "eviction"})
     assert not corpus._wait_right(rows[178]["wait"], {"minutes": 30})
     assert corpus._wait_right({"untilEvent": True}, {"untilEvent": True, "event": "eviction"})  # an unnamed label still accepts any event
+
+def test_source_ask_meaning_is_a_question_put_to_the_houseguest_never_a_telling():
+    """ORW-1678 dev source row 19: the player TELLING a houseguest what someone said (whoever it is about, and whatever that houseguest just told the player) is talk; source-ask is a question the player puts and waits on."""
+    from src import reading_call as rc
+    d = rc._SYSTEM
+    i = d.index("source-ask:")
+    d = d[i:i + 900]
+    assert "puts a question to a houseguest" in d and "waits for the houseguest to name a source" in d
+    assert "volunteering, reporting or passing on" in d and "when no houseguest has asked the player who told them, is talk, whoever it is said to, whoever it is about" in d
+    assert "answers a houseguest's question about who told THEM is source-answer, never talk" in d  # the guard: the answer case is not swallowed
+    k = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["kind"]["description"]
+    assert "put a question to a houseguest about who told them" in k and "with no houseguest having asked, is talk, not this" in k and "answering a houseguest's who-told-you is source-answer" in k
