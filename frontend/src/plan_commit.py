@@ -868,7 +868,7 @@ def loop_half(owner, session_id, tool_events: list, round_num: int, note_belt: C
         pledge = scene.get("pledge") if isinstance(scene.get("pledge"), dict) else {}
         try:
             from src import reading_call as _rc_pc, reading_dispose as _rd
-            if pledge and _rc_pc.enabled() and _rd.promise_took(owner):  # ORW-1294: the engine already disposed this message's promise from the reading: the plan's pledge never writes a second one
+            if pledge and _rc_pc.enabled() and (_rd.promise_took(owner) or _rd.read_decided(owner)):  # ORW-1294 / ORW-1069 slice 3: the reading was read for this message (its promise act, or none, decided): the plan's pledge never writes the player's promise
                 pledge = {}
         except Exception:  # failsoft-ok: the pledge rides as before
             pass

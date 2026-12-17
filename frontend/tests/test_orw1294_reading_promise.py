@@ -105,9 +105,36 @@ def test_the_belts_read_the_mark_only_with_the_reading_on_so_off_is_byte_identic
 def test_the_scene_belt_drops_only_the_players_own_promise_when_the_reading_took_it():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     src = open(os.path.join(here, "src", "agent_loop.py")).read()
-    i = src.index("if _reading_promised(owner, last_user):  # ORW-1294")
+    i = src.index("if _reading_promised(owner, last_user) or _reading_read_message(owner, last_user):  # ORW-1294")
     block = src[i:i + 500]
     assert 'assurance and "from" not in assurance' in block and 'promise and "from" not in promise' in block  # a houseguest's promise ("from" set) is untouched
     assert "and not _reading_promised(owner, _last_user_for_confide))  # ORW-1294" in src                    # the voiced-promise belt
     pc = open(os.path.join(here, "src", "plan_commit.py")).read()
-    assert "_rc_pc.enabled() and _rd.promise_took(owner)" in pc
+    assert "_rc_pc.enabled() and (_rd.promise_took(owner) or _rd.read_decided(owner))" in pc
+
+
+def test_a_usable_read_marks_the_message_so_the_reading_decides_the_players_promise_even_with_none_proposed(monkeypatch):
+    """ORW-1069 slice 3: the reading read this message and proposed no promise (a view, a hedge, a condition, a houseguest's words): the belts do not write the player's own promise from a word list."""
+    from src import agent_loop as al
+    monkeypatch.setattr(rc, "enabled", lambda: True)
+    assert rd.read_decided("u9", "I might maybe keep you") is False
+    asyncio.run(rd.dispose_before_narrator("I might maybe keep you", "u9", None, reading={"outcome": "read", "proposals": [{"kind": "talk", "targets": {"ids": []}}]}, engine=_Engine()))
+    assert rd.read_decided("u9", "I might maybe keep you") is True and rd.read_decided("u9", "another message") is False
+    assert al._reading_read_message("u9", "I might maybe keep you") is True
+    monkeypatch.setattr(rc, "enabled", lambda: False)
+    assert al._reading_read_message("u9", "I might maybe keep you") is False  # reading off: every belt runs as before
+    asyncio.run(rd.dispose_before_narrator("", "u9", None))
+    assert rd.read_decided("u9") is False  # a new message clears it
+    monkeypatch.setattr(rc, "enabled", lambda: True)
+    asyncio.run(rd.dispose_before_narrator("hello", "u10", None, reading={"outcome": "fallback:timeout", "proposals": []}, engine=_Engine()))
+    assert rd.read_decided("u10") is False  # a failed read decided nothing: the belts and their word lists stand
+
+
+def test_an_empty_reading_judged_nothing_so_the_belts_still_back_fill_the_players_promise(monkeypatch):
+    """ORW-860 playtest bug guard: a reading that came back with no proposals at all (dev corpus promise row 108, fallback:empty) must not stand the promise belts down."""
+    monkeypatch.setattr(rc, "enabled", lambda: True)
+    for n, res in enumerate(({"outcome": "fallback:empty", "proposals": []}, {"outcome": "read", "proposals": []}, {"outcome": "read"})):
+        asyncio.run(rd.dispose_before_narrator("I promise I will keep you safe", f"ue{n}", None, reading=res, engine=_Engine()))
+        assert rd.read_decided(f"ue{n}") is False, res
+    asyncio.run(rd.dispose_before_narrator("I promise I will keep you safe", "ue9", None, reading={"outcome": "read", "proposals": [{"kind": "talk", "targets": {"ids": []}}]}, engine=_Engine()))
+    assert rd.read_decided("ue9") is True  # a real read that proposed only talk did judge
