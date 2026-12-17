@@ -1811,6 +1811,7 @@ export class GameSessionAdapter implements GameSession {
       }
       this.recordRoomMove(d.id, this.presence.get(d.id), to, d.cause.category, kindForSource(d.cause.source));
       this.applyNpcMove(d.id, to, false, d.bare === true);
+      if (d.cause.source === "plan-walk") this.landDeferredEntrance(d.id, to); // ORW-1629
       this.deferredStats.fired++;
       const nowH = this.inGameAbsHour();
       if (d.queuedMin !== undefined && nowH !== undefined) { const w = Math.max(0, Math.round(nowH * 60) - d.queuedMin); this.deferredStats.waitMinutesTotal += w; this.deferredStats.waitMinutesMax = Math.max(this.deferredStats.waitMinutesMax, w); }
@@ -9658,6 +9659,7 @@ export class GameSessionAdapter implements GameSession {
       const tethered = this.tetheredIds();
       const keep: string[] = []; // a houseguest who cannot come in THIS stretch (asleep, away, a closed door, busy) waits for the next; only one who already joined or spoke outside is dropped
       const queue = [...hold.deferred];
+      entered = queue.some((id) => this.entranceQueued(id as EntityId, h.room)); // ORW-1629: a visitor already on the way is this stretch's entrance; queuing them again would restart their wait
       for (let k = 0; k < queue.length; k++) {
         const id = queue[k]! as EntityId;
         if (entered) { keep.push(id); continue; }
@@ -9668,8 +9670,8 @@ export class GameSessionAdapter implements GameSession {
         entered = true;
         hold.deferredAt = now; // ORW-1535: this stretch's entrance is spent: no break-in in the same stretch
         if (this.engineMoveNpc(id, h.room, { category: "routine-personality", source: "plan-walk" })) out.push({ id, from, to: h.room });
-        if (out.some((m) => m.id === id) || this.deferredRoomMoves.some((d) => d.id === id)) this.raiseDeferredApproach(id); // ORW-1629: in, or queued to arrive at the next settle
-        else keep.push(id); // ORW-1629: refused outright (a summons, a closed door), not queued: the visitor waits for the next stretch instead of being forgotten
+        if (out.some((m) => m.id === id)) this.raiseDeferredApproach(id); // ORW-1629: in: only an entrance that lands raises what they came for
+        else keep.push(id); // ORW-1629: queued (it lands in `flushDeferredRoomMoves`, or is dropped there and they wait on) or refused outright: still held, nothing raised for a visit that has not happened
       }
       hold.deferred = keep;
       if (hold.deferredApproach) for (const k of Object.keys(hold.deferredApproach)) if (!keep.includes(k)) delete hold.deferredApproach[k];
@@ -10679,6 +10681,18 @@ export class GameSessionAdapter implements GameSession {
     }
     if (p.nightOwl && !(this.awakeNow()?.has(house.player.id) ?? false)) return true;
     return false;
+  }
+  /** ORW-1629: a held-back visitor's entrance is waiting in the move queue. */
+  private entranceQueued(id: EntityId, room: Room): boolean {
+    return this.deferredRoomMoves.some((d) => d.id === id && d.to === room && d.cause.source === "plan-walk");
+  }
+  /** ORW-1629: a queued entrance landed: the visitor is no longer held, and what they came for is raised now. */
+  private landDeferredEntrance(id: EntityId, to: Room): void {
+    const hold = this.live?.talkHold;
+    if (!hold || hold.room !== to || !hold.deferred?.includes(id)) return;
+    hold.deferred = hold.deferred.filter((x) => x !== id);
+    hold.deferredAt = this.absHour();
+    this.raiseDeferredApproach(id);
   }
   /** ORW-1629: a deferred houseguest has come in: raise the approach their held-back plan carried, as the stretch would have (goal approach, aimed step, the saved line), now that they stand in the room. */
   private raiseDeferredApproach(id: EntityId): void {
