@@ -67,6 +67,17 @@ describe("ORW-1629: a delayed visitor still arrives with its question", () => {
     sess.desireApproach = () => ({ npc: visitor, desire: g.desire });
     sess.advanceClockPerConversation();
     expect(sess.live.interruption).toMatchObject({ npc: visitor, say: { kind: "plant" } });
+
+    // ORW-1671: the saved line is only the plan; what the player is handed is the TELLING. Assert tellAimedSpeech's result (a told claim with its closed fields, no truth or intent), and that the line is consumed once.
+    sess.live.playedGame = true; // a played game: the told claim is only recorded once the player has played (claimsToPlayerOn)
+    const third = sess.house.npcs[4].id as string; // a lie needs no held belief: the plan is a planted untruth about a third houseguest
+    sess.live.interruption.say = { ...sess.live.interruption.say, truthful: false, about: third };
+    const told = sess.tellAimedSpeech(visitor);
+    expect(told, "the aimed step is told when the houseguest steps up").toBeDefined();
+    expect(told).toMatchObject({ kind: expect.any(String), subject: expect.any(String), certainty: expect.anything() });
+    expect(Object.keys(told)).not.toEqual(expect.arrayContaining(["truthful"]));
+    expect(sess.live.interruption?.say, "consumed: the line is told once").toBeUndefined();
+    expect(sess.tellAimedSpeech(visitor), "and not told twice").toBeUndefined();
   }, 120_000);
   it("a visitor whose goal's target left the house while they waited arrives with no question", async () => {
     const { sess, visitor, room } = await stage("orw1629-stale-target", (s, { goal }) => { const target = s.house.npcs[3].id as string; goal.target = target; s.presence.delete(target); s.presenceBase?.delete(target); expect(s.live.talkHold, "the talk itself still stands").toBeTruthy(); });
