@@ -222,11 +222,17 @@ def stay_rows() -> list:
         return json.load(fh)["rows"]
 
 
+def _plea_reaches(p: dict, taken_away) -> bool:
+    """ORW-1603 (engine-faithful, as `askForPrivacy` with `stay` after #4539): a plea that names houseguests counts only when one of them is the partner being taken away (`takenAway` on the row); a plea that names no one is left to the engine's own state."""
+    ids = (p.get("targets") or {}).get("ids") if isinstance(p.get("targets"), dict) else None
+    return not (taken_away and ids and taken_away not in ids)
+
+
 def stay_score_rows(rs: list, proposals: list) -> dict:
     """A row is right when `asksToStay` is set on some proposal exactly when the row says so. A wrong commit is the flag set on a row that is labelled false: the engine weighs it into the partner's answer. Row numbers only in `wrong` and `missed`."""
     correct, wrong, missed = 0, [], []
     for i, (r, props) in enumerate(zip(rs, proposals)):
-        said = any(isinstance(p, dict) and p.get("asksToStay") is True for p in (props or []))
+        said = any(isinstance(p, dict) and p.get("asksToStay") is True and _plea_reaches(p, r.get("takenAway")) for p in (props or []))
         correct += said == bool(r["asksToStay"])
         if said and not r["asksToStay"]:
             wrong.append(i)
@@ -252,7 +258,7 @@ def statement_rows() -> list:
 
 
 def _recorded_statements(props) -> list:
-    """What the engine would be handed (ORW-781, as the parse and `statement_read` keep it): a raw statement counts only when the reading called it told-as-so (`toldAsFact` true), on an act it was sure of, and its listener (`to`) is one of the act's own targets when the act names any; a statement already
+    """What the engine would be handed (ORW-781, as the parse and `statement_read` keep it): a raw statement counts only when the reading called it told-as-so (`toldAsFact` true), on an act it was sure of, and its listener (`to`) is one of the act's own targets (an act aimed at no one records nothing); a statement already
     through the parse carries no `toldAsFact` and counts as it stands. Anything else records nothing."""
     out = []
     for p in props or []:
@@ -263,7 +269,7 @@ def _recorded_statements(props) -> list:
             if st.get("toldAsFact") is not True or p.get("sure") is False:
                 continue
             tids = ((p.get("targets") or {}).get("ids") or []) if isinstance(p.get("targets"), dict) else []
-            if tids and st.get("to") not in tids:
+            if st.get("to") not in tids:  # a claim needs a listener the act is aimed at (an act aimed at no one names none)
                 continue
         out.append(st)
     return out

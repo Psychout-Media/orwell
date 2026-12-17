@@ -24,6 +24,7 @@ _NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie"
 #: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,
 #: so one promise is never decided twice. Cleared at the start of each message's reading.
 _PROMISE_TOOK: dict = {}
+_READ_OK: dict = {}  # ORW-1069 slice 3: user -> the message key the reading read this turn (any outcome of a usable read, a promise or none): the reading's meaning decides the player's own promise
 #: ORW-781: the claim the reading found the player TELLING in the current message ({msg key, statement}); the scene record (the model's own, or the belt's) carries it to the engine, which decides whether it was true. Replaced each message.
 _STATEMENT_READ: dict = {}
 
@@ -53,6 +54,13 @@ def statement_read(user: Optional[str], withIds: Any = None) -> Optional[dict]:
 
 def _msg_key(text: Any) -> str:
     return " ".join(str(text or "").split())[:400]
+
+
+def read_decided(user: Optional[str], text: Any = None) -> bool:
+    """True when the turn reading was read for THIS message (a usable read, whether or not it proposed a promise): the reading's own typed meaning (what, voiced, conditional, sure) already decided whether the player promised, so no word list second-guesses it.
+    False when the reading is off, failed or timed out, so every belt behaves as before."""
+    got = _READ_OK.get(user or "default")
+    return got is not None and (text is None or got == _msg_key(text))
 
 
 def promise_took(user: Optional[str], text: Any = None) -> bool:
@@ -687,6 +695,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
 async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str], *, sess: Any, previous_reply: Optional[str], engine: Any, reading: Optional[dict], call: Any) -> bool:
     try:
         _PROMISE_TOOK.pop(user or "default", None)  # ORW-1294: a new message ends last message's promise verdict, even when this one returns early
+        _READ_OK.pop(user or "default", None)  # ORW-1069: and the mark that the reading was read
         _ASK_TOOK.pop(user or "default", None)  # ORW-1293
         from src import reading_intents as ri
         ri.clear(user)  # ORW-1300: and its invite / call-over / wait verdict
@@ -697,6 +706,8 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         res = reading if reading is not None else await reading_turn.read_before_narrator(text, user, client_msg_id, sess=sess, previous_reply=previous_reply, call=call, engine=engine)
         if not isinstance(res, dict) or res.get("outcome") != "read":
             return False  # nothing read, or the call failed: the turn proceeds as it always did
+        if isinstance(res.get("proposals"), list) and res["proposals"]:
+            _READ_OK[user or "default"] = _msg_key(text)  # a real read: its promise act, or the lack of one, decides the player's own promise. An empty reading (no proposals at all) judged nothing: the belts still back-fill, as for a failed read
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]
         key = user or "default"

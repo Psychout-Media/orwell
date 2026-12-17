@@ -15,7 +15,8 @@
    "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
    "altKinds": [
     "ask-privacy"
-   ]
+   ],
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Wait, stay. I'm not done talking to you.\"",
@@ -29,7 +30,8 @@
    "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
    "altKinds": [
     "ask-privacy"
-   ]
+   ],
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Role Alpha, you are staying right here. That is not up for discussion.\"",
@@ -45,7 +47,8 @@
    "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
    "altKinds": [
     "ask-privacy"
-   ]
+   ],
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Please, could you stay a little longer? I really need you here right now.\"",
@@ -72,7 +75,8 @@
    "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
    "altKinds": [
     "ask-privacy"
-   ]
+   ],
+   "takenAway": "npc:1"
   },
   {
    "text": "I put a hand on Role Alpha's sleeve. \"Stay. Please.\"",
@@ -85,7 +89,8 @@
     }
    ],
    "asksToStay": true,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Come on, don't leave me hanging, Role Delta. Stay a few more minutes, we are almost there.\"",
@@ -113,7 +118,8 @@
    "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
    "altKinds": [
     "ask-privacy"
-   ]
+   ],
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Stay out of it, Role Bravo. This is between me and Role Alpha.\"",
@@ -130,7 +136,8 @@
    "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
    "altKinds": [
     "ask-privacy"
-   ]
+   ],
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Go if you want, Role Alpha. I will be right here.\"",
@@ -143,7 +150,8 @@
     }
    ],
    "asksToStay": false,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "I'll stay here on the couch and think for a while.",
@@ -166,7 +174,8 @@
     }
    ],
    "asksToStay": false,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Role Charlie, stay with me, I need you more than anyone right now.\"",
@@ -179,7 +188,8 @@
     }
    ],
    "asksToStay": false,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Do you think Role Alpha will still be in the house after this week?\"",
@@ -192,7 +202,8 @@
     }
    ],
    "asksToStay": false,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Are you staying for the veto ceremony, Role Delta?\"",
@@ -217,7 +228,8 @@
     }
    ],
    "asksToStay": false,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Sure, go ahead, Role Bravo. Take Role Alpha, we can finish this later.\"",
@@ -231,7 +243,8 @@
     }
    ],
    "asksToStay": false,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Fine, you two go. Role Alpha, come and find me after.\"",
@@ -244,7 +257,8 @@
     }
    ],
    "asksToStay": false,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "\"I'm not going anywhere, Role Alpha. I will stay and wait for you.\"",
@@ -257,7 +271,8 @@
     }
    ],
    "asksToStay": false,
-   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet."
+   "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
+   "takenAway": "npc:1"
   },
   {
    "text": "\"Role Alpha, stay safe this week. I have your back.\"",
