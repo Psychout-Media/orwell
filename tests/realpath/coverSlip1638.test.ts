@@ -23,7 +23,7 @@ const askLiars = async (s: Stop): Promise<boolean> => {
     asked.add(c.id);
     const name = (s.sess.house.npcs as Array<{ id: string; name: string }>).find((n) => n.id === c.speaker)?.name;
     if (!name) continue;
-    await s.call("resolvePlayerMove", { text: `${name}, who told you that?` });
+    await s.call("resolvePlayerMove", { text: `${name}, who told you that?`, source: { kind: "ask", who: [c.speaker] } });
     if (((live.coverSlips ?? []) as string[]).length > 0) return true;
   }
   return narrateALie(s);
@@ -48,7 +48,7 @@ const narrateALie = async (s: Stop): Promise<boolean> => {
   const lie = ((live.claims?.items ?? []) as Array<{ id: string; speaker: string; listener: string; intent?: string; isTrue?: boolean }>)
     .find((c) => !before.has(c.id) && c.speaker === speaker.id && c.listener === PLAYER && c.intent === "mislead" && c.isTrue === false);
   if (!lie) return false; // true, or the speaker believes it: not a lie
-  await s.call("resolvePlayerMove", { text: `${speaker.name}, who told you that?` });
+  await s.call("resolvePlayerMove", { text: `${speaker.name}, who told you that?`, source: { kind: "ask", who: [speaker.id] } });
   return ((live.coverSlips ?? []) as string[]).length > 0;
 };
 
@@ -65,7 +65,7 @@ describe("a liar's cover slips when the player asks who told them (played)", () 
     const room = at.sess.presence.get(claim.speaker);
     if (room && room !== at.sess.presence.get(PLAYER)) await at.call("moveTo", { room });
     const before = slips(at).length;
-    await at.call("resolvePlayerMove", { text: `${name}, who told you that?` });
+    await at.call("resolvePlayerMove", { text: `${name}, who told you that?`, source: { kind: "ask", who: [claim.speaker] } });
     expect(slips(at).filter((x) => x === id), "a repeat question about the same lie records nothing more").toHaveLength(1);
     expect(slips(at).length).toBeGreaterThanOrEqual(before);
   }, 1_800_000);
