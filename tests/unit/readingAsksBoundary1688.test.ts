@@ -34,7 +34,7 @@ async function game(user: string, seed: number) {
   await mcp.callTool("noteMessage", { messageId: "settle" });
   const npcs = (s as unknown as { house: { npcs: { id: string }[] } }).house.npcs.map((n) => n.id);
   const roomOf = (id: string): string | undefined => (s as unknown as { presence: Map<string, string> }).presence.get(id);
-  const ask = async (args: Record<string, unknown>) => (await mcp.callTool("resolvePlayerMove", { decidedBy: "reading", ...args })) as ResolvePlayerMoveResult;
+  const ask = async (args: Record<string, unknown>) => (await mcp.callTool("resolvePlayerMove", args)) as ResolvePlayerMoveResult;
   return { s, mcp, live, npcs, roomOf, ask };
 }
 
@@ -128,7 +128,6 @@ describe("ORW-1300 typed bed swap and near through McpServer.callTool", () => {
     for (const bed of ["swap", {}, { kind: "swap" }, { kind: "near", who: "" }, { kind: "near", who: 4 }, { kind: "steal", who }, null]) {
       await expect(g.ask({ text: "x", bed }), JSON.stringify(bed)).rejects.toThrow(/bed/);
     }
-    await expect(g.ask({ text: "x", bed: { kind: "swap", who }, decidedBy: "words" })).rejects.toThrow(/decidedBy/);
     expect(JSON.stringify(g.live.beds!.owner)).toBe(before);
   });
 });

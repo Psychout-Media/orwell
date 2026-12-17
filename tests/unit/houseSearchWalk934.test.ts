@@ -60,7 +60,7 @@ function start() {
       clock.atSearch = p.live.nightDepth; // the clock as the message's own step left it, just before the search walks
       others.forEach((id) => p.presence.set(id, PARK));
       p.presence.set(x, script[0]!); // the turn's own tick re-seats the house; the target stands where the plan puts them as the search begins
-      return s.resolvePlayerMove({ text, search: { who: x }, decidedBy: "reading" }); // ORW-1300: the turn's reading names the target by id; the words are not read
+      return s.resolvePlayerMove({ text, search: { who: x } }); // ORW-1300: the turn's reading names the target by id; the words are not read
     },
   };
 }

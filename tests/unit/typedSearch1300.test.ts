@@ -16,12 +16,12 @@ describe("ORW-1300 typed search", () => {
   it("a typed search walks to a living houseguest whatever the words say", () => {
     const s = started(41);
     const id = npcIds(s)[0]!;
-    const r = s.resolvePlayerMove({ text: "hmm", search: { who: id }, skip: ["move", "bed"], decidedBy: "reading", maxLegs: 6 });
+    const r = s.resolvePlayerMove({ text: "hmm", search: { who: id }, skip: ["move", "bed"], maxLegs: 6 });
     expect(r.search?.target?.id).toBe(id);
   });
   it("an unknown id searches for nothing", () => {
     const s = started(42);
-    const r = s.resolvePlayerMove({ text: "hmm", search: { who: "npc:999" }, skip: ["move", "bed"], decidedBy: "reading" });
+    const r = s.resolvePlayerMove({ text: "hmm", search: { who: "npc:999" }, skip: ["move", "bed"] });
     expect(r.search).toBeUndefined();
   });
 });
