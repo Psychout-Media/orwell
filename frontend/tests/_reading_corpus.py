@@ -71,6 +71,25 @@ def _matches(proposals: list, row: dict) -> bool:
     return want.get("room") is None or (got.get("targets") or {}).get("room") == want["room"]
 
 
+
+_ACT_FIELDS = ("kind", "private", "privateAbout", "statement", "promise", "asksToStay", "declined", "socialKind", "dealKind", "offerAnswer", "unsure")
+
+
+def _wrong_acts(proposals: list, wrong: list) -> dict:
+    """ORW-1604: for each wrong-commit row, the act the reading returned (kind, target ids and the typed fields), so a re-run needs no second round to see what was read. These are the fixture rows' own lines, never player text: row number -> the acts."""
+    out = {}
+    for i in wrong:
+        acts = []
+        for p in (proposals[i] if i < len(proposals) else None) or []:
+            if isinstance(p, dict):
+                act = {k: p[k] for k in _ACT_FIELDS if p.get(k) not in (None, "", False)}
+                ids = (p.get("targets") or {}).get("ids") if isinstance(p.get("targets"), dict) else None
+                if ids:
+                    act["ids"] = list(ids)
+                acts.append(act)
+        out[i] = acts
+    return out
+
 def score(read) -> dict:
     """`read(row) -> proposals`. Returns {n, correct, rate, wrongCommits}: a wrong commit is a committing kind proposed where the label's first act is a different kind or room."""
     rs = rows()
@@ -185,7 +204,7 @@ def social_score_rows(rs: list, proposals: list) -> dict:
         correct += ok
         if any(_is_social(p) and not (p.get("kind") == want["kind"] and (want.get("socialKind") is None or p.get("socialKind") == want["socialKind"])) for p in props):
             wrong.append(i)
-    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong}
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong)}
 
 
 def social_score(read) -> dict:
@@ -213,7 +232,7 @@ def stay_score_rows(rs: list, proposals: list) -> dict:
             wrong.append(i)
         elif r["asksToStay"] and not said:
             missed.append(i)
-    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
 
 
 def stay_score(read) -> dict:
@@ -246,7 +265,7 @@ def statement_score_rows(rs: list, proposals: list) -> dict:
             wrong.append(i)
         elif want and not said:
             missed.append(i)
-    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
 
 
 def statement_score(read) -> dict:
@@ -299,7 +318,7 @@ def promise_score_rows(rs: list, proposals: list) -> dict:
             wrong.append(i)
         elif said is None and want is not None:
             missed.append(i)
-    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
 
 
 def promise_score(read) -> dict:
@@ -327,7 +346,7 @@ def about_score_rows(rs: list, proposals: list) -> dict:
             wrong.append(i)
         elif want and not said:
             missed.append(i)
-    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
 
 
 SOURCE_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1678_source.json")
@@ -367,7 +386,7 @@ def source_score_rows(rs: list, proposals: list) -> dict:
             wrong.append(i)
         elif said is None and want is not None:
             missed.append(i)
-    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "missed": missed}
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
 
 
 def source_score(read) -> dict:
