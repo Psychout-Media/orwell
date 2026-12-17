@@ -5293,18 +5293,8 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
         return False
 
 
-# ORW-860: a promise typed on a turn the MODEL recorded itself. The scene belt (`_auto_record_scene`) runs only when the model recorded nothing, and the model's own recordInteraction seldom carries
-# the optional `assurance` / `promise`, so a casual promise on such a turn reached no ledger and no later decision. This belt reads the player's OWN typed words and writes the promise through the
-# same closed-set door, as a content-only scene (no `kind`, no consequence: the model's scene already folded its relationship impact, so nothing folds twice).
-_PROMISE_COMMIT_RE = re.compile(
-    r"\b(?:i(?:'ll| will| won't| will not| shall not| promise| swear| vow| guarantee)|i(?:'m| am) (?:with|not (?:going|gonna)|going to|gonna)|you(?:'re| are) (?:safe|good)|you(?:'ve| have) (?:got )?my|"
-    r"(?:got|have) your back|count on me|my word|on my (?:life|honou?r)|never (?:put|nominate|vote|evict|touch))", re.I)
-
-
-def _player_message_commits(msg) -> bool:
-    """Cheap pre-filter for the promise back-fill: the player's own words hold a first-person commitment form. It only decides whether the extraction call is worth making; the model reading
-    the words and the engine's closed set decide everything else."""
-    return bool(isinstance(msg, str) and msg.strip() and _PROMISE_COMMIT_RE.search(msg))
+# ORW-860 / ORW-899: a promise typed on a turn the MODEL recorded itself. The after-reply back-fill and its regex pre-filter are gone (ORW-899 slice 2); the reading's typed promise and the engine's own rule dispose it.
+# This detector remains for the callers that ask whether the model's own recordInteraction already carried one.
 
 
 def _model_recorded_a_promise(tool_events) -> bool:

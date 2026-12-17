@@ -542,9 +542,6 @@ def _pledge(raw: Any, text: str, view: dict, scene_ids: list, known: set, named:
     ids = list(scene_ids or [])
     if not ids:
         return None
-    if not al._player_message_commits(text):
-        codes.append("pledge-no-commit-words")
-        return None
     if any(i in _earshot_out(view) for i in ids):
         codes.append("pledge-out-of-earshot")
         return None
