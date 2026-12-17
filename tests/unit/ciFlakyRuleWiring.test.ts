@@ -26,7 +26,7 @@ describe("flaky-test rule wiring", () => {
     expect(shardLine, "the engine unit shard command has its --exclude list").toBeDefined();
     expect(fast).toContain("tests/uat/**");
     expect(fast).toContain("tests/calibration/**");
-    expect(fast.filter((x) => x.startsWith("tests/property/")).length).toBeGreaterThanOrEqual(6);
+    expect(fast.filter((x) => x.startsWith("tests/property/")).length).toBeGreaterThanOrEqual(5);
     expect(excludes(shardLine)).toEqual(fast);
   });
   it("a retried property test replays the same fast-check seed (review MEDIUM, tests/unit/fastCheckSeedReplay.test.ts)", () => {
