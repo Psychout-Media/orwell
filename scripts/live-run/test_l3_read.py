@@ -64,7 +64,7 @@ def test_unmeasurable_gates_say_so_and_cards_without_a_number_are_hand_checks(tm
     cards = tmp_path / "cards.md"
     cards.write_text("- ORW-22: each stop kind shown\n- ORW-1306: stitch gate\nnot a card line\n")
     rc, rep, out = run(tmp_path, season(tmp_path), cards)
-    assert [h["card"] for h in rep["handChecks"]] == ["ORW-22"]
+    assert [h["card"] for h in rep["handChecks"] if h["card"] not in l3.HAND_ALSO] == ["ORW-22"]
     assert status(rep, "ORW-555") == ["n/a"] and status(rep, "ORW-1535") == ["n/a"]
     assert "Hand checks" in (out / "l3-report.md").read_text()
 
@@ -85,8 +85,8 @@ def test_token_curve_and_cache_from_the_model_call_archive(tmp_path):
 
 def test_the_report_carries_no_text_fields(tmp_path):
     rc, rep, out = run(tmp_path, season(tmp_path))
-    blob = (out / "l3-report.json").read_text()
-    assert '"content"' not in blob and '"text"' not in blob.replace('"handChecks"', "")
+    blob = json.dumps({k: v for k, v in rep.items() if k != "handChecks"})   # the hand-check lines are the cards' own text
+    assert '"content"' not in blob and '"text"' not in blob
 
 
 def test_what_fired_markers_are_read_by_name_from_both_shapes(tmp_path):
@@ -129,3 +129,184 @@ def test_a_season_that_never_played_the_touch_says_so(tmp_path):
     rep = json.loads((out / "l3-report.json").read_text())
     assert rep["touchProbe"] == {"played": False} and "never played" in (out / "touch-read.md").read_text()
     assert any("never played" in h["text"] for h in rep["handChecks"])
+
+
+# ---- the owed-number gates (ORW-1561, 1590, 554, 1536, 1531, 1493, 1215, 781, 52, 1611) ----
+import hashlib  # noqa: E402
+
+
+def _sidof(s):
+    return hashlib.sha1(s.encode()).hexdigest()[:10]
+
+
+def _ttfw(tmp, waits, pre=True, toast_waits=()):
+    """A timing file in the file's own shape, one line per ledger row of season(): ts in seconds, the first rows' belts decide toast turns."""
+    lines = []
+    for i, w in enumerate(list(toast_waits) + list(waits)):
+        d = {"ts": 1000.0 + i, "sid": _sidof("s"), "ttfw_ms": 500, "whole_ms": w}
+        if pre:
+            d["pre_ms"] = 40
+        lines.append(d)
+    p = tmp / "ttfw.jsonl"
+    p.write_text("\n".join(json.dumps(d) for d in lines))
+    return p
+
+
+def _season_with_toasts(tmp, n_toast, n=60):
+    rows = []
+    for i in range(n):
+        b = {"premiere-arrival-pre-release": 1} if i < n_toast else {}
+        rows.append({"ts": 1_000_000 + i * 1000, "session": "s", "sentencesCut": 0, "counters": {"one-check-ran": 1}, "beltsFired": b})
+    fe = tmp / "fe"
+    fe.mkdir(exist_ok=True)
+    (fe / "orwell_sync_ledger.json").write_text(json.dumps({"user": rows}))
+    return fe
+
+
+def _wait(tmp, waits, toast_waits=(), pre=True, n_toast=0):
+    fe = _season_with_toasts(tmp, n_toast, n=len(waits) + len(toast_waits))
+    t = _ttfw(tmp, waits, pre, toast_waits)
+    out = tmp / "out"
+    l3.main(["--fe-data", str(fe), "--ttfw", str(t), "--out", str(out)])
+    return json.loads((out / "l3-report.json").read_text())
+
+
+def test_orw1561_wait_median_and_toast_turns(tmp_path):
+    rep = _wait(tmp_path, [6000] * 40, toast_waits=[15000] * 6, n_toast=6)
+    assert status(rep, "ORW-1561") == ["pass", "pass"]
+
+
+def test_orw1561_toast_gate_is_na_under_five_matched_toast_turns(tmp_path):
+    rep = _wait(tmp_path, [6000] * 40, toast_waits=[15000] * 4, n_toast=4)
+    g = [x for x in rep["gates"] if x["card"] == "ORW-1561" and "toast" in x["gate"]][0]
+    assert g["status"] == "n/a" and "4 MATCHED" in g["value"]
+
+
+def test_orw1561_planted_slow_median_and_slow_toasts_fail(tmp_path):
+    rep = _wait(tmp_path, [12000] * 40, toast_waits=[30000] * 6, n_toast=6)
+    assert status(rep, "ORW-1561") == ["FAIL", "FAIL"]
+
+
+def test_orw1561_old_timing_file_without_pre_ms_or_few_turns_is_not_a_pass(tmp_path):
+    d = tmp_path / "a"
+    d.mkdir()
+    assert status(_wait(d, [6000] * 40, pre=False), "ORW-1561") == ["n/a", "n/a"]
+    d = tmp_path / "b"
+    d.mkdir()
+    assert status(_wait(d, [6000] * 10), "ORW-1561") == ["FAIL", "n/a"]   # too few timed turns for the median: a fail, as the 1% gate floor does; no toast row: n/a
+
+
+def _ledger_files(tmp, faith_hit, cond_hit, n=30, rollup_in=None):
+    fe = tmp / "fe"
+    fe.mkdir(exist_ok=True)
+    ents = [{"callSite": "agent_loop.faith_check", "inputTokens": 1000, "cachedTokens": faith_hit, "calls": 1} for _ in range(n)]
+    ents += [{"callSite": "day-condense", "inputTokens": 1000, "cachedTokens": cond_hit, "calls": 1} for _ in range(n)]
+    (fe / "orwell_token_ledger.json").write_text(json.dumps({"user": ents}))
+    sites = {"a|m": 100000, "b|m": 90000, "c|m": 80000, "d|m": 70000, "e|m": 60000, "f|m": 10}
+    (fe / "orwell_token_ledger_rollup.json").write_text(json.dumps({"user": {"daily": {"2026-12-16": {k: {"inputTokens": v if rollup_in is None else v * rollup_in, "cacheHitTokens": v // 2} for k, v in sites.items()}}}}))
+    return fe
+
+
+def test_orw1590_cache_hits_pass_fail_and_na(tmp_path):
+    fe = _ledger_files(tmp_path, 900, 800)
+    assert [g["status"] for g in l3.token_ledger_gates(str(fe), None) if g["card"] == "ORW-1590"] == ["pass", "pass"]
+    fe = _ledger_files(tmp_path, 100, 0)           # still at the 12-08 figures (10%, 0%)
+    assert [g["status"] for g in l3.token_ledger_gates(str(fe), None) if g["card"] == "ORW-1590"] == ["FAIL", "FAIL"]
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert [g["status"] for g in l3.token_ledger_gates(str(empty), None) if g["card"] == "ORW-1590"] == ["n/a", "n/a"]
+
+
+def test_orw554_top_five_sites_and_report_against_provider_counts(tmp_path):
+    fe = _ledger_files(tmp_path, 900, 800)
+    arch = tmp_path / "io.jsonl"
+    arch.write_text("\n".join(json.dumps({"usage": {"input_tokens": 13300}}) for _ in range(30)))   # 399,000 against the roll-up's 400,010: 0.3% apart
+    g = {x["gate"]: x for x in l3.token_ledger_gates(str(fe), str(arch)) if x["card"] == "ORW-554"}
+    assert g["top five call sites and hit rates"]["status"] == "pass" and g["report input tokens against provider counts"]["status"] == "pass"
+    arch.write_text("\n".join(json.dumps({"usage": {"input_tokens": 16000}}) for _ in range(30)))   # 480,000: 17% apart
+    g = {x["gate"]: x for x in l3.token_ledger_gates(str(fe), str(arch)) if x["card"] == "ORW-554"}
+    assert g["report input tokens against provider counts"]["status"] == "FAIL"
+    g = {x["gate"]: x for x in l3.token_ledger_gates(str(fe), None) if x["card"] == "ORW-554"}
+    assert g["report input tokens against provider counts"]["status"] == "n/a"
+
+
+def _log(tmp, checks=60, rewrites=0, lag="", looks_failed=0, looks_fb=0, rewrite_result="rewritten"):
+    L = []
+    for i in range(checks):
+        rw = i < rewrites
+        L.append("INFO [one-check] findings=%d rules=a rewrite=%d result=%s check_ms=%d rewrite_ms=%d" % (1 if rw else 0, 1 if rw else 0, rewrite_result if rw else "pass", 1000 + i * 10, 2300 if rw else 0))
+    L += ["WARNING [loop-lag] the event loop was blocked 368 ms (guard 250 ms); held by: %s" % lag] if lag else []
+    L += ["INFO [orwell] turn line"] * 60 + ["INFO [cast-authoring] casting"]
+    L += ["INFO look check failed for x"] * looks_failed + ["INFO look-fallback for y"] * looks_fb
+    p = tmp / "fe.log"
+    p.write_text("\n".join(L))
+    return p
+
+
+def _rd(tmp, log, cut=False, pause=0):
+    fe = season(tmp, n=150, fault="cut" if cut else None)
+    if pause:
+        rows = json.loads((fe / "orwell_sync_ledger.json").read_text())["user"]
+        for r in rows[:pause]:
+            r["counters"]["one-check-pause"] = 1
+        (fe / "orwell_sync_ledger.json").write_text(json.dumps({"user": rows}))
+    out = tmp / "out"
+    l3.main(["--fe-data", str(fe), "--fe-log", str(log), "--out", str(out)])
+    return json.loads((out / "l3-report.json").read_text())
+
+
+def test_orw1536_check_and_rewrite_ms_percentiles_are_read_from_the_log(tmp_path):
+    rep = _rd(tmp_path, _log(tmp_path, rewrites=3))
+    v = {g["gate"]: g["value"] for g in rep["gates"] if g["card"] == "ORW-1536"}
+    assert v["check_ms p50, p95, max"].startswith("1300, 1570, 1590 ms over 60") and v["rewrite_ms p50, p95, max"].startswith("2300, 2300, 2300 ms over 3")
+    assert status(rep, "ORW-1536") == ["FAIL", "n/a"]   # p95 check_ms 1570 > the 1500 bar; rewrite_ms is reported only (Coordinator ruling 12-17)
+    q = tmp_path / "fast"
+    q.mkdir()
+    assert status(_rd(q, _log(q, checks=30, rewrites=2)), "ORW-1536") == ["pass", "n/a"]   # p95 1280 <= 1500
+    d = tmp_path / "none"
+    d.mkdir()
+    rep = _rd(d, _log(d, checks=0))
+    assert status(rep, "ORW-1536") == ["n/a"] and "no [one-check] line" in [g["value"] for g in rep["gates"] if g["card"] == "ORW-1536"][0]
+
+
+def test_orw1531_rewrite_rate_whole_reply_and_pauses(tmp_path):
+    rep = _rd(tmp_path, _log(tmp_path, rewrites=2))
+    assert status(rep, "ORW-1531") == ["pass", "pass", "pass"]
+    a = tmp_path / "a"; a.mkdir()
+    assert "FAIL" in status(_rd(a, _log(a, rewrites=10)), "ORW-1531", "under 5%")              # 10 of 60 rewritten
+    b = tmp_path / "b"; b.mkdir()
+    assert status(_rd(b, _log(b, rewrites=2), cut=True), "ORW-1531", "whole reply") == ["FAIL"]  # a sentence cut after a played rewrite
+    c = tmp_path / "c"; c.mkdir()
+    assert status(_rd(c, _log(c, rewrites=0)), "ORW-1531", "whole reply") == ["n/a"]            # no rewrite played: not a pass
+    d = tmp_path / "d"; d.mkdir()
+    assert status(_rd(d, _log(d), pause=20), "ORW-1531", "pause") == ["FAIL"]
+
+
+def test_orw1493_loop_lag_from_the_two_frames(tmp_path):
+    assert status(_rd(tmp_path, _log(tmp_path, lag="other_frame")), "ORW-1493") == ["pass"]
+    a = tmp_path / "a"; a.mkdir()
+    assert status(_rd(a, _log(a, lag="x <- _connect_stdio")), "ORW-1493") == ["FAIL"]
+    b = tmp_path / "b"; b.mkdir()
+    out = b / "out"
+    l3.main(["--fe-data", str(season(b)), "--out", str(out)])
+    assert status(json.loads((out / "l3-report.json").read_text()), "ORW-1493") == ["n/a"]      # no log given
+
+
+def test_orw1215_look_check_counts(tmp_path):
+    assert status(_rd(tmp_path, _log(tmp_path, looks_failed=2, looks_fb=1)), "ORW-1215") == ["pass"]
+    a = tmp_path / "a"; a.mkdir()
+    assert status(_rd(a, _log(a, looks_failed=24, looks_fb=15)), "ORW-1215") == ["FAIL"]
+
+
+def test_orw52_and_orw1611_pass_at_one_fired_and_zero_is_na_not_fail(tmp_path):
+    f = tmp_path / "wf.json"
+    f.write_text(json.dumps({"eventTypes": {"phrase-echo": 3}}))
+    g = {(x["card"], x["gate"]): x["status"] for x in l3.what_fired_gates(str(f))}
+    assert g[("ORW-52", "a second-hand holder picked the player's words")] == "pass" and g[("ORW-1611", "a feud back on its sore point")] == "n/a"
+    assert l3.what_fired_gates(None)[-1]["status"] == "n/a"
+
+
+def test_orw781_counts_are_reported_and_the_card_stays_a_hand_check(tmp_path):
+    rc, rep, out = run(tmp_path, season(tmp_path))
+    assert status(rep, "ORW-781") == ["n/a"] and "ORW-781" in [h["card"] for h in rep["handChecks"]]
+    assert {"ORW-52", "ORW-1611", "ORW-554", "ORW-1531"} <= {h["card"] for h in rep["handChecks"]}

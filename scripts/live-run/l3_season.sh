@@ -7,7 +7,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); KIT=${ORWELL_KIT:-$HERE/../rehearsal-kit}
 read_run() {  # RUN_DIR FE_DATA
   local out="$1/l3"; mkdir -p "$out"
-  python3 "$HERE/l3_read.py" --fe-data "$2" --llm-io "$2/llm-io.jsonl" ${L3_WHAT_FIRED:+--what-fired "$L3_WHAT_FIRED"} ${L3_CARDS:+--cards "$L3_CARDS"} $([ -f "$1/turns.jsonl" ] && echo --turns "$1/turns.jsonl") --out "$out"
+  python3 "$HERE/l3_read.py" --fe-data "$2" --llm-io "$2/llm-io.jsonl" $([ -f "$1/fe.log" ] && echo --fe-log "$1/fe.log") ${L3_WHAT_FIRED:+--what-fired "$L3_WHAT_FIRED"} ${L3_CARDS:+--cards "$L3_CARDS"} $([ -f "$1/turns.jsonl" ] && echo --turns "$1/turns.jsonl") --out "$out"
 }
 if [ "${1:-}" = "--read-only" ]; then
   RUN=${2:?run dir}; read_run "$RUN" "${L3_FE_DATA:-$RUN/frontend-data}"; exit $?

@@ -2,10 +2,10 @@
 """ORW-1299 and the played-season gates: ONE read of a played season, ONE report.
 
 Reads, never writes game state: the front end's sync ledger (the season's turn rows), the first-word timing file, the model-call archive (token curve and cache hit), and
-optionally the nightly what-fired report (a JSON file) and a card list. Standard library plus the accuracy report module (imported by path, as the doctor does).
+optionally the nightly what-fired report (a JSON file), the front end log (one-check timings, loop-lag lines, look-check counts) and a card list. The token ledger and its roll-up are read from the data dir. Standard library plus the accuracy report module (imported by path, as the doctor does).
 Counts and rates only: no text, no names, no orientation values. A card with no number here says "hand check" and keeps its own text.
 
-    python3 scripts/live-run/l3_read.py --fe-data DIR [--ttfw FILE] [--llm-io FILE] [--what-fired FILE] [--cards FILE] [--session ID] --out DIR
+    python3 scripts/live-run/l3_read.py --fe-data DIR [--ttfw FILE] [--llm-io FILE] [--what-fired FILE] [--fe-log FILE] [--cards FILE] [--session ID] --out DIR
 
 Exit 0 when every measured gate passes (hand checks are listed, never failed), 1 when any measured gate fails, 2 when there is nothing to read.
 Writes ``l3-report.md`` and ``l3-report.json`` into ``--out``.
@@ -13,6 +13,7 @@ Writes ``l3-report.md`` and ``l3-report.json`` into ``--out``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -32,6 +33,18 @@ TTFW_P50_MAX_MS = 7000        # ORW-1246/1249/1251: first word about 7 s
 BRIDGE_P50_MAX_MS = 8000      # ORW-910: the 8 s bar on the player's wait
 CACHE_HIT_MIN = 0.90          # ORW-555
 TOKEN_CURVE_MAX_GROWTH = 1.25  # ORW-1491: the last tenth of calls against the first, after the 60-row trim
+WAIT_P50_BASELINE_MS = 8600   # ORW-1561: the 12-08 reply wait median
+TOAST_WAIT_BASELINE_MS = 21000  # ORW-1561: the 12-08 wait on toast turns
+MIN_WAIT_TURNS = 30           # a median over fewer timed turns is not read (ORW-1561)
+MIN_TOAST_TURNS = 5           # ORW-1561: the toast-turn gate is n/a under 5 matched toast turns (Coordinator ruling 12-17)
+CHECK_P95_MAX_MS = 1500       # ORW-1536: the bar is p95 check_ms <= 1500 ms (Coordinator ruling 12-17); rewrite_ms is reported only
+MIN_RATE_TURNS = 50           # the held-per-turn floor the ledger itself uses (ORW-1531)
+PAUSE_MAX = 0.02              # ORW-1531: pause turns under the 2% alert
+CACHE_BASELINE = {"faith": 0.142, "condense": 0.0}  # ORW-1590: the 12-08 hit rates (14.2% and 0%)
+MIN_SITE_CALLS = 20
+TOKEN_REPORT_TOLERANCE = 0.05  # ORW-554: the report within 5% of the provider's counts
+LOOKS_FAILED_MAX, LOOKS_FALLBACK_MAX = 5, 3  # ORW-1215: look-check failures under 5, fallbacks under 3 for a cast of 15
+LOOP_LAG_FRAMES = ("setting_room_conflict", "_connect_stdio")  # ORW-1493
 
 
 def _load_acc():
@@ -177,6 +190,222 @@ def llm_io_gates(path: str | None) -> list[dict]:
             _gate("ORW-1491", "narration input tokens, last tenth vs first", last <= first * TOKEN_CURVE_MAX_GROWTH, "first tenth %d, last tenth %d (%.2fx) over %d calls" % (first, last, last / first if first else 0, len(ins)), "<= %.2fx, flat after the 60-row trim" % TOKEN_CURVE_MAX_GROWTH)]
 
 
+def _pctile(vals: list, q: float) -> int | None:
+    """Nearest-rank like the accuracy report: sorted[int(n*q)] (the median is sorted[n//2])."""
+    if not vals:
+        return None
+    v = sorted(vals)
+    return int(v[min(len(v) - 1, int(len(v) * q))])
+
+
+def _num(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _read_jsonl(path: str | None) -> list[dict]:
+    out: list[dict] = []
+    if not path or not os.path.exists(path):
+        return out
+    with open(path, "rb") as f:
+        for line in f:
+            try:
+                j = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(j, dict):
+                out.append(j)
+    return out
+
+
+def _sid(session: Any) -> str:
+    """The timing file's session key: the first ten hex of the SHA-1 of the session id (orwell_ttfw._hash)."""
+    return hashlib.sha1(str(session).encode("utf-8", "replace")).hexdigest()[:10]
+
+
+def wait_gates(rows: list, ttfw_path: str | None) -> list[dict]:
+    """ORW-1561: the reply wait counted from the player's message (``whole_ms``; #4211 adds the earlier part as ``pre_ms``), median over the season and over toast turns, against the 12-08
+    baseline (8.6 s, 21 s on toast turns). A toast turn is a ledger row with a ``premiere-arrival-*`` belt (the scheduled arrival/toast flow); its timing line is the same session's line stamped
+    nearest to the row (within 2 minutes). Counts and milliseconds only."""
+    bar1 = "median <= %d ms (12-08 baseline), >= %d timed turns" % (WAIT_P50_BASELINE_MS, MIN_WAIT_TURNS)
+    bar2 = "median <= %d ms (12-08 baseline), >= %d toast turns" % (TOAST_WAIT_BASELINE_MS, MIN_TOAST_TURNS)
+    lines = [d for d in _read_jsonl(ttfw_path) if _num(d.get("whole_ms")) and _num(d.get("ts"))]
+    stamps = [e["ts"] for e in rows if _num(e.get("ts"))]
+    if stamps:
+        lo, hi = min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60
+        lines = [d for d in lines if lo <= d["ts"] <= hi]
+    if not lines:
+        why = "no timing file" if not ttfw_path or not os.path.exists(ttfw_path) else "no timed turn inside the season's window"
+        return [_gate("ORW-1561", "reply wait from the message, median", None, why, bar1), _gate("ORW-1561", "reply wait on toast turns, median", None, why, bar2)]
+    with_pre = sum(1 for d in lines if _num(d.get("pre_ms")))
+    if not with_pre:
+        why = "%d timed turns but none carries pre_ms: the file predates #4211 (the clock starts at the narrator, not at the message)" % len(lines)
+        return [_gate("ORW-1561", "reply wait from the message, median", None, why, bar1), _gate("ORW-1561", "reply wait on toast turns, median", None, why, bar2)]
+    waits = [int(d["whole_ms"]) for d in lines]
+    p50 = _pctile(waits, 0.5)
+    g = [_gate("ORW-1561", "reply wait from the message, median", len(waits) >= MIN_WAIT_TURNS and p50 <= WAIT_P50_BASELINE_MS,
+               "p50 %s ms, p95 %s ms over %d timed turns (%d with pre_ms)" % (p50, _pctile(waits, 0.95), len(waits), with_pre), bar1)]
+    toast_rows = [e for e in rows if isinstance(e.get("beltsFired"), dict) and any(str(k).startswith("premiere-arrival-") for k in e["beltsFired"]) and _num(e.get("ts"))]
+    used: set = set()
+    toast_waits: list[int] = []
+    for e in toast_rows:
+        sid, best, bi = _sid(e.get("session")), None, None
+        for i, d in enumerate(lines):
+            if i in used or d.get("sid") != sid:
+                continue
+            dist = abs(d["ts"] - e["ts"] / 1000.0)
+            if dist <= 120 and (best is None or dist < best):
+                best, bi = dist, i
+        if bi is not None:
+            used.add(bi)
+            toast_waits.append(int(lines[bi]["whole_ms"]))
+    if not toast_rows:
+        g.append(_gate("ORW-1561", "reply wait on toast turns, median", None, "no toast turn in the ledger (no premiere-arrival belt row)", bar2))
+    else:
+        tp = _pctile(toast_waits, 0.5)
+        g.append(_gate("ORW-1561", "reply wait on toast turns, median", None if len(toast_waits) < MIN_TOAST_TURNS else tp <= TOAST_WAIT_BASELINE_MS,
+                       "p50 %s ms, max %s ms over %d MATCHED toast turns (of %d ledger toast rows; n/a under %d matched)" % (tp, max(toast_waits) if toast_waits else None, len(toast_waits), len(toast_rows), MIN_TOAST_TURNS), bar2))
+    return g
+
+
+def token_ledger_gates(fe_data: str, llm_io: str | None) -> list[dict]:
+    """ORW-1590 (cache hits at the faithfulness check and the day condenser) and ORW-554 (the cost report against the provider's own counts), from the token ledger and its roll-up."""
+    bar90 = "above the 12-08 figure (faithfulness check 14.2%, day condenser 0%); the card names no higher target"
+    lp = os.path.join(fe_data, "orwell_token_ledger.json")
+    ledger = []
+    if os.path.exists(lp):
+        try:
+            d = json.load(open(lp))
+            for b in (d.values() if isinstance(d, dict) else []):
+                ledger += [e for e in b if isinstance(e, dict)] if isinstance(b, list) else []
+        except (OSError, ValueError):
+            ledger = []
+    out: list[dict] = []
+    for key, label in (("faith", "faithfulness check"), ("condense", "day condenser")):
+        es = [e for e in ledger if key in str(e.get("callSite") or "")]
+        calls = sum(e["calls"] if _num(e.get("calls")) else 1 for e in es)
+        inp = sum(e["inputTokens"] for e in es if _num(e.get("inputTokens")))
+        hit = sum(e["cachedTokens"] for e in es if _num(e.get("cachedTokens")))
+        name = "cache hit rate: " + label
+        if not ledger:
+            out.append(_gate("ORW-1590", name, None, "no token ledger in the front-end data dir", bar90))
+        elif calls < MIN_SITE_CALLS or inp <= 0:
+            out.append(_gate("ORW-1590", name, None, "%d calls recorded at this site (needs %d+)" % (calls, MIN_SITE_CALLS), bar90))
+        else:
+            rate = hit / inp
+            out.append(_gate("ORW-1590", name, rate > CACHE_BASELINE[key], "%s of %d input tokens over %d calls (for information: ORW-555 asks 90%%)" % (_pct(rate), inp, calls), bar90))
+    # ORW-554: top five call sites by input, and the report's input total against the provider's counts as the model-call archive recorded them
+    roll_path = os.path.join(fe_data, "orwell_token_ledger_rollup.json")
+    sites: dict[str, list[int]] = {}
+    total_in = 0
+    try:
+        roll = json.load(open(roll_path)) if os.path.exists(roll_path) else {}
+    except (OSError, ValueError):
+        roll = {}
+    for u in (roll.values() if isinstance(roll, dict) else []):
+        daily = u.get("daily") if isinstance(u, dict) else None
+        for day in (daily.values() if isinstance(daily, dict) else []):
+            for rk, row in (day.items() if isinstance(day, dict) else []):
+                if isinstance(row, dict):
+                    site = str(rk).split("|")[0]
+                    a = sites.setdefault(site, [0, 0])
+                    a[0] += row["inputTokens"] if _num(row.get("inputTokens")) else 0
+                    a[1] += row["cacheHitTokens"] if _num(row.get("cacheHitTokens")) else 0
+                    total_in += row["inputTokens"] if _num(row.get("inputTokens")) else 0
+    bar_top = "top five call sites named with their hit rates (one real day)"
+    if not sites:
+        out.append(_gate("ORW-554", "top five call sites and hit rates", None, "no token roll-up in the front-end data dir", bar_top))
+    else:
+        top = sorted(sites.items(), key=lambda kv: -kv[1][0])[:5]
+        out.append(_gate("ORW-554", "top five call sites and hit rates", True if len(top) >= 5 else None, "; ".join("%s %s of %d" % (k, _pct(v[1] / v[0] if v[0] else None), v[0]) for k, v in top), bar_top))
+    bar_prov = "report within 5% of the provider's counts (here: the model-call archive's usage, summed)"
+    prov = 0
+    n_prov = 0
+    if llm_io and os.path.exists(llm_io):
+        for j in _read_jsonl(llm_io):
+            u = j.get("usage")
+            if isinstance(u, dict):
+                i = u.get("input_tokens", u.get("prompt_tokens"))
+                if _num(i) and i > 0:
+                    prov += int(i)
+                    n_prov += 1
+    if not sites or n_prov < MIN_SITE_CALLS:
+        out.append(_gate("ORW-554", "report input tokens against provider counts", None, "%d archived calls with usage, %d tokens in the roll-up" % (n_prov, total_in), bar_prov))
+    else:
+        dev = abs(total_in - prov) / prov
+        out.append(_gate("ORW-554", "report input tokens against provider counts", dev <= TOKEN_REPORT_TOLERANCE, "report %d vs archive %d input tokens (%.1f%% apart) over %d archived calls" % (total_in, prov, dev * 100, n_prov), bar_prov))
+    return out
+
+
+ONE_CHECK_RX = re.compile(r"\[one-check\] findings=(\d+) rules=\S* rewrite=(\d+) result=(\w+) check_ms=(\d+) rewrite_ms=(\d+)")
+
+
+def log_gates(path: str | None, r: dict, rows: list) -> list[dict]:
+    """Numbers that only the front end's log carries: the one check's ``check_ms`` / ``rewrite_ms`` (ORW-1536) and its rewrite rate (ORW-1531), ``[loop-lag]`` stalls by frame (ORW-1493), and the
+    casting look-check counts (ORW-1215/1389). Counts and milliseconds only: no log text is kept."""
+    n = r["turns"]
+    cards = (("ORW-1536", "check_ms and rewrite_ms"), ("ORW-1531", "rewrites under 5% of turns"), ("ORW-1493", "loop-lag lines from the two frames"), ("ORW-1215", "look-check failures and fallbacks"))
+    if not path or not os.path.exists(path):
+        return [_gate(c, g, None, "no front-end log given (--fe-log)", "see card") for c, g in cards] + [_gate("ORW-1531", "a played rewrite returns the whole reply", None, "no front-end log given (--fe-log)", "see card")]
+    check, rew, results, lag_all, lag_hit, looks_failed, looks_fb, turn_lines, cast_lines = [], [], [], 0, 0, 0, 0, 0, 0
+    with open(path, "r", errors="replace") as f:
+        for line in f:
+            if "[one-check]" in line:
+                m = ONE_CHECK_RX.search(line)
+                if m:
+                    check.append(int(m.group(4)))
+                    results.append(m.group(3))
+                    if int(m.group(2)):
+                        rew.append(int(m.group(5)))
+            elif "[loop-lag]" in line:
+                lag_all += 1
+                lag_hit += any(fr in line for fr in LOOP_LAG_FRAMES)
+            if "[orwell]" in line:
+                turn_lines += 1
+            if "[cast-authoring]" in line:
+                cast_lines += 1
+            if "look check failed" in line:
+                looks_failed += 1
+            if "look-fallback" in line:
+                looks_fb += 1
+    out: list[dict] = []
+    bar36 = "report only (rewrite_ms has no bar)"
+    if not check:
+        out.append(_gate("ORW-1536", "check_ms and rewrite_ms", None, "no [one-check] line in the log", bar36))
+    else:
+        out.append(_gate("ORW-1536", "check_ms p50, p95, max", _pctile(check, .95) <= CHECK_P95_MAX_MS, "%s, %s, %s ms over %d checked turns" % (_pctile(check, .5), _pctile(check, .95), max(check), len(check)), "p95 check_ms <= %d ms" % CHECK_P95_MAX_MS))
+        out.append(_gate("ORW-1536", "rewrite_ms p50, p95, max", None, ("%s, %s, %s ms over %d rewrites" % (_pctile(rew, .5), _pctile(rew, .95), max(rew), len(rew))) if rew else "no rewrite in the log", bar36))
+    bar_rw = "rewrites < 5%% of checked turns, >= %d checked turns" % MIN_RATE_TURNS
+    nrw = results.count("rewritten")
+    if len(check) < MIN_RATE_TURNS:
+        out.append(_gate("ORW-1531", "rewrites under 5% of turns", None, "%d checked turns in the log (needs %d)" % (len(check), MIN_RATE_TURNS), bar_rw))
+    else:
+        out.append(_gate("ORW-1531", "rewrites under 5% of turns", nrw / len(check) < REDO_MAX, "%d of %d (%s); plain line %d" % (nrw, len(check), _pct(nrw / len(check)), results.count("plain")), bar_rw))
+    bar_whole = "a played rewrite with no sentence cut from the shown reply (#4184: the rewrite was cut as a repeat of the unshown draft)"
+    out.append(_gate("ORW-1531", "a played rewrite returns the whole reply", None if not nrw else r["sentencesCut"] == 0, "%d rewrites, %d sentences cut over the season" % (nrw, r["sentencesCut"]) if nrw else "no rewrite was played", bar_whole))
+    pauses = _counter_total(rows, "one-check-pause")
+    bar_pause = "pause turns under 2%% of turns (the alert), >= %d turns" % MIN_RATE_TURNS
+    out.append(_gate("ORW-1531", "pause turns per turn (no reply shown)", None if n < MIN_RATE_TURNS or not _counter_total(rows, "one-check-ran") else pauses / n < PAUSE_MAX, "%d of %d (%s)" % (pauses, n, _pct(pauses / n if n else None)), bar_pause))
+    bar_lag = "0 lines naming setting_room_conflict or _connect_stdio over a full playthrough (>= 40 turns, and as many turn lines in the log)"
+    out.append(_gate("ORW-1493", "loop-lag lines from the two frames", None if n < 40 or turn_lines < 40 else lag_hit == 0, "%d of %d loop-lag lines over %d turns (%d turn lines in the log)" % (lag_hit, lag_all, n, turn_lines), bar_lag))
+    bar_look = "look-check failures < %d and look fallbacks < %d for a cast of 15 (ORW-1389 reads the same counts against season 2's 29 and 17)" % (LOOKS_FAILED_MAX, LOOKS_FALLBACK_MAX)
+    out.append(_gate("ORW-1215", "look-check failures and fallbacks", None if not cast_lines else (looks_failed < LOOKS_FAILED_MAX and looks_fb < LOOKS_FALLBACK_MAX), "%d failures, %d fallbacks" % (looks_failed, looks_fb), bar_look))
+    return out
+
+
+# Cards whose owed number is only half of the check: they stay listed as hand checks even when a gate above passes.
+HAND_ALSO = {"ORW-781": "a told claim reaches the engine and a question is never logged as a claim: read the player's claims in the transcript against the engine's record (the ledger counts promises recorded from the reading, not the wrong ones)",
+             "ORW-52": "a houseguest voices the player's own words back and 'who told you?' answers consistently: read the played transcript",
+             "ORW-1611": "the feud's subject comes from a clash the player saw: read the played season (the what-fired count only says feuds repeated)",
+             "ORW-1531": "a rewrite that returns the whole reply reads whole: look at one played rewrite",
+             "ORW-554": "the report against the provider's own usage export for the same day (the archive is the closest offline count)"}
+
+
+def told_claim_gate(rows: list) -> list[dict]:
+    pr = _counter_total(rows, "reading-promise-recorded")
+    dr = _counter_total(rows, "reading-dispose-check-dropped")
+    return [_gate("ORW-781", "told claims the reading handed the engine (recorded)", None, "%d recorded, %d acts the fact check dropped" % (pr, dr), "report; the card owes 0 wrong commits, which counts cannot show")]
+
+
 WHAT_FIRED_ROWS = (("ORW-1535", "break-ins on a private word", "talk-break-in"), ("ORW-1603", "break-in then the pair left together", "talk-pull-away"),
                    ("ORW-1603", "break-in then the partner stayed", "talk-pull-stayed"), ("ORW-1611", "a feud back on its sore point", "feud-recur"),
                    ("ORW-1611", "a feud boiling over", "feud-blowup"), ("ORW-52", "a second-hand holder picked the player's words", "phrase-echo"))
@@ -204,16 +433,22 @@ def what_fired_counts(data: Any) -> dict[str, float]:
     return out
 
 
+BAR_ONE_FIRED = {"ORW-52", "ORW-1611"}  # these two cards' bar is "fired at least once"; a season with none is n/a, not FAIL (the nightly shows the echo in 6 of 8 seasons)
+
+
 def what_fired_gates(path: str | None) -> list[dict]:
     """ORW-1535 / 1603 / 1611 (and the phrase echo): the played markers, read by their own names. A marker absent from a readable report is reported as 0 fired (the report
-    writes no zero rows), never as a pass: the card's bar decides, so the status stays n/a."""
+    writes no zero rows), never as a pass: the card's bar decides, so the status stays n/a. ORW-52 and ORW-1611 pass at >= 1 fired (their cards' own bar)."""
+    def bar(c: str) -> str:
+        return ">= 1 fired in the played season (none is n/a, not FAIL)" if c in BAR_ONE_FIRED else "read against the card's bar"
     if not path or not os.path.exists(path):
         return [_gate(c, n, None, "no what-fired report given", "see card") for c, n, _ in WHAT_FIRED_ROWS]
     try:
         counts = what_fired_counts(json.load(open(path)))
     except (OSError, ValueError):
         return [_gate(c, n, None, "what-fired report unreadable", "see card") for c, n, _ in WHAT_FIRED_ROWS]
-    return [_gate(c, n, None, ("%s fired (per season in the nightly summary, per run in a season file)" % counts[k]) if k in counts else "0 fired (not in the report)", "read against the card's bar") for c, n, k in WHAT_FIRED_ROWS]
+    return [_gate(c, n, True if (c in BAR_ONE_FIRED and counts.get(k, 0) >= 1) else None,
+                  ("%s fired (per season in the nightly summary, per run in a season file)" % counts[k]) if k in counts else "0 fired (not in the report)", bar(c)) for c, n, k in WHAT_FIRED_ROWS]
 
 
 def parse_cards(path: str | None) -> list[tuple[str, str]]:
@@ -267,10 +502,12 @@ def build(args: argparse.Namespace) -> tuple[dict, int]:
         return {"error": "the ledger holds no turn rows for this season"}, 2
     ttfw = args.ttfw or os.path.join(args.fe_data, "ttfw.jsonl")
     r = acc.report_from_rows(rows, None, ttfw if os.path.exists(ttfw) else None)
-    gates = ledger_gates(r, rows) + llm_io_gates(args.llm_io) + what_fired_gates(args.what_fired)
+    gates = (ledger_gates(r, rows) + llm_io_gates(args.llm_io) + what_fired_gates(args.what_fired) + wait_gates(rows, ttfw) + token_ledger_gates(args.fe_data, args.llm_io)
+             + log_gates(args.fe_log, r, rows) + told_claim_gate(rows))
     measured = {g["card"] for g in gates if g["status"] != "n/a"}
     cards = parse_cards(args.cards)
-    hand = [{"card": c, "text": t} for c, t in cards if c not in measured]
+    hand = [{"card": c, "text": t} for c, t in cards if c not in measured and c not in HAND_ALSO]
+    hand += [{"card": c, "text": "the number above is half of it: " + t} for c, t in HAND_ALSO.items()]
     tp = touch_probe(args.turns)
     if tp["found"] or args.turns:
         hand = [h for h in hand if h["card"] != "ORW-900"] + [{"card": "ORW-900", "text": "read touch-read.md next to this report: did the reply to the touch take it in? (%s)" % ("the turns were played" if tp["found"] else "the turns were never played")}]
@@ -300,6 +537,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--ttfw")
     ap.add_argument("--llm-io")
     ap.add_argument("--what-fired")
+    ap.add_argument("--fe-log", help="the front end's log file for the season (the rig writes it as <run>/fe.log): one-check timings, loop-lag lines, casting look-check counts")
     ap.add_argument("--cards")
     ap.add_argument("--turns", help="the run's turns.jsonl (live_week.py), read for the ORW-900 flirt-then-touch turns")
     ap.add_argument("--session")
