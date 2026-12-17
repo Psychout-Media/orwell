@@ -43,6 +43,16 @@ function stepLoop(sb: UserSandbox): boolean {
   return adv.finished;
 }
 
+/** ORW-414: a finished season is a pure function of (flag, seed) and the scenarios that share one only READ it (knowledge, edges, snapshot), so the two scenarios that play the
+ *  same NEUTRAL_SEEDS pairs play each season once. Seasons driven to a stop point, or continued afterwards, are never cached. */
+const finishedSeasons = new Map<string, { sb: UserSandbox; finished: boolean; orch: Orchestrator; user: string }>();
+function driveFinished(fury: boolean, seed: number): { sb: UserSandbox } {
+  const key = `${fury}:${seed}`;
+  let hit = finishedSeasons.get(key);
+  if (!hit) { hit = drive(fury, seed); finishedSeasons.set(key, hit); }
+  return hit;
+}
+
 /** Drive a seeded season; stopAt returns true to halt early (e.g. at the questions stage). */
 function drive(fury: boolean, seed: number, stopAt?: (sb: UserSandbox) => boolean): { sb: UserSandbox; finished: boolean; orch: Orchestrator; user: string } {
   const reg = new GameSessionRegistry();
@@ -97,11 +107,11 @@ Given("a juror who deduced, possibly wrongly, who voted them out", function (thi
   // Every seed in the window whose season actually seeds blame into an NPC (pre-show ties are rare) joins the check; the first one drives the juror-only steps.
   const pairs: NonNullable<Ctx["pairs"]> = [];
   for (const seed of NEUTRAL_SEEDS) {
-    const { sb } = drive(true, seed);
+    const { sb } = driveFinished(true, seed);
     const evicted = sb.session.snapshot().live!.evictionOrder ?? [];
     const jurors = evicted.filter((id) => sb.engine.knowledge.knownTo(id).some(isBlame));
     if (jurors.length === 0) continue;
-    const other = drive(false, seed).sb;
+    const other = driveFinished(false, seed).sb;
     if (pairs.length === 0) { st(this).sb = sb; st(this).other = other; st(this).blameJurors = jurors; fullSeason = { fury: sb, off: other }; }
     pairs.push({ sb, other, seed });
   }
@@ -136,13 +146,16 @@ Then("it applies no relationship fold", function (this: BbWorld) {
 
 // --- Scenario: the reveal regrouping never changes the result ---
 Given("a seeded finale played with the flag on and off", function (this: BbWorld) {
-  st(this).pairs = NEUTRAL_SEEDS.map((seed) => ({ sb: drive(true, seed).sb, other: drive(false, seed).sb, seed }));
+  st(this).pairs = NEUTRAL_SEEDS.map((seed) => ({ sb: driveFinished(true, seed).sb, other: driveFinished(false, seed).sb, seed }));
 });
 When("the votes are revealed", function (this: BbWorld) {
   // Every pair of seasons ran through the reveal stage to the crowning.
   for (const { sb, other, seed } of st(this).pairs!) assert.ok(sb.session.snapshot().live!.finished && other.session.snapshot().live!.finished, `seed ${seed}: the season finished`);
 });
 Then("the winner, finalists and tally are identical in both runs", function (this: BbWorld) {
+  // The seasons above may be the ones another scenario already played (driveFinished): prove that sharing one is the same as replaying it, on one seed.
+  const first = st(this).pairs![0]!;
+  assert.deepEqual(drive(true, first.seed).sb.session.snapshot().live, first.sb.session.snapshot().live, "a replayed season is byte-identical to the shared one");
   for (const { sb, other, seed } of st(this).pairs!) {
     const a = sb.session.snapshot().live!;
     const b = other.session.snapshot().live!;
