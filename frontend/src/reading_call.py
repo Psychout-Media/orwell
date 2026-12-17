@@ -206,7 +206,7 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
         for p in args.get("proposals") if isinstance(args.get("proposals"), list) else []:
             if not isinstance(p, dict) or p.get("kind") not in KINDS:
                 continue
-            if p["kind"] == "source-ask" and p.get("putAsQuestion") is not True:
+            if p["kind"] == "source-ask" and p.get("putAsQuestion") is not True and p.get("sure") is not False:
                 p = {**p, "kind": "talk"}  # ORW-1678: the reading itself must say it is a question put to the houseguest; a telling or a report is talk (dev row 19, a required typed flag like toldAsFact)
             t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
             ids = [i for i in (t.get("ids") if isinstance(t.get("ids"), list) else []) if isinstance(i, str) and i in roster]
