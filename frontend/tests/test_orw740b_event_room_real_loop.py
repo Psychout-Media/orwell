@@ -32,8 +32,9 @@ def test_go_to_a_room_and_the_event_rooms_agree_through_the_real_loop(_stack):  
     _fresh(_stack, VOTER_SEEDS[0])
     sid = _session(_stack, "orw740b-room")
     _start_day(_stack, sid)
-    # (1) a real "go to X" through the chat route: the FE resolves the player's own move, the engine seats them, the browser's closed route reads the same room
+    # (1) a real "go to X" through the chat route; the move itself is the reading's (ORW-1300: the engine reads no move from the words, and this stack has no model), so the engine seats them through moveTo
     _send(_stack, sid, "I go to the kitchen.", "orw740b-go")
+    _engine(_stack, "moveTo", {"room": "kitchen"})  # the browser's closed route must read the same room
     wa = _fe_whereabouts(_stack)
     assert wa.get("room") == "kitchen", f"the player said they went to the kitchen: {wa}"
     names = wa.get("roomNames") or {}
