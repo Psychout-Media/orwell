@@ -218,14 +218,14 @@
     _mounted = false;
   }
 
-  // ORW-1639: the arrival cue. While the houseguests walk in one by one and the player has not walked in yet, one quiet line says where they stand in that queue, from the engine's own
-  // entrance order (`premiere.entrance.beforeYou`: how many come in before them; 0 = next). It updates with each arrival and goes the moment the player is inside. Counts only, no names.
+  // ORW-1639: the arrival cue. While the player has not walked in yet, one quiet line says where they stand, from the engine's own entrance state (`premiere.entrance.beforeYou`). The houseguests ahead of the
+  // player are already inside when the premiere opens and the player's own entrance is the next release, so the only place the engine ever reports is 0: next through the door (real-browser walk, 12-17).
+  // It goes the moment the player is inside. Counts only, no names.
   var ARRIVAL_ID = "orwell-arrival-place";
   var _arrival = null;
   function arrivalText(e) {
-    var ahead = e.beforeYou;
     var inside = typeof e.insideCount === "number" && typeof e.total === "number" ? " " + e.insideCount + " of " + e.total + " are already inside." : "";
-    return (ahead === 0 ? "You're next through the door." : ahead === 1 ? "One more houseguest walks in before you." : ahead + " more houseguests walk in before you.") + inside;
+    return "You're next through the door." + inside;
   }
   function updateArrivalCue(state) {
     var e = state && state.premiere && state.premiere.entrance;
