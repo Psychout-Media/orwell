@@ -40,7 +40,6 @@ export const UNREACHABLE_IN_SCRIPT: Readonly<Record<string, string>> = {
   ORWELL_ROOM_CANON: "front-end only: acts on room details the front end writes back (recordRoomCanon / recordTexture); the scripted player writes none",
   // ORW-1684: two flags new on 12-16 that act only on a front-end path
   ORWELL_PREVIOUSLY_ON: "front-end only: acts only in the re-entry moment prompt (a returning player); the scripted player plays without leaving and reads the default moment",
-  ORWELL_READING_SOURCE: "front-end only: acts on the source the front end's turn reading proposes (resolvePlayerMove source, a utility-model call); the scripted player sends none",
   // ORW-1633 slice 3: measured, and the engine never lets it act (reported on the card; the script still takes the step, so a fix shows up as a fire)
   ORWELL_MORNING_APPROACH: "engine gap: it opens the hang-out approach before the HOH competition, but the desire clock (on by default) refuses every approach until that competition, so none can come",
 };

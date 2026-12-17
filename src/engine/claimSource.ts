@@ -62,33 +62,6 @@ export function pickAskedClaim(claims: readonly SpokenClaim[], text: string, nam
   return best ?? claims[0];
 }
 
-/** Does the player's message ask where a houseguest got what they just said? Natural variants; unrelated text is false. */
-export function parseWhoToldYou(text: string): boolean {
-  const t = String(text ?? "").toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, " ");
-  if (t.length === 0 || t.length > 600) return false;
-  if (/\b(?:don't|dont|won't|wont|not|never|no need to|wouldn't)\s+(?:even\s+)?(?:ask|wonder|care|say)\b/.test(t)) return false;
-  const that = "(?:that|this|it|so|those things|all (?:that|this))";
-  const forms = [
-    new RegExp(`\\bwho (?:told|tells|said|says|has told|had told|gave|fed|whispered to|mentioned) (?:you|(?:that|this|it) to you)(?: ${that})?\\s*(?:[?.!,]|$)`),
-    new RegExp(`\\bwho (?:told|said|mentioned|gave|fed) you ${that}\\b`),
-    new RegExp(`\\bwho (?:said|says) ${that}\\b`),
-    // ORW-720 (Season 2 playtest): "who told you Camila's coming after you", "who told you there was a name going round", "who told you different", "who told you about Lisa": the question runs on into the claim. Not "who told you to ..." (an instruction).
-    /\bwho (?:told|said|mentioned|whispered|gave|fed) you (?!to\b|that\b|this\b|it\b)[a-z']{2,}/,
-    new RegExp(`\\bwho (?:did|d|do) you hear ${that}(?: from)?\\b`),
-    new RegExp(`\\bwho'?d you hear ${that}(?: from)?\\b`),
-    new RegExp(`\\b(?:where|who) did you (?:hear|get|learn) ${that}(?: from)?\\b`),
-    new RegExp(`\\bwhere'?d you (?:hear|get|learn) ${that}\\b`),
-    new RegExp(`\\bwho (?:is|was|'s) your source\\b`),
-    new RegExp(`\\bwho'?s your source\\b`),
-    new RegExp(`\\bhow (?:do|did|would|could) you (?:even )?know ${that}\\b`),
-    new RegExp(`\\bwhere (?:did|do) you (?:hear|get) (?:that|this|it) from\\b`),
-    /\bwho (?:is|was) (?:telling|feeding) you (?:this|that|these things|things)\b/,
-    /\bwho(?:'s| is| has been) (?:been )?(?:telling|feeding) you\b/,
-    /\bsays who\b/,
-  ];
-  return forms.some((re) => re.test(t));
-}
-
 /** The belief kinds that can stand behind each spoken claim kind (the speaker's own held version of it). */
 const HELD_AS: Record<SpokenClaimKind, readonly BeliefClaim["kind"][]> = {
   "targets-you": ["targets-me"],

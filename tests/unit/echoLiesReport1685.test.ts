@@ -23,7 +23,7 @@ function season(seed: number) {
   return { s, p, echoer, teller };
 }
 const nm = (s: GameSessionAdapter, id: string): string => (s as unknown as { nameOf(i: string): string }).nameOf(id);
-const askAsTheScript = (s: GameSessionAdapter, id: string) => s.resolvePlayerMove({ text: `${nm(s, id)}, who told you that?` });
+const askAsTheScript = (s: GameSessionAdapter, id: string) => s.resolvePlayerMove({ text: `${nm(s, id)}, who told you that?`, source: { kind: "ask", who: [id] } });
 
 describe("ORW-1685: the what-fired report counts the echo chain walked and the lies told on it", () => {
   it("the rows read the engine's echo state; no echo, no rows", () => {

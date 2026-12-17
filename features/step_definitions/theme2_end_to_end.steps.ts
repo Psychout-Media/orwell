@@ -96,7 +96,7 @@ Then("the narrator is handed what the trusting houseguest believes, with its cer
 
 When("the player asks the houseguest who told them", function () {
   const b = bag(this);
-  b.s.resolvePlayerMove({ text: "Who told you that?" });
+  b.s.resolvePlayerMove({ text: "Who told you that?", source: { kind: "ask", who: [] } });
 });
 Then("the houseguest names the liar, and the player learns it as something the houseguest said", async function () {
   const b = bag(this);

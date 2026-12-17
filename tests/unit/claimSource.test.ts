@@ -3,21 +3,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { PLAYER } from "../../src/domain/ids";
 import { recordClaim } from "../../src/engine/beliefStore";
-import { askableClaims, decideSourceAnswer, heldBeliefFor, parseWhoToldYou, protectChance, PROTECT_MAX, PROTECT_MIN } from "../../src/engine/claimSource";
-
-/** 0152 (theme 2 slice 4b): the parser, the decision, and the Vault Wall around "who told you that?". Roles only. */
-describe("parseWhoToldYou", () => {
-  it.each([
-    "Who told you that?", "who told you this", "Wait, who said that?", "Where did you hear that?", "how do you know that", "Who'd you hear that from?",
-    "who told you?", "Who's your source?", "who did you hear this from", "I narrow my eyes. \"Who told you that?\"", "Where'd you get that from?",
-    // ORW-720: the question runs on into the claim (Season 2 playtest, each a miss before)
-    "Kristin, who told you Camila's coming after you? We'll sort it in the morning.", "Who told you there was one going round?", "Thank you, Chad. Who told you different?", "And who told you otherwise?", "Who told you about Lisa and Nikhil? Give me one actual name.",
-  ])("reads %s as the question", (t) => expect(parseWhoToldYou(t)).toBe(true));
-  it.each([
-    "", "I go to the kitchen", "Who won the veto?", "I told you that already", "who told you to come here", "Tell me what you heard", "how do you do",
-    "I won't ask who told you that.", "Did you tell anyone?", "who told you to leave the kitchen", "Who told you to do that",
-  ])("does not read %s", (t) => expect(parseWhoToldYou(t)).toBe(false));
-});
+import { askableClaims, decideSourceAnswer, heldBeliefFor, protectChance, PROTECT_MAX, PROTECT_MIN } from "../../src/engine/claimSource";
 
 describe("decideSourceAnswer", () => {
   const base = { seed: 3, holder: "h", claimId: "claim:1", origin: "told" as const, source: "s", sourceAffinity: 0.5, sourceTrust: 0.5, playerTrust: 0.5 };
@@ -51,11 +37,11 @@ describe("the Vault Wall around the answer", () => {
     const [a, b, c] = ids as [string, string, string];
     s.tellClaim({ speaker: a, listener: b, kind: "targets-you", subject: c, isTrue: true, intent: "warn" }); // told to another NPC, not the player
     here(s, a);
-    s.resolvePlayerMove({ text: "Who told you that?" });
+    s.resolvePlayerMove({ text: "Who told you that?", source: { kind: "ask", who: [] } });
     expect(priv(s).claimSourceNote).toBeNull();
     s.tellClaim({ speaker: b, listener: PLAYER, kind: "targets-you", subject: c, isTrue: true, intent: "warn" }); // told to the player, but the speaker is elsewhere
     priv(s).presence.set(b, "somewhere-else");
-    s.resolvePlayerMove({ text: "Who told you that?" });
+    s.resolvePlayerMove({ text: "Who told you that?", source: { kind: "ask", who: [] } });
     expect(priv(s).claimSourceNote).toBeNull();
   });
   it("the note and every outward read carry no truth, intent or claim id", async () => {
@@ -67,7 +53,7 @@ describe("the Vault Wall around the answer", () => {
     recordClaim(((s as unknown as { live: { beliefs: Record<string, unknown[]> } }).live.beliefs ??= {}) as never, { holder: a, kind: "targets-me", subject: c, object: a, value: true, origin: "told", source: b, confidence: 0.7, week: 1 });
     s.tellClaim({ speaker: a, listener: PLAYER, kind: "targets-you", subject: c, isTrue: false, intent: "mislead" });
     here(s, a);
-    s.resolvePlayerMove({ text: "who told you that?" });
+    s.resolvePlayerMove({ text: "who told you that?", source: { kind: "ask", who: [] } });
     const note = priv(s).claimSourceNote;
     expect(note).toBeTruthy();
     expect(note).not.toMatch(/isTrue|mislead|intent|claim:|false|lie|mistak|wrong/i);
@@ -107,7 +93,7 @@ describe("ORW-560: the houseguest asked is the one answering", () => {
   }
   it("a named houseguest who never told the player anything names no one, never someone else's source", () => {
     const { s, a, d } = setup();
-    s.resolvePlayerMove({ text: `${nameOf(s, d).split(" ")[0]}, who told you that?` });
+    s.resolvePlayerMove({ text: `${nameOf(s, d).split(" ")[0]}, who told you that?`, source: { kind: "ask", who: [d] } });
     const note = priv(s).claimSourceNote!;
     expect(note).toContain(nameOf(s, d));
     expect(note).toMatch(/names no one/);
@@ -115,12 +101,12 @@ describe("ORW-560: the houseguest asked is the one answering", () => {
   });
   it("the named houseguest who did tell the player is the one who answers", () => {
     const { s, a } = setup();
-    s.resolvePlayerMove({ text: `${nameOf(s, a).split(" ")[0]}, who told you that?` });
+    s.resolvePlayerMove({ text: `${nameOf(s, a).split(" ")[0]}, who told you that?`, source: { kind: "ask", who: [a] } });
     expect(priv(s).claimSourceNote).toContain(`the player asked ${nameOf(s, a)}`);
   });
   it("with no name, whoever last told the player something answers", () => {
     const { s, a } = setup();
-    s.resolvePlayerMove({ text: "who told you that?" });
+    s.resolvePlayerMove({ text: "who told you that?", source: { kind: "ask", who: [] } });
     expect(priv(s).claimSourceNote).toContain(`the player asked ${nameOf(s, a)}`);
   });
   it("names are whole words: Cara is not found in Carla", async () => {

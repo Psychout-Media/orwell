@@ -48,13 +48,13 @@ describe("ORW-1678 the reading's source ask and answer", () => {
     e.s.resolvePlayerMove({ text: "Not the first one you would think of.", source: { kind: "answer", named: [other] } });
     expect(e.p.live.sourceAsks![0]!.read).toBe("contradicted");
   });
-  it("a message the reading calls neither is no answer, even with the teller's name in it; with no reading the words still read", () => {
+  it("a message the reading calls neither is no answer, even with the teller's name in it; with no reading nothing is read (no text reader remains)", () => {
     const c = asked();
     c.s.resolvePlayerMove({ text: `${SENTINEL} told me.`, source: { kind: "none" } });
     expect(c.p.live.sourceAsks![0]!.read).toBeUndefined();
     const d = asked();
     d.s.resolvePlayerMove({ text: `${SENTINEL} told me.` });
-    expect(d.p.live.sourceAsks![0]!.read).toBe("matches");
+    expect(d.p.live.sourceAsks![0]!.read).toBeUndefined();
   });
   it("an ask the reading makes is answered by the engine whatever the words; one it does not make is not, even for the old phrase", () => {
     const c = season(1);
@@ -65,12 +65,6 @@ describe("ORW-1678 the reading's source ask and answer", () => {
     expect(d.p.claimSourceNote, "the reading ran and called it nothing").toBeNull();
     const e = season(1);
     e.s.resolvePlayerMove({ text: "Who told you that?" });
-    expect(e.p.claimSourceNote, "no reading: the words read as before").toBeTruthy();
-  });
-  it("the switch off reads the words even when a reading is given", () => {
-    const c = asked();
-    c.s.setReadingSourceEnabled(false);
-    c.s.resolvePlayerMove({ text: `${SENTINEL} told me.`, source: { kind: "none" } });
-    expect(c.p.live.sourceAsks![0]!.read).toBe("matches");
+    expect(e.p.claimSourceNote, "no reading: no text reader, nothing is disposed").toBeNull();
   });
 });

@@ -7,7 +7,7 @@ import type { GameHouse } from "../../src/engine/characterFactory";
 import type { SpokenClaim } from "../../src/engine/spokenClaims";
 import { COVER } from "../../src/engine/claimSource";
 import { SPIN } from "../../src/engine/copresenceSpread";
-import { ASK, answerFold, askChance, parseSourceDodge, readAnswer, sameStory, sourceAsksSuperset, trueSourceOf, type SourceAsk } from "../../src/engine/sourceAsk";
+import { ASK, answerFold, askChance, readAnswer, sameStory, sourceAsksSuperset, trueSourceOf, type SourceAsk } from "../../src/engine/sourceAsk";
 
 /**
  * ORW-687 - (1) a houseguest asks the PLAYER "who told you that?" and the player answers in their own words (the engine reads them, never answers for them); the asker's read is a structural comparison with the
@@ -47,10 +47,6 @@ describe("sourceAsk (pure)", () => {
     expect(answerFold("matches")).toEqual({ type: "bonding", scale: COVER.foldScale * ASK.matchShare });
     expect(answerFold("dodged")).toEqual({ type: "conflict", scale: COVER.foldScale * ASK.dodgeShare });
     expect(answerFold("contradicted")).toEqual({ type: "conflict", scale: COVER.foldScale });
-  });
-  it("a decline is read from the player's own words, and a plain sentence is not one", () => {
-    for (const t of ["I'm not going to say.", "Nobody told me, I worked it out myself.", "I'd rather not say who.", "I saw it with my own eyes."]) expect(parseSourceDodge(t), t).toBe(true);
-    for (const t of ["Let's go to the kitchen.", "", "Pass the salt."]) expect(parseSourceDodge(t), t).toBe(false);
   });
   it("the ask record is append-only: nothing disappears and a read once made stays", () => {
     const a: SourceAsk = { claimId: "claim:3", asker: "l", week: 1, source: "b" };
@@ -121,13 +117,13 @@ describe("through the session: a houseguest asks the player who told them", () =
   it("naming the real teller is believed (a small warm step, once); the player's answer is never written for them", () => {
     const c = askingSeason();
     const before = c.rel.edge(c.asker, PLAYER).affinity;
-    c.s.resolvePlayerMove({ text: `${SENTINEL_SOURCE} told me.` });
+    c.s.resolvePlayerMove({ text: `${SENTINEL_SOURCE} told me.`, source: { kind: "answer", named: [c.teller] } });
     const ask = c.p.live.sourceAsks![0]!;
     expect(ask.read).toBe("matches");
     const after = c.rel.edge(c.asker, PLAYER).affinity;
     expect(after).toBeGreaterThanOrEqual(before);
     expect(JSON.parse(JSON.stringify(c.s.npcVoice(c.asker))).readsAnswer).toBe("believed");
-    c.s.resolvePlayerMove({ text: `${SENTINEL_SOURCE} told me, really.` }); // answered again: nothing folds twice
+    c.s.resolvePlayerMove({ text: `${SENTINEL_SOURCE} told me, really.`, source: { kind: "answer", named: [c.teller] } }); // answered again: nothing folds twice
     expect(c.rel.edge(c.asker, PLAYER).affinity).toBe(after);
     expect(JSON.parse(JSON.stringify(c.p.live.sourceAsks))[0].read).toBe("matches"); // persistence round-trip
   });
@@ -137,12 +133,12 @@ describe("through the session: a houseguest asks the player who told them", () =
     const house = (c.s as unknown as { house: GameHouse }).house;
     const otherName = house.npcs.find((n) => n.id === other)!.name;
     const t0 = c.rel.edge(c.asker, PLAYER).threat;
-    c.s.resolvePlayerMove({ text: `${otherName} did.` });
+    c.s.resolvePlayerMove({ text: `${otherName} did.`, source: { kind: "answer", named: [other] } });
     expect(c.p.live.sourceAsks![0]!.read).toBe("contradicted");
     expect(c.rel.edge(c.asker, PLAYER).threat).toBeGreaterThanOrEqual(t0);
     expect(JSON.parse(JSON.stringify(c.s.npcVoice(c.asker))).readsAnswer).toBe("doubts-it");
     const d = askingSeason();
-    d.s.resolvePlayerMove({ text: "I'm not going to say who." });
+    d.s.resolvePlayerMove({ text: "I'm not going to say who.", source: { kind: "answer", named: [], declined: true } });
     expect(d.p.live.sourceAsks![0]!.read).toBe("dodged");
     expect(JSON.parse(JSON.stringify(d.s.npcVoice(d.asker))).readsAnswer).toBe("noticed-a-dodge");
   });
@@ -153,13 +149,13 @@ describe("through the session: a houseguest asks the player who told them", () =
     expect(c.p.live.sourceAsks![0]!.read).toBeUndefined();
     expect(JSON.stringify(c.rel.edge(c.asker, PLAYER))).toBe(e0);
     c.p.live.week += 1;
-    c.s.resolvePlayerMove({ text: `${SENTINEL_SOURCE} told me.` });
+    c.s.resolvePlayerMove({ text: `${SENTINEL_SOURCE} told me.`, source: { kind: "answer", named: [c.teller] } });
     expect(c.p.live.sourceAsks![0]!.read).toBeUndefined();
   });
   it("the asker must be in the room to read an answer", () => {
     const c = askingSeason();
     c.p.presence.set(c.asker, "elsewhere-room");
-    c.s.resolvePlayerMove({ text: `${SENTINEL_SOURCE} told me.` });
+    c.s.resolvePlayerMove({ text: `${SENTINEL_SOURCE} told me.`, source: { kind: "answer", named: [c.teller] } });
     expect(c.p.live.sourceAsks![0]!.read).toBeUndefined();
   });
 });
@@ -244,17 +240,5 @@ describe("the disclosure spin on the orientation disclosure keeps the 0141 wall"
     expect(voice).not.toContain("zzprivorient"); // the wall: the orientation never rides the narrator's voice view
     expect(slanted.s.disclosureThisBeat(slanted.npc)?.slant).toBeUndefined();
     expect(slanted.told[0]!.content).toContain("zzprivorient"); // positive control: the orientation DID reach the player's record, by the told-by path only
-  });
-});
-
-describe("ORW-687: a name the player rules out is not a name they gave", () => {
-  const roster = [{ id: "a", name: "Alpha Aster" }, { id: "b", name: "Bravo Birch" }];
-  it("reads a negated name as nothing, and still reads the name they do give", async () => {
-    const { namedSources, readAnswer } = await import("../../src/engine/sourceAsk");
-    expect(namedSources("it wasn't Alpha", roster, "x")).toEqual([]);
-    expect(namedSources("not Alpha, never Alpha Aster", roster, "x")).toEqual([]);
-    expect(namedSources("it wasn't Alpha, it was Bravo", roster, "x")).toEqual(["b"]);
-    expect(namedSources("Alpha told me", roster, "x")).toEqual(["a"]);
-    expect(readAnswer("a", namedSources("it wasn't Alpha", roster, "x"), false)).toBeUndefined();
   });
 });

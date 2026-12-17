@@ -458,8 +458,8 @@ import { sameMoment } from "../../engine/claimMoment";
 import { COMING_CLEAN, confessable, confessionTrustDrop, loopInTrustGain, catchRisk, confessChance, cleanActDone, otherVersionNear, buildComingCleanRetro } from "../../engine/comingClean";
 import { CAUGHT_LIE, caughtLieTrustDrop, contradicts, overclaimedKeeps, refuteToldBelief, voteCountRulesOut, type PublicTally } from "../../engine/caughtLies";
 import { sameClaimKey, claimProblem, liesBy, claimsHeardBy, tellClaim, labelOfNature, type ClaimInput, type HeardClaim, type SpokenClaim, SPOKEN_CLAIM_KINDS, type SpokenClaimKind } from "../../engine/spokenClaims";
-import { answerFold, decideAsk, namedSources, parseSourceDodge, readAnswer, trueSourceOf, type AnswerRead } from "../../engine/sourceAsk";
-import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, ECHO_LIE_MAX, pickAskedClaim, COVER, heldBeliefFor, namedInText, namedSourceContent, noRecordNote, parseWhoToldYou, sourceNote } from "../../engine/claimSource";
+import { answerFold, decideAsk, readAnswer, trueSourceOf, type AnswerRead } from "../../engine/sourceAsk";
+import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, ECHO_LIE_MAX, pickAskedClaim, COVER, heldBeliefFor, namedInText, namedSourceContent, noRecordNote, sourceNote } from "../../engine/claimSource";
 import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
@@ -10406,8 +10406,8 @@ export class GameSessionAdapter implements GameSession {
     const skipMove = req.skip?.includes("move") === true; // ORW-1014: the act-first round already decided this message's move
     const bedChanged = req.skip?.includes("bed") === true ? false : this.resolvePlayerBed(String(req.text ?? ""), req.bed); // ORW-466 slice 2: the player's own bed claim, before the narrator writes (same seam)
     if (bedChanged) this.persist();
-    if (this.resolveWhoToldYou(String(req.text ?? ""), this.readingSourceOf(req.source))) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
-    if (this.resolveSourceAnswer(String(req.text ?? ""), this.readingSourceOf(req.source))) this.persist(); // ORW-687: the player's own answer to a houseguest's "who told you that?", read before the narrator writes (same seam)
+    if (this.resolveWhoToldYou(String(req.text ?? ""), req.source)) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
+    if (this.resolveSourceAnswer(String(req.text ?? ""), req.source)) this.persist(); // ORW-687: the player's own answer to a houseguest's "who told you that?", read before the narrator writes (same seam)
     if (this.resolvePlayerMeetingCall(String(req.text ?? ""))) this.persist(); // 0156 slice 7b: the player calls a house meeting in their own words, before the narrator writes (same seam)
     // ORW-522: claiming a bed is going to it (to drop your things on it). With no other room named, a fresh claim is a move to that bedroom, through the
     // same pin as any move: gathered for an event, the narrator is told the player stays with the house; otherwise the engine moves them before the narrator writes.
@@ -11702,14 +11702,10 @@ export class GameSessionAdapter implements GameSession {
   /** The read the asker just made of the player's answer, this turn only (memory; replaced by the next `resolvePlayerMove`). */
   private sourceReads = new Map<EntityId, AnswerRead>();
   /** The player's own answer, read from their words before the narrator writes. Names exactly the recorded teller / names someone else / declines to name anyone; the asker's read folds a bounded step once (`answerFold`). Returns true when something was recorded. */
-  /** ORW-1678: what the turn's reading made of the player's words about a source, when it is to be used (`ORWELL_READING_SOURCE` on and the reading ran); otherwise undefined and the words are read as before. */
-  private readingSourceEnabled = flagDefaultOn("ORWELL_READING_SOURCE");
-  setReadingSourceEnabled(on: boolean): void { this.readingSourceEnabled = on; }
-  private readingSourceOf(given: ResolvePlayerMoveReq["source"]): ResolvePlayerMoveReq["source"] { return this.readingSourceEnabled ? given : undefined; }
   private resolveSourceAnswer(text: string, given?: ResolvePlayerMoveReq["source"]): boolean {
     this.sourceReads.clear();
     const live = this.live;
-    if (!this.coverSlipsOn() || !live?.sourceAsks?.some((a) => a.read === undefined) || !this.house || !this.presence || (given !== undefined ? given.kind !== "answer" : parseWhoToldYou(text))) return false; // ORW-1678: with a reading, only the reading's own answer counts
+    if (!this.coverSlipsOn() || !live?.sourceAsks?.some((a) => a.read === undefined) || !this.house || !this.presence || given?.kind !== "answer") return false; // ORW-1678: only the reading's own answer counts; there is no text reader
     const here = this.presence.get(this.house.player.id);
     if (here === undefined) return false;
     const present = new Set(this.awakeAmong(this.livingIds().filter((id) => id !== PLAYER && this.presence!.get(id) === here)));
@@ -11717,9 +11713,7 @@ export class GameSessionAdapter implements GameSession {
     let changed = false;
     live.sourceAsks = live.sourceAsks.map((a) => {
       if (a.read !== undefined || a.week !== live.week || !present.has(a.asker)) return a;
-      const read = given?.kind === "answer"
-        ? readAnswer(a.source, given.named.filter((id) => id !== a.asker && roster.some((r) => r.id === id)) as EntityId[], given.declined === true) // ORW-1678: the reading's own answer: who was named (a ruled-out name is not in it) and whether they declined
-        : readAnswer(a.source, namedSources(text, roster, a.asker), parseSourceDodge(text));
+      const read = readAnswer(a.source, given.named.filter((id) => id !== a.asker && roster.some((r) => r.id === id)) as EntityId[], given.declined === true); // ORW-1678: the reading's own answer: who was named (a ruled-out name is not in it) and whether they declined
       if (read === undefined) return a; // no sign it was an answer: the question stays open
       const f = answerFold(read);
       this.rel.applyDirected(a.asker, PLAYER, f.type, new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:source-answer-fold:${a.asker}:${a.claimId}`)), f.scale);
@@ -11781,9 +11775,9 @@ export class GameSessionAdapter implements GameSession {
 
   private resolveWhoToldYou(text: string, given?: ResolvePlayerMoveReq["source"]): boolean {
     this.claimSourceNote = null;
-    if (!this.house || !this.presence || !this.live || (given !== undefined ? given.kind !== "ask" : !parseWhoToldYou(text))) return false; // ORW-1678: with a reading, only the reading's own ask counts
-    const askedIds: ReadonlySet<string> | null = given?.kind === "ask" ? new Set(given.who) : null;
-    const namedHere = (n: { id: string; name: string }): boolean => (askedIds ? askedIds.has(n.id) : namedInText(text, n.name));
+    if (!this.house || !this.presence || !this.live || given?.kind !== "ask") return false; // ORW-1678: only the reading's own ask counts; there is no text reader
+    const askedIds: ReadonlySet<string> = new Set(given.who);
+    const namedHere = (n: { id: string; name: string }): boolean => askedIds.has(n.id);
     const here = this.presence.get(this.house.player.id);
     if (here === undefined) return false;
     const present = new Set(this.awakeAmong(this.livingIds().filter((id) => id !== PLAYER && this.presence!.get(id) === here)));
