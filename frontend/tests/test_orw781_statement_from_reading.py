@@ -177,3 +177,13 @@ def test_the_kind_descriptions_tie_each_kind_to_who_the_claim_is_about_and_state
     assert "third houseguest" in kind and "never the one told" in kind and "never a role" in kind
     assert "opinion" in st["description"] and "hedges" in st["description"], st["description"][:400]
     assert "hypothetical" in st["description"] and "what someone thinks or feels" in st["description"]  # rows 24 and 28 of the dev block
+
+
+def test_a_claim_told_to_someone_the_act_is_not_aimed_at_records_nothing():
+    """Dev statement row 2: the act was aimed at one houseguest and the statement's `to` slipped to another; the engine is never sent the claim."""
+    slipped = {**STATEMENT, "to": "npc:3", "about": "npc:2", "toldAsFact": True}
+    assert "statement" not in _parse([_proposal(statement=slipped)])[0]
+    ok = {**STATEMENT, "toldAsFact": True}
+    assert _parse([_proposal(statement=ok)])[0]["statement"] == STATEMENT
+    open_ended = _proposal(statement=ok, targets={"ids": []})
+    assert _parse([open_ended])[0]["statement"] == STATEMENT  # no named target: the scene's own listener check decides at record time
