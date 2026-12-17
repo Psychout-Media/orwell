@@ -61,3 +61,10 @@ def test_the_pledge_meaning_leaves_out_a_question_and_the_players_own_plan_to_st
     from src import reading_call as rc
     pledge = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["promise"]["properties"]["voiced"]["description"]
     assert "never a pledge" in pledge and "own plan, no pledge on a game matter" in pledge
+
+
+def test_the_stay_meaning_counts_only_a_plea_made_to_the_one_taken_away_and_never_the_players_own_plan():
+    """Dev stay rows 12 and 18 (acts: asksToStay true on a plea to someone not being taken away; and on the player saying they themselves will stay)."""
+    from src import reading_call as rc
+    d = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["asksToStay"]["description"]
+    assert "made TO the very houseguest who is being taken away" in d and "what THEY will do themselves" in d
