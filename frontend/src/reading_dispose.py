@@ -706,7 +706,8 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         res = reading if reading is not None else await reading_turn.read_before_narrator(text, user, client_msg_id, sess=sess, previous_reply=previous_reply, call=call, engine=engine)
         if not isinstance(res, dict) or res.get("outcome") != "read":
             return False  # nothing read, or the call failed: the turn proceeds as it always did
-        _READ_OK[user or "default"] = _msg_key(text)  # a usable read: its promise act, or the lack of one, decides the player's own promise
+        if isinstance(res.get("proposals"), list) and res["proposals"]:
+            _READ_OK[user or "default"] = _msg_key(text)  # a real read: its promise act, or the lack of one, decides the player's own promise. An empty reading (no proposals at all) judged nothing: the belts still back-fill, as for a failed read
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]
         key = user or "default"

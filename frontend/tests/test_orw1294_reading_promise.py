@@ -128,3 +128,13 @@ def test_a_usable_read_marks_the_message_so_the_reading_decides_the_players_prom
     monkeypatch.setattr(rc, "enabled", lambda: True)
     asyncio.run(rd.dispose_before_narrator("hello", "u10", None, reading={"outcome": "fallback:timeout", "proposals": []}, engine=_Engine()))
     assert rd.read_decided("u10") is False  # a failed read decided nothing: the belts and their word lists stand
+
+
+def test_an_empty_reading_judged_nothing_so_the_belts_still_back_fill_the_players_promise(monkeypatch):
+    """ORW-860 playtest bug guard: a reading that came back with no proposals at all (dev corpus promise row 108, fallback:empty) must not stand the promise belts down."""
+    monkeypatch.setattr(rc, "enabled", lambda: True)
+    for n, res in enumerate(({"outcome": "fallback:empty", "proposals": []}, {"outcome": "read", "proposals": []}, {"outcome": "read"})):
+        asyncio.run(rd.dispose_before_narrator("I promise I will keep you safe", f"ue{n}", None, reading=res, engine=_Engine()))
+        assert rd.read_decided(f"ue{n}") is False, res
+    asyncio.run(rd.dispose_before_narrator("I promise I will keep you safe", "ue9", None, reading={"outcome": "read", "proposals": [{"kind": "talk", "targets": {"ids": []}}]}, engine=_Engine()))
+    assert rd.read_decided("ue9") is True  # a real read that proposed only talk did judge
