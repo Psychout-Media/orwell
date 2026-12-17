@@ -24,7 +24,7 @@ READS = {
 def _blocks() -> dict:
     return {
         "social": corpus.social_rows(), "stay": corpus.stay_rows(), "promise": corpus.promise_rows(), "about": corpus.about_rows(),
-        "source": corpus.source_rows(), "statement": corpus.statement_rows(),
+        "source": corpus.source_rows(), "statement": corpus.statement_rows(), "meeting": corpus.meeting_rows(),
     }
 
 
