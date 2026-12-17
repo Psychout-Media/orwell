@@ -68,11 +68,10 @@ def test_every_generic_wrong_reason_counts_and_is_reported_with_what_was_read():
     assert out["wrongActs"][1] == [{"read": ["call-over"], "why": ["room-invented"]}]
 
 
-def test_the_stay_and_about_blocks_use_the_same_count():
+def test_every_own_scored_block_goes_through_the_one_count():
     src = open(rcr.__file__, encoding="utf-8").read()
-    for scorer in ("stay_score_rows", "about_score_rows", "promise_score_rows"):
-        i = src.index(f"corpus.{scorer}(")
-        assert "_with_other_commits(sc, wrong_rows)" in src[i:i + 300], scorer
+    assert "sc = score_block(corpus, name, rows," in src and "return _with_other_commits(sc, wrong_rows)" in src
+    assert set(rcr.BLOCK_SCORERS) == {"social", "stay", "promise", "about", "source", "statement"}
 
 
 def test_the_two_stay_rows_the_dev_run_flagged_carry_the_true_read():
