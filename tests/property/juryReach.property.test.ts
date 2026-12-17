@@ -25,12 +25,7 @@ import {
  * PUBLIC 0046 seam (`GameStateView.player.status`). See {@link file://./juryReachShared.ts} for
  * the driver + the canonical band, and the spec headers there for the FLOOR/CEILING rationale.
  *
- * **Sharding (the ONLY structural change):** the 20 seasons are independent and per-season seeded,
- * so the play fans out across CI runners. This file is now a SHARD RUNNER: with `JURY_SHARDS=N`
- * (and `JURY_SHARD=k`) it plays ONLY its contiguous seed slice `[shardRange(k,N))` and writes the
- * per-season measurements to a JSON artifact — it makes NO band assertion (a slice can't see the
- * distribution). The full-20 band is asserted by the dependent AGGREGATE test
- * (`juryReachAggregate.property.test.ts`), which downloads every shard artifact and recombines.
+ * **Sharding:** with `JURY_SHARDS=N` and `JURY_SHARD=k` it plays only that seed slice, writes the measurements to a JSON artifact and asserts no band. No workflow shards it now.
  *
  * UNSHARDED (no `JURY_SHARDS`, the local `npm run test:heavy:jury` path) it plays ALL 20 seeds and
  * runs the band assertion inline — so a single local run still gates the full property exactly as

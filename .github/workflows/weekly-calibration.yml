@@ -279,8 +279,86 @@ jobs:
           path: report/
           if-no-files-found: ignore
 
+  calibration-instrument:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30 # ~11 min on a loaded dev box
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: active, passive and reckless player arms over 30 seeds (a report)
+        run: |
+          set -o pipefail
+          npx vitest run tests/calibration/calibrationInstrument.test.ts 2>&1 | tee run.log
+      - name: report fragment
+        if: always()
+        run: |
+          mkdir -p report
+          {
+            echo "#### Calibration instrument (ORW-1689)"
+            echo
+            echo '```'
+            sed -E 's/\x1b\[[0-9;]*m//g' run.log | grep -A12 "=== CALIBRATION DATA" | head -12 || echo "no report lines"
+            echo '```'
+            echo
+          } > report/6-calibration-instrument.md
+          cat report/6-calibration-instrument.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: report-calibration-instrument
+          path: report/
+          if-no-files-found: ignore
+
+  hoh-rate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75 # about 80 minutes on a runner for all three arms together, one arm per leg
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [A, B, C]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: the player's HOH-comp win rate, arm ${{ matrix.arm }} (a report)
+        env:
+          HOH_ARM: ${{ matrix.arm }}
+        run: |
+          set -o pipefail
+          npx vitest run tests/calibration/hohPlayerRateReport.test.ts 2>&1 | tee run.log
+      - name: report fragment
+        if: always()
+        run: |
+          mkdir -p report
+          {
+            echo "#### HOH win rate, arm ${{ matrix.arm }} (ORW-855)"
+            echo
+            echo '```'
+            sed -E 's/\x1b\[[0-9;]*m//g' run.log | grep -A40 "HOH" | head -40 || echo "no report lines"
+            echo '```'
+            echo
+          } > report/7-hoh-rate-${{ matrix.arm }}.md
+          cat report/7-hoh-rate-${{ matrix.arm }}.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: report-hoh-rate-${{ matrix.arm }}
+          path: report/
+          if-no-files-found: ignore
+
   record:
-    needs: [gradient, po, jury-reach, season-mix, house-mix]
+    needs: [gradient, po, jury-reach, season-mix, house-mix, calibration-instrument, hoh-rate]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -297,7 +375,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RESULTS: "gradient ${{ needs.gradient.result }}, difficulty ${{ needs.po.result }}, jury reach ${{ needs.jury-reach.result }}, season mix ${{ needs.season-mix.result }}, week-1 mix ${{ needs.house-mix.result }}"
+          RESULTS: "gradient ${{ needs.gradient.result }}, difficulty ${{ needs.po.result }}, jury reach ${{ needs.jury-reach.result }}, season mix ${{ needs.season-mix.result }}, week-1 mix ${{ needs.house-mix.result }}, calibration instrument ${{ needs.calibration-instrument.result }}, HOH rate ${{ needs.hoh-rate.result }}"
           ANY_FAILED: ${{ contains(needs.*.result, 'failure') }}
         run: |
           set -euo pipefail
