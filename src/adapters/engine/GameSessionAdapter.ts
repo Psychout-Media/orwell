@@ -10406,8 +10406,8 @@ export class GameSessionAdapter implements GameSession {
     const skipMove = req.skip?.includes("move") === true; // ORW-1014: the act-first round already decided this message's move
     const bedChanged = req.skip?.includes("bed") === true ? false : this.resolvePlayerBed(String(req.text ?? ""), req.bed); // ORW-466 slice 2: the player's own bed claim, before the narrator writes (same seam)
     if (bedChanged) this.persist();
-    if (this.resolveWhoToldYou(String(req.text ?? ""), this.readingSourceOf(req.source))) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
-    if (this.resolveSourceAnswer(String(req.text ?? ""), this.readingSourceOf(req.source))) this.persist(); // ORW-687: the player's own answer to a houseguest's "who told you that?", read before the narrator writes (same seam)
+    if (this.resolveWhoToldYou(String(req.text ?? ""), req.source)) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
+    if (this.resolveSourceAnswer(String(req.text ?? ""), req.source)) this.persist(); // ORW-687: the player's own answer to a houseguest's "who told you that?", read before the narrator writes (same seam)
     if (this.resolvePlayerMeetingCall(String(req.text ?? ""))) this.persist(); // 0156 slice 7b: the player calls a house meeting in their own words, before the narrator writes (same seam)
     // ORW-522: claiming a bed is going to it (to drop your things on it). With no other room named, a fresh claim is a move to that bedroom, through the
     // same pin as any move: gathered for an event, the narrator is told the player stays with the house; otherwise the engine moves them before the narrator writes.
@@ -11702,10 +11702,6 @@ export class GameSessionAdapter implements GameSession {
   /** The read the asker just made of the player's answer, this turn only (memory; replaced by the next `resolvePlayerMove`). */
   private sourceReads = new Map<EntityId, AnswerRead>();
   /** The player's own answer, read from their words before the narrator writes. Names exactly the recorded teller / names someone else / declines to name anyone; the asker's read folds a bounded step once (`answerFold`). Returns true when something was recorded. */
-  /** ORW-1678: what the turn's reading made of the player's words about a source, when it is to be used (`ORWELL_READING_SOURCE` on and the reading ran); otherwise undefined and the words are read as before. */
-  private readingSourceEnabled = flagDefaultOn("ORWELL_READING_SOURCE");
-  setReadingSourceEnabled(on: boolean): void { this.readingSourceEnabled = on; }
-  private readingSourceOf(given: ResolvePlayerMoveReq["source"]): ResolvePlayerMoveReq["source"] { return this.readingSourceEnabled ? given : undefined; }
   private resolveSourceAnswer(text: string, given?: ResolvePlayerMoveReq["source"]): boolean {
     this.sourceReads.clear();
     const live = this.live;

@@ -67,10 +67,4 @@ describe("ORW-1678 the reading's source ask and answer", () => {
     e.s.resolvePlayerMove({ text: "Who told you that?" });
     expect(e.p.claimSourceNote, "no reading: no text reader, nothing is disposed").toBeNull();
   });
-  it("the switch off reads nothing, even when a reading is given (no text reader remains)", () => {
-    const c = asked();
-    c.s.setReadingSourceEnabled(false);
-    c.s.resolvePlayerMove({ text: `${SENTINEL} told me.`, source: { kind: "answer", named: [c.teller] } });
-    expect(c.p.live.sourceAsks![0]!.read).toBeUndefined();
-  });
 });
