@@ -229,10 +229,13 @@ def test_only_the_players_own_pledge_is_a_promise():
     assert item["promise"]["required"] == ["what", "voiced"]
 
 
-def test_a_promise_to_keep_quiet_is_the_reassurance_of_confide():
+def test_a_pledge_to_keep_quiet_commits_nothing_and_a_drawing_out_reassurance_is_confide_directly():
+    """ORW-1678: a keep-quiet promise is talk (no commit); the reassurance that belongs to confide is read as kind confide itself, never through the promise rewrite."""
     got = _read(kind="promise", promise={"what": "keep-quiet", "voiced": "pledge"})
-    assert got["kind"] == "confide" and "promise" not in got and got["targets"]["ids"] == ["npc:1"]
+    assert got["kind"] == "talk" and "promise" not in got and got["targets"]["ids"] == ["npc:1"]
     assert _read(kind="promise", sure=False, promise={"what": "keep-quiet", "voiced": "pledge"})["kind"] == "talk"
+    drawn = _read(kind="confide")
+    assert drawn["kind"] == "confide" and "promise" not in drawn and drawn["targets"]["ids"] == ["npc:1"]
 
 
 def test_a_bare_yes_to_an_offer_proposes_nothing():
