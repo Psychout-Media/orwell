@@ -9,6 +9,8 @@ import time
 
 import pytest
 
+from _settle import frames
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 
 import _fit_surfaces as s
@@ -149,7 +151,7 @@ def _open_and_judge(page, ident, size):
             page.wait_for_function(_SHOWN, arg=root, timeout=8000)
         except Exception:
             return {"opens": ["never shown"]}
-        page.wait_for_timeout(700)  # late content and the slot restack
+        frames(page, 20, max_ms=700)  # ORW-414: late content and the slot restack: 20 painted frames of the page's own clock, never longer than the 700 ms this replaced
         seen = None
         for _ in range(20):  # then until it stops moving: on a loaded runner the restack can land later, and a window measured in flight reads as off screen
             now = page.evaluate("(sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(); }", root)
@@ -161,7 +163,10 @@ def _open_and_judge(page, ident, size):
             return {"opens": ["shown, then gone"]}
         got = page.evaluate(_MEASURE, [root, touch, list(insets)])
         page.keyboard.press("Escape")
-        page.wait_for_timeout(450)
+        try:  # ORW-414: the window is gone and focus is back (the event), not a fixed 450 ms; the checks below still judge whatever state it reached
+            page.wait_for_function("([sel, ids]) => !document.querySelector(sel) || getComputedStyle(document.querySelector(sel)).display === 'none' ? !!document.activeElement && ids.includes(document.activeElement.id) : false", arg=[root, ["message"] + spec.get("returns_to", [])], timeout=450)
+        except Exception:
+            pass
         if page.evaluate(_SHOWN, root):
             got["escape"] = ["still open after Escape"]
         elif not page.evaluate("(ids) => !!document.activeElement && ids.includes(document.activeElement.id)", ["message"] + spec.get("returns_to", [])):

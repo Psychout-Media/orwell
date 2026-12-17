@@ -459,11 +459,14 @@ def _set_one_check(stack, on: bool) -> None:
     if os.path.exists(sfile):
         with open(sfile, encoding="utf-8") as fh:
             cur = json.load(fh)
+    unchanged = bool(cur.get("game_one_check", True)) == bool(on)  # ORW-414: absent means the default (ON)
     cur["game_one_check"] = bool(on)
     tmp = sfile + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(cur, fh, indent=2)
     os.replace(tmp, sfile)
+    if unchanged:
+        return  # ORW-414: the value the cache can hold is already the one wanted, so there is nothing to wait out
     time.sleep(3.0)  # past the settings cache TTL
 
 
@@ -474,11 +477,14 @@ def _set_hold(stack, on: bool) -> None:
     if os.path.exists(sfile):
         with open(sfile, encoding="utf-8") as fh:
             cur = json.load(fh)
+    unchanged = bool(cur.get("game_hold_until_checked", True)) == bool(on)  # ORW-414: absent means the default (ON)
     cur["game_hold_until_checked"] = bool(on)
     tmp = sfile + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(cur, fh, indent=2)
     os.replace(tmp, sfile)
+    if unchanged:
+        return  # ORW-414: the value the cache can hold is already the one wanted, so there is nothing to wait out
     time.sleep(3.0)  # past the settings cache TTL
 
 
