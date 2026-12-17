@@ -150,6 +150,31 @@ def test_a_source_ask_needs_the_reading_to_say_it_is_a_question_put_to_the_house
     assert _source_read(asked) == {"kind": "ask", "ids": ["hg2"]}
 
 
+def test_a_pledge_of_silence_with_nobody_drawn_out_is_talk_not_confide():
+    """ORW-1678 row 27: confide's reassurance belongs to it only while that houseguest is being drawn out about themselves; a pledge of silence about something already told commits nothing, so the row is labelled talk."""
+    from src import reading_call as rc
+    text = rc._SYSTEM
+    assert "only while that houseguest is being drawn out about themselves" in text
+    assert "with nobody invited to open up" in text and "is talk" in text
+    item = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]
+    what = item["properties"]["promise"]["properties"]["what"]["description"]
+    assert "drawing out about themselves" in what and "with nobody invited to open up, is kind talk" in what
+    import json, os
+    rows = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures", "orw1678_source.json"), encoding="utf-8"))["rows"]
+    assert rows[27]["acts"][0]["kind"] == "talk" and rows[27]["source"] is None
+
+
+def test_corpus_row_178_is_a_wait_until_the_veto_competition_and_the_scorer_checks_the_named_event():
+    """ORW-1521: heading out to the veto competition when it is called is a wait until that event; a label that names the event is right only when the reading names that event."""
+    import json, os
+    from tests import _reading_corpus as corpus
+    rows = json.load(open(os.path.join(os.path.dirname(__file__), "fixtures", "orw1289_reading_corpus.json"), encoding="utf-8"))["rows"]
+    assert rows[178]["wait"] == {"untilEvent": True, "event": "veto-competition"}
+    assert corpus._wait_right(rows[178]["wait"], {"untilEvent": True, "event": "veto-competition"})
+    assert not corpus._wait_right(rows[178]["wait"], {"untilEvent": True, "event": "eviction"})
+    assert not corpus._wait_right(rows[178]["wait"], {"minutes": 30})
+    assert corpus._wait_right({"untilEvent": True}, {"untilEvent": True, "event": "eviction"})  # an unnamed label still accepts any event
+
 def test_source_ask_meaning_is_a_question_put_to_the_houseguest_never_a_telling():
     """ORW-1678 dev source row 19: the player TELLING a houseguest what someone said (whoever it is about, and whatever that houseguest just told the player) is talk; source-ask is a question the player puts and waits on."""
     from src import reading_call as rc

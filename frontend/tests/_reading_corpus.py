@@ -112,6 +112,8 @@ def _wait_right(want: dict, got: dict) -> bool:
         return False
     if "clock" in want and got.get("clock") != want["clock"]:
         return False
+    if want.get("event") and got.get("event") != want["event"]:  # ORW-1521: a label that names the event is right only when the reading names that event
+        return False
     return not want.get("untilEvent") or bool(got.get("untilEvent") or got.get("event"))
 
 

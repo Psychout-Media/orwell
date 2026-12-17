@@ -2254,6 +2254,10 @@
   {
    "text": "I head out to the veto competition when it's called. I'm playing to win.",
    "roles": [],
+   "wait": {
+    "untilEvent": true,
+    "event": "veto-competition"
+   },
    "acts": [
     {
      "kind": "other"
