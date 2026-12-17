@@ -298,6 +298,27 @@ def statement_score_rows(rs: list, proposals: list) -> dict:
     return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
 
 
+def _statement_shape(st) -> dict:
+    """ORW-781: a statement as ids and a kind only (to, about, kind, object): never a word of the player's text."""
+    return {k: st.get(k) for k in ("to", "about", "kind", "object") if isinstance(st, dict) and st.get(k) is not None}
+
+
+def statement_field_misses(rs: list, proposals: list) -> list:
+    """ORW-781: the rows whose typed `statement` is not what the label says, one entry each: the row number, what the label wants and what the engine would be handed (`got`), and for a row that read a statement the engine
+    would not take, why in flags (`raw`: its kind, whether it was told as so, whether the act was sure, whether the listener is one of the act's targets). Shapes and flags only, never text."""
+    out = []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said, want = _recorded_statements(props), r["statement"]
+        ok = any(_statement_shape(s) == _statement_shape(want) for s in said) if want else not said
+        if ok and not any(not (want and _statement_shape(s) == _statement_shape(want)) for s in said):
+            continue
+        raw = [{"kind": (p.get("statement") or {}).get("kind"), "toldAsFact": (p.get("statement") or {}).get("toldAsFact"), "sure": p.get("sure"),
+                "toListed": (p.get("statement") or {}).get("to") in (((p.get("targets") or {}).get("ids") or []) if isinstance(p.get("targets"), dict) else [])}
+               for p in (props or []) if isinstance(p, dict) and isinstance(p.get("statement"), dict)]
+        out.append({"row": i, "want": _statement_shape(want) if want else None, "got": [_statement_shape(s) for s in said], **({"raw": raw} if raw else {})})
+    return out
+
+
 def statement_score(read) -> dict:
     """`read(row) -> proposals`. See `statement_score_rows`."""
     rs = statement_rows()
