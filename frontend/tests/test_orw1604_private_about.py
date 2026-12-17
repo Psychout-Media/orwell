@@ -65,7 +65,7 @@ def test_the_private_about_meaning_never_makes_a_kept_out_houseguest_the_subject
     """ORW-1604 dev about rows 13, 14, 18: a houseguest named only to be kept from the talk, said to know already, or declined as a topic is not what the word is about."""
     from src import reading_call as rc
     d = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["privateAbout"]["description"]
-    assert "wants to talk about with the one asked" in d and "keep the talk from them" in d and "never the subject" in d
+    assert "wants to talk ABOUT with the one asked" in d and "in order NOT to speak of them" in d and "never set to" in d and "not whose name is in the sentence" in d  # ORW-1604 row 18 flicker: read what the player wants to speak of, a name that is there to exclude is never the subject
 
 
 def test_a_wrong_commit_row_carries_the_act_the_reading_returned():
