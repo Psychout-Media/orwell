@@ -145,5 +145,6 @@ def test_a_source_ask_needs_the_reading_to_say_it_is_a_question_put_to_the_house
     asked = rc.validate(_call("source-ask", ["hg2"]), roster=ROSTER, rooms=[])
     assert asked[0]["kind"] == "source-ask" and rd.source_from(asked, roster=ROSTER) == {"kind": "ask", "who": ["hg2"]}
     from tests._reading_corpus import _source_read
-    assert _source_read([{"kind": "source-ask", "targets": {"ids": ["npc:2"]}}]) is None  # no flag: the engine would not be handed an ask
-    assert _source_read([{"kind": "source-ask", "putAsQuestion": True, "targets": {"ids": ["npc:2"]}}]) == {"kind": "ask", "ids": ["npc:2"]}
+    # the scorer reads the VALIDATED proposals (parse already enforced the flag and drops it from the item): a kept ask scores as an ask, a telling as none
+    assert _source_read(told) is None
+    assert _source_read(asked) == {"kind": "ask", "ids": ["hg2"]}
