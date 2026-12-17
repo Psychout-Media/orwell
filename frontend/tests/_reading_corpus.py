@@ -258,7 +258,7 @@ def statement_rows() -> list:
 
 
 def _recorded_statements(props) -> list:
-    """What the engine would be handed (ORW-781, as the parse and `statement_read` keep it): a raw statement counts only when the reading called it told-as-so (`toldAsFact` true), on an act it was sure of, and its listener (`to`) is one of the act's own targets when the act names any; a statement already
+    """What the engine would be handed (ORW-781, as the parse and `statement_read` keep it): a raw statement counts only when the reading called it told-as-so (`toldAsFact` true), on an act it was sure of, and its listener (`to`) is one of the act's own targets (an act aimed at no one records nothing); a statement already
     through the parse carries no `toldAsFact` and counts as it stands. Anything else records nothing."""
     out = []
     for p in props or []:
@@ -269,7 +269,7 @@ def _recorded_statements(props) -> list:
             if st.get("toldAsFact") is not True or p.get("sure") is False:
                 continue
             tids = ((p.get("targets") or {}).get("ids") or []) if isinstance(p.get("targets"), dict) else []
-            if tids and st.get("to") not in tids:
+            if st.get("to") not in tids:  # a claim needs a listener the act is aimed at (an act aimed at no one names none)
                 continue
         out.append(st)
     return out
