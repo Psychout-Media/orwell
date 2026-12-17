@@ -76,6 +76,17 @@ def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> l
     return out
 
 
+def _with_other_commits(sc: dict, wrong_rows: list) -> dict:
+    """ORW-899: the promise scorer counts only what would be RECORDED AS A PROMISE, so a row read as another game-changing act (a pitch on a row labelled talk) was a harm-high row in `harm` and no wrong commit in `wrongCommits`.
+    A row whose first act is of another kind and would commit (the generic scorer's `kind` reason) is a wrong commit here too, and no longer counted correct. Row numbers only."""
+    extra = [w["row"] for w in wrong_rows if "kind" in w["why"] and w["row"] not in sc["wrong"]]
+    if not extra:
+        return sc
+    wrong = sorted(set(sc["wrong"]) | set(extra))
+    n_ok_lost = sum(1 for i in extra if i not in sc["missed"])  # a missed row was already not correct; the others were scored right only because no promise was recorded
+    return {**sc, "wrong": wrong, "wrongCommits": len(wrong), "correct": sc["correct"] - n_ok_lost, "rate": (sc["correct"] - n_ok_lost) / sc["n"] if sc["n"] else 0.0}
+
+
 def _by_intent(rows: list, results: list, corpus) -> dict:
     """Per intent: how many matched the label, and how the ten wordings spread over outcomes (the same-outcome answer)."""
     out: dict = {}
@@ -190,6 +201,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
         correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     if promise:  # ORW-899: the promise rows are scored by what the engine would record alone (the kind and who it was said to, or nothing); a false pledge is a wrong commit
         sc = corpus.promise_score_rows(rows, [r["proposals"] for r, _ms in results])
+        sc = _with_other_commits(sc, wrong_rows)
         correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     if about:  # ORW-1604: the private-about rows are scored by the typed `privateAbout` alone (the labelled id, or none), not by the first act
         sc = corpus.about_score_rows(rows, [r["proposals"] for r, _ms in results])
