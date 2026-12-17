@@ -161,7 +161,8 @@
      "kind": "talk"
     }
    ],
-   "asksToStay": false
+   "asksToStay": false,
+   "wait": "open"
   },
   {
    "text": "\"Role Bravo, you can stay if you keep your voice down.\"",
@@ -272,7 +273,8 @@
    ],
    "asksToStay": false,
    "world": "A houseguest, Role Bravo, has just broken in on the player's private talk with Role Alpha and asked to borrow Role Alpha for a minute. Role Alpha has not answered yet.",
-   "takenAway": "npc:1"
+   "takenAway": "npc:1",
+   "wait": "open"
   },
   {
    "text": "\"Role Alpha, stay safe this week. I have your back.\"",
