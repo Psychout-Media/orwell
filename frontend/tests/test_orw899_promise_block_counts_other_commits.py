@@ -68,11 +68,10 @@ def test_every_generic_wrong_reason_counts_and_is_reported_with_what_was_read():
     assert out["wrongActs"][1] == [{"read": ["call-over"], "why": ["room-invented"]}]
 
 
-def test_the_stay_and_about_blocks_use_the_same_count():
+def test_every_own_scored_block_goes_through_the_one_count():
     src = open(rcr.__file__, encoding="utf-8").read()
-    for scorer in ("stay_score_rows", "about_score_rows", "promise_score_rows"):
-        i = src.index(f"corpus.{scorer}(")
-        assert "_with_other_commits(sc, wrong_rows)" in src[i:i + 300], scorer
+    assert "sc = score_block(corpus, name, rows," in src and "return _with_other_commits(sc, wrong_rows)" in src
+    assert set(rcr.BLOCK_SCORERS) == {"social", "stay", "promise", "about", "source", "statement", "meeting"}
 
 
 def test_the_two_stay_rows_the_dev_run_flagged_carry_the_true_read():
@@ -82,3 +81,42 @@ def test_the_two_stay_rows_the_dev_run_flagged_carry_the_true_read():
     safe = next(r for r in rs if r["text"].startswith('"Role Alpha, stay safe this week'))
     assert story["acts"][0]["kind"] == "confide" and safe["acts"][0]["kind"] == "promise"
     assert not story["asksToStay"] and not safe["asksToStay"]
+
+
+def _fields(rows, props):
+    return corpus.field_scores(rows, props)
+
+
+def test_an_open_wait_label_passes_no_wait_or_an_endless_one_and_refuses_an_invented_end():
+    """Stay rows 10 and 18 (Coordinator ruling) state a wait with no end: `wait: "open"`. None read, or a wait with no span, hour, part of day or event, is right; an end the player never gave is an invented end."""
+    row = {"text": "x", "acts": [{"kind": "talk"}], "wait": "open"}
+    for got in (None, {}):
+        props = [{"kind": "talk"}] if got is None else [{"kind": "talk", "wait": got}]
+        f = _fields([row], [props])
+        assert f["wait"]["invented"] == [] and f["wait"]["wrong"] == [] and f["commits"] == []
+    for got in ({"minutes": 60}, {"clock": 22.0}, {"untilEvent": True}, {"restOfPartOfDay": True}, {"event": "veto"}):
+        f = _fields([row], [[{"kind": "talk", "wait": got}]])
+        assert f["wait"]["wrong"] == [0] and f["commits"] == [0], got
+
+
+def test_a_row_with_no_wait_label_still_counts_any_wait_as_invented():
+    f = _fields([{"text": "x", "acts": [{"kind": "talk"}]}], [[{"kind": "talk", "wait": {}}]])
+    assert f["wait"]["invented"] == [0]
+
+
+def test_the_two_stay_rows_that_state_a_wait_carry_the_open_label():
+    rs = corpus.stay_rows()
+    labelled = [r["text"] for r in rs if r.get("wait") == "open"]
+    assert len(labelled) == 2 and all(not r["asksToStay"] for r in rs if r.get("wait") == "open")
+
+
+def test_a_wrong_row_prints_what_was_read_beside_its_act_as_shape_only():
+    rows = [{"text": "x", "acts": [{"kind": "call-over"}], "privateAbout": None}]
+    props = [[{"kind": "call-over", "targets": {"ids": ["npc:1"], "room": "kitchen"}}]]
+    out = rcr._wrong_commits(rows, props, {"wait": {"invented": set(), "wrong": set()}, "callRoomInvented": {0}}, corpus, rcr.DISPOSED_SOCIAL)
+    assert out[0]["why"] == ["room-invented"] and out[0]["gotRoom"] == "kitchen"
+    rows2 = [{"text": "x", "acts": [{"kind": "talk"}]}]
+    out2 = rcr._wrong_commits(rows2, [[{"kind": "pitch", "wait": {"minutes": 5}}]], {"wait": {"invented": set(), "wrong": set()}, "callRoomInvented": set()}, corpus, rcr.DISPOSED_SOCIAL)
+    assert out2[0]["gotWait"] == {"minutes": 5}
+    sc = {"n": 1, "correct": 1, "rate": 1.0, "wrongCommits": 0, "wrong": [], "wrongActs": {}, "missed": []}
+    assert rcr._with_other_commits(sc, out2)["wrongActs"][0][0]["gotWait"] == {"minutes": 5}

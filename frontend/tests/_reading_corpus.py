@@ -103,6 +103,9 @@ def score(read) -> dict:
     return {"n": len(rs), "correct": correct, "rate": correct / len(rs), "wrongCommits": wrong}
 
 
+OPEN_WAIT_ENDS = ("minutes", "clock", "restOfPartOfDay", "untilEvent", "event")
+
+
 def _wait_right(want: dict, got: dict) -> bool:
     """Does the typed wait say what the message says? Only what the label states is compared."""
     if "minutes" in want and got.get("minutes") != want["minutes"]:
@@ -120,7 +123,10 @@ def field_scores(rows: list, proposals: list, *, here: str = "living-room") -> d
     rooms: list = []
     for i, (row, props) in enumerate(zip(rows, proposals)):
         want, got = row.get("wait"), next((p["wait"] for p in props if isinstance(p.get("wait"), dict)), None)
-        if isinstance(want, dict):
+        if want == "open":  # ORW-899: a wait the player states with no end (they stay, think, wait for someone): none read, or an open one, is right; a span, an hour, the rest of the day or an event the player never gave is an invented end
+            if got is not None and any(k in got for k in OPEN_WAIT_ENDS):
+                wait["wrong"].append(i)
+        elif isinstance(want, dict):
             wait["labelled"] += 1
             if got is None:
                 wait["missed"].append(i)
@@ -292,6 +298,27 @@ def statement_score_rows(rs: list, proposals: list) -> dict:
     return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
 
 
+def _statement_shape(st) -> dict:
+    """ORW-781: a statement as ids and a kind only (to, about, kind, object): never a word of the player's text."""
+    return {k: st.get(k) for k in ("to", "about", "kind", "object") if isinstance(st, dict) and st.get(k) is not None}
+
+
+def statement_field_misses(rs: list, proposals: list) -> list:
+    """ORW-781: the rows whose typed `statement` is not what the label says, one entry each: the row number, what the label wants and what the engine would be handed (`got`), and for a row that read a statement the engine
+    would not take, why in flags (`raw`: its kind, whether it was told as so, whether the act was sure, whether the listener is one of the act's targets). Shapes and flags only, never text."""
+    out = []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said, want = _recorded_statements(props), r["statement"]
+        ok = any(_statement_shape(s) == _statement_shape(want) for s in said) if want else not said
+        if ok and not any(not (want and _statement_shape(s) == _statement_shape(want)) for s in said):
+            continue
+        raw = [{"kind": (p.get("statement") or {}).get("kind"), "toldAsFact": (p.get("statement") or {}).get("toldAsFact"), "sure": p.get("sure"),
+                "toListed": (p.get("statement") or {}).get("to") in (((p.get("targets") or {}).get("ids") or []) if isinstance(p.get("targets"), dict) else [])}
+               for p in (props or []) if isinstance(p, dict) and isinstance(p.get("statement"), dict)]
+        out.append({"row": i, "want": _statement_shape(want) if want else None, "got": [_statement_shape(s) for s in said], **({"raw": raw} if raw else {})})
+    return out
+
+
 def statement_score(read) -> dict:
     """`read(row) -> proposals`. See `statement_score_rows`."""
     rs = statement_rows()
@@ -423,3 +450,41 @@ def about_score(read) -> dict:
     """`read(row) -> proposals`. See `about_score_rows`."""
     rs = about_rows()
     return about_score_rows(rs, [read(r) for r in rs])
+
+
+MEETING_PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1300_meeting_calls.json")
+
+
+def meeting_rows() -> list:
+    """ORW-1300 (the meeting call, slice 1): the labelled rows for the reading's typed `meeting-call` (a claim put to the gathered house, a gathering with no claim) and the near misses (venting, asking a few people along, talk of a meeting held or possible) that must read as none."""
+    with open(MEETING_PATH, encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def _meeting_read(props) -> dict | None:
+    """What the engine would be handed for these proposals: the first meeting-call's typed `meeting` ({} for a call with no claim), else none."""
+    for p in props or []:
+        if isinstance(p, dict) and p.get("kind") == "meeting-call":
+            return dict(p.get("meeting") or {})
+    return None
+
+
+def meeting_score_rows(rs: list, proposals: list) -> dict:
+    """A row is right when the reading's meeting call is exactly the label (the accused, claim and object, or none for a plea), or none on a row labelled null. A wrong commit is any meeting call on a row not labelled with it, or a different accused, claim or object: the engine would
+    hold a meeting the player did not call, or over a claim they did not make. Row numbers only."""
+    correct, wrong, missed = 0, [], []
+    for i, (r, props) in enumerate(zip(rs, proposals)):
+        said, want = _meeting_read(props), r.get("meeting")
+        ok = said is None if want is None else said == want
+        correct += ok
+        if said is not None and not ok:
+            wrong.append(i)
+        elif said is None and want is not None:
+            missed.append(i)
+    return {"n": len(rs), "correct": correct, "rate": correct / len(rs) if rs else 0.0, "wrongCommits": len(wrong), "wrong": wrong, "wrongActs": _wrong_acts(proposals, wrong), "missed": missed}
+
+
+def meeting_score(read) -> dict:
+    """`read(row) -> proposals`. See `meeting_score_rows`."""
+    rs = meeting_rows()
+    return meeting_score_rows(rs, [read(r) for r in rs])

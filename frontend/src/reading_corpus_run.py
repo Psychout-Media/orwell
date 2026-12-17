@@ -62,6 +62,18 @@ def parse_flag(text: str) -> tuple:
     return (models[0] if models else None), "live" if "live" in tokens else "narrow" if "confirm-narrow" in tokens else "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
 
 
+def _got_shape(props: list, why: list) -> dict:
+    """ORW-899: what the reading attached beside its act, as shape only (the typed wait, the room), so a run on the stay and private-about rows shows what was read without a second round. Never text."""
+    out: dict = {}
+    wait = next((p["wait"] for p in props if isinstance(p.get("wait"), dict)), None)
+    if wait is not None and not any(w.startswith("wait") for w in why):
+        out["gotWait"] = wait
+    room = next(((p.get("targets") or {}).get("room") for p in props if (p.get("targets") or {}).get("room")), None)
+    if room:
+        out["gotRoom"] = room
+    return out
+
+
 def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
     """Every row behind the wrong-commit count and why: the first act's kind, an invented or wrong wait, or an invented room. Row numbers and typed fields only, never text."""
     out: list = []
@@ -72,7 +84,8 @@ def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> l
         if why:
             out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "act": (act or {}).get("kind"), "why": why, "harm": _harm([act["kind"]] if act else [p["kind"] for p in props], why),
                         **({"wantRoom": row["acts"][0]["room"], "gotRoom": ((act or {}).get("targets") or {}).get("room")} if row["acts"][0].get("room") else {}),
-                        **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {})})
+                        **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {}),
+                        **_got_shape(props, why)})
     return out
 
 
@@ -85,8 +98,20 @@ def _with_other_commits(sc: dict, wrong_rows: list) -> dict:
         return sc
     wrong = sorted(set(sc["wrong"]) | {w["row"] for w in extra})
     lost = sum(1 for w in extra if w["row"] not in sc["missed"])  # a missed row was already not correct; the others were scored right only because their own field was clean
-    acts = {**sc.get("wrongActs", {}), **{w["row"]: [{"read": w["read"], "why": w["why"]}] for w in extra}}
+    acts = {**sc.get("wrongActs", {}), **{w["row"]: [{"read": w["read"], "why": w["why"], **{k: w[k] for k in ("gotWait", "gotRoom") if k in w}}] for w in extra}}
     return {**sc, "wrong": wrong, "wrongCommits": len(wrong), "wrongActs": acts, "correct": sc["correct"] - lost, "rate": (sc["correct"] - lost) / sc["n"] if sc["n"] else 0.0}
+
+
+#: ORW-899: the blocks scored by their own typed field, and the corpus function that does it. Whatever it counts, `score_block` adds every row the generic scorer calls harmful, so `wrongCommits` can never sit below `harm`.
+BLOCK_SCORERS = {"social": "social_score_rows", "stay": "stay_score_rows", "promise": "promise_score_rows", "about": "about_score_rows", "source": "source_score_rows", "statement": "statement_score_rows", "meeting": "meeting_score_rows"}
+
+
+def score_block(corpus, block: str, rows: list, readings: list, wrong_rows: list) -> dict:
+    """One block's score: its own scorer's count, plus every generic wrong row not already in it (`_with_other_commits`). Row numbers and typed fields only."""
+    sc = getattr(corpus, BLOCK_SCORERS[block])(rows, readings)
+    sc.setdefault("missed", [])
+    sc.setdefault("wrongActs", {})
+    return _with_other_commits(sc, wrong_rows)
 
 
 def _by_intent(rows: list, results: list, corpus) -> dict:
@@ -110,7 +135,7 @@ def gate_pass(changing: list, wrong_commits: int, p95_ms: float, rows: int) -> b
     return bool(total and rows and correct / total >= 0.95 and wrong_commits / rows <= 0.02 and p95_ms <= 2000)
 
 
-async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False, social: bool = False, stay: bool = False, about: bool = False, source: bool = False, promise: bool = False, statement: bool = False) -> dict:
+async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False, social: bool = False, stay: bool = False, about: bool = False, source: bool = False, promise: bool = False, statement: bool = False, meeting: bool = False) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
     from src import reading_baseline, reading_confirm
@@ -171,15 +196,11 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
             first_error = first_error or r["error"]
             errors[r["error"]] = errors.get(r["error"], 0) + 1
         ok = corpus.first_matches(props, row)
-        act = corpus.judged(props, row)
         correct += ok
         if not ok:
             misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"],
                            **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {}),
                            "read": [p["kind"] for p in props]})  # what the model meant but would not vouch for
-            wrong += bool(act and _would_commit(act, gated))
-        if i in fields["commits"] and (ok or not (act and _would_commit(act, gated))):
-            wrong += 1  # ORW-1521: an invented or wrong-length wait, or an invented room, changes the game too (a row counts once)
     wrong_commits = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
     by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
     for row, (r, _ms) in zip(rows, results):
@@ -193,33 +214,17 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
     rate = correct / n if n else 0.0
     moved = [i for i, row in enumerate(rows) if row["acts"][0]["kind"] in reading_baseline.MOVEMENT_KINDS]
     wrong_rows = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
+    wrong = len(wrong_rows)  # ORW-899: one source for the generic count and the harm split, so they cannot disagree (a row counts once: its act's kind, an invented or wrong-length wait, or an invented room, ORW-1521)
     kind_only = [i for i, (row, (r, _ms)) in enumerate(zip(rows, results))  # ORW-899: promise-kind reads on a row that is not labelled promise that record nothing (kept as its own signal: a drift toward reading everything as a promise stays visible)
                  if (act := corpus.judged(r["proposals"], row)) and act["kind"] == "promise" and not corpus.first_matches(r["proposals"], row) and not _would_commit(act, gated)]
-    if social:  # ORW-1541: the social rows are scored by their own rules (socialKind enforced; a social act anywhere in the reading counts), not the generic scorer
-        sc = corpus.social_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
-    if stay:  # ORW-1603: the stay-plea rows are scored by the typed flag alone (set exactly when labelled), not by the first act
-        sc = corpus.stay_score_rows(rows, [r["proposals"] for r, _ms in results])
-        sc = _with_other_commits(sc, wrong_rows)
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
-    if promise:  # ORW-899: the promise rows are scored by what the engine would record alone (the kind and who it was said to, or nothing); a false pledge is a wrong commit
-        sc = corpus.promise_score_rows(rows, [r["proposals"] for r, _ms in results])
-        sc = _with_other_commits(sc, wrong_rows)
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
-    if about:  # ORW-1604: the private-about rows are scored by the typed `privateAbout` alone (the labelled id, or none), not by the first act
-        sc = corpus.about_score_rows(rows, [r["proposals"] for r, _ms in results])
-        sc = _with_other_commits(sc, wrong_rows)
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
-    if source:  # ORW-1678: the source rows are scored by the typed source act alone (kind, named ids, decline), not by the first act
-        sc = corpus.source_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
-    if statement:  # ORW-781: the claim rows are scored by the typed `statement` alone (exactly the labelled one, or none), not by the first act
-        sc = corpus.statement_score_rows(rows, [r["proposals"] for r, _ms in results])
-        correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
+    for name, on in (("social", social), ("stay", stay), ("promise", promise), ("about", about), ("source", source), ("statement", statement), ("meeting", meeting)):  # each block is scored by its own typed field (kinds, flags, ids), never by the first act alone
+        if on:
+            sc = score_block(corpus, name, rows, [r["proposals"] for r, _ms in results], wrong_rows)
+            correct, wrong, rate, wrong_commits = sc["correct"], sc["wrongCommits"], round(sc["correct"] / n, 4) if n else 0.0, [{"row": i, "acts": sc["wrongActs"].get(i, [])} for i in sc["wrong"]]  # the act the reading returned for that fixture row (fixture lines, never player text)
     return {"baseline": baseline, "movement": [sum(bool(corpus.first_matches(results[i][0]["proposals"], rows[i])) for i in moved), len(moved)],
             "movementWrongCommits": sum(1 for w in wrong_rows if w["act"] in reading_baseline.MOVEMENT_KINDS),
             "harm": {h: sum(1 for w in wrong_rows if w["harm"] == h) for h in ("high", "low")}, "kindOnlyMisreads": kind_only, "model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
-            "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95, n)}
+            "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, **({"statementFieldMisses": corpus.statement_field_misses(rows, [r["proposals"] for r, _ms in results])} if statement else {}), "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95, n)}
 
 
 NEAR_MISS_FLAG = "reading-nearmiss-requested"
@@ -283,7 +288,8 @@ async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
                 "about": await run(0, call=call, rows=_corpus().about_rows(), model_override=model, confirm=conf, baseline=base, about=True),
                 "source": await run(0, call=call, rows=_corpus().source_rows(), model_override=model, confirm=conf, baseline=base, source=True),
                 "promise": await run(0, call=call, rows=_corpus().promise_rows(), model_override=model, confirm=conf, baseline=base, promise=True),
-                "statement": await run(0, call=call, rows=_corpus().statement_rows(), model_override=model, confirm=conf, baseline=base, statement=True)}  # ORW-781: the claim rows, reported separately; a statement on a question or hypothetical is a wrong commit. # ORW-899: the 35 promise rows, reported separately (bare reassurances that must be recorded; chatter, hedges and conditions that must not); ORW-1604: the 20 private-about rows, reported separately; ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts                "statement": await run(0, call=call, rows=_corpus().statement_rows(), model_override=model, confirm=conf, baseline=base, statement=True)}  # ORW-781: the claim rows, reported separately; a statement on a question or hypothetical is a wrong commit. ORW-1604: the 20 private-about rows, reported separately; ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts
+                "statement": await run(0, call=call, rows=_corpus().statement_rows(), model_override=model, confirm=conf, baseline=base, statement=True),
+                "meetingCall": await run(0, call=call, rows=_corpus().meeting_rows(), model_override=model, confirm=conf, baseline=base, meeting=True)}  # ORW-1300: the meeting-call rows, reported separately (wrongCommits must be 0)  # ORW-781: the claim rows, reported separately; a statement on a question or hypothetical is a wrong commit. # ORW-899: the 35 promise rows, reported separately (bare reassurances that must be recorded; chatter, hedges and conditions that must not); ORW-1604: the 20 private-about rows, reported separately; ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts                "statement": await run(0, call=call, rows=_corpus().statement_rows(), model_override=model, confirm=conf, baseline=base, statement=True)}  # ORW-781: the claim rows, reported separately; a statement on a question or hypothetical is a wrong commit. ORW-1604: the 20 private-about rows, reported separately; ORW-1603: the 20 stay-plea rows, reported separately; `pass` is the bar, read from the corpus alone; ORW-1541: the 36 social-act rows (confront, accuse-tie, confide, expose, trade, form-alliance and their near misses) are reported on their own, with their own wrong-commit and recall counts
     return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
 
 
