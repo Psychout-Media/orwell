@@ -609,10 +609,15 @@ function playedDriver(seed: number): PlayedDriver {
 /** The newcomer's arrival has run: they have brought their news, and a read of their own has been retold. */
 const arrivalRan = (nc: EntityId) => (x: UserSandbox): boolean => (x.session.snapshot().live?.juryGossip?.told ?? []).includes(nc) && retoldReadsOf(x, nc).length > 0;
 
+const PINNED_ARRIVAL_SEED: number | undefined = 4;
+
 Given("the player is a juror and another houseguest is then evicted", function (this: W) {
   // The seed is one where the first newcomer after the player brings news and a read of their own is retold (a scout run); the scenario then replays it and stops BEFORE that arrival
   // has run, so the When drives the arrival and its gossip itself.
-  const cached = seedCache.get("arrival-after-player");
+  // ORW-414: seeds 1-3 never reach the arrival and each took a whole played season to rule out (~100 s apiece on CI, a 250 s scenario); seed 4 is the first that does, so it is pinned
+  // and the scout is skipped for it. The When still asserts the arrival's stretch runs (news brought, a read retold), so a drift that moves the seed fails loudly there; to repin, set
+  // PINNED_ARRIVAL_SEED to undefined and the first run searches 1..12 again.
+  const cached = seedCache.get("arrival-after-player") ?? PINNED_ARRIVAL_SEED;
   for (const seed of cached !== undefined ? [cached] : Array.from({ length: 12 }, (_, i) => i + 1)) {
     if (cached === undefined) {
       const scout = playedDriver(seed);
