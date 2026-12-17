@@ -26,4 +26,4 @@ def test_nobody_next_door_moves_nobody():
 
 
 def test_a_named_search_is_unchanged():
-    assert _acts(_wa(), ids=["npc:1"]) == [("search", {"who": "Alpha Role"})]
+    assert _acts(_wa(), ids=["npc:1"]) == [("search", {"who": "Alpha Role", "id": "npc:1"})]

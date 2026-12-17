@@ -277,6 +277,8 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         const okWho = b !== null && typeof b === "object" && (b["kind"] === "swap" || b["kind"] === "near") && isStr(b["who"]);
         if (!okClaim && !okWho) refuse("bed", "an object {kind: \"claim\", room, prefer?} or {kind: \"swap\" | \"near\", who} when present");
       }
+      if (args["search"] !== undefined) { const q = args["search"] as Record<string, unknown> | null; if (q === null || typeof q !== "object" || !isStr(q["who"])) refuse("search", "an object {who} (a houseguest id) when present"); } // ORW-1300
+      if (args["decidedBy"] !== undefined && args["decidedBy"] !== "reading") refuse("decidedBy", "\"reading\" when present");
       guardSyncFields(true); // optional expectedBeatSeq + idempotencyKey
       return;
     case "noteMessage":
@@ -1018,6 +1020,8 @@ export class McpServer {
           ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
           ...(args["bed"] !== undefined ? { bed: bedArg(args["bed"] as Record<string, unknown>) } : {}), // ORW-1659 / ORW-1666
           ...(args["source"] !== undefined && args["source"] !== null ? { source: sourceArg(args["source"] as Record<string, unknown>) } : {}), // ORW-1678
+          ...(args["search"] !== undefined && args["search"] !== null ? { search: { who: String((args["search"] as Record<string, unknown>)["who"]) } } : {}), // ORW-1300
+          ...(args["decidedBy"] === "reading" ? { decidedBy: "reading" as const } : {}), // ORW-1300
         });
       case "noteReplyDelivered":
         // ORW-1160 - FE infra: the reply reached the player; the houseguest moves it named are now shown.

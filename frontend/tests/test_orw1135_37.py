@@ -99,7 +99,7 @@ class _Eng:
     async def get_game_state(self, user=None, **k):
         return {"house": [{"name": "Dana Park", "status": "active"}]}
 
-    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None):
+    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None, **_kw):
         self.calls.append((text, key, skip, max_legs))
         if text.startswith("I look for"):
             return {"playerMove": None, "whereabouts": {}, "search": self._search}

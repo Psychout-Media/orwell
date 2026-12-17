@@ -53,7 +53,7 @@ class Eng:
         self.commits.append(("ask", hid))
         return {"outcome": "accepted"}
 
-    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None):
+    async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None, bed=None, **_kw):
         if not skip or skip != ["move", "bed"]:  # the one text-resolver pass that carries move/bed OFF is not a move commit; a search / bed commit is
             self.commits.append(("resolve", text))
         return {"playerMove": None, "whereabouts": {}, "search": {"target": "x", "outcome": "found", "legs": [1]}}

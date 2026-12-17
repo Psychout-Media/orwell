@@ -10414,8 +10414,8 @@ export class GameSessionAdapter implements GameSession {
     const claimedBed = bedChanged ? this.live?.beds?.owner[PLAYER] : undefined;
     // ORW-728 (W1-11): "my bed" with no room named is the bedroom of the bed the player OWNS (only a fresh claim moved them before, so "I go back to my bed" left the room to the narrator, which picked the wrong one).
     const ownBed = this.live?.beds?.owner[PLAYER];
-    const ownBedRoom = ownBed && parsePlayerOwnBedMove(String(req.text ?? "")) ? roomOfBed(ownBed) : null; // ORW-1008: only a go-verb to "my bed"/"my room" moves; "my bed is in X" is affiliation
-    const searchPhrase = skipMove ? null : parsePlayerMoveIntent(String(req.text ?? ""), here, this.themedAliases()) === null && !claimedBed && !ownBedRoom && parseVagueGo(String(req.text ?? "")) === null ? parseSearchIntent(String(req.text ?? ""), here, this.themedAliases()) : null;
+    const ownBedRoom = ownBed && req.decidedBy !== "reading" && parsePlayerOwnBedMove(String(req.text ?? "")) ? roomOfBed(ownBed) : null; // ORW-1300: with the reading's own read of this message, "my bed" is its move (it is told where the player's bed is), not this word read; // ORW-1008: only a go-verb to "my bed"/"my room" moves; "my bed is in X" is affiliation
+    const searchPhrase = req.search !== undefined ? this.nameOfLivingNpc(req.search.who) : skipMove ? null : parsePlayerMoveIntent(String(req.text ?? ""), here, this.themedAliases()) === null && !claimedBed && !ownBedRoom && parseVagueGo(String(req.text ?? "")) === null ? parseSearchIntent(String(req.text ?? ""), here, this.themedAliases()) : null;
     const searchTarget = searchPhrase !== null && here !== null ? this.searchTargetOf(searchPhrase) : null;
     // ORW-1136: a target already in the player's room is a search that ends at once, "right here" (found, no legs): never a silent fall-through that the caller reads as blocked.
     // Only an act-first caller (it passes maxLegs) takes it; the ordinary text parser keeps its old way for a person who is here.
@@ -10527,6 +10527,10 @@ export class GameSessionAdapter implements GameSession {
     return s.msg === this.lastNotedMessageId() ? ({ ...s } as HouseSearchWalk) : null;
   }
 
+  /** ORW-1300: the name of a living houseguest by id (the reading's typed search target), else null: never the player, never an unknown id. */
+  private nameOfLivingNpc(id: string): string | null {
+    return this.house?.npcs.some((n) => n.id === id) && this.livingIds().includes(id as EntityId) ? this.nameOf(id as EntityId) : null;
+  }
   /** ORW-934: the active houseguest a name phrase means (full or first name; ambiguous or unknown => null). */
   private searchTargetOf(phrase: string): { id: EntityId; name: string } | null {
     if (!this.house) return null;
