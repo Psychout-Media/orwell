@@ -14,7 +14,6 @@ LIST_INTRO = re.compile(r"\b(?:words like|in words like|such as|e\.g\.|for examp
 KNOWN_EXCEPTIONS = (
     "in words like dibs or I'll take it",
     "(dibs, I'll take this one, putting their things on it, claiming the one by the window or in a named bedroom)",
-    "(\"if I win, I'd keep you\")",
     "(\"ugh, I want to leave\")",
 )
 
