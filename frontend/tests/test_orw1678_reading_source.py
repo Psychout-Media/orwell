@@ -157,6 +157,7 @@ def test_source_ask_meaning_is_a_question_put_to_the_houseguest_never_a_telling(
     i = d.index("source-ask:")
     d = d[i:i + 900]
     assert "puts a question to a houseguest" in d and "waits for the houseguest to name a source" in d
-    assert "telling, reporting or passing on" in d and "is talk, whoever it is said to, whoever it is about" in d
+    assert "volunteering, reporting or passing on" in d and "when no houseguest has asked the player who told them, is talk, whoever it is said to, whoever it is about" in d
+    assert "answers a houseguest's question about who told THEM is source-answer, never talk" in d  # the guard: the answer case is not swallowed
     k = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["kind"]["description"]
-    assert "put a question to a houseguest about who told them" in k and "is talk, not this" in k
+    assert "put a question to a houseguest about who told them" in k and "with no houseguest having asked, is talk, not this" in k and "answering a houseguest's who-told-you is source-answer" in k
