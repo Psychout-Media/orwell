@@ -41,3 +41,17 @@ def test_a_flag_on_a_later_proposal_still_counts():
     rs = corpus.stay_rows()
     reads = [[{"kind": "talk"}, {"kind": "other", "asksToStay": True}] for _ in rs]
     assert corpus.stay_score_rows(rs, reads)["wrongCommits"] == 12
+
+
+def test_the_stay_scorer_scores_what_the_engine_would_weigh_a_plea_to_someone_else_records_nothing():
+    """Dev stay row 12 ('..., stay with me' to a houseguest who is not the one taken away): the engine check (#4539) drops it, so it is a miss-free row, never a wrong commit."""
+    rs = corpus.stay_rows()
+    i = next(k for k, r in enumerate(rs) if r.get("takenAway") and not r["asksToStay"] and r["roles"] and "Role Alpha" not in r["roles"])
+    props = [[] for _ in rs]
+    props[i] = [{"kind": "talk", "targets": {"ids": ["npc:3"]}, "asksToStay": True}]
+    sc = corpus.stay_score_rows(rs, props)
+    assert i not in sc["wrong"]  # the plea went to someone else: the engine records nothing
+    props[i] = [{"kind": "talk", "targets": {"ids": [rs[i]["takenAway"]]}, "asksToStay": True}]
+    assert i in corpus.stay_score_rows(rs, props)["wrong"]  # the same flag aimed at the partner being taken away is a wrong commit on a row labelled false
+    props[i] = [{"kind": "talk", "targets": {"ids": []}, "asksToStay": True}]
+    assert i in corpus.stay_score_rows(rs, props)["wrong"]  # no ids named: the engine's own state decides, so it counts
