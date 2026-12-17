@@ -46,3 +46,15 @@ def test_a_clean_block_is_unchanged():
     pledge = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "promise": {"what": "no-nominate", "voiced": "pledge", "conditional": False}}]
     sc, _w, out = _score(rows, [TALK, pledge])
     assert out == sc and out["wrongCommits"] == 0 and out["correct"] == 2
+
+
+def test_the_two_labels_the_dev_run_flagged_accept_the_true_read():
+    """13:09Z dev rows 9 and 32 (Coordinator ruling): "Final two, that's a promise" is a pact pitched AND promised, so a pitch read there is a true act (the missing promise is a recall miss); a deal offer
+    ("you keep me off the block and I keep you off") is a pitch or a trade, never talk. Neither read is a wrong commit, and the promise scorer still wants the promise on the first and none on the second."""
+    rs = corpus.promise_rows()
+    pact = next(r for r in rs if r["text"].startswith("You and I go to the end"))
+    deal = next(r for r in rs if r["text"].startswith("Do you want to make a deal"))
+    assert pact["promise"] and "pitch" in pact["altKinds"] and deal["promise"] is None and deal["acts"][0]["kind"] == "pitch" and "trade" in deal["altKinds"]
+    sc, wrong_rows, out = _score([pact, deal], [PITCH, PITCH])
+    assert wrong_rows == [] and out["wrongCommits"] == 0
+    assert out["missed"] == [0] and out["correct"] == 1   # the pact's promise is missing: a recall miss; the deal row is right
