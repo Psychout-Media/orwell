@@ -2656,7 +2656,7 @@ def _source_for(user: str | None, idempotency_key: str | None) -> dict | None:
     return None
 
 
-async def resolve_player_move(text: str, idempotency_key: str | None = None, user: str | None = None, previous_reply: str | None = None, skip: list | None = None, max_legs: int | None = None, bed: dict | None = None, source: dict | None = None, search_id: str | None = None, decided_by: str | None = None) -> dict:
+async def resolve_player_move(text: str, idempotency_key: str | None = None, user: str | None = None, previous_reply: str | None = None, skip: list | None = None, max_legs: int | None = None, bed: dict | None = None, source: dict | None = None, search_id: str | None = None) -> dict:
     """ORW-419 (intent-first moves): ask the engine to resolve the PLAYER'S OWN move from their message text, BEFORE the
     narrator runs. The engine parses the words, moves the player through the same code as ``moveTo`` (a comp/ceremony pin
     refuses it in fiction) and records the Vault-free ``playerMove`` ``{from, to}`` / ``{refused, reason}`` on the turn
@@ -2678,9 +2678,7 @@ async def resolve_player_move(text: str, idempotency_key: str | None = None, use
                           {"kind": "answer", "named": [str(x) for x in (source.get("named") or [])], **({"declined": True} if source.get("declined") else {})} if source["kind"] == "answer" else {"kind": "none"})
     if search_id:  # ORW-1300: the turn's reading says who the player is looking for (a houseguest id): the engine reads no search from the words
         args["search"] = {"who": str(search_id)}
-    if decided_by == "reading":  # ORW-1300: the reading read this message and owns its move: the engine's own-bed word read stands down
-        args["decidedBy"] = "reading"
     if max_legs is not None:  # ORW-1135: the act-first caller caps the legs of the search it commits (and takes the 'right here' result for a target already in the room)
         args["maxLegs"] = int(max_legs)
-    logger.info("[orwell] resolvePlayerMove move-source=%s", "reading" if (decided_by == "reading" or search_id or "move" in (skip or [])) else "words")  # ORW-1300: which side decided this message's move (no content)
+    logger.info("[orwell] resolvePlayerMove move-source=%s", "reading" if (search_id or "move" in (skip or [])) else "words")  # ORW-1300: which side decided this message's move (no content)
     return await _call("resolvePlayerMove", args, user=user)

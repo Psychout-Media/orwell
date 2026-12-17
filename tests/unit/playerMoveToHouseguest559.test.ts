@@ -33,7 +33,7 @@ const say = (s: ReturnType<typeof start>["s"], text: string, who?: string) => {
   const { p, plan, others } = planOf.get(s)!;
   others.forEach((id) => p.presence.set(id, "bedroom-c")); // everyone else far away behind a closed door, so only the placed one is sighted
   plan.forEach(([id, room]) => p.presence.set(id, room));
-  return s.resolvePlayerMove({ text, ...(who !== undefined ? { search: { who }, decidedBy: "reading" as const } : {}) }); // ORW-1300: the reading names the houseguest by id
+  return s.resolvePlayerMove({ text, ...(who !== undefined ? { search: { who } } : {}) }); // ORW-1300: the reading names the houseguest by id
 };
 
 describe("go to a houseguest by name", () => {
