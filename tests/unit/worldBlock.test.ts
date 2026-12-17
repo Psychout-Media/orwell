@@ -103,7 +103,7 @@ describe("sleepers in the room (review Q, HIGH)", () => {
     expect(b.arrivals).toEqual([]);
     expect(b.asleepHere).toEqual([{ name: "Wren Alder", arrivedAsleep: true }]);
     const t = renderWorldBlock(b);
-    expect(t).toContain("Asleep here with you (arrived asleep): Wren Alder.");
+    expect(t).toContain("Asleep here with you (arrived asleep, must voice): Wren Alder.");
     expect(t).not.toMatch(/Wren Alder walks in/);
     expect(t).not.toContain("Arrived this turn");
   });
