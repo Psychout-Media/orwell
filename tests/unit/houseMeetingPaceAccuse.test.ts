@@ -27,6 +27,10 @@ function cast(s: GameSessionAdapter) {
   return { names: npcs.map((h) => first(h.name)), ids: npcs.map((h) => h.id as EntityId) };
 }
 
+/** ORW-1300: the turn's reading says the player calls a meeting; names become ids here, as the reading's targets are ids. */
+const idNamed = (s: GameSessionAdapter, name: string): string => s.getGameState().house.find((h) => h.name === name || h.name.split(/\s+/)[0] === name)!.id;
+const callOver = (s: GameSessionAdapter, accused: string, claim: "going-after" | "lying-about", object: string) =>
+  s.resolvePlayerMove({ text: "x", meeting: { accused: idNamed(s, accused), claim, object: idNamed(s, object) } });
 describe("ORW-593 - a shown meeting is not replayed after a restart", () => {
   it("the shown mark is saved: after a reload the old meeting is not handed to the narrator again", () => {
     const d = mkdtempSync(join(tmpdir(), "orwell-hm-"));
@@ -34,7 +38,7 @@ describe("ORW-593 - a shown meeting is not replayed after a restart", () => {
     const s = boot(reg);
     const { names } = cast(s);
     s.noteMessage({ messageId: "m1" });
-    s.resolvePlayerMove({ text: `I call a house meeting. ${names[0]} is going after ${names[1]}.` });
+    callOver(s, names[0]!, "going-after", names[1]!);
     expect(meetingLine(s)).toBeDefined();
     expect(live(s).houseMeetingShown?.msg).toBe("m1");
     reg.saveUser("u");
@@ -54,10 +58,10 @@ describe("ORW-593 - the two listener-relative kinds are carried, not dropped", (
   });
 
   it("'voted to evict me' and 'is targeting us', said by the player, each hold a meeting", () => {
-    for (const phrase of ["voted to evict me", "is targeting us"]) {
+    for (const phrase of ["voted-to-evict-you", "targets-you"] as const) {
       const s = boot(new GameSessionRegistry());
-      const { names } = cast(s);
-      s.resolvePlayerMove({ text: `I call a house meeting. ${names[0]} ${phrase}.` });
+      const { names, ids } = cast(s);
+      s.resolvePlayerMove({ text: "x", meeting: { accused: ids[0]!, claim: phrase } });
       const heard = s.houseMeetingThePlayerHeard();
       expect(heard, phrase).toBeDefined();
       expect(heard!.accused).toContain(names[0]);
@@ -73,15 +77,15 @@ describe("ORW-593 - the player's calls are paced like the house's", () => {
     expect(meetingWeekSpent([{ week: 2 }], 3)).toBe(false);
     const s = boot(new GameSessionRegistry());
     const { names } = cast(s);
-    s.resolvePlayerMove({ text: `I call a house meeting. ${names[0]} is going after ${names[1]}.` });
+    callOver(s, names[0]!, "going-after", names[1]!);
     expect(live(s).houseMeetings).toHaveLength(1);
-    s.resolvePlayerMove({ text: `I call a house meeting. ${names[2]} is lying to ${names[3]}.` });
+    callOver(s, names[2]!, "lying-about", names[3]!);
     expect(live(s).houseMeetings, "no second meeting in the same week").toHaveLength(1);
     const line = refusedLine(s)!;
     expect(line).toMatch(/already been called together this week/);
     expect(line).toMatch(/do not narrate one/);
     live(s).week += 1; // the week rolls: the house will gather again
-    s.resolvePlayerMove({ text: `I call a house meeting. ${names[2]} is lying to ${names[3]}.` });
+    callOver(s, names[2]!, "lying-about", names[3]!);
     expect(live(s).houseMeetings).toHaveLength(2);
     expect(refusedLine(s)).toBeUndefined();
   });
