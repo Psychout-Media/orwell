@@ -187,3 +187,22 @@ def test_a_claim_told_to_someone_the_act_is_not_aimed_at_records_nothing():
     assert _parse([_proposal(statement=ok)])[0]["statement"] == STATEMENT
     open_ended = _proposal(statement=ok, targets={"ids": []})
     assert _parse([open_ended])[0]["statement"] == STATEMENT  # no named target: the scene's own listener check decides at record time
+
+
+def test_the_statement_scorer_scores_what_the_engine_would_record():
+    """The scorer drops what the parse and the engine would: a slipped listener (dev row 2), a claim not called told-as-so, an unsure act; a parsed statement counts as it stands."""
+    from tests._reading_corpus import statement_rows, statement_score_rows
+    rs = statement_rows()
+    t = next(i for i, r in enumerate(rs) if r["statement"])
+    w = rs[t]["statement"]
+    props = [[] for _ in rs]
+    def act(st, ids, **kw): return [{"kind": "talk", "targets": {"ids": ids}, "statement": st, **kw}]
+    right = {**w, "toldAsFact": True}
+    props[t] = act(right, [w["to"]])
+    assert statement_score_rows(rs, props)["correct"] >= 1 and t not in statement_score_rows(rs, props)["wrong"]
+    for bad in (act({**right, "to": "npc:9"}, [w["to"]]), act({**right, "toldAsFact": False}, [w["to"]]), act(right, [w["to"]], sure=False)):
+        props[t] = bad
+        sc = statement_score_rows(rs, props)
+        assert t not in sc["wrong"] and t in sc["missed"], bad  # recorded nothing: a miss, never a wrong commit
+    props[t] = act(dict(w), [w["to"]])  # already through the parse
+    assert t not in statement_score_rows(rs, props)["wrong"] and t not in statement_score_rows(rs, props)["missed"]
