@@ -83,5 +83,5 @@ def test_a_walk_and_a_confidence_in_one_line_act_first_from_the_reading_hands_th
 def test_a_plain_confiding_turn_reaches_the_engine_through_the_ordinary_slot():
     eng = Engine()
     _read([P("confide", ids=["npc:k"])])
-    asyncio.run(pm.resolve_player_move_before_narrator(TEXT, U, "m1", engine=eng))
+    asyncio.run(pm.hand_engine_the_words_before_narrator(TEXT, U, "m1", engine=eng))
     assert _last_real_text_seen(eng), f"the ordinary slot did not pass the real words: {eng.resolved}"

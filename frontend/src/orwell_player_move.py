@@ -35,10 +35,11 @@ def _synthetic_no_game(user: Optional[str], exc: BaseException) -> bool:
     return is_synthetic_owner(user) and bool(getattr(exc, "no_game", False))
 
 
-async def resolve_player_move_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None,
+async def hand_engine_the_words_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None,
                                               *, engine: Any = None, previous_reply: Optional[str] = None) -> Optional[dict]:
-    """Resolve the player's own move from ``text`` in the engine. Returns the engine's ``playerMove`` dict ({from,to} or
-    {refused,reason}) when the words held a clear move, else None. Never raises."""
+    """ORW-1300: hand the engine the turn's own words before the narrator runs (renamed from `resolve_player_move_before_narrator`: it no longer moves anyone from words, the reading's typed
+    acts do that). What the engine still does with them here: keeps the player's words as words for the phrase echo (ORW-52) and reads a house-meeting call from them (a word read; ORW-1300 follow-up).
+    Returns the engine's `playerMove` dict ({from,to} or {refused,reason}) when there was one, else None. Never raises."""
     try:
         _DECIDED.discard(user or "")  # ORW-1038: a new message: last turn's verdict is over
         if not isinstance(text, str) or not text.strip():

@@ -49,7 +49,7 @@ async def _drive(monkeypatch, history, *, text, started=True, reset_first=True):
 
     monkeypatch.setattr(g.chat_helpers, "apply_game_framing", fake_framing)
     monkeypatch.setattr(pm, "act_first_before_narrator", fake_act_first)
-    monkeypatch.setattr(pm, "resolve_player_move_before_narrator", fake_resolve)
+    monkeypatch.setattr(pm, "hand_engine_the_words_before_narrator", fake_resolve)
     monkeypatch.setattr(g.chat_helpers, "extract_preset", lambda ch, pid: g.chat_helpers.PresetInfo(
         temperature=None, max_tokens=None, system_prompt=None, character_name=None))
 
