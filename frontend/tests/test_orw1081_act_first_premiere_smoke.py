@@ -124,6 +124,6 @@ def test_a_narrator_that_walks_the_player_off_unasked_does_not_move_them(house):
     other = "kitchen" if room != "kitchen" else "backyard"
     _turn(house, "So how is everyone feeling?", "You wander off.", act=NOACTION, tool={"name": "moveTo", "args": {"room": other}})
     assert _read(house, "whereabouts")["room"] == room
-    # and a move the player did say still lands when the reading answers nothing
-    _turn(house, f"I head to the {other}.", "Off you go.", act=NOACTION, tool={"name": "moveTo", "args": {"room": other}})
+    # and a move the player did say lands when the turn's reading names it (ORW-1300: the engine reads no move from the words)
+    _turn(house, f"I head to the {other}.", "Off you go.", act=NOACTION, reading=[{"kind": "move", "targets": {"ids": [], "room": other}, "words": f"head to the {other}", "pressed": []}])
     assert _read(house, "whereabouts")["room"] == other

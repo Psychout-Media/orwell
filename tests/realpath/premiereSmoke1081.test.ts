@@ -7,7 +7,7 @@ import { answerPending } from "../../features/support/answerPending";
  * ORW-1081 (Ryne's request after the live playtest broke at the bed race): the PRE-PLAYTEST SMOKE. A played premiere where the player ONLY TALKS (a message each turn; the premiere's own staged entrances and toast are advanced as the
  * game needs, but the player never presses Continue after the circle closes) through move-in night and into day 2. Played through the real session, nothing hand-set. The coordinator runs this before every prod reset.
  * Checks, in the order a player lives them: (1) every houseguest has arrived and has a room (nobody missing); (2) after the circle closes the rush runs to its end by messages alone and houseguests claim beds; (3) the player
- * does not move unless they said they were going (no teleports) across plain talking turns; (4) the player moves when they say they are going (the move is honoured); (5) a houseguest's claimed bed belongs to a living houseguest
+ * does not move unless they said they were going (no teleports) across plain talking turns; (4) the player moves when the typed move is made (the move is honoured); (5) a houseguest's claimed bed belongs to a living houseguest
  * and no bed has two owners; (6) the clock reaches day 2 by talking and the rush is not restarted. Roles only. Seeds 3 and 7.
  */
 afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(null));
@@ -59,12 +59,12 @@ describe("pre-playtest smoke: a talking-only played premiere through move-in nig
       // (3) no teleports: across plain talking turns after the rush ended, the player never changed room
       const settled = roomsWhileTalking.slice(-20);
       expect(new Set(settled).size, "the player stayed put while only talking").toBe(1);
-      // (4) the player moves when they say they are going
+      // (4) the player moves when the typed move is made
       const here = s.whereabouts()?.room;
       const dest = here === "kitchen" ? "backyard" : "kitchen";
       s.noteMessage({ messageId: `m${m++}` });
-      const mv = s.resolvePlayerMove({ text: `I go to the ${dest}` });
-      expect(mv.playerMove, "the move was read").toMatchObject({ to: dest });
+      const mv = s.movePlayer(dest); // ORW-1300 slice 2: the move is typed, not read from words
+      expect(mv?.room, "the move was made").toBe(dest);
       expect(s.whereabouts()?.room, "the player is where they said they were going").toBe(dest);
       // (6) the clock moved on by talking, and the rush was not restarted
       expect(typeof startedDay === "number").toBe(true);

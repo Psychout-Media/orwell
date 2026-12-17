@@ -99,7 +99,7 @@ import { PRESENCE, PRIVACY, MOVEMENT_INTENT, MOVEMENT_MEMORY, CALM_PRESENCE, SOC
 import { dayOfWeek } from "../../engine/houseEvents";
 import { HOUSE_ADJACENCY, HOUSE_SIGHTLINE, roomsBetween, areVisible, areAdjacent, canWitnessDeparture, isPrivateRoom, roomDisplayName, resolveRoom, WALKABLE_ROOMS, zonesFor, isZonedRoom, zonesSameEarshot } from "../../domain/house";
 import type { Room, Zone, Occupancy } from "../../domain/house";
-import { parsePlayerMoveIntent, parsePlayerOwnBedMove, parsePlayerPersonIntent, parseSearchIntent, parseVagueGo, matchHouseguestName } from "../../engine/playerMoveIntent";
+import { matchHouseguestName } from "../../engine/houseguestName";
 import type { RandomnessSource } from "../../ports/RandomnessSource";
 import type { CastingIntake, DossierForCoherence } from "../../engine/castingIntake";
 import { castingStatusOf, emptyIntake, ignoredCastingKeys, intakeIsEmpty, mergeCastingUpdate, overwrittenScalars, validateDossierCoherence, repairDossierCoherence } from "../../engine/castingIntake";
@@ -180,7 +180,7 @@ import { TALK_ALONE, decideTalkAlone, talkAloneRoom } from "../../engine/talkAlo
 import { PRIVATE_TALK_TOPICS, TALK_BREAK_IN, TALK_PULL_AWAY, TALK_WALK_IN, boldnessOf, breaksIn, candorOf, nosinessOf, partnerAsksForPrivacy, partnerGoesWith, privacyAnswer, pullsPartnerAway, talkDriftChance, walkInTake, type WalkInTake } from "../../engine/talkWalkIn";
 import { tetherHolds, type TetherMark } from "../../engine/conversationTether";
 import { PARTNER_PULL, PRE_EXIT_CUE, firstHopToward, preExitDue, routinePullAllowed, slotStartsWithin } from "../../engine/partnerPull";
-import { decideZoneJoin, zoneApproachText } from "../../engine/zoneJoin";
+import { decideZoneJoin } from "../../engine/zoneJoin";
 import type { JoinAnswer } from "../../ports/GameSession";
 import { goalPull, explainDecision, voiceableReason, type GoalPull, type RealReason, type StatedReasonRecord } from "../../engine/agendaDecisions";
 import { memoryLine, fillSubject, appraiseGoal, mayShareCause } from "../../engine/innerLife";
@@ -1556,10 +1556,8 @@ export class GameSessionAdapter implements GameSession {
       id: pid as string, zone: this.seatedZone(pid, room) ?? zonesFor(room)[0]!, asleep: awake ? !awake.has(pid) : false,
     }));
     // Rule A: the player's own words say they go over to X: the engine's existing person-intent parser, matched to a houseguest in this room.
-    const phrase = typeof req.text === "string" && req.text.trim() !== "" ? parsePlayerPersonIntent(zoneApproachText(req.text), room, this.themedAliases()) : null;
-    const approachId = phrase ? matchHouseguestName(phrase, occupants.map((o) => ({ ...o, name: this.nameOf(o.id as EntityId) })))?.id : undefined;
     const known = new Set(occupants.map((o) => o.id));
-    const goesTo = req.approach !== undefined && known.has(String(req.approach)) ? String(req.approach) : approachId; // ORW-1520: the reading's own id wins over the words
+    const goesTo = req.approach !== undefined && known.has(String(req.approach)) ? String(req.approach) : undefined; // ORW-1520: the reading's own id; ORW-1300: no words are read for it
     const d = decideZoneJoin({
       playerZone: this.seatedZone(me, room) ?? zonesFor(room)[0]!,
       occupants,
@@ -10403,7 +10401,6 @@ export class GameSessionAdapter implements GameSession {
     // ORW-672 / 0201: rushing to a room is moving there, before the claim reads whether they reached it. ORW-1138: only when the claim itself is read here; with the bed parse switched off (the act-first round owns this
     // message's bed claim) the pre-move walked the player into the bedroom and wrote no bed owner.
     if (req.skip?.includes("bed") !== true) this.bedRushPreMove(String(req.text ?? ""), req.bed);
-    const skipMove = req.skip?.includes("move") === true; // ORW-1014: the act-first round already decided this message's move
     const bedChanged = req.skip?.includes("bed") === true ? false : this.resolvePlayerBed(String(req.text ?? ""), req.bed); // ORW-466 slice 2: the player's own bed claim, before the narrator writes (same seam)
     if (bedChanged) this.persist();
     if (this.resolveWhoToldYou(String(req.text ?? ""), req.source)) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
@@ -10412,10 +10409,8 @@ export class GameSessionAdapter implements GameSession {
     // ORW-522: claiming a bed is going to it (to drop your things on it). With no other room named, a fresh claim is a move to that bedroom, through the
     // same pin as any move: gathered for an event, the narrator is told the player stays with the house; otherwise the engine moves them before the narrator writes.
     const claimedBed = bedChanged ? this.live?.beds?.owner[PLAYER] : undefined;
-    // ORW-728 (W1-11): "my bed" with no room named is the bedroom of the bed the player OWNS (only a fresh claim moved them before, so "I go back to my bed" left the room to the narrator, which picked the wrong one).
-    const ownBed = this.live?.beds?.owner[PLAYER];
-    const ownBedRoom = ownBed && req.decidedBy !== "reading" && parsePlayerOwnBedMove(String(req.text ?? "")) ? roomOfBed(ownBed) : null; // ORW-1300: with the reading's own read of this message, "my bed" is its move (it is told where the player's bed is), not this word read; // ORW-1008: only a go-verb to "my bed"/"my room" moves; "my bed is in X" is affiliation
-    const searchPhrase = req.search !== undefined ? this.nameOfLivingNpc(req.search.who) : skipMove ? null : parsePlayerMoveIntent(String(req.text ?? ""), here, this.themedAliases()) === null && !claimedBed && !ownBedRoom && parseVagueGo(String(req.text ?? "")) === null ? parseSearchIntent(String(req.text ?? ""), here, this.themedAliases()) : null;
+    // ORW-1300 (TC-3.12 slice 2): no move, person, search or "my bed" is read from the player's words: the turn's reading names them (a typed move act, a typed search target, the room of the player's own bed).
+    const searchPhrase = req.search !== undefined ? this.nameOfLivingNpc(req.search.who) : null;
     const searchTarget = searchPhrase !== null && here !== null ? this.searchTargetOf(searchPhrase) : null;
     // ORW-1136: a target already in the player's room is a search that ends at once, "right here" (found, no legs): never a silent fall-through that the caller reads as blocked.
     // Only an act-first caller (it passes maxLegs) takes it; the ordinary text parser keeps its old way for a person who is here.
@@ -10423,7 +10418,7 @@ export class GameSessionAdapter implements GameSession {
       // ORW-934: "look for X / find X / where is X" is committed here, before the narrator writes: the engine walks the search leg by leg and the narrator voices the legs as one passage
       this.playerMove = null;
       this.playerSearch = null;
-      this.holdNamedHouseguest(String(req.text ?? ""), null);
+      this.noteConversationPartners([searchTarget.id]); // ORW-933: the houseguest the search is for is held
       const walk = this.walkSearch(searchTarget.name, req.maxLegs); // ORW-1135: the caller may cap the legs
       const now = this.presence.get(me) ?? null;
       if (walk?.outcome === "pinned") this.playerMove = { refused: true, reason: walk.reason, from: here, to: here, ...this.moveStamp() };
@@ -10432,19 +10427,11 @@ export class GameSessionAdapter implements GameSession {
       const sres: ResolvePlayerMoveResult = { playerMove: this.playerMove ? { ...this.playerMove } : null, whereabouts: this.whereabouts(), ...(walk ? { search: walk } : {}), beatSeq: this.beatSeqNow() };
       return idemKey ? this.rememberFoldIdempotent(idemKey, sres) : sres;
     }
-    const named = skipMove ? ownBedRoom : parsePlayerMoveIntent(String(req.text ?? ""), here, this.themedAliases()) ?? (claimedBed ? roomOfBed(claimedBed) : null) ?? ownBedRoom; // ORW-1014: skip move => only the player's own bed (ORW-728)
-    const vague = named === null && !skipMove ? this.resolveVagueGo(String(req.text ?? ""), String(req.previousReply ?? ""), here) : undefined;
-    const dest = skipMove ? named : named ?? (vague !== undefined && vague !== "ambiguous" ? vague : null) ?? this.roomOfSightedHouseguest(String(req.text ?? ""), here);
+    const dest: Room | null = claimedBed ? roomOfBed(claimedBed) : null; // ORW-522: a fresh bed claim is a move to that bedroom
     const hadMove = this.playerMove !== null;
     this.playerMove = null; // a new player message: last turn's move is over
-    this.holdNamedHouseguest(String(req.text ?? ""), dest); // ORW-933: the houseguest the message turns to is held in the room (below)
     let result: ResolvePlayerMoveResult;
-    if (dest === null && vague === "ambiguous" && here !== null) {
-      // ORW-1003: they said they are going but not clearly where or after whom: they stay, and the narrator may ask
-      this.playerMove = { refused: true, reason: "the player said they are going somewhere, but not clearly where or after whom: they stay where they are; ask them where, in the scene", from: here, ...this.moveStamp() };
-      this.persist();
-      result = { playerMove: { ...this.playerMove }, whereabouts: this.whereabouts() };
-    } else if (dest === null || here === null || dest === here) {
+    if (dest === null || here === null || dest === here) {
       if (hadMove) this.persist();
       result = { playerMove: null, whereabouts: this.whereabouts() };
     } else if (this.bedroomLocked(dest)) { // ORW-1524
@@ -10849,87 +10836,6 @@ export class GameSessionAdapter implements GameSession {
     this.convoTether.clear();
     this.persist();
     return finish({ outcome: "accepted", room: dest, roomName: this.roomName(dest) });
-  }
-
-  /**
-   * ORW-933 (Fable's week-2 run, turns 278-279): the player turned to a houseguest by name ("I find <X> ... Deal?"), they spoke, and the next turn the engine had them in another room. The conversation hold (ORW-212) keeps the
-   * player's partners in the room for a few ticks, but it started only once a scene was recorded AFTER the reply, so a houseguest the message itself named was free to walk out meanwhile. A houseguest the message names who is in the
-   * room the player is in (or the room the message takes them to) is a conversation partner from the moment of the message. Memory-only (the same hold), player-facing view only, no rng, nothing persisted, never a move of the houseguest.
-   */
-  private holdNamedHouseguest(text: string, dest: Room | null): void {
-    if (!this.house || !this.presence) return;
-    const me = this.house.player.id;
-    const here = this.presence.get(me);
-    if (!here) return;
-    const phrase = parsePlayerPersonIntent(text, here, this.themedAliases());
-    if (phrase === null) return;
-    const room = dest ?? here; // a "go find X" move lands the player where X is; the hold is read for the ticks after the move
-    const there = [...this.presence].filter(([id, where]) => id !== me && where === room).map(([id]) => ({ id, name: this.nameOf(id) }));
-    const hit = matchHouseguestName(phrase, there);
-    if (hit) this.noteConversationPartners([hit.id]);
-  }
-
-  /**
-   * ORW-559: "I go to <houseguest>" - the room that houseguest is in, but ONLY when the player can see them now (a room in the whereabouts
-   * `nearby` sightline list). Same projection the narrator gets: an unseen houseguest never resolves, so nothing hidden is revealed and
-   * nothing teleports; the narrator plays "you look around". Same room (or no name) => null.
-   */
-  /**
-   * ORW-1003: a go with no named place ("walk over and say hi", "head over there", "I follow her"). "over": the room of the houseguest last NAMED in the player's words, else in the previous reply. "follow": the houseguest the
-   * previous reply last named who is no longer in the player's room (her / him by their public gender; "them" only when those who left went to one room). Only rooms the player can see (public presence in view); anything
-   * else is ambiguous: no move. Returns undefined when the words are not such a go. Reads only public presence and public identity; no rng.
-   */
-  private resolveVagueGo(text: string, previousReply: string, here: Room | null): Room | "ambiguous" | undefined {
-    const go = parseVagueGo(text);
-    if (!go || !this.house || !here) return undefined;
-    const w = this.whereaboutsBase();
-    if (!w || w.houseEvent) return undefined;
-    const inView = new Map<EntityId, Room>(w.nearby.flatMap((n) => n.present.map((p) => [p.id as EntityId, n.room as Room] as [EntityId, Room])));
-    const present = new Set(w.present.map((p) => p.id as EntityId));
-    const npcs = this.house.npcs;
-    const mentioned = (s: string): EntityId[] => {
-      const at: Array<[number, EntityId]> = [];
-      const low = s.toLowerCase();
-      for (const n of npcs) {
-        const full = this.nameOf(n.id).toLowerCase(), first = full.split(" ")[0]!;
-        const uniqueFirst = npcs.filter((m) => this.nameOf(m.id).toLowerCase().split(" ")[0] === first).length === 1;
-        const esc = (v: string): string => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const re = new RegExp(`\\b(?:${uniqueFirst ? `${esc(full)}|${esc(first)}` : esc(full)})\\b`, "g");
-        let m: RegExpExecArray | null, last = -1;
-        while ((m = re.exec(low)) !== null) last = m.index;
-        if (last >= 0) at.push([last, n.id]);
-      }
-      return at.sort((x, y) => x[0] - y[0]).map((x) => x[1]);
-    };
-    if (go.kind === "over") {
-      const named = mentioned(text.toLowerCase());
-      const pool = named.length ? named : mentioned(previousReply);
-      const who = pool.at(-1);
-      if (who === undefined) return "ambiguous";
-      if (present.has(who)) return undefined; // already with them: nothing to move
-      return inView.get(who) ?? "ambiguous";
-    }
-    const gender = go.pronoun === "her" ? "woman" : go.pronoun === "him" ? "man" : null;
-    const left = mentioned(previousReply).filter((id) => !present.has(id) && inView.has(id) && (gender === null || npcs.find((n) => n.id === id)?.character.genderPresentation === gender));
-    if (left.length === 0) return "ambiguous";
-    if (go.pronoun === "them" && new Set(left.map((id) => inView.get(id)!)).size > 1) return "ambiguous";
-    return inView.get(left.at(-1)!)!;
-  }
-
-  private roomOfSightedHouseguest(text: string, here: Room | null): Room | null {
-    const phrase = parsePlayerPersonIntent(text, here, this.themedAliases());
-    if (phrase === null) return null;
-    // ORW-1290 (dev practice season, turn 115: "I go to Maya's room" did nothing): the Head of Household's room is public, the keys go with the crown. "<the HOH>'s room" is the HOH room; any other houseguest's room is not a place the player can name.
-    const owner = /^(.+?)'s\s+(?:room|bedroom)$/.exec(phrase);
-    if (owner) {
-      const hohId = this.ceremony.hoh;
-      return hohId && this.house && matchHouseguestName(owner[1]!, [{ id: hohId, name: this.nameOf(hohId) }]) !== null ? "hoh-room" : null;
-    }
-    const w = this.whereaboutsBase();
-    if (!w || w.houseEvent) return null;
-    if (matchHouseguestName(phrase, w.present) !== null) return null; // already with them: no move
-    const hits = w.nearby.filter((n) => matchHouseguestName(phrase, n.present) !== null);
-    return hits.length === 1 ? (hits[0]!.room as Room) : null;
   }
 
   /** ORW-478: the id of the most recent player message the engine was told about (the turn the next `resolvePlayerMove` belongs to). */

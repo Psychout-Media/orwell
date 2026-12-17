@@ -4,7 +4,7 @@ import { HOUSE_ROOMS, WALKABLE_ROOMS } from "../../src/domain/house";
 
 /**
  * ORW-968: in a played season the shown room names say what each room is, and they are one name everywhere: the whereabouts view the HUD and map read, the narrator's room lines, and the first-step-in room card
- * (the arrival moment's name and look). A typed "go to the kitchen" moves the player whatever the season's theme. Real path: the scripted talking player; nothing is set by hand. Roles only.
+ * (the arrival moment's name and look). A typed move to the kitchen moves the player whatever the season's theme. Real path: the scripted talking player; nothing is set by hand. Roles only.
  *
  * ORW-1645: built the moment (README, ORW-1198). The first-visit card is the player's own doing (it walks into a room it has not been in), so the stop walks there itself; the
  * seasons are scanned with no hint, and only one without a themed house is skipped.
@@ -38,11 +38,12 @@ describe("a played season's room names say what each room is (played)", () => {
     expect(cardLine, "the narrator is told to describe the room it has just entered").toContain(card.name);
     for (const r of WALKABLE_ROOMS) expect(prompt, `the narrator's room list names ${r} as the HUD does`).toContain(wa.roomNames![r]!);
   }, 1_800_000);
-  it("a typed 'go to the kitchen' (or the dining room) moves the player in a themed season", async () => {
-    const at = await firstStop((s) => !!s.sess.live.houseTheme && s.sess.gameStatus().phase !== "premiere" && !s.sess.getGameState().pending, wfScan([], "a themed house past the premiere with nothing pending"), { maxMessages: 1500 });
+  it("a typed move to the kitchen (or the dining room) moves the player in a themed season", async () => {
+    const at = await firstStop((s) => !!s.sess.live.houseTheme && s.sess.gameStatus().phase !== "premiere" && !s.sess.getGameState().pending && !s.sess.whereabouts()?.houseEvent, wfScan([], "a themed house past the premiere with nothing pending and the house free"), { maxMessages: 1500 });
     const here = at.sess.whereabouts()!.room as string;
     const target = here === "kitchen" ? "dining room" : "kitchen";
-    const res = at.sess.resolvePlayerMove({ text: `I go to the ${target}.` });
-    expect(res.playerMove, JSON.stringify(res).slice(0, 200)).toMatchObject({ to: target === "kitchen" ? "kitchen" : "dining-room" });
+    const to = target === "kitchen" ? "kitchen" : "dining-room";
+    const res = at.sess.movePlayer(to); // ORW-1300 slice 2: the move is typed, not read from words
+    expect(res?.room, JSON.stringify(res?.moveRefused ?? res?.houseEvent ?? res?.room)).toBe(to);
   }, 1_800_000);
 });

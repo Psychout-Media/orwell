@@ -87,7 +87,7 @@ describe("ORW-1357 the prompt states one snapshot", () => {
     expect(itemOf(b.s)).toContain("The player walks over to the group at the workout end.");
     // the player walked over to ONE person
     const c = scene([["P", "poolside"], [1, "poolside"], [2, "patio"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
-    c.s.joinConversation({ messageId: "f3", text: `I walk over to ${c.names[1]!.split(" ")[0]}` });
+    c.s.joinConversation({ messageId: "f3", approach: idsOf(c.s)[1]! }); // ORW-1300: the reading names who the player walks over to
     expect(itemOf(c.s)).toContain(`The player walks over to ${c.names[1]!}.`);
     // rule D: the player said nothing about walking: the engine moved them
     const d = scene([["P", "poolside"], [1, "patio"], [2, "patio"], [3, "patio"], [4, "patio"], [5, "patio"], [6, "patio"]]);

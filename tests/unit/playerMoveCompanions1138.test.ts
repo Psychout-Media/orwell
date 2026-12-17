@@ -3,13 +3,14 @@ import { describe, it, expect } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { resolvePending } from "../../features/support/answerPending";
+import { freeBedIn } from "../../src/engine/bedClaims";
 import { roomDisplayName, type Room } from "../../src/domain/house";
 
 /**
  * ORW-1138 (prod 11-28, as codes): a request to pick a bed in a bedroom moved the player alone out of the group and wrote no bed owner, because the bed-rush pre-move ran even when the act-first round had
  * switched the engine's bed parse off. And a move never said who the player was with: they came along (a group walk) or stayed, and the narrator was left to guess. Roles only.
  */
-type Live = { playedGame?: boolean; beds?: { owner: Record<string, string> }; premiereEntrance?: { stage: string } };
+type Live = { playedGame?: boolean; beds?: { owner: Record<string, string>; claims: unknown[] }; premiereEntrance?: { stage: string } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
 const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 let n = 0;
@@ -37,7 +38,9 @@ function withCompany(): { s: GameSessionAdapter; here: string; peers: string[]; 
     for (let i = 0; i < 60 && s.whereabouts()?.houseEvent; i++) step(s);
     const w = s.whereabouts();
     if (w && !w.houseEvent && (w.present?.length ?? 0) >= 2) {
-      const dest = (["kitchen", "backyard", "dining-room"] as Room[]).find((r) => r !== w.room)!;
+      // ORW-1300 slice 2: the move is a typed bed claim (no move is read from words); a bedroom with a free spot is the destination
+      const dest = (["bedroom-a", "bedroom-b", "bedroom-c"] as Room[]).find((r) => r !== w.room && freeBedIn(liveOf(s).beds as never ?? { owner: {}, claims: [] }, r, new Set(s.livingIds())) !== undefined);
+      if (!dest) continue;
       return { s, here: w.room, peers: w.present!.map((p) => p.name), dest };
     }
   }
@@ -66,7 +69,7 @@ describe("ORW-1138: a bed request the act-first round owns never walks the playe
 describe("ORW-1138: the people the player is with come along or are named as having stayed", () => {
   it("a plain move names everyone who stayed behind, and they are still in the room", () => {
     const { s, here, peers, dest } = withCompany();
-    const r = s.resolvePlayerMove({ text: `I head to the ${roomDisplayName(dest)}.` });
+    const r = s.resolvePlayerMove({ text: `I head to the ${roomDisplayName(dest)}.`, bed: { kind: "claim", room: dest } });
     const pm = r.playerMove as { to?: string; stayed?: string[]; came?: string[] };
     expect(pm?.to).toBe(dest);
     expect(new Set(pm.stayed)).toEqual(new Set(peers));
@@ -77,7 +80,7 @@ describe("ORW-1138: the people the player is with come along or are named as hav
   });
   it("a group walk (we) takes them along: they are in the new room with him and the move names them", () => {
     const { s, peers, dest } = withCompany();
-    const r = s.resolvePlayerMove({ text: `Let's all go to the ${roomDisplayName(dest)}.` });
+    const r = s.resolvePlayerMove({ text: `Let's all go to the ${roomDisplayName(dest)}.`, bed: { kind: "claim", room: dest } });
     const pm = r.playerMove as { to?: string; stayed?: string[]; came?: string[] };
     expect(pm?.to).toBe(dest);
     expect(new Set(pm.came)).toEqual(new Set(peers));

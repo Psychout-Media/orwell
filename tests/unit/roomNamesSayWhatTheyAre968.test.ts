@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import { HOUSE_ROOMS, WALKABLE_ROOMS, resolveRoom, roomDisplayName, type Room } from "../../src/domain/house";
 import { HOUSE_THEMES } from "../../src/engine/data/houseThemes";
 import { LEGACY_ROOM_NAMES } from "../../src/engine/data/legacyRoomNames";
-import { parsePlayerMoveIntent } from "../../src/engine/playerMoveIntent";
 import { acceptHouseThemeDraft, plainRoomName, registerHouseTheme, roomLabel, roomNamesFor, roomRef, themedRoomAliases } from "../../src/engine/roomLabels";
 
 /**
@@ -140,11 +139,11 @@ describe("a season in progress still finds its rooms by the names the library ca
       expect(checked).toBeGreaterThan(20);
     });
   }
-  it("a player's typed move by an old name still moves them, curly apostrophe or not", () => {
+  it("a player's move by an old name still resolves, curly apostrophe or not", () => {
     const ocean = themedRoomAliases("ocean-depths");
-    expect(parsePlayerMoveIntent("I head to the Captain\u2019s Quarters", "kitchen", ocean)).toBe("hoh-room");
-    expect(parsePlayerMoveIntent("let's go to the coral reef", "kitchen", ocean)).toBe("bedroom-a");
-    expect(parsePlayerMoveIntent("I go to the Oyster Bar", "kitchen", ocean)).toBe("dining-room");
+    expect(resolveRoom("the Captain\u2019s Quarters", "kitchen", ocean)).toEqual({ kind: "ok", room: "hoh-room" });
+    expect(resolveRoom("the coral reef", "kitchen", ocean)).toEqual({ kind: "ok", room: "bedroom-a" });
+    expect(resolveRoom("the Oyster Bar", "kitchen", ocean)).toEqual({ kind: "ok", room: "dining-room" });
     expect(resolveRoom("the galley", null, ocean)).toEqual({ kind: "ok", room: "kitchen" });
   });
 });

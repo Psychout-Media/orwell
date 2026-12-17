@@ -2394,7 +2394,7 @@ _PI_AND_GO_THERE_RE = re.compile(r"\b(?:and|then)\s+(?:i\s+)?(?:then\s+)?(?:go|h
 def _player_asked_to_move(text: str, room_names) -> bool:
     """Did the player's own message say they are going somewhere? Pure. A room merely named, asked about or discussed never counts; narration never counts.
     ORW-1038 (audit A3): quoted speech and ((out-of-character)) asides are not the player's act; a hedge, a negation, a later time, a habit, a question or a move the player takes back ("but I can't", "never mind",
-    "if Dana is there") is no move; the verbs the engine's own parser (src/engine/playerMoveIntent.ts) reads count here too, so the two agree on what a move is."""
+    "if Dana is there") is no move (the engine no longer parses a move from words, ORW-1300)."""
     raw = str(text or "").replace("\u2019", "'")
     if _PI_SARCASM_RE.search(raw):  # ORW-1082, as the engine's parser: mocking the idea of going is not going
         return False

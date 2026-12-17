@@ -96,28 +96,18 @@ describe("ORW-1357 joinConversation on the engine", () => {
     expect(p.presenceZone!.get(PLAYER)).toBe("poolside");
   });
 
-  it("A: the engine's own parser reads 'walk over to <name>' and the player moves to that zone", () => {
+  it("A: the reading's typed approach (a houseguest id) moves the player to that zone", () => {
     const { s, h, p, names } = yard({ P: "poolside", H1: "poolside", H2: "workout", H3: "workout" });
-    const first = names[1]!.split(" ")[0]!;
-    const r = s.joinConversation({ messageId: "m2", text: `I walk over to ${first}` });
+    const r = s.joinConversation({ messageId: "m2", approach: h[1]! });
     expect(r).toMatchObject({ moved: "player", zone: "workout", who: h[1] });
     expect(p.presenceZone!.get(PLAYER)).toBe("workout");
-  });
-
-  it("A: the forms the shared parser does not read (\"I go sit with X\", \"join X\", \"sit with X\") move the player; a question does not", () => {
-    for (const [t, moves] of [["I go sit with %", true], ["join %", true], ["I sit with %.", true], ["should I go sit with %?", false], ["go to %", true], ["I walk over to %", true]] as Array<[string, boolean]>) {
-      const { s, p, names } = yard({ P: "poolside", H1: "poolside", H2: "workout", H3: "workout" });
-      const r = s.joinConversation({ messageId: "z", text: t.replace("%", names[1]!.split(" ")[0]!) });
-      expect(r.moved, t).toBe(moves ? "player" : "none");
-      expect(p.presenceZone!.get(PLAYER)).toBe(moves ? "workout" : "poolside");
-    }
   });
 
   it("ORW-1523: a private talk with someone else locks nothing: the player's approach still takes them over", () => {
     const { s, h, p, names } = yard({ P: "poolside", H1: "poolside", H2: "workout" });
     p.live.playedGame = true;
     p.live.talkHold = { npc: h[0]!, room: "backyard", until: 1e9, private: true };
-    const r = s.joinConversation({ messageId: "m3", text: `go to ${names[1]!.split(" ")[0]}` });
+    const r = s.joinConversation({ messageId: "m3", approach: h[1]! });
     expect(r).toMatchObject({ moved: "player", zone: "workout" });
     expect(p.presenceZone!.get(PLAYER)).toBe("workout");
   });

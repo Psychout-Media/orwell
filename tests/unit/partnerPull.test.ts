@@ -7,7 +7,7 @@ import { FileSaveStore } from "../../src/adapters/engine/FileSaveStore";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
-import { HOUSE_ADJACENCY, roomDisplayName } from "../../src/domain/house";
+import { HOUSE_ADJACENCY } from "../../src/domain/house";
 import { renderableCues } from "../../src/engine/roomEvents";
 import { routineKey } from "../../src/engine/routineLife";
 import { PARTNER_PULL, PRE_EXIT_CUE, bandAtMinute, firstHopToward, preExitDue, routinePullAllowed, slotStartsWithin } from "../../src/engine/partnerPull";
@@ -154,7 +154,7 @@ describe("TC-2.6 crit 2 (the real engine through the tool surface, a stub narrat
     // turn 2: the partner is where the exit said; the player follows
     await mcp.callTool("noteMessage", { messageId: "m3", worldFirst: true });
     expect(sess.presence.get(a)).toBe(dest);
-    sess.resolvePlayerMove({ text: `I go to the ${roomDisplayName(dest as any)}` });
+    sess.movePlayer(dest); // ORW-1300 slice 2: a typed move, not words
     expect(sess.presence.get(sess.house.player.id)).toBe(dest);
     expect((sess.whereabouts().present as any[]).map((p) => p.id)).toContain(a);
   }, 120_000);

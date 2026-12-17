@@ -3,13 +3,14 @@ import { describe, it, expect } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { resolvePending } from "../../features/support/answerPending";
+import { freeBedIn } from "../../src/engine/bedClaims";
 import { roomDisplayName, WALKABLE_ROOMS, type Room } from "../../src/domain/house";
 
 /**
  * ORW-1169 (prod 11-28 05:31-05:46Z, as codes): the player took one houseguest aside and talked; an invite to come along moved the player alone, the belt moved the partner mid-talk, and other houseguests walked into the talk.
  * A one-to-one talk holds the PARTNER: an invite moves them along (they may decline, and the move says so); the talk shows in the whereabouts. ORW-1523: the room is not locked, others may walk in. Roles only.
  */
-type Live = { playedGame?: boolean; talkHold?: { npc: string; room: string; private: boolean } };
+type Live = { playedGame?: boolean; beds?: { owner: Record<string, string>; claims: unknown[] }; talkHold?: { npc: string; room: string; private: boolean } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
 const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 let n = 0;
@@ -25,6 +26,7 @@ function oneToOne(): { s: GameSessionAdapter; here: Room; val: string; valName: 
     s.noteMessage({ messageId: "m1" });
     for (let i = 0; i < 80 && (s as unknown as { live: { premiereEntrance: { stage: string } } }).live.premiereEntrance.stage !== "done"; i++) step(s);
     for (let i = 0; i < 60 && s.whereabouts()?.houseEvent; i++) step(s);
+    (s as unknown as { ensureBeds(): unknown }).ensureBeds();
     const w = s.whereabouts();
     if (!w || w.houseEvent || (w.present?.length ?? 0) < 1) continue;
     const occ = s.occupancy()! as unknown as Map<string, Room>;
@@ -37,7 +39,10 @@ function oneToOne(): { s: GameSessionAdapter; here: Room; val: string; valName: 
       if (occ.get(id) === here) occ.set(id, away[others.length % away.length]!);
       others.push(id);
     }
-    return { s, here, val, valName: w.present![0]!.name, others, dest: away[away.length - 1]! };
+    // ORW-1300 slice 2: no move is read from words; the player's move in these tests is a typed bed claim, so the destination is a bedroom with a free spot
+    const bedroom = (["bedroom-a", "bedroom-b", "bedroom-c"] as Room[]).find((r) => r !== here && freeBedIn((liveOf(s).beds ?? { owner: {}, claims: [] }) as never, r, new Set(s.livingIds())) !== undefined);
+    if (!bedroom) continue;
+    return { s, here, val, valName: w.present![0]!.name, others, dest: bedroom };
   }
   throw new Error("no seed put the player in company");
 }
@@ -90,7 +95,7 @@ describe("ORW-1169: a named invite takes the invited along, who may decline", ()
     const { s, val, valName, dest, here } = oneToOne();
     s.noteConversationPartners([val as never], "strategy");
     (s as unknown as { talkAloneConsent: () => boolean }).talkAloneConsent = () => true;
-    const r = s.resolvePlayerMove({ text: `I go to the ${roomDisplayName(dest)}, want to come?` });
+    const r = s.resolvePlayerMove({ text: `I go to the ${roomDisplayName(dest)}, want to come?`, bed: { kind: "claim", room: dest } });
     const pm = r.playerMove as { to?: string; came?: string[]; declined?: string[] };
     expect(pm?.to).toBe(dest);
     expect(pm.came).toEqual([valName]);
@@ -102,7 +107,7 @@ describe("ORW-1169: a named invite takes the invited along, who may decline", ()
     const { s, val, valName, dest, here } = oneToOne();
     s.noteConversationPartners([val as never], "strategy");
     (s as unknown as { talkAloneConsent: () => boolean }).talkAloneConsent = () => false;
-    const r = s.resolvePlayerMove({ text: `I go to the ${roomDisplayName(dest)}, want to come?` });
+    const r = s.resolvePlayerMove({ text: `I go to the ${roomDisplayName(dest)}, want to come?`, bed: { kind: "claim", room: dest } });
     const pm = r.playerMove as { to?: string; came?: string[]; declined?: string[] };
     expect(pm?.to).toBe(dest);
     expect(pm.declined).toEqual([valName]);
@@ -113,7 +118,7 @@ describe("ORW-1169: a named invite takes the invited along, who may decline", ()
   it("a plain move with no invite leaves the partner behind and the talk ends", () => {
     const { s, val, valName, dest } = oneToOne();
     s.noteConversationPartners([val as never], "strategy");
-    const r = s.resolvePlayerMove({ text: `I head to the ${roomDisplayName(dest)}.` });
+    const r = s.resolvePlayerMove({ text: `I head to the ${roomDisplayName(dest)}.`, bed: { kind: "claim", room: dest } });
     const pm = r.playerMove as { stayed?: string[]; came?: string[] };
     expect(pm.stayed).toEqual([valName]);
     expect(s.whereabouts()!.privateTalk).toBeUndefined();
@@ -133,7 +138,7 @@ describe("ORW-1193: the player's own refusal of company is not read as an invita
     it(`solo line ${i + 1} leaves the houseguest where they are`, () => {
       const { s, val, valName, dest, here } = oneToOne();
       (s as unknown as { talkAloneConsent: () => boolean }).talkAloneConsent = () => true;
-      const r = s.resolvePlayerMove({ text: line(roomDisplayName(dest)) });
+      const r = s.resolvePlayerMove({ text: line(roomDisplayName(dest)), bed: { kind: "claim", room: dest } });
       const pm = r.playerMove as { to?: string; came?: string[]; stayed?: string[] };
       expect(pm?.to).toBe(dest);
       expect(pm.came).toBeUndefined();
@@ -146,7 +151,7 @@ describe("ORW-1193: the player's own refusal of company is not read as an invita
       const { s, val, valName, dest } = oneToOne();
       (s as unknown as { talkAloneConsent: () => boolean }).talkAloneConsent = () => true;
       const text = line(roomDisplayName(dest));
-      const r = s.resolvePlayerMove({ text });
+      const r = s.resolvePlayerMove({ text, bed: { kind: "claim", room: dest } });
       expect(r.playerMove, text).not.toBeNull();
       expect((r.playerMove as { came?: string[] }).came).toEqual([valName]);
       expect(s.occupancy()!.get(val as never)).toBe(dest);

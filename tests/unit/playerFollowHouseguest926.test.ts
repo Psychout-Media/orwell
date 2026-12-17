@@ -38,17 +38,6 @@ const say = (s: ReturnType<typeof start>["s"], text: string) => {
 };
 
 describe("ORW-926 follow a houseguest by name", () => {
-  it.each(["follow", "trail"])("%s <name> walks to the room a sighted houseguest is in", (v) => {
-    const { s, put } = start();
-    const first = put(0, "kitchen");
-    expect(say(s, `I ${v} ${first}`).playerMove).toMatchObject({ from: "living-room", to: "kitchen" });
-    expect(s.whereabouts()!.room).toBe("kitchen");
-  });
-  it("'follow <name> inside to wherever they went and close the door' (speech after it) still follows", () => {
-    const { s, put } = start();
-    const first = put(0, "kitchen");
-    expect(say(s, `I follow ${first} inside to wherever they went and close the door. "A word, just us?"`).playerMove).toMatchObject({ to: "kitchen" });
-  });
   it("a houseguest the player cannot see (closed bedroom): no move, nothing revealed", () => {
     const { s, put } = start();
     const first = put(0, "bedroom-a");
