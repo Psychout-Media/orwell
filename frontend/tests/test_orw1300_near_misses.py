@@ -43,7 +43,7 @@ def _stub(commit_on_near_miss=False):
 
 def test_the_set_is_separate_small_and_role_only():
     rows = corpus.near_miss_rows()
-    assert 14 <= len(rows) <= 18 and len(corpus.rows()) == 200
+    assert 14 <= len(rows) <= 18 and len(corpus.rows()) == 201
     assert sum(1 for r in rows if r["acts"][0]["kind"] in ("move", "bed", "search")) == 3  # the controls
     assert all(r["acts"][0]["kind"] in ("talk", "ask", "move", "bed", "search") for r in rows)
     assert "Role " in json.dumps(rows) and os.path.basename(corpus.NEAR_MISS_PATH) == "orw1300_near_misses.json"

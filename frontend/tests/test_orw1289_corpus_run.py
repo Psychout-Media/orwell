@@ -64,7 +64,7 @@ def test_ops_flag_is_consumed_and_the_result_written(monkeypatch, tmp_path):
     assert asyncio.run(run_mod.serve_ops_flag(ops, call=perfect)) is True
     assert not (tmp_path / run_mod.REQUEST_FLAG).exists()
     out = json.loads((tmp_path / run_mod.RESULT_FILE).read_text())
-    assert out["n"] == 200 and "p95Ms" in out and "outcomes" in out and "finishedAt" in out and "gatePass" in out
+    assert out["n"] == 201 and "p95Ms" in out and "outcomes" in out and "finishedAt" in out and "gatePass" in out
     assert "text" not in json.dumps(out).lower().replace("context", "")  # counts only: no message text key
 
 

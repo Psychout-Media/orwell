@@ -12,8 +12,8 @@ ROLES = r"Role (?:Alpha|Bravo|Charlie|Delta|Echo|Foxtrot|Golf|Hotel)"
 
 def test_two_hundred_rows_with_valid_labels():
     rs = corpus.rows()
-    assert len(rs) == 200
-    assert len({r["text"] for r in rs}) == 200
+    assert len(rs) == 201
+    assert len({r["text"] for r in rs}) == 201
     for r in rs:
         assert r["text"].strip() and r["acts"], r
         for a in r["acts"]:

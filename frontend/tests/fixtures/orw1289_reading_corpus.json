@@ -2511,6 +2511,18 @@
      "to": "Role Alpha"
     }
    ]
+  },
+  {
+   "text": "I head to Role Alpha's room.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "hoh-room"
+    }
+   ]
   }
  ]
 }
