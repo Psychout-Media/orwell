@@ -58,13 +58,9 @@ describe("ORW-854 - the Diary Room moment in a played game", () => {
     expect(s.presence.get(PLAYER)).toBe("diary-room");
   });
 
-  // FINDING (ORW-854 gap, not fixed here: the card forbids a behaviour change): the engine fix selects the Diary Room moment only when the
-  // game's moment is "social" or "default" with no lever waiting. A played season never shows either: its moment follows the phase
-  // ("premiere" until the first Head of Household, then a closed-set beat with a lever at every step), so on the morning after the premiere
-  // night - no lever waiting, the player in the Diary Room - the producer moment is NOT selected and the house moment's board is what the
-  // model reads. `it.fails` pins the intended behaviour: it passes (as "expected to fail") today and turns red the day the selection
-  // covers a played moment, which is the cue to flip it to a plain `it`.
-  it.fails("the player in the Diary Room on the morning after the premiere night, no lever waiting, gets the Diary Room moment", () => {
+  // The engine selects the Diary Room moment for a player in the Diary Room after their own arrival, in the played premiere moment too
+  // (a lever that is waiting holds until they step out). Only casting and the premiere's own entrance staging outrank it.
+  it("the player in the Diary Room on the morning after the premiere night, no lever waiting, gets the Diary Room moment", () => {
     const { s } = playedToDayTwoMorning();
     const v = s.getGameState();
     expect(v.requiredLever).toBeFalsy();
