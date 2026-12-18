@@ -3940,6 +3940,13 @@ def _validate_statement(raw, scene_ids, roster_ids) -> dict | None:
     0203 / ORW-646 (coming clean): two OPTIONAL forms ride the same door, neither with a kind - `retracts: true` (the player said something they told `to` was false) and `tellsAbout: <id>` (`to` is an ally the player told
     the truth about a lie told to that other houseguest). `to` must be in the scene, `tellsAbout` and the optional `about` roster ids; both together, or any junk, drops the whole statement. No claim id exists on this side:
     the engine finds the player's own lie from its claim log and drops the act unless it matches."""
+    if isinstance(raw, dict) and raw.get("denies") is not None:
+        # ORW-1699: the player DENIES or explains a claim about THEMSELF to the houseguest who holds it. `to` must be in the scene; nothing else crosses (the engine finds the claim, weighs the denial itself and ignores
+        # it when there is nothing to deny). Anything beside `retracts`/`tellsAbout`/`about` drops the whole statement.
+        to = raw.get("to")
+        if raw.get("denies") is not True or raw.get("retracts") is not None or raw.get("tellsAbout") is not None or not (isinstance(to, str) and to in (scene_ids or [])):
+            return None
+        return {"to": to, "denies": True}
     if isinstance(raw, dict) and (raw.get("retracts") is not None or raw.get("tellsAbout") is not None):
         to, about, tells = raw.get("to"), raw.get("about"), raw.get("tellsAbout")
         if not (isinstance(to, str) and to in (scene_ids or [])):
