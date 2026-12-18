@@ -80,7 +80,7 @@ export class EngineCommandsAdapter implements EngineCommands {
   private pactSink?: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown;
   private promiseSink?: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean };
   private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean };
-  private playerSceneSink?: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }) => void;
+  private playerSceneSink?: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean; about?: readonly EntityId[] }) => void;
   private heardAboutMeSink?: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void;
   private assuranceSink?: (a: { from: EntityId; to: EntityId; kind: "safe" | "vote" | "loyal"; sincerity: number; source: "player" | "npc"; heardBy?: EntityId[] }) => void;
   /**
@@ -242,7 +242,7 @@ export class EngineCommandsAdapter implements EngineCommands {
   }
 
   /** ORW-988 - wire what the house takes in of a scene the player acted in. Unwired => inert. */
-  setPlayerSceneSink(fn: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }) => void): void {
+  setPlayerSceneSink(fn: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean; about?: readonly EntityId[] }) => void): void {
     this.playerSceneSink = fn;
   }
 
@@ -615,7 +615,7 @@ export class EngineCommandsAdapter implements EngineCommands {
     }
     // ORW-988: after the overhears above, so a houseguest who caught a fragment is counted as one. A staged fold (`foldOnto`) reads the recorded scene's own parties. Player acts only; the Diary Room never comes here.
     if (this.playerSceneSink && req.initiator === PLAYER) {
-      this.playerSceneSink({ eventId, ...(req.kind ? { kind: req.kind } : {}), content: foldedOnto?.content ?? req.content, parties: foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties, witnesses: witnessSet, ...(req.ownSecret === true ? { confided: true } : {}) });
+      this.playerSceneSink({ eventId, ...(req.kind ? { kind: req.kind } : {}), content: foldedOnto?.content ?? req.content, parties: foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties, witnesses: witnessSet, about: sceneAbout(new Set(foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties)), ...(req.ownSecret === true ? { confided: true } : {}) });
     }
     if (this.playerTalkNote && req.initiator === PLAYER) this.playerTalkNote(witnessSet.filter((w) => w !== PLAYER), req.kind, req.consequence?.aboutEdges?.find((e) => e.direction === "more-threatened" && isLiving(e.about))?.about, foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties);
     // L27: index the scene's SUMMARY into each houseguest's semantic recall memory (0024) — every

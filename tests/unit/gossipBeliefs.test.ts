@@ -125,3 +125,17 @@ describe("0169 - the live observer (the shipped wiring)", () => {
     expect(f?.parser).toBe("defaultOn");
   });
 });
+
+describe("ORW-1683 - one grievance per listener", () => {
+  it("five tellers of the same plotting tale weigh as the strongest telling, not five grievances", () => {
+    const claim = (i: number, confidence: number) => rumor({ id: `c${i}`, source: npc(4 + i), nature: "strategy", confidence });
+    const one: BeliefStore = { [L]: [claim(0, 0.6)] };
+    const five: BeliefStore = { [L]: [claim(0, 0.6), claim(1, 0.3), claim(2, 0.5), claim(3, 0.4), claim(4, 0.2)] };
+    expect(believedGrievance(five, L, S, 1).strength).toBeCloseTo(believedGrievance(one, L, S, 1).strength, 10);
+  });
+  it("a different grievance about the same houseguest still adds to it", () => {
+    const tale = rumor({ nature: "strategy" });
+    const both: BeliefStore = { [L]: [tale, { ...tale, id: "v", kind: "voted-against-me", source: undefined }] };
+    expect(believedGrievance(both, L, S, 1).strength).toBeGreaterThan(believedGrievance({ [L]: [tale] }, L, S, 1).strength);
+  });
+});

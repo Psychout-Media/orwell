@@ -119,7 +119,8 @@ export function believedGrievance(store: BeliefStore | undefined, holder: Entity
     const kind = grievanceOf(c, holder);
     if (!kind) continue;
     const w = weightNow(c, kind, week);
-    const key = evidenceKey(c);
+    // ORW-1683: "I hear they are plotting" from five tellers is one grievance, not five: the strongest telling counts.
+    const key = kind === "rumored-threat" ? kind : evidenceKey(c);
     strongest.set(key, Math.max(strongest.get(key) ?? 0, w));
     if (!top || w > top.w) top = { kind, w };
   }
