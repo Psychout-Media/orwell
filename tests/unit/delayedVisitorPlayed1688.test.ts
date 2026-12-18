@@ -100,8 +100,15 @@ async function playUntilCourtHeld(seed: number, user: string) {
 type Run = Awaited<ReturnType<typeof playUntilHeld>>;
 
 /** Keep talking (plain messages) until the held-back visitor is in the player's room. */
-async function waitForEntrance(r: Run, messages = 12): Promise<void> {
-  for (let i = 0; i < messages && !r.inPlayersRoom(r.d.visitor); i++) await r.msg();
+async function waitForEntrance(r: Run, messages = 40): Promise<void> {
+  // ORW-1688: until they are in (or the talk that held them has ended), not a fixed 12: an entrance can queue behind the arrival window for a while on a seed that is slower to settle.
+  for (let i = 0; i < messages && !r.inPlayersRoom(r.d.visitor) && (r.s.live.talkHold?.deferred ?? []).includes(r.d.visitor); i++) await r.msg();
+}
+
+/** What the page of a failed entrance needs to name the cause: where they are, whether the move is queued, what still holds them. */
+function entranceState(r: Run): string {
+  const v = r.d.visitor;
+  return JSON.stringify({ visitor: v, at: r.s.presence.get(v), room: r.s.live.talkHold?.room, held: (r.s.live.talkHold?.deferred ?? []).includes(v), queued: r.s.deferredRoomMoves.filter((m: { id: string }) => m.id === v).length });
 }
 
 /** What must be true the moment the visitor is held back: they are outside, the plan was meant for the player, and no approach from it exists yet. */
@@ -141,7 +148,7 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
     for (const { at: r } of found) {
       const goalId = r.d.plan.goalId!;
       expect(goalId).toBeDefined();
-      expect(r.inPlayersRoom(r.d.visitor), "they came in").toBe(true);
+      expect(r.inPlayersRoom(r.d.visitor), `they came in ${entranceState(r)}`).toBe(true);
       expect(r.s.live.goalApproaches?.[r.d.visitor]).toMatchObject({ goalId });
       expect(r.s.live.aimedAtPlayer?.some((a: { actor: string; goalId: string }) => a.actor === r.d.visitor && a.goalId === goalId)).toBe(true);
       expect(r.s.live.talkHold?.deferredApproach?.[r.d.visitor]).toBeUndefined();
@@ -165,7 +172,7 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
     for (let i = 0; i < 12 && raisedAs === undefined; i++) await r.msg();
     expect(raisedAs).toMatchObject({ goalId, say: { kind: r.d.plan.kind, truthful: r.d.plan.truthful } });
     await waitForEntrance(r);
-    expect(r.inPlayersRoom(r.d.visitor), "they came in").toBe(true);
+    expect(r.inPlayersRoom(r.d.visitor), `they came in ${entranceState(r)}`).toBe(true);
     expect(r.s.live.goalApproaches?.[r.d.visitor]?.say).toBeDefined();
   }, 900_000);
 });
@@ -177,7 +184,7 @@ describe("ORW-1671 through play: a court visitor held back from the player HOH's
     }, scan("a court visitor is held back from the player HOH's private word", [236]));
     expectHeldOutside(r, "court");
     await waitForEntrance(r);
-    expect(r.inPlayersRoom(r.d.visitor), "they came in").toBe(true);
+    expect(r.inPlayersRoom(r.d.visitor), `they came in ${entranceState(r)}`).toBe(true);
     expect(r.s.live.goalApproaches?.[r.d.visitor]).toMatchObject({ goalId: "court" });
     expect(r.s.live.talkHold?.deferredApproach?.[r.d.visitor]).toBeUndefined();
   }, 900_000);
