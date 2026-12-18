@@ -6453,9 +6453,9 @@ pre { background: var(--code-bg, var(--hl-bg, #282c34)) !important; }
         border-radius: 0 !important;
       }
       #settings-modal .settings-layout {
-        flex: 1 1 auto !important;
-        max-height: none !important;
-        min-height: 0 !important;
+        flex: 1 1 auto;
+        max-height: none;
+        min-height: 0;
       }
       /* Grab handle pill on the non-standard content classes too. Memory's
          desktop rule defines a radial-glow ::before later in the file —
@@ -13550,9 +13550,9 @@ body:not(.email-doc-split-active) #email-lib-modal.email-lib-fullscreen:not(.mod
 @media (min-width: 769px) and (max-width: 920px) {
   #settings-modal.ow-window {
     /* window border (2px) + .ow-body horizontal padding (~23px) ≈ 25px of
-       chrome; cap at 500px ⇒ content ≤ ~475px ⇒ under the 480 token. !important
-       beats the kit's `max-width: 64vw` base rule. */
-    max-width: 500px !important;
+       chrome; cap at 500px ⇒ content ≤ ~475px ⇒ under the 480 token. The id selector
+       out-ranks the kit's `max-width: 64vw` base rule without !important (ORW-1402). */
+    max-width: 500px;
   }
 }
 
