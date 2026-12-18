@@ -20,6 +20,7 @@
     "test:heavy:uat-12seed-b": "UAT12_SHARDS=3 UAT12_SHARD=1 vitest run tests/uat/fullGameUat.12seed.test.ts",
     "test:heavy:uat-12seed-c": "UAT12_SHARDS=3 UAT12_SHARD=2 vitest run tests/uat/fullGameUat.12seed.test.ts",
     "test:heavy:season-mix": "vitest run tests/uat/wholeSeasonMixGuard.test.ts",
+    "test:heavy:season-mix-roaming": "WSMIX_DRIVER=roaming vitest run tests/uat/wholeSeasonMixGuard.test.ts",
     "test:heavy:real-path": "vitest run tests/uat/realPath",
     "test:heavy:real-path-a": "vitest run tests/uat/realPathPlayerEvicted.test.ts tests/uat/realPathTalkAlone.test.ts tests/uat/realPathYourEdit.test.ts tests/uat/realPathVoteTalkSteers.test.ts tests/uat/realPathSecretBreaks.test.ts",
     "test:heavy:real-path-b": "vitest run tests/uat/realPathBitterJurors.test.ts tests/uat/realPathRetroLeftovers.test.ts tests/uat/realPathShowmancePace.test.ts tests/uat/realPathApproachBrake.test.ts tests/uat/realPathLeverage.test.ts tests/uat/realPathJuryStable1087.test.ts tests/uat/realPathEvictedTakeSeesWeekDeals.test.ts tests/uat/realPathAttractionFlirts.test.ts",

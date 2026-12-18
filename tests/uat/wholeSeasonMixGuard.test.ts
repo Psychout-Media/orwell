@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PHASES, poolByPhase, poolSeason, evaluate, fmtShare, type PhaseShares } from "../support/wholeSeasonMix";
+import { PHASES, poolByPhase, poolSeason, evaluate, fmtShare, bootstrapIntervals, judgeHard, judgeBands } from "../support/wholeSeasonMix";
 import { socialBroken } from "../support/brokenBounds";
 import type { MixScene } from "../support/houseMixDriver";
 
@@ -68,12 +68,15 @@ describe("whole-season house-life mix guard", () => {
     const { seeds, narrowed: only } = FROM_DIR ? { seeds: SEEDS, narrowed: false } : seedsToPlay();
     const narrowed = only || !!OUT_DIR; // a play job judges nothing
     const all: MixScene[] = [];
+    const bySeason: MixScene[][] = [];
+    const ROAMING = process.env.WSMIX_DRIVER === "roaming"; // ORW-702: the nightly's roaming, lever-probing player: REPORT only (the talking player is the gate)
     const per: SeasonOut[] = FROM_DIR ? readSeasons(FROM_DIR) : await Promise.all(Array.from({ length: REPLICAS }, (_, r) => seeds.map((seed) => playInChild(seed, sandboxOf(seed, r)))).flat());
     if (OUT_DIR) { mkdirSync(OUT_DIR, { recursive: true }); for (const sd of new Set(per.map((r) => r.seed))) writeFileSync(join(OUT_DIR, `seed-${sd}.json`), JSON.stringify(per.filter((r) => r.seed === sd))); }
     for (const r of per) {
       const scenes: MixScene[] = r.scenes.map(([type, week, out]) => ({ type, action: "", msg: 0, week, playerOut: out === 1 }));
       const shares = poolByPhase(scenes); // per seed: player-in scenes only (a seed with a short stay has an empty later phase)
       all.push(...scenes);
+      bySeason.push(scenes);
       console.log(`MIXWS seed ${r.seed}: ${r.stopped} week ${r.week} messages ${r.messages} playerOut ${r.playerOutWeek ?? "never"} ${r.seconds}s (ms per message by 500: ${r.msPerMessage?.join("/") ?? "-"}) | ${PHASES.map((p) => `${p} ${fmtShare(shares[p])}`).join(" | ")}`);
       expect(r.stopped, `season ${r.seed} reached the crown`).toBe("finished");
     }
@@ -82,6 +85,14 @@ describe("whole-season house-life mix guard", () => {
     const { shares: pooled, basis } = poolSeason(all);
     console.log(`MIXWS judged (${per.length} seasons): ${PHASES.map((p) => `${p} ${fmtShare(pooled[p])} [${basis[p]}]`).join(" | ")}`);
     const results = evaluate(pooled);
+    // ORW-702 slice 3: the hard rules and the bands are read on the 90% bootstrap interval across SEASONS (a pooled number alone cannot tell a drift from the noise of a few seasons).
+    // A hard rule FAILS the build only when the whole interval is past its limit (the house is certainly past it); a point past a limit with an interval that still reaches it, and every band miss, are warnings.
+    const iv = bootstrapIntervals(bySeason);
+    const hard = judgeHard(pooled, iv), bands = judgeBands(pooled, iv);
+    const fmtI = (i: { lo: number; hi: number }): string => `[${i.lo}, ${i.hi}]`;
+    for (const h of hard) console.log(`MIXWS hard ${h.status} ${h.id} value ${h.value} interval ${fmtI(h.interval)}`);
+    for (const b of bands) console.log(`MIXWS band ${b.status} ${b.id} value ${b.value} interval ${fmtI(b.interval)} band ${b.band[0]}-${b.band[1]}${b.status === "in" ? "" : " WARNING"}`);
+    console.log(`MIXWS driver ${ROAMING ? "roaming (report only)" : "talking (the gate)"}; ${bySeason.length} seasons`);
     // ORW-991 (Ryne 2026-11-26): the agreed bands are a REPORT (tracked weekly), never a failure; only a broken mix (tests/support/brokenBounds.ts) fails the build.
     for (const r of results) console.log(`MIXWS report ${r.pass ? "in-band" : "out-of-band"} ${r.id} value ${r.value} miss ${r.miss}`);
     // ORW-991 (leftover of ORW-749): a deal the player pitched that the houseguest accepted while the narrator was told they "will decline" (target 0). A report, like the bands.
@@ -91,6 +102,8 @@ describe("whole-season house-life mix guard", () => {
     console.log(`MIXWS report ${against === 0 ? "in-band" : "out-of-band"} deal-accepted-against-will-decline value ${against} of ${pitched} pitched (${Object.entries(stances).sort().map(([k, n]) => `${k} ${n}`).join(", ")})`);
     if (narrowed) { expect(pooled.early.n).toBeGreaterThan(0); return; }
     for (const p of PHASES) expect(pooled[p].n, `${p} phase has scenes to read (pooled over ${seeds.length} seasons)`).toBeGreaterThan(MIN_SCENES);
+    if (ROAMING) return; // a report driver: both views are printed, only the talking player gates
     expect(socialBroken(pooled, MIN_SCENES), "the house-life mix is broken").toEqual([]);
+    expect(hard.filter((h) => h.status === "violated").map((h) => `${h.id}: ${h.what}, read ${h.value} with the whole interval ${fmtI(h.interval)} past the limit`), "a hard rule is certainly broken").toEqual([]);
   }, 1_200_000 * REPLICAS); // ORW-986: replicas share the cores
 });

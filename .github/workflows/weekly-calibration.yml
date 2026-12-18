@@ -243,6 +243,46 @@ jobs:
           path: report/
           if-no-files-found: ignore
 
+  season-mix-roaming:
+    # ORW-702 slice 3: the same whole-season mix read with the NIGHTLY's player (roams, probes the levers) instead of the talking one. REPORT ONLY: it never gates and never fails the record job;
+    # the house's mix depends on what the player does, so both views are kept side by side.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: the whole-season mix, roaming player, 12 seasons (report only)
+        env:
+          WSMIX_REPLICAS: "3"
+          WSMIX_DRIVER: roaming
+        run: |
+          set -o pipefail
+          npx vitest run tests/uat/wholeSeasonMixGuard.test.ts 2>&1 | tee mix-roaming.log
+      - name: report fragment
+        if: always()
+        run: |
+          mkdir -p report
+          {
+            echo '### Whole-season mix, roaming player (report only)'
+            echo '```'
+            grep -E '^MIXWS (judged|hard|band|driver)' mix-roaming.log || echo 'no MIXWS lines'
+            echo '```'
+          } > report/4b-season-mix-roaming.md
+          cat report/4b-season-mix-roaming.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: report-season-mix-roaming
+          path: report/
+          if-no-files-found: ignore
+
   house-mix:
     runs-on: ubuntu-24.04
     timeout-minutes: 20 # 12 week-1 seasons in one process: ~2 min
