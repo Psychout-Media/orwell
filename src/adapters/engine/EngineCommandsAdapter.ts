@@ -79,7 +79,7 @@ export class EngineCommandsAdapter implements EngineCommands {
   private sceneMemorySink?: (holders: readonly EntityId[], kind: string, subject?: EntityId) => void;
   private pactSink?: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown;
   private promiseSink?: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean };
-  private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean };
+  private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId; denies?: true }) => { accepted: boolean };
   private playerSceneSink?: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean; about?: readonly EntityId[] }) => void;
   private heardAboutMeSink?: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void;
   private assuranceSink?: (a: { from: EntityId; to: EntityId; kind: "safe" | "vote" | "loyal"; sincerity: number; source: "player" | "npc"; heardBy?: EntityId[] }) => void;
@@ -237,7 +237,7 @@ export class EngineCommandsAdapter implements EngineCommands {
   }
 
   /** ORW-612 part C - wire the player-statement writer so a recorded scene's `statement` becomes a claim the listener holds as a belief. Unwired => inert. */
-  setStatementSink(fn: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean }): void {
+  setStatementSink(fn: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId; denies?: true }) => { accepted: boolean }): void {
     this.statementSink = fn;
   }
 
@@ -658,9 +658,12 @@ export class EngineCommandsAdapter implements EngineCommands {
     // ORW-612 part C: the player's own word about a third person rides the recorded scene. Only to a NAMED, awake partner; the engine re-validates; a refused or malformed one is ignored.
     // 0203 / ORW-646: or the player owns a lie they told this houseguest (`retracts`), or tells this ally the truth about a lie told to someone else (`tellsAbout`): the engine finds the lie itself.
     const st = req.statement;
+    const denial = !!st && st.denies === true && typeof st.to === "string"; // ORW-1699: a denial of a claim about the player, aimed at the holder
     const cleanForm = !!st && (st.retracts === true || typeof st.tellsAbout === "string") && typeof st.to === "string";
     let ownedUpTo: EntityId | undefined; // ORW-336: an accepted retraction is an apology to that houseguest
-    if (this.statementSink && st && cleanForm && req.initiator === PLAYER && awakeNamed.includes(st.to)) {
+    if (this.statementSink && st && denial && req.initiator === PLAYER && awakeNamed.includes(st.to)) {
+      try { this.statementSink({ to: st.to, denies: true as const, ...(typeof st.kind === "string" ? { kind: st.kind } : {}) }); } catch { /* ignored by design */ }
+    } else if (this.statementSink && st && cleanForm && req.initiator === PLAYER && awakeNamed.includes(st.to)) {
       try { const said = this.statementSink({ to: st.to, ...(typeof st.about === "string" ? { about: st.about } : {}), ...(st.retracts === true ? { retracts: true as const } : { tellsAbout: st.tellsAbout! }) }); if (said.accepted && st.retracts === true) ownedUpTo = st.to; } catch { /* ignored by design */ }
     } else if (this.statementSink && req.statement && typeof req.statement.to === "string" && typeof req.statement.about === "string" && typeof req.statement.kind === "string"
       && req.initiator === PLAYER && awakeNamed.includes(req.statement.to)) {

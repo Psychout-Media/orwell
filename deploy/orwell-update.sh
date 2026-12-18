@@ -132,6 +132,18 @@ __source_lib orwell-live-game.sh || true
 __source_lib orwell-deploy-hold.sh || true   # ORW-1145: the dev live-check deploy hold (data/.deploy-hold)
 __source_lib orwell-inplace.sh || true       # ORW-1475: update in place (absent => every update restarts, as before)
 
+# ORW-1475: the build is the update's only long, heavy part (npm ci, the esbuild and vite builds, pip, the model prefetch), and it runs on the SAME box as the build that is still serving.
+# On 2026-12-18 two updates took the production host to a load of about 44-50 on 8 cores and about 46% IO pressure for one to two minutes: the page hung for more than 10 s while the old
+# build was supposed to be answering. So every heavy build step runs at the lowest CPU priority and in the IDLE IO class: the serving processes win every contest for the cores and the disk, and
+# the build simply takes longer. It is only ever the build (never the hold, the switch or a rollback, which must stay quick). ORWELL_UPDATE_LOWPRIO=0 runs the build at normal priority.
+lowprio() {
+  [[ "${ORWELL_UPDATE_LOWPRIO:-1}" != 0 ]] || { "$@"; return; }
+  local -a pre=()
+  command -v nice >/dev/null 2>&1 && pre+=(nice -n 19)
+  command -v ionice >/dev/null 2>&1 && pre=(ionice -c3 "${pre[@]}")
+  "${pre[@]}" "$@"
+}
+
 # ORW-1074: a --force that no human typed (no terminal on stdin, not forwarded by our own bridge from one) is NOT a force.
 if [[ $FORCE -eq 1 ]] && type update_force_honored >/dev/null 2>&1 \
    && [[ "$(update_force_honored 1 "$([[ -t 0 ]] && echo 1 || echo 0)" "${ORWELL_UPDATE_FORCE_FROM_TTY:-0}")" == downgraded ]]; then
@@ -514,9 +526,9 @@ install_frontend_deps() {   # cwd = frontend/
   # Pinned lockfile first (audit E83): updates re-install exactly what CI tested, never a blind
   # re-resolution of unpinned ranges.
   if [[ -f requirements.lock.txt ]]; then
-    ./.venv/bin/pip install -q -r requirements.lock.txt
+    lowprio ./.venv/bin/pip install -q -r requirements.lock.txt
   else
-    ./.venv/bin/pip install -q -r requirements.txt
+    lowprio ./.venv/bin/pip install -q -r requirements.txt
   fi
 }
 
@@ -956,7 +968,7 @@ _PLAY_BUILD_CMD='cd "$1" && npm ci --prefer-offline --ignore-scripts --no-audit 
 _play_run_build() {   # $1 = the exported frontend/web dir, inside $PLAY_TMP
   local u="$ORWELL_PLAY_BUILD_USER" g rc=0
   if [[ "$(id -u)" -ne 0 ]]; then
-    bash -c "$_PLAY_BUILD_CMD" _ "$1"
+    lowprio bash -c "$_PLAY_BUILD_CMD" _ "$1"
     return
   fi
   if ! command -v runuser >/dev/null 2>&1 || ! id "$u" >/dev/null 2>&1 || [[ "$u" == root ]]; then
@@ -966,7 +978,7 @@ _play_run_build() {   # $1 = the exported frontend/web dir, inside $PLAY_TMP
   g="$(id -gn "$u" 2>/dev/null)" || return 1
   install -d -m 755 "${ORWELL_PLAY_NPM_CACHE%/*}" && install -d -m 700 -o "$u" -g "$g" "$ORWELL_PLAY_NPM_CACHE" || return 1
   chown -R "${u}:${g}" "$PLAY_TMP" || return 1
-  runuser -u "$u" -- env -i PATH="$PATH" HOME="$PLAY_TMP" LANG=C.UTF-8 npm_config_cache="$ORWELL_PLAY_NPM_CACHE" \
+  lowprio runuser -u "$u" -- env -i PATH="$PATH" HOME="$PLAY_TMP" LANG=C.UTF-8 npm_config_cache="$ORWELL_PLAY_NPM_CACHE" \
     npm_config_update_notifier=false ONNXRUNTIME_NODE_INSTALL="${ONNXRUNTIME_NODE_INSTALL:-skip}" \
     bash -c "$_PLAY_BUILD_CMD" _ "$1" || rc=$?
   chown -R -h root:root "$PLAY_TMP" || return 1
@@ -1403,28 +1415,28 @@ case "${ENGINE_PLAN%%:*}" in
     # the build tools (esbuild, …) from the local cache. --no-save: it never rewrites package*.json.
     echo "==> engine dependencies unchanged — restoring only the build tools the last update pruned (npm install from the local cache), not a full npm ci"
     ENGINE_DIRTY=1
-    if ! npm install --include=dev --no-save --prefer-offline --no-audit --no-fund; then
+    if ! lowprio npm install --include=dev --no-save --prefer-offline --no-audit --no-fund; then
       echo "WARN: restoring the build tools failed — falling back to a clean npm ci"
-      npm ci
+      lowprio npm ci
     fi
     ;;
   *)
     echo "==> full engine install (npm ci): ${ENGINE_PLAN#*:}"
     ENGINE_DIRTY=1
-    npm ci
+    lowprio npm ci
     ;;
 esac
 if [[ "${ENGINE_PLAN%%:*}" != reuse ]]; then
   DIST_DIRTY=1
   rm -f "${APP_DIR}/dist/${DIST_STAMP}"   # a partial dist must never carry a stamp
-  npm run build
+  lowprio npm run build
   stamp_dist
 
   # Production hardening: the host runs the BUNDLED engine (dist/main.js + the 3 pinned native deps),
   # so once the build above is done it needs only the RUNTIME tree. Drop the dev/build chain
   # (esbuild, vitest, cucumber, …) so the deployed box doesn't carry its advisories (npm audit: all
   # dev-chain — see README "Dependency advisories"). Non-fatal; the next update re-installs it to build.
-  npm prune --omit=dev || echo "WARN: npm prune --omit=dev failed (dev deps remain; harmless)"
+  lowprio npm prune --omit=dev || echo "WARN: npm prune --omit=dev failed (dev deps remain; harmless)"
 fi
 
 # ORW-229: the React /play app — non-fatal by construction (see build_play_app); goes live after the commit point.
@@ -1619,7 +1631,7 @@ echo "==> embedding model prefetch into ${EMBED_CACHE_DIR} (no-op when cached)"
 # shellcheck source=deploy/smoke_embeddings.sh
 . "${APP_DIR}/deploy/smoke_embeddings.sh"
 _pf_log="$(mktemp)"; _pf_rc=0
-if node "${APP_DIR}/dist/embedWorker.js" --prefetch --cache-dir "$EMBED_CACHE_DIR" >"$_pf_log" 2>&1; then :; else _pf_rc=$?; fi
+if lowprio node "${APP_DIR}/dist/embedWorker.js" --prefetch --cache-dir "$EMBED_CACHE_DIR" >"$_pf_log" 2>&1; then :; else _pf_rc=$?; fi
 grep -vE 'pthread_setaffinity_np.*error code: 22' "$_pf_log" >&2 || true
 if [[ "$_pf_rc" -ne 0 ]]; then
   if [[ "$(classify_prefetch_outcome "$_pf_rc" "$(cat "$_pf_log")")" == "import-fail" ]]; then
@@ -1788,22 +1800,36 @@ HOST_TOUCHED=1
 # .orwell-data (the engine's default save dir when ORWELL_DATA_DIR is unset — legacy/dev layouts).
 # KEEP THIS FUNCTION BYTE-IDENTICAL in orwell-install.sh and orwell-update.sh (a test pins it).
 orwell_apply_ownership() {   # $1 app dir · $2 service user · $3 service group · $4… extra writable dirs
-  local app="${1%/}" user="$2" group="$3" d; shift 3
+  local app="${1%/}" user="$2" group="$3" d ruid rgid uid gid; shift 3
   local -a rw=("${app}/data" "${app}/frontend/data" "${app}/backups" "${app}/.orwell-data")
   for d in "$@"; do rw+=("${d%/}"); done
   local -a prune=()
   for d in "${rw[@]}"; do prune+=(-path "$d" -o); done
+  # ORW-1700: act only on what is wrong. chown and chmod write every inode they touch (ctime), even when
+  # nothing changes, so a pass over an already-settled tree must not call them at all. The ids are
+  # resolved by name, as chown resolves them; one that does not resolve fails the pass.
+  ruid="$(id -u root)" || return 1
+  rgid="$(getent group root | cut -d: -f3)" || return 1
+  uid="$(id -u "$user")" || return 1
+  gid="$(getent group "$group" | cut -d: -f3)" || return 1
+  [[ "$ruid$rgid$uid$gid" =~ ^[0-9]+$ && -n "$rgid" && -n "$gid" ]] || return 1
   # 1. Everything outside the writable dirs: root:root, and no group/other write bit left behind by
   #    a previous orwell-owned install (a root-owned but world-writable file is not root-owned in
   #    any way that matters). -h / ! -type l: act on a symlink itself, never on its target.
+  #    chown: a wrong owner or group, or a non-directory whose mode a chown changes (it clears setuid,
+  #    and setgid when group-execute is set), so those end as before. chmod: exactly the entries
+  #    `go-w,a+rX` would change: a group/other write bit, a missing read bit, a directory missing an
+  #    execute bit, or a non-directory with some but not all execute bits.
   find "$app" -xdev \( "${prune[@]}" -false \) -prune -o \
-    -exec chown -h root:root {} + \( -type l -o -exec chmod go-w,a+rX {} + \) || return 1
-  # 2. The writable dirs: the service user, recursively (chown -R does not follow symlinks). A
-  #    symlinked dir is left alone — never chowned through to wherever it points.
+    \( ! -uid "$ruid" -o ! -gid "$rgid" -o ! -type d \( -perm -4000 -o -perm -2010 \) \) -exec chown -h root:root {} + -false -o \
+    ! -type l \( -perm /022 -o ! -perm -444 -o -type d ! -perm -111 -o ! -type d -perm /111 ! -perm -111 \) \
+    -exec chmod go-w,a+rX {} + || return 1
+  # 2. The writable dirs: the service user, recursively, entry by entry as `chown -R -h` did (no symlink
+  #    followed, the same filter as above). A symlinked dir is left alone — never chowned through.
   for d in "${rw[@]}"; do
     [[ -d "$d" ]] || continue
     if [[ -L "$d" ]]; then echo "WARN: ${d} is a symlink — leaving its ownership alone" >&2; continue; fi
-    chown -R -h "$user":"$group" "$d" || return 1
+    find "$d" \( ! -uid "$uid" -o ! -gid "$gid" -o ! -type d \( -perm -4000 -o -perm -2010 \) \) -exec chown -h "$user":"$group" {} + || return 1
   done
 }
 

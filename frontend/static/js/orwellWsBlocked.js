@@ -17,8 +17,8 @@ export function showBlockedBanner(ev) {
   el.className = 'ow-ws-blocked';
   el.setAttribute('role', 'alert');
   el.textContent = opened
-    ? 'The game server did not answer the live connection Orwell needs to play. Reload the page to try again.'
-    : 'This network blocks the live connection Orwell needs to play. Switch to another network (or turn off a VPN or proxy), then reload.';
+    ? 'The game server did not answer the live connection Orwell needs to play. Reload the page to try again, or wait: I keep trying in the background.'
+    : 'This network blocks the live connection Orwell needs to play. Switch to another network (or turn off a VPN or proxy), then reload, or wait: I keep trying in the background.';
   box.parentNode.insertBefore(el, box);
 }
 

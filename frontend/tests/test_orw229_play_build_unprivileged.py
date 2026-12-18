@@ -20,7 +20,7 @@ UPDATE = Path(__file__).resolve().parents[2] / "deploy" / "orwell-update.sh"
 pytestmark = pytest.mark.skipif(any(shutil.which(t) is None for t in ("bash", "git", "tar")), reason="needs bash, git, tar")
 not_root = pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="simulates root as an unprivileged user")
 _TOOLS = ("bash", "git", "tar", "mktemp", "rm", "cp", "mv", "find", "head", "tr", "cat", "env", "sha256sum", "cut",
-          "mkdir", "printf", "id", "dirname", "sed", "grep", "ls", "touch", "ln")
+          "mkdir", "printf", "id", "dirname", "sed", "grep", "ls", "touch", "ln", "nice", "ionice")
 
 
 def _region(text, start_prefix, stop_prefix):
@@ -92,7 +92,9 @@ exit 0
     def build(self, env=None):
         text = UPDATE.read_text()
         lib = _region(text, "# ── ORW-229 — fast updates:", "# Put the tree back on $1")
-        (self.root / "lib.sh").write_text(lib + "\n")
+        import re as _re
+        lowprio = _re.search(r"^lowprio\(\) \{.*?^\}", text, _re.M | _re.S).group(0)  # ORW-1475: the build runs through the updater's own priority wrapper
+        (self.root / "lib.sh").write_text(lowprio + "\n" + lib + "\n")
         full = {"PATH": str(self.bin), "HOME": str(self.root), "TMPDIR": str(self.tmp), "LANG": "C.UTF-8",
                 "PLANTED_SECRET": "do-not-leak", "ORWELL_PLAY_BUILD_USER": "build-account",
                 "ORWELL_PLAY_NPM_CACHE": str(self.root / "play-npm-cache")}

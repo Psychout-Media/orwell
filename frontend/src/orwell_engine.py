@@ -1415,7 +1415,13 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
         req["promise"] = {k: v for k, v in promise.items() if k in ("what", "from", "subject") and isinstance(v, str) and v}
     # ORW-612 part C: the PLAYER'S own claim about a third person ({to, about, kind: a closed claim kind, object?}). Forwarded ONLY when well-formed; the engine re-validates, gives it its truth from its own records, and
     # ignores it unless ORWELL_PROMISE_TERMS is on (absent / flag off => byte-identical). Never free text, never a number.
-    if isinstance(statement, dict) and all(isinstance(statement.get(k), str) and statement.get(k) for k in ("to", "about", "kind")):
+    # ORW-1699: the player DENIES or explains a claim about THEMSELF to the houseguest who holds it ({to, denies: true, kind?: a closed claim word}). Forwarded ONLY when well-formed; the engine finds the claim, weighs the denial and ignores it when there is none.
+    if isinstance(statement, dict) and statement.get("denies") is True and isinstance(statement.get("to"), str) and statement.get("to"):
+        _deny = {"to": statement["to"], "denies": True}
+        if isinstance(statement.get("kind"), str) and statement.get("kind"):
+            _deny["kind"] = statement["kind"]
+        req["statement"] = _deny
+    elif isinstance(statement, dict) and all(isinstance(statement.get(k), str) and statement.get(k) for k in ("to", "about", "kind")):
         req["statement"] = {k: v for k, v in statement.items() if k in ("to", "about", "kind", "object") and isinstance(v, str) and v}
     # 0203 / ORW-646: the player owns a lie (`retracts`) or tells an ally about a lie told to someone else (`tellsAbout`): no kind, no claim id. Forwarded ONLY when well-formed; the engine finds the lie itself and drops a mismatch.
     elif isinstance(statement, dict) and isinstance(statement.get("to"), str) and statement.get("to") and (statement.get("retracts") is True) != isinstance(statement.get("tellsAbout"), str):

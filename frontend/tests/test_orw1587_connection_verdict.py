@@ -42,15 +42,17 @@ function advance(ms) {
 }
 
 let lastSock = null;
+let allSocks = [];
 function boot() {
   const events = [];
+  allSocks = [];
   timers = [];
   global.CustomEvent = function (t, i) { this.type = t; this.detail = i && i.detail; };
   global.WebSocket = function (url) {
     this.url = url; this.readyState = 0; this.sent = [];
     this.send = (s) => this.sent.push(JSON.parse(s));
     this.close = () => { this.readyState = 3; };
-    lastSock = this;
+    lastSock = this; allSocks.push(this);
   };
   global.window = {
     API_BASE: "", ORWELL_WS_TRANSPORT: true,
@@ -84,6 +86,35 @@ const blocked = (events) => events.filter((e) => e.type === "orwell:ws-blocked")
     assert(WS.mode() === "fallback", "a socket that never opened falls back at 20 s, got " + WS.mode());
     assert(WS.lastFallback().kind === "blocked", "never opened => blocked, got " + JSON.stringify(WS.lastFallback()));
     assert(blocked(events).length === 1 && blocked(events)[0].detail.opened === false, "the banner is told the socket never opened");
+  }
+  // 2b. ORW-721: after the verdict the page keeps trying in the background (about 2 s, then 5 s, ...), silently: no second blocked notice, and a hidden or offline page does not try
+  {
+    const { WS, events } = boot();
+    advance(20100);
+    assert(WS.mode() === "fallback" && allSocks.length === 1 && blocked(events).length === 1, "the verdict is in, one socket so far");
+    advance(1500);
+    assert(allSocks.length === 1, "no retry before about 2 s (with jitter, 1.6 s at the earliest), got " + allSocks.length);
+    advance(1000);
+    assert(allSocks.length === 2, "the first background retry comes at about 2 s, got " + allSocks.length + " sockets");
+    advance(3500);   // that retry never opens: it gives up at the 3 s budget, quietly
+    assert(WS.mode() === "fallback" && blocked(events).length === 1, "a failed retry is silent, got " + WS.mode() + " / " + blocked(events).length + " notices");
+    advance(6200);
+    assert(allSocks.length === 3, "the second retry comes at about 5 s, got " + allSocks.length + " sockets");
+    // a hidden page does not try; coming back to it does, at once
+    advance(3500);
+    global.document.visibilityState = "hidden";
+    advance(60000);
+    assert(allSocks.length === 3, "a hidden page makes no attempt, got " + allSocks.length);
+    global.document.visibilityState = "visible";
+    WS._wake("visible");
+    assert(allSocks.length === 4, "returning to the page tries at once, got " + allSocks.length);
+    // the retry gets through: the live path is back (no reload), and the notice is told
+    lastSock.readyState = 1; lastSock.onopen();
+    const hello = lastSock.sent.find((f) => f.t === "hello");
+    lastSock.onmessage({ data: JSON.stringify({ t: "ack", cid: hello.cid, d: { canonicalId: "sess_a", live: true } }) });
+    await tick();
+    assert(WS.mode() === "ws" && WS.isActive(), "a retry that opens and is answered is the live socket again, got " + WS.mode());
+    assert(events.some((e) => e.type === "orwell:ws-active"), "the page is told the live connection is back");
   }
   // 3. the socket opened, the server pings but its hello answer is slow: keep waiting, well past 8 s
   {

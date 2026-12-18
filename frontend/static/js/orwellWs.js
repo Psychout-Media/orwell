@@ -166,6 +166,13 @@
   // handoff, a tunnel) and never a "this network cannot carry WebSockets" verdict, so it retries forever instead of dropping to the permanent fallback (which, in the WS-only game
   // build, is a dead game until a reload).
   var _everLive = false;
+  // ORW-721: after a fallback for a PERMANENT cause the page keeps trying to get the socket back in the background (a slow or briefly unreachable server is not a blocked network for good).
+  // Schedule: 2 s, 5 s, 10 s, 20 s, then every 20 s, each with +-20% jitter. It pauses while the page is hidden or offline (the return signal in _wake resumes it).
+  var RECOVER_SCHEDULE_MS = [2000, 5000, 10000, 20000];
+  var _recoverTimer = null;
+  var _recoverTries = 0;
+  var _recovering = false;       // a background recovery attempt is in flight (its failure is silent: the player was already told)
+  var _slowAnnounced = false;    // `orwell:ws-slow` was announced for this connect attempt
   var PROBE_TIMEOUT_MS = 4000;   // ORW-308: how long a wake-up liveness ping may go unanswered before the socket is declared a zombie
   var _probeTimer = null;
   var _beatAtDrop = -1;           // ORW-308: the last beatSeq we held when a live socket died (-1 = unknown); a reconnect whose beat differs missed something
@@ -767,10 +774,15 @@
         if (_mode === "negotiating" && _sock && _sock.readyState === 1) deadline = Math.max(deadline, _now() + 1000);
         if (_mode === "fallback") {
           var recoverable = _fallbackReason === "pregame-not-live" || _fallbackReason === "pertab-pending";
-          if (!recoverable || kicked) return resolve(false);   // permanent cause, or our one upgrade attempt already fell back again
+          // ORW-721: a permanent-cause fallback is retried in the background; a send that is waiting asks for one attempt now (a hidden or offline page does not try).
+          var retryable = !recoverable && _permanentCause(_fallbackReason) && _flagOn() && _gameBuild();
+          if ((!recoverable && !retryable) || kicked) return resolve(false);   // a cause that never recovers, or our one attempt already fell back again
           kicked = true;
-          _lastUpgradeAttempt = 0; _upgradeBackoffMs = UPGRADE_BACKOFF_MIN_MS;
-          _maybeUpgradeFromFallback();
+          if (retryable) { if (!_recoverNow(false)) return resolve(false); }
+          else {
+            _lastUpgradeAttempt = 0; _upgradeBackoffMs = UPGRADE_BACKOFF_MIN_MS;
+            _maybeUpgradeFromFallback();
+          }
         }
         if (_now() >= deadline) return resolve(false);
         setTimeout(check, 150);
@@ -842,6 +854,41 @@
   // ── negotiation + lifecycle (§6) ────────────────────────────────────────
   function _clearHelloTimer() { if (_helloTimer) { clearTimeout(_helloTimer); _helloTimer = null; } }
 
+  // ORW-721: the first connect has not opened (or its hello is unanswered) after the 3 s budget: tell the page once, so the player is not left in silence while it keeps waiting. Cleared by
+  // `orwell:ws-active` (it opened) or `orwell:ws-blocked` (the verdict). A window event of its own; the g15 `orwell:gamechanged` dispatcher is untouched.
+  function _announceSlow() {
+    if (_slowAnnounced || _recovering) return;
+    _slowAnnounced = true;
+    _emitWindow("orwell:ws-slow", {});
+  }
+
+  function _permanentCause(r) { return r === "proxy" || r === "handshake" || r === "no-answer" || r === "reconnect-exhausted"; }
+  function _recoverDelay(n) {
+    var base = RECOVER_SCHEDULE_MS[Math.min(n, RECOVER_SCHEDULE_MS.length - 1)];
+    return Math.round(base * (0.8 + 0.4 * Math.random()));
+  }
+  function _clearRecoverTimer() { if (_recoverTimer) { clearTimeout(_recoverTimer); _recoverTimer = null; } }
+  function _scheduleRecovery() {
+    if (_recoverTimer || _mode !== "fallback" || !_permanentCause(_fallbackReason) || !_flagOn() || !_gameBuild()) return;
+    _recoverTimer = setTimeout(function () { _recoverTimer = null; _recoverNow(true); }, _recoverDelay(_recoverTries));
+  }
+  // One recovery attempt through the ordinary negotiation (start() -> _connect()): a live socket comes back through _activate() as `orwell:ws-active`; a failed one returns to fallback quietly.
+  // A hidden or offline page does not try (a timer tick just stops; the return signal in _wake resumes it).
+  function _recoverNow(fromTimer) {
+    if (_mode !== "fallback" || !_permanentCause(_fallbackReason) || !_flagOn() || !_gameBuild()) return false;
+    _clearRecoverTimer();
+    var doc = window.document;
+    var away = (doc && doc.visibilityState === "hidden") || (typeof navigator !== "undefined" && navigator.onLine === false);
+    if (away) return false;
+    if (!_perTabId()) { if (fromTimer) _scheduleRecovery(); return false; }   // no chat id to hello with yet: never defer (a send that asked would wait on the poll); the next tick tries
+    _recoverTries += 1;
+    _recovering = true;
+    _mode = "idle";
+    _closingForGood = false;
+    start();
+    return true;
+  }
+
   // `reason` records WHY we fell back so recovery can be gated by CAUSE (see
   // `_maybeUpgradeFromFallback`): only a `"pregame-not-live"` fallback (the canonical id wasn't a
   // live game yet) is worth re-attempting on `orwell:gamechanged`. A `"proxy"` (blocked upgrade /
@@ -849,14 +896,17 @@
   // PERMANENT — retrying it would just re-pay the hello timeout on every eligible gamechanged.
   function _goFallback(reason) {
     if (_mode === "fallback") return;
+    var _quiet = _recovering;   // ORW-721: a failed background recovery attempt: the player was told at the first verdict, nothing is announced again
+    _recovering = false;
+    _slowAnnounced = false;
     _mode = "fallback";
     _fallbackReason = reason || _fallbackReason || "handshake";
     // ORW-44 S1 (measure before deciding whether SSE can ever go): every permanent WS -> SSE downgrade is reported, once per page load (the guard above), with its reason. NOT red: falling back is the
     // designed behaviour today; the count per session is what the transport decision needs.
-    try { if (window.OrwellReport) window.OrwellReport.fail('ws:fallback', String(_fallbackReason), 'this page load continues on the SSE transport', { corrected: 'SSE transport' }); } catch (_) {}
+    if (!_quiet) try { if (window.OrwellReport) window.OrwellReport.fail('ws:fallback', String(_fallbackReason), 'this page load continues on the SSE transport', { corrected: 'SSE transport' }); } catch (_) {}
     // ORW-44 S3: a PERMANENT fallback cause in the game build means this network cannot carry the live connection: tell the player (orwellWsBlocked.js shows the banner). The two recoverable
     // pre-game causes never announce it (the next turn's ensure() retries them).
-    if (_gameBuild() && _fallbackReason !== "pregame-not-live" && _fallbackReason !== "pertab-pending") _emitWindow("orwell:ws-blocked", { reason: _fallbackReason, opened: _connectOpened });
+    if (!_quiet && _gameBuild() && _fallbackReason !== "pregame-not-live" && _fallbackReason !== "pertab-pending") _emitWindow("orwell:ws-blocked", { reason: _fallbackReason, opened: _connectOpened });
     _chatSubscribed = false;
     _chatTailActive = false;
     _edgesSubscribed = false;
@@ -874,14 +924,16 @@
     // the SSE resume path replays the run buffer from 0 and the client discards
     // the already-rendered prefix up to `fromSeq`; `beatSeq` keeps the next
     // turn's expectedBeatSeq CAS correct across the downgrade.
-    _emitWindow("orwell:ws-inactive", {
+    if (!_quiet) _emitWindow("orwell:ws-inactive", {
       mode: "fallback",
       fromSeq: _highestChatSeq + 1,
       beatSeq: _beatSeq
     });
+    _scheduleRecovery();   // ORW-721: a permanent cause keeps trying in the background
   }
 
   function _activate() {
+    _recovering = false; _recoverTries = 0; _slowAnnounced = false; _clearRecoverTimer();
     _mode = "ws";
     _everLive = true;
     _reconnectFails = 0;
@@ -983,13 +1035,13 @@
       // (no other transport) waits for it, bounded, instead of the permanent blocked-network fallback, which bounced a line queued before the reload back into the message box.
       // A sender riding this wait keeps its line queued ("sending…"); ensure() waits as long as this does. Only a socket that has heard nothing at all for HELLO_SILENT_MAX_MS gives up, as "no-answer".
       if (!_everLive && _gameBuild() && _sock === sock && sock.readyState === 1) {
-        if (_now() - _lastFrameAt < HELLO_SILENT_MAX_MS) { _helloTimer = setTimeout(onHelloTimeout, 250); return; }
+        if (_now() - _lastFrameAt < HELLO_SILENT_MAX_MS) { _announceSlow(); _helloTimer = setTimeout(onHelloTimeout, 250); return; }
         try { sock.close(); } catch (_) {} _goFallback("no-answer"); return;
       }
       // ORW-721: the socket has not even OPENED after 3 s. On a loaded server (a busy box, a CI runner under load) the upgrade is only slow: the old verdict ("proxy", permanent) left the
       // game build with no transport for the rest of the page load, so every send was refused and its line bounced back into the box. A first connect waits up to CONNECT_MAX_MS for the
       // open (an immediate refusal or close still reaches onclose at once); a send riding the wait keeps its line queued (isConnecting). Only a socket still not open after that is a blocked network.
-      if (!_everLive && _gameBuild() && _sock === sock && sock.readyState === 0 && _now() - _connectStartedAt < CONNECT_MAX_MS) { _helloTimer = setTimeout(onHelloTimeout, 250); return; }
+      if (!_everLive && _gameBuild() && _sock === sock && sock.readyState === 0 && !_recovering && _now() - _connectStartedAt < CONNECT_MAX_MS) { _announceSlow(); _helloTimer = setTimeout(onHelloTimeout, 250); return; }
       // ORW-308: a RECONNECT whose hello is unanswered is a flaky link, not a blocked proxy: close and let onclose schedule the retry.
       if (_everLive && _gameBuild()) { try { sock.close(); } catch (_) {} if (_sock === sock) _onSocketGone(sock); return; }
       try { sock.close(); } catch (_) {} _goFallback("proxy");
@@ -1158,6 +1210,7 @@
   function _clearProbe() { if (_probeTimer) { clearTimeout(_probeTimer); _probeTimer = null; } }
 
   function _wake(reason) {
+    if (_mode === "fallback" && _permanentCause(_fallbackReason)) { _recoverNow(false); return; }   // ORW-721: the page is back (visible / online): try the socket now
     if (_closingForGood || !_everLive || !_flagOn() || !_gameBuild()) return;
     if (_mode === "negotiating") {
       if (_reconnectTimer) { clearTimeout(_reconnectTimer); _reconnectTimer = null; _reconnectFails = 0; _connect(); return; }

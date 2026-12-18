@@ -116,6 +116,15 @@
       else rctrl.done();
     } catch (_) {}
   });
+  // ORW-721: the first connect has not opened after ~3 s (a slow or busy server): one quiet line through the same status component, so the player is not left in silence. It clears when the
+  // socket opens, or when the verdict comes (the blocked-network banner then speaks).
+  var cctrl = null;
+  function cc() { if (!cctrl) cctrl = P.create({ id: "connect", host: "default", label: "Connecting...", slowMs: 3600000 }); return cctrl; }
+  function clearConnect() { try { if (cctrl && cctrl.state() !== "idle") cctrl.done(); } catch (_) {} }
+  window.addEventListener("orwell:ws-slow", function () { try { cc().reconnecting("I'm still connecting you to the game. It's slow this time; your message goes out as soon as it's up."); } catch (_) {} });
+  window.addEventListener("orwell:ws-active", clearConnect);
+  window.addEventListener("orwell:ws-blocked", clearConnect);
+  window.addEventListener("orwell:ws-inactive", clearConnect);
   // ORW-1204: a message held in the send outbox (offline, or sent while a turn is in flight) shows as queued in the shared status line, never silently held.
   var octrl = null;
   window.addEventListener("orwell:outbox-changed", function (e) {
