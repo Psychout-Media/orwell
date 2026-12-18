@@ -1053,6 +1053,218 @@ play_follow_rollback() {
   echo "NOTE: no /play build of this commit is on disk — /play keeps its current build until the next update rebuilds it."
 }
 
+# ── ORW-1700 — the CI build artifact, SHADOW MODE ───────────────────────────────────────────────────────
+# CI builds the engine bundle and the /play build of every commit on main, packs them (ci/pack_build_artifact.py:
+# orwell-build-<sha>.tar.gz with a MANIFEST.json) and attests them. A later slice installs that artifact instead of
+# building on this box; this one only PROVES it: it fetches and verifies the artifact for the target, the box still builds
+# exactly as before, and afterwards the box's build is compared with the artifact's, byte for byte. It never fails an
+# update and never changes what is built or installed. One log line says how it went:
+#   ==> build artifact: verified and byte-identical | verified, differs: <names> | not used (<short reason>)
+# Verified means ALL of: the API's digest equals the sha256 of the download; the artifact came from a successful `push`
+# run of .github/workflows/ci.yml on main at this exact commit; the tarball's own checksum file matches; it holds plain
+# files and directories only, with safe relative names (extracted with --no-same-owner, as _stage_play_build copies);
+# MANIFEST.json names this commit and every file's sha256 matches; and, after the reset, the manifest's tree and the
+# engine / play inputs equal what git on this box says for HEAD. The token reaches curl on stdin only (ci_gate_api's way).
+# A token without the "Actions: read" scope gets HTTP 403/404 on the download: not used, no alert. An ALERT (the updater's
+# alert line + update_defer_alert hook) goes out only when a verified fetch has worked on this box before
+# (ORWELL_ARTIFACT_STATE_DIR/build-artifact-verified) and this artifact now FAILS verification.
+# ORWELL_UPDATE_ARTIFACT_SHADOW=0 turns it off (default on: about 1.5 MB per update, downloaded at the lowest priority).
+ART_DIR=""; ART_TMP=""; ART_SHA=""
+_ART_PY='
+import hashlib, json, os, re, subprocess, sys, tarfile, zipfile
+mode, args = sys.argv[1], sys.argv[2:]
+def bad(why):
+    print(why); sys.exit(2)
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+def safe(n):
+    return n and not n.startswith("/") and "\\" not in n and all(p not in ("", ".", "..") for p in n.rstrip("/").split("/"))
+if mode == "pick":
+    want = args[0]
+    arts = [a for a in (json.load(sys.stdin).get("artifacts") or []) if a.get("name") == want and not a.get("expired")]
+    if not arts:
+        sys.exit(1)
+    a = max(arts, key=lambda a: (a.get("created_at") or "", a.get("id") or 0))
+    print(a.get("id") or "", (a.get("digest") or "none"), (a.get("workflow_run") or {}).get("id") or "")
+elif mode == "run":
+    r = json.load(sys.stdin)
+    if r.get("status") != "completed":
+        print("pending"); sys.exit(1)
+    for key, want in (("head_sha", args[0]), ("head_branch", "main"), ("event", "push"), ("conclusion", "success")):
+        if r.get(key) != want:
+            bad("the CI run has %s %s" % (key, "the wrong value" if key == "head_sha" else repr(str(r.get(key))[:40])))
+    if (r.get("path") or "").split("@")[0] != ".github/workflows/ci.yml":
+        bad("the artifact was not built by .github/workflows/ci.yml")
+elif mode == "zip":
+    zp, out, want = args
+    tgz = "orwell-build-%s.tar.gz" % want
+    try:
+        z = zipfile.ZipFile(zp)
+    except zipfile.BadZipFile:
+        bad("the download is not a zip")
+    names = sorted(i.filename for i in z.infolist())
+    if names != sorted([tgz, tgz + ".sha256"]):
+        bad("the download holds other files than the tarball and its checksum")
+    for n in names:
+        if z.getinfo(n).file_size > 64 << 20:
+            bad("a file in the download is too large")
+        with z.open(n) as src, open(os.path.join(out, n), "wb") as dst:
+            dst.write(src.read())
+    if open(os.path.join(out, tgz + ".sha256")).read().split()[:1] != [sha(os.path.join(out, tgz))]:
+        bad("the tarball does not match its checksum file")
+    try:
+        t = tarfile.open(os.path.join(out, tgz), "r:gz")
+        members = t.getmembers()
+    except (tarfile.TarError, OSError, EOFError):
+        bad("the tarball cannot be read")
+    for m in members:
+        if not (m.isreg() or m.isdir()):
+            bad("the tarball holds a link, device or FIFO")
+        if not safe(m.name):
+            bad("the tarball holds an absolute or .. path")
+elif mode == "files":
+    d, want = args
+    try:
+        man = json.load(open(os.path.join(d, "MANIFEST.json")))
+    except (OSError, ValueError):
+        bad("no readable MANIFEST.json")
+    if man.get("schema") != 1:
+        bad("the manifest is not schema 1")
+    if man.get("commit") != want:
+        bad("the manifest names another commit")
+    on_disk = set()
+    for root, dirs, files in os.walk(d):
+        for f in files:
+            p = os.path.join(root, f)
+            if os.path.islink(p) or not os.path.isfile(p):
+                bad("the tarball unpacked to something other than plain files")
+            on_disk.add(os.path.relpath(p, d))
+    listed = man.get("files") if isinstance(man.get("files"), dict) else {}
+    if on_disk - {"MANIFEST.json"} != set(listed):
+        bad("the files do not match the manifest")
+    for n, e in listed.items():
+        if not isinstance(e, dict) or e.get("sha256") != sha(os.path.join(d, n)):
+            bad("a file does not match its manifest checksum")
+    if not {"engine/dist/main.js", "engine/dist/embedWorker.js"} <= set(listed):
+        bad("the engine bundle is missing")
+elif mode == "inputs":
+    d, app = args
+    man = json.load(open(os.path.join(d, "MANIFEST.json")))
+    git = lambda *a: subprocess.run(["git", "-C", app, *a], capture_output=True, text=True).stdout.strip()
+    if man.get("tree") != git("rev-parse", "HEAD^{tree}"):
+        bad("the manifest tree is not this checkout")
+    eng = (man.get("inputs") or {}).get("engine") or {}
+    try:
+        rx = re.compile(eng.get("not_inputs") or "")
+    except re.error:
+        bad("the manifest engine-input filter is unreadable")
+    have = [l for l in git("ls-tree", "HEAD").splitlines() if not rx.search(l.split("\t", 1)[1])]
+    if not eng.get("not_inputs") or eng.get("entries") != have:
+        bad("the manifest engine inputs are not this checkout")
+    for p, oid in ((man.get("inputs") or {}).get("play") or {}).items():
+        if (oid or "") != git("rev-parse", "--verify", "--quiet", "HEAD:" + p):
+            bad("the manifest /play inputs are not this checkout")
+elif mode == "compare":
+    d, app, play = args
+    man = json.load(open(os.path.join(d, "MANIFEST.json")))["files"]
+    diff = [n for n in ("engine/dist/main.js", "engine/dist/embedWorker.js")
+            if not os.path.isfile(os.path.join(app, "dist", n.split("/")[-1])) or sha(os.path.join(app, "dist", n.split("/")[-1])) != man[n]["sha256"]]
+    note = ""
+    art_play = {n[len("play/dist/"):]: e["sha256"] for n, e in man.items() if n.startswith("play/dist/")}
+    if play:
+        box = {}
+        for root, dirs, files in os.walk(play):
+            for f in files:
+                rel = os.path.relpath(os.path.join(root, f), play)
+                if not rel.startswith(".orwell-web-inputs"):
+                    box[rel] = sha(os.path.join(root, f))
+        diff += ["play/dist/" + n for n in sorted(set(box) | set(art_play)) if box.get(n) != art_play.get(n)]
+    elif art_play:
+        note = " (/play not compared: no box build of this commit)"
+    if diff:
+        print("verified, differs: " + ", ".join(diff[:8]) + (" and %d more" % (len(diff) - 8) if len(diff) > 8 else "") + note)
+    else:
+        print("verified and byte-identical" + note)
+'
+build_artifact_state_file() { printf '%s/build-artifact-verified' "${ORWELL_ARTIFACT_STATE_DIR:-/var/lib/orwell}"; }
+# The one "not used" line (and, for a verification failure on a box that has verified artifacts before, the alert).
+build_artifact_not_used() {   # $1 short reason · $2 1 = the artifact FAILED verification
+  local msg
+  if [[ -n "$ART_TMP" ]]; then rm -rf "$ART_TMP"; fi
+  ART_TMP=""; ART_DIR=""
+  echo "==> build artifact: not used ($1)"
+  if [[ "${2:-0}" == 1 && -f "$(build_artifact_state_file)" ]]; then
+    msg="ALERT: the CI build artifact for ${ART_SHA:0:12} FAILED verification ($1), although earlier updates verified theirs. This update built on the box as usual and does not use it (ORW-1700)."
+    echo "==> ${msg}"
+    type update_defer_alert >/dev/null 2>&1 && update_defer_alert "$msg"
+  fi
+  return 0
+}
+# GET a URL to a file with the deploy token on curl's stdin (never argv). Prints the HTTP code; returns curl's status.
+_art_download() {   # $1 url · $2 output file
+  local tok="${GIT_TOKEN:-}"
+  [[ -n "$tok" ]] || tok="$(sed -n 's/^GIT_TOKEN=//p' "${APP_DIR}/data/.env" 2>/dev/null | tail -1)"
+  { [[ -z "$tok" ]] || printf 'header = "Authorization: Bearer %s"\n' "$tok"; } | lowprio curl -sS -K - -L --max-time "${ORWELL_ARTIFACT_TIMEOUT:-180}" \
+    --max-filesize 67108864 -o "$2" -w '%{http_code}' -H 'X-GitHub-Api-Version: 2022-11-28' "$1" 2>/dev/null
+}
+# Before the reset: find, download and verify the artifact of $1 (the target commit). Never fails; sets ART_DIR when verified.
+build_artifact_fetch() {
+  local repo body id digest run code rc=0 zip out why
+  ART_DIR=""; ART_TMP=""; ART_SHA="${1:-}"
+  if [[ "${ORWELL_UPDATE_ARTIFACT_SHADOW:-1}" == 0 ]]; then echo "==> build artifact: not used (the shadow check is off)"; return 0; fi
+  [[ "$ART_SHA" =~ ^[0-9a-f]{40}$ ]] || { build_artifact_not_used "the target is not a full commit sha"; return 0; }
+  command -v python3 >/dev/null 2>&1 || { build_artifact_not_used "no python3"; return 0; }
+  repo="$(ci_gate_repo)"
+  [[ -n "$repo" ]] || { build_artifact_not_used "no repository"; return 0; }
+  body="$(ci_gate_api "/repos/${repo}/actions/artifacts?name=orwell-build-${ART_SHA}&per_page=10")" \
+    || { build_artifact_not_used "cannot list the artifacts: ${body#ERR }"; return 0; }
+  out="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" pick "orwell-build-${ART_SHA}" 2>/dev/null)" \
+    || { build_artifact_not_used "no artifact for this commit"; return 0; }
+  read -r id digest run <<<"$out"
+  [[ "$id" =~ ^[0-9]+$ && "$run" =~ ^[0-9]+$ ]] || { build_artifact_not_used "the artifact listing is unreadable"; return 0; }
+  body="$(ci_gate_api "/repos/${repo}/actions/runs/${run}")" || { build_artifact_not_used "cannot read its CI run: ${body#ERR }"; return 0; }
+  why="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" run "$ART_SHA" 2>/dev/null)" || rc=$?
+  if [[ $rc -eq 1 ]]; then build_artifact_not_used "its CI run has not finished"; return 0; fi
+  if [[ $rc -ne 0 ]]; then build_artifact_not_used "${why:-its CI run is unreadable}" 1; return 0; fi
+  ART_TMP="$(mktemp -d "${APP_DIR}/.orwell-artifact.XXXXXX" 2>/dev/null)" || { ART_TMP=""; build_artifact_not_used "no temp dir"; return 0; }
+  chmod 700 "$ART_TMP" || true
+  mkdir -p "${ART_TMP}/pkg" "${ART_TMP}/x"
+  zip="${ART_TMP}/artifact.zip"
+  code="$(_art_download "${ORWELL_CI_API:-https://api.github.com}/repos/${repo}/actions/artifacts/${id}/zip" "$zip")" || rc=$?
+  if [[ $rc -eq 28 ]]; then build_artifact_not_used "the download timed out"; return 0; fi
+  if [[ "$code" == 401 || "$code" == 403 || "$code" == 404 ]]; then build_artifact_not_used "the deploy token cannot download build artifacts (HTTP ${code})"; return 0; fi
+  if [[ $rc -ne 0 || "$code" != 200 ]]; then build_artifact_not_used "the download failed (HTTP ${code:-none}, curl ${rc})"; return 0; fi
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { build_artifact_not_used "the artifact has no sha256 digest" 1; return 0; }
+  [[ "$(_fp_sum < "$zip")" == "${digest#sha256:}" ]] || { build_artifact_not_used "the download does not match the artifact digest" 1; return 0; }
+  why="$(lowprio python3 -I -c "$_ART_PY" zip "$zip" "${ART_TMP}/pkg" "$ART_SHA" 2>/dev/null)" \
+    || { build_artifact_not_used "${why:-the download is unreadable}" 1; return 0; }
+  lowprio tar -xzf "${ART_TMP}/pkg/orwell-build-${ART_SHA}.tar.gz" --no-same-owner --no-same-permissions -C "${ART_TMP}/x" 2>/dev/null \
+    || { build_artifact_not_used "the tarball does not unpack" 1; return 0; }
+  why="$(lowprio python3 -I -c "$_ART_PY" files "${ART_TMP}/x" "$ART_SHA" 2>/dev/null)" \
+    || { build_artifact_not_used "${why:-the manifest cannot be checked}" 1; return 0; }
+  ART_DIR="${ART_TMP}/x"
+  return 0
+}
+# After the box's own build: check the manifest's inputs against HEAD, then compare the box's build with the artifact's.
+build_artifact_compare() {
+  local why line play=""
+  [[ -n "$ART_DIR" ]] || return 0
+  why="$(python3 -I -c "$_ART_PY" inputs "$ART_DIR" "$APP_DIR" 2>/dev/null)" \
+    || { build_artifact_not_used "${why:-the manifest inputs cannot be checked}" 1; return 0; }
+  if [[ -d "$PLAY_NEXT" ]]; then play="$PLAY_NEXT"
+  elif [[ -f "${PLAY_DIR}/package.json" ]] && _same "$(play_build_fp "$PLAY_DIST")" "$(play_inputs_fp)"; then play="$PLAY_DIST"; fi
+  line="$(lowprio python3 -I -c "$_ART_PY" compare "$ART_DIR" "$APP_DIR" "$play" 2>/dev/null)" || line=""
+  if [[ -z "$line" ]]; then build_artifact_not_used "the comparison failed"; return 0; fi
+  echo "==> build artifact: ${line}"
+  { mkdir -p "${ORWELL_ARTIFACT_STATE_DIR:-/var/lib/orwell}" && printf '%s\n' "$ART_SHA" > "$(build_artifact_state_file)"; } 2>/dev/null || true
+  rm -rf "$ART_TMP"; ART_TMP=""; ART_DIR=""
+  return 0
+}
+
 # Put the tree back on $1: reset git, reinstall the engine + front-end dependencies a failed run could
 # have damaged, and restore dist from the copy $2 (empty/absent ⇒ rebuild from source). Every step is
 # `|| return 1` — callers use it inside `if`, where `set -e` is suspended.
@@ -1230,6 +1442,7 @@ on_update_exit() {
   trap - EXIT
   ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485: a force request made after the wait must not outlive this run
   [[ "${__HOLD_ON:-0}" != 1 ]] || { ! declare -F update_turn_hold_end >/dev/null || update_turn_hold_end; }   # ORW-461: never leave new turns held when the update fails or is killed
+  if [[ -n "${ART_TMP:-}" ]]; then rm -rf "$ART_TMP"; fi   # ORW-1700: the shadow check's download never outlives the run
   [[ "$rc" -ne 0 ]] || { ops_run_record 0; return 0; }
   if [[ "$UPDATE_ARMED" -eq 1 ]]; then
     revert_failed_update "$rc" || rrc=$?
@@ -1386,6 +1599,10 @@ if [[ $ROLLBACK -eq 0 ]]; then
     fi
   fi
 fi
+# ORW-1700: fetch and verify the CI build artifact of the target (shadow mode: never fails the update, changes nothing it builds).
+if [[ $ROLLBACK -eq 0 ]]; then
+  build_artifact_fetch "$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null || true)" || true
+fi
 PHASE="planning the release version"
 release_plan "$TARGET" || { UPDATE_ARMED=0; release_cleanup; exit 1; }   # nothing but the fetch has changed yet
 git -C "$APP_DIR" reset --hard "$TARGET"
@@ -1442,6 +1659,8 @@ fi
 # ORW-229: the React /play app — non-fatal by construction (see build_play_app); goes live after the commit point.
 PHASE="the /play build (non-fatal)"
 build_play_app || true
+# ORW-1700: compare the box's build with the verified artifact (one log line; never fails the update).
+build_artifact_compare || true
 PHASE="the engine build"
 
 # ── FINDING #3 — resolve the service USER/GROUP (mirrors orwell-oobe-reset.sh's resolution, ~L368):
