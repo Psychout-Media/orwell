@@ -31,6 +31,8 @@ def test_a_network_that_blocks_websockets_cannot_send_and_is_told_why(_stack):  
         page.keyboard.press("Enter")
         page.wait_for_function("() => /blocks the live connection/i.test(document.body.innerText)", timeout=20000)
         assert posts == [], f"the game build must not POST /api/chat_stream: {posts}"
+        # The banner is already up from page load, so the wait above proves nothing about the send: wait for the refusal itself (the text is back in the box), not a single read.
+        page.wait_for_function("() => document.querySelector('#message').value === 'hello from a blocked network'", timeout=20000)
         assert page.input_value("#message") == "hello from a blocked network"
         assert page.evaluate("() => Array.from(document.querySelectorAll('#chat-history .msg-user')).every(e => !e.textContent.includes('hello from a blocked network'))")
         STUB.script.clear()
