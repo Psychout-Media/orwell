@@ -422,6 +422,14 @@ export function recheckAgenda(agenda: Agenda, view: AgendaView, board: AgendaBoa
     history.push(resolve(g, "replaced", board.day, "pressured: the friend became a threat"));
     return false;
   });
+  // ORW-702: feuds burn out. A revenge goal is held while the holder still feels the grudge (a remembered one, or a grievance they believe); once it has cooled below `revengeLetGo` they let it go (it forms at `revengeGrudge`, so it does not flicker).
+  goals = goals.filter((g) => {
+    if (g.kind !== "revenge" || !g.target) return true;
+    const felt = Math.max(view.grudges.find((x) => x.toward === g.target)?.salience ?? 0, ...(view.believedGrievances ?? []).filter((b) => b.toward === g.target).map((b) => b.strength));
+    if (felt >= AGENDA.revengeLetGo) return true;
+    history.push(resolve(g, "dropped", board.day, "let it go: the grudge cooled"));
+    return false;
+  });
   const working: Agenda = { ...agenda, goals, history };
 
   // Season goals: keep at least one main aim. If the main aim settled, a new one forms from where the holder now stands.
