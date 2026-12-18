@@ -56,3 +56,18 @@ def test_the_reading_statement_reaches_the_scene_belt_as_a_denial():
     assert read == {"to": "npc:1", "denies": True}
     assert al._validate_statement(read, ["npc:1"], []) == {"to": "npc:1", "denies": True}
     assert rd.statement_read("u", ["npc:2"]) is None  # a listener outside the scene being recorded
+
+
+def test_the_corpus_carries_denials_and_the_near_misses_that_catch_wrong_commits():
+    from tests._reading_corpus import statement_rows, statement_score_rows
+    rs = statement_rows()
+    denials = [i for i, r in enumerate(rs) if (r["statement"] or {}).get("denies")]
+    assert len(denials) >= 8 and all(set(rs[i]["statement"]) == {"to", "denies"} for i in denials)
+    near = [i for i, r in enumerate(rs) if not r["statement"] and r["note"] and i >= min(denials)]
+    assert len(near) >= 8
+    right = [[{"statement": dict(r["statement"])}] if r["statement"] else [] for r in rs]
+    assert statement_score_rows(rs, right)["rate"] == 1.0
+    bad = [list(x) for x in right]
+    bad[near[0]] = [{"statement": {"to": "npc:1", "denies": True}}]  # a denial committed on a near miss
+    bad[denials[0]] = [{"statement": {"to": "npc:6", "denies": True}}]  # a denial aimed at the wrong holder
+    assert statement_score_rows(rs, bad)["wrong"] == sorted({near[0], denials[0]})
