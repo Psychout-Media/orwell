@@ -74,7 +74,11 @@ def _run(_stack, tag, script, reply, refresh):
                     server["stream_status"] = _json.loads(r.read() or b"{}")
             except Exception as ex:  # diagnostics must never mask the real failure
                 server["error"] = type(ex).__name__
-            raise AssertionError(f"{e}\nDIAG page: {page_state}\nDIAG server: {server}\nDIAG console (last 25): {diag['console'][-25:]}")
+            try:  # which requests the stub saw, and whether each streamed with tools (only those take a scripted entry)
+                stub_reqs = [(bool(r.get("stream")), bool(r.get("tools")), str((r.get("messages") or [{}])[-1].get("content"))[:60]) for r in STUB.requests[-8:]]
+            except Exception:  # noqa: BLE001
+                stub_reqs = "unavailable"
+            raise AssertionError(f"{e}\nSTUBREQ left={len(STUB.script)} tail={stub_reqs}\nDIAG page: {page_state}\nDIAG server: {server}\nDIAG console (last 25): {diag['console'][-25:]}")
         # ORW-414: settled means the chat DOM has been quiet for 0.6 s (the page's own signal), not a fixed 1.2 s that a loaded runner can outrun with a late mutation; capped so a page that never goes quiet still reaches the asserts.
         try:
             page.wait_for_function("() => performance.now() - (window.__lastMut || 0) > 600", timeout=15000)
