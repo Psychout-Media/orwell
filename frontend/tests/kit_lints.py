@@ -61,6 +61,18 @@ def kit_geometry_violations(css, kit_ids):
     return out
 
 
+def kit_geometry_important(css, kit_ids):
+    """ORW-1402: (line, selector, prop) for each kit-owned declaration written with !important."""
+    id_rx = re.compile(r"#(" + "|".join(re.escape(i) for i in sorted(kit_ids)) + r")(?![\w-])") if kit_ids else None
+    out = []
+    for line, sel, decls in iter_rules(css):
+        for one in (s.strip() for s in sel.split(",")):
+            if not (KIT_CLASS.search(one) or (id_rx and id_rx.search(one))):
+                continue
+            out += [(line, " ".join(one.split()), prop) for prop, val in decls if KIT_OWNED_PROPS.match(prop) and "!important" in str(val)]
+    return out
+
+
 def forms_without_novalidate(text):
     """Line numbers of <form> tags or createElement('form') calls with no novalidate."""
     bad = []
