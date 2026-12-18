@@ -95,7 +95,7 @@ describe("ORW-723 a kept sincere promise BINDS the vote (red-first: the soft ter
 describe("ORW-723 in real play", () => {
   // ORW-985: a seed is ~10 s of one core; eight at once on a shared runner took 100+ s in ONE test. The eight seeds now play as one `it` each (every seed still plays),
   // memoised so the aggregate `it` makes the original assertions over the union of all eight.
-  const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8];
+  const SEEDS = Array.from({ length: 24 }, (_, i) => i + 1); // ORW-702: 24 seeds, not 8. On the goal-hour ceiling 0.6 seeds 1-8 flip the mean by sampling alone (kept 0.641 vs broke 0.675, n small); over 1-24 the rule holds on both ceilings (0.7: kept 0.635 vs broke 0.485, n 32/23; 0.6: kept 0.657 vs broke 0.567, n 25/20)
   const memo = new Map<number, Promise<Played>>();
   const seedGame = (seed: number): Promise<Played> => { let p = memo.get(seed); if (!p) { p = playChild(seed, false); memo.set(seed, p); } return p; };
   for (const seed of SEEDS) it(`ON: seed ${seed} plays to week 5`, async () => { expect((await seedGame(seed)).kept).toBeDefined(); }, 120_000);
