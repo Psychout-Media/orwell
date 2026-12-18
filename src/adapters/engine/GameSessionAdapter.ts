@@ -27366,8 +27366,7 @@ export class GameSessionAdapter implements GameSession {
     const narrView: GameStateView = worldBlock ? { ...narrView2, worldBlockOn: true } : narrView2;
     // ORW-854: the "diary-room" moment (the producer speaks only from the public record and declines in character) was never
     // selected: the moment follows the phase, so a player sitting in the Diary Room got the house moment and its board, and the
-    // model recited them in a flat system voice. While the PLAYER is in the Diary Room on an ordinary stretch of the day (the house
-    // moment, no single-lever beat waiting), the narration takes the Diary Room moment. A caller that names a different moment keeps it.
+    // model recited them in a flat system voice. While the PLAYER is in the Diary Room (after their own arrival; a waiting lever holds until they step out), the narration takes the Diary Room moment. A caller that names a different moment keeps it.
     const asked = req.moment ?? view.moment;
     const moment = asked === view.moment && this.playerInDiaryRoomLull(view) ? "diary-room" : asked;
     // #1735 (A4) — the terminal HARD-CONSTRAINTS block, a SEPARATE field from `systemPrompt` so the
@@ -27574,10 +27573,17 @@ export class GameSessionAdapter implements GameSession {
     return this.producerCache;
   }
 
-  /** ORW-854: the player is in the Diary Room during the ordinary day (the house moment, no ceremony or comp lever waiting). Reads presence only. */
+  /**
+   * ORW-854: the player is in the Diary Room, so the narration takes the Diary Room moment in any moment after the player's own arrival
+   * (the premiere once they are in the house, every lull, any beat they could walk in on). A lever that is waiting holds until they step
+   * out; the Diary Room does not wait for it. Only the player's own arrival outranks it: casting, and the premiere while the entrances
+   * (their own among them) are still being staged. Reads presence only.
+   */
   private playerInDiaryRoomLull(view: GameStateView): boolean {
     if (!view.started || !this.house || this.presence?.get(this.house.player.id) !== "diary-room") return false;
-    return (view.moment === "social" || view.moment === "default") && !view.requiredLever;
+    if (view.moment === "character-creation") return false;
+    if (view.moment === "premiere" && view.premiere?.entrance && view.premiere.entrance.stage !== "done") return false;
+    return true;
   }
 
   /**

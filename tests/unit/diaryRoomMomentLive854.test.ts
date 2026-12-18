@@ -51,18 +51,20 @@ describe("ORW-854 - the player in the Diary Room gets the Diary Room moment", ()
     expect(mp.systemPrompt).not.toContain(DR);
   });
 
-  it("a caller that names another moment keeps it; a single-lever beat keeps its own moment", () => {
+  it("a caller that names another moment keeps it; a waiting lever holds until the player steps out of the Diary Room", () => {
     const { s } = boot();
     s.movePlayer("diary-room");
     expect(s.getMomentPrompt({ moment: "re-entry" }).moment).toBe("re-entry");
     s.phase = "nominations";
     const v = s.getGameState();
     expect(v.requiredLever).toBeTruthy();
+    expect(liveCall(s).moment).toBe("diary-room");  // ORW-854: the lever waits; the Diary Room does not
+    s.movePlayer("kitchen");
     expect(liveCall(s).moment).toBe(v.moment);
   });
 
   for (const phase of ["hoh-competition", "veto-competition", "veto-ceremony", "eviction"]) {
-    it(`no override on a ${phase} beat: the player in the Diary Room keeps the beat's own moment`, () => {
+    it(`a ${phase} beat waits: the player in the Diary Room gets the Diary Room moment, and the beat's own moment once they step out`, () => {
       const { s } = boot();
       s.movePlayer("diary-room");
       s.phase = phase;
@@ -70,8 +72,10 @@ describe("ORW-854 - the player in the Diary Room gets the Diary Room moment", ()
       expect(v.moment).toBe(phase);
       expect(v.requiredLever, "a single-lever beat is waiting").toBeTruthy();
       const mp = liveCall(s);
-      expect(mp.moment).toBe(phase);
-      expect(mp.systemPrompt).not.toContain(DR);
+      expect(mp.moment).toBe("diary-room");
+      expect(mp.systemPrompt).toContain(DR);
+      s.movePlayer("kitchen");
+      expect(liveCall(s).moment).toBe(phase);
     });
   }
 });
