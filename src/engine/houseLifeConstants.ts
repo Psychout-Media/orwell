@@ -14,7 +14,8 @@ export const HOUSE_LIFE = {
    *  week 2), and past the pull of ordinary life (0.5-0.9 by time of day) it won every hour, so the house turned into scheming: bonding 55% to 18%, gossip 13% to 69% across 800 chat-paced messages. */
   /** ORW-702: the target's closest bond (affinity, 0..1) at or above which a wedge has something to break. */
   closeBond: 0.65,
-  goalHourCeiling: 0.7,
+  /** ORW-702: the ceiling is 0.6 (was 0.7): 144 seeds, weeks 1-3 bonding 21 -> 29 and gossip 35 -> 31, whole-season gossip 37 -> 34; the weeks 4-8 shares did not move. */
+  goalHourCeiling: 0.6,
   /** ORW-353 (A's live week: 16 of 588 off-screen scenes were conflict and ALL were chore fights, none from a goal, though 64 get-them-out goals existed): a HOT get-them-out goal (commitment above `hotGoal`) sharing a room with its target adds
    *  up to this much to the chance of a direct confrontation, whatever the holder's temper. */
   hotConfront: 0.22,
