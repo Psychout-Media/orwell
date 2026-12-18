@@ -111,6 +111,12 @@ export const JURY_MEMORY = { scale: 1, max: 0.15 } as const;
  * term never saturates at the cap and every bit of easing (a mend) shows in the vote. The grudge adds only what the manner and memory terms do not already count (`bitterJurorExtra`), so a wrong already counted as
  * a grievance is never counted twice. The dial to retune if the played-game lane shifts win rates is `scale` ONLY (never `JURY_WEIGHTS.gameRespect`, see the 2026-06-21 calibration note).
  */
+/**
+ * ORW-1694: the game-respect term compares two finalists' resumes. `soften` pads the combined resume, so the size of the gap matters (1 win to 0 is a small lean, 8 to 0 a large one) instead of
+ * any lead over a blank resume reading the same. `moveCredit` is what a kept deal is worth beside a competition win (capped at `moveCap` deals, so deal-making cannot outweigh the game itself).
+ */
+export const GAME_RESPECT = { soften: 2, moveCredit: 0.5, moveCap: 4 } as const;
+
 export const JURY_GRUDGE = { scale: 0.7, max: 0.7 } as const;
 
 /**

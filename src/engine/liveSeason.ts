@@ -85,7 +85,7 @@ import {
   runFinale as buildFinaleScript, castJuryVote, juryLean, appealEffect, bestAppeal, gameRespectTerm, JURY_WEIGHTS,
   FINALE_APPEALS, bitterJurorExtra, bitterByPersonality, mannerLeanOf, type EvictionManner, type FinaleAppeal, type FinaleScript, type JuryRel,
 } from "./jury";
-import { MANNER_THRESHOLDS, MANNER_GRADING, MEND_TRACE, JURY_ROUNDTABLE } from "./juryConstants";
+import { MANNER_THRESHOLDS, MANNER_GRADING, MEND_TRACE, JURY_ROUNDTABLE, GAME_RESPECT } from "./juryConstants";
 import { JURY_HOUSE } from "./juryHouseConstants";
 import { RELATIONSHIP_CONSTANTS } from "./relationshipConstants";
 import { maybeFireTwist, triggeredTwist } from "./reserveTwists";
@@ -1572,6 +1572,8 @@ export interface SeasonCtx {
   juryMemoryFor?: (juror: EntityId, finalist: EntityId) => number;
   /** 0182 PR 3 (ORWELL_GRUDGES, played games only): a BITTER juror's signed lean (<= 0) from the grudge book (fresher and graver hits harder), bounded under the manner term. Netted against the manner and memory terms in `precomputeVotes` (no double count). Absent => +0, byte-identical. */
   juryGrudgeFor?: (juror: EntityId, finalist: EntityId) => number;
+  /** ORW-1694: how many deals this houseguest has kept (a move that worked). The jury's game respect counts them beside competition wins, capped and at half a win each. Absent => none counted. */
+  movesOf?: (id: EntityId) => number;
   jurorProfiles?: boolean;
   jurorProfileSalt?: string | number;
   /** ORW-1609 (0129, `ORWELL_JURY_ROUNDTABLE`): the jury roundtable - each NPC juror's finale read leans a little toward how the jurors they talk to see the finalists (`roundtableNudges`). Absent => no term, byte-identical. */
@@ -3829,6 +3831,11 @@ function jurorProfileFor(ctx: SeasonCtx, juror: EntityId): ReturnType<typeof jur
   return fromCharacter ? profileOfArchetype(fromCharacter) : jurorProfile(juror, ctx.jurorProfileSalt ?? 0);
 }
 
+/** ORW-1694: a finalist's resume as the jury reads it: competition wins plus half a win per kept deal (capped). */
+export function resumeOf(s: LiveSeasonState, ctx: SeasonCtx, id: EntityId): number {
+  return (s.resume?.[id] ?? 0) + GAME_RESPECT.moveCredit * Math.min(GAME_RESPECT.moveCap, ctx.movesOf?.(id) ?? 0);
+}
+
 /** A juror's lean toward a finalist as its named parts (bond+manner+reliability, game respect, memory, grudge), the vote's own terms. Reads state only; no rng. */
 function jurorLeanParts(s: LiveSeasonState, ctx: SeasonCtx, f: FinaleProgress, juror: EntityId): (fin: EntityId) => number[] {
   const prof = jurorProfileFor(ctx, juror);
@@ -3842,7 +3849,7 @@ function jurorLeanParts(s: LiveSeasonState, ctx: SeasonCtx, f: FinaleProgress, j
   return prof
     ? (fin: EntityId): number[] => [
         profiledLean(edgeAsJuryRel(s, juror, fin, ctx), mannerForVote(s, ctx, f, juror, fin), prof),
-        profiledWeights(prof).gameRespect * gameRespectTerm(s.resume?.[fin] ?? 0, s.resume?.[otherFinalist(f.finalists, fin)] ?? 0),
+        profiledWeights(prof).gameRespect * gameRespectTerm(resumeOf(s, ctx, fin), resumeOf(s, ctx, otherFinalist(f.finalists, fin))),
         (ctx.juryMemoryFor?.(juror, fin) ?? 0),
         bitterTerm(fin, profiledWeights(prof).manner),
       ]
@@ -3851,7 +3858,7 @@ function jurorLeanParts(s: LiveSeasonState, ctx: SeasonCtx, f: FinaleProgress, j
         // GAME RESPECT (ruling 2026-06-11): jurors weigh who actually PLAYED — the public resume
         // (comp wins) splits the two finalists; a goat with no game starts every juror down a
         // bounded notch. Grievance (manner) can still outvote it: bitter juries stay possible.
-        JURY_WEIGHTS.gameRespect * gameRespectTerm(s.resume?.[fin] ?? 0, s.resume?.[otherFinalist(f.finalists, fin)] ?? 0),
+        JURY_WEIGHTS.gameRespect * gameRespectTerm(resumeOf(s, ctx, fin), resumeOf(s, ctx, otherFinalist(f.finalists, fin))),
         (ctx.juryMemoryFor?.(juror, fin) ?? 0), // B26: the juror's memory of the finalist (flag-gated provider)
         bitterTerm(fin, JURY_WEIGHTS.manner), // 0182 PR 3: the bitter juror, net of manner + memory
       ];

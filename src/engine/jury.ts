@@ -1,7 +1,7 @@
 import type { EntityId } from "../domain/ids";
 import type { RandomnessSource } from "../ports/RandomnessSource";
 import { tallyJury } from "./season";
-import { JURY_WEIGHTS, MANNER_LEAN, MANNER_GRADING, APPEAL, JURY_GRUDGE_PERSONALITY, type JuryWeights } from "./juryConstants";
+import { GAME_RESPECT, JURY_WEIGHTS, MANNER_LEAN, MANNER_GRADING, APPEAL, JURY_GRUDGE_PERSONALITY, type JuryWeights } from "./juryConstants";
 import { clamp01Raw as clamp01 } from "../domain/num";
 
 // Re-export the tunables so existing importers keep reading them from `jury` (the math lives here).
@@ -138,14 +138,18 @@ export function bitterJurorExtra(raw: number, covered: number): number {
 }
 
 /**
- * The signed GAME-RESPECT split between two finalists' public resumes (comp wins): the share of
- * the pair's combined resume this finalist owns, centered (±0.5). Both résumé-less ⇒ 0 (neutral).
- * Pure; weighted by `JURY_WEIGHTS.gameRespect` at the call site (ruling 2026-06-11).
+ * The signed GAME-RESPECT split between two finalists' resumes: the gap between them over the padded combined resume (ORW-1694), so it is 0 for even resumes, grows with the size of the gap, and stays inside
+ * (-0.5, 0.5). The resume is competition wins plus half a win per kept deal (`GAME_RESPECT`). Both résumé-less ⇒ 0 (neutral). Pure; weighted by `JURY_WEIGHTS.gameRespect` at the call site (ruling 2026-06-11).
  */
-export function gameRespectTerm(own: number, other: number): number {
+/** ORW-1694: how many of a houseguest's deals were KEPT (a broken, open or lapsed deal is not a move that worked). */
+export function keptDealCount(deals: ReadonlyArray<{ status: string; parties: readonly string[] }>, id: string): number {
+  return deals.filter((d) => d.status === "kept" && d.parties.includes(id)).length;
+}
+
+export function gameRespectTerm(own: number, other: number, soften: number = GAME_RESPECT.soften): number {
   const total = own + other;
   if (total <= 0) return 0;
-  return own / total - 0.5;
+  return (own - other) / (2 * (total + soften));
 }
 
 /** Finale performance in [0,1] — mean quality of the opening statement + answers. */

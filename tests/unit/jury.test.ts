@@ -174,16 +174,58 @@ describe("0037 — engine-legible finale appeals (anti-sycophancy)", () => {
 });
 
 // ── gameRespect (D4/E33 ruling 2026-06-11) ─────────────────────────────────────
-import { gameRespectTerm } from "../../src/engine/jury";
+import { gameRespectTerm, keptDealCount } from "../../src/engine/jury";
+import { resumeOf } from "../../src/engine/liveSeason";
+import { GAME_RESPECT } from "../../src/engine/juryConstants";
 import { MANNER_LEAN } from "../../src/engine/juryConstants";
 
 describe("gameRespectTerm — the jury weighs who actually played", () => {
   it("splits the pair's resume share, signed and bounded", () => {
     expect(gameRespectTerm(0, 0)).toBe(0);            // neither played: neutral
-    expect(gameRespectTerm(4, 0)).toBe(0.5);          // all the game: max credit
-    expect(gameRespectTerm(0, 4)).toBe(-0.5);         // the goat: max debit
-    expect(gameRespectTerm(2, 2)).toBe(0);            // even resumes: neutral
-    expect(gameRespectTerm(3, 1)).toBeCloseTo(0.25);  // bounded in (−0.5, 0.5)
+    expect(gameRespectTerm(4, 0)).toBeCloseTo(1 / 3);   // a clear lead over a blank resume
+    expect(gameRespectTerm(0, 4)).toBeCloseTo(-1 / 3);  // the goat
+    expect(gameRespectTerm(2, 2)).toBe(0);              // even resumes: neutral
+    expect(gameRespectTerm(3, 1)).toBeCloseTo(1 / 6);   // bounded in (−0.5, 0.5)
+    expect(Math.abs(gameRespectTerm(500, 0))).toBeLessThan(0.5);
+  });
+  it("ORW-1694: the size of the gap matters; one win over nothing is a small lean, not the same as eight", () => {
+    expect(gameRespectTerm(1, 0)).toBeGreaterThan(0);
+    expect(gameRespectTerm(1, 0)).toBeLessThan(gameRespectTerm(2, 0));
+    expect(gameRespectTerm(2, 0)).toBeLessThan(gameRespectTerm(8, 0));
+    expect(gameRespectTerm(1, 0)).toBeLessThan(gameRespectTerm(6, 1)); // a five-win gap beats a one-win gap
+  });
+  it("ORW-1694: a kept deal counts half a win, capped, and none without the provider", () => {
+    const s = { resume: { a: 2 } } as unknown as Parameters<typeof resumeOf>[0];
+    const ctx = (n: number) => ({ movesOf: () => n }) as unknown as Parameters<typeof resumeOf>[1];
+    expect(resumeOf(s, {} as never, "a" as never)).toBe(2);
+    expect(resumeOf(s, ctx(2), "a" as never)).toBe(3);
+    expect(resumeOf(s, ctx(40), "a" as never)).toBe(2 + GAME_RESPECT.moveCredit * GAME_RESPECT.moveCap);
+  });
+  it("ORW-1694: a 1-0 resume gap is clearly smaller than a 4-0 gap", () => {
+    expect(gameRespectTerm(1, 0)).toBeLessThan(gameRespectTerm(4, 0) * 0.6); // half the lean (it was identical before)
+  });
+  it("ORW-1694: with two thin resumes (1-0), the finalist with the better bonds takes the vote", () => {
+    const close = { trust: 0.5, affinity: 0.5, threat: 0.2 };
+    const warm = { trust: 0.8, affinity: 0.8, threat: 0.2 };
+    const lean = (rel: typeof close, own: number, other: number): number =>
+      juryLean(rel, {}) + JURY_WEIGHTS.gameRespect * gameRespectTerm(own, other);
+    const withBonds = lean(warm, 0, 1); // better bonds, the one-win-lighter resume
+    const withResume = lean(close, 1, 0);
+    expect(withBonds).toBeGreaterThan(withResume);
+    expect(voteRateForA(withBonds, withResume)).toBeGreaterThan(0.5);
+  });
+  it("ORW-1694: kept deals count, broken/open ones do not, and credit stops at the cap", () => {
+    const d = (status: string, parties: string[]) => ({ status, parties });
+    const deals = [d("kept", ["a", "b"]), d("kept", ["a", "c"]), d("broken", ["a", "b"]), d("active", ["a", "c"]), d("kept", ["b", "c"])];
+    expect(keptDealCount(deals, "a")).toBe(2);
+    expect(keptDealCount(deals, "b")).toBe(2);
+    expect(keptDealCount([d("broken", ["a"]), d("broken", ["a"])], "a")).toBe(0);
+    const s = { resume: {} } as unknown as Parameters<typeof resumeOf>[0];
+    const credit = (n: number) => resumeOf(s, { movesOf: () => n } as never, "a" as never);
+    expect(credit(3)).toBe(1.5);
+    expect(credit(4)).toBe(2);
+    expect(credit(5)).toBe(2); // stops counting at 4
+    expect(credit(keptDealCount([d("broken", ["a"]), d("broken", ["a"])], "a"))).toBe(0);
   });
   it("a wronged jury can still outvote the resume (bitterness stays possible)", () => {
     // A full betrayal manner (MANNER_LEAN.betrayed × JURY_WEIGHTS.manner) must outweigh the
