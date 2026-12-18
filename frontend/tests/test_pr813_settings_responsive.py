@@ -65,9 +65,9 @@ def test_tablet_tier_caps_the_settings_window_so_the_rail_stacks():
     assert start != -1, "the tablet-tier settings window cap must exist"
     block = STYLE[start:STYLE.find("}", STYLE.find("}", start) + 1) + 1]
     assert "#settings-modal.ow-window" in block, "the cap must target the settings kit window"
-    assert "max-width: 500px !important" in block, (
-        "cap the window at 500px (content ≤ ~475px ⇒ under the 480 token) with "
-        "!important to beat the kit's max-width:64vw base")
+    assert "max-width: 500px;" in block and "max-width: 500px !important" not in block, (
+        "cap the window at 500px (content ≤ ~475px ⇒ under the 480 token); the id selector "
+        "beats the kit's max-width:64vw base, no !important (ORW-1402)")
 
 
 def test_tablet_cap_does_not_stack_via_viewport_media():
