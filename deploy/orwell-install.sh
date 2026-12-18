@@ -345,7 +345,55 @@ orwell_apply_ownership() {   # $1 app dir · $2 service user · $3 service group
   uid="$(id -u "$user")" || return 1
   gid="$(getent group "$group" | cut -d: -f3)" || return 1
   [[ "$ruid$rgid$uid$gid" =~ ^[0-9]+$ && -n "$rgid" && -n "$gid" ]] || return 1
-  # 1. Everything outside the writable dirs: root:root, and no group/other write bit left behind by
+  # 1. A chown also clears a file capability (the security.capability xattr), and the old pass chowned the
+  #    whole code tree, so no capability there survived an update. Keep that without the chown: a read-only
+  #    scan finds the files that carry one (getcap -r, else python3's listxattr, else getfattr) and only those
+  #    lose it (setcap -r; a chown where setcap is missing). A file on another filesystem or in a writable dir
+  #    is left alone, as the old find (-xdev, pruned) left it. No scanner, or a report that does not read as
+  #    plain paths of this tree: the code tree is chowned whole, as the old pass did.
+  local caps p dev ok=1; local -a strip=()
+  dev="$(stat -c %d "$app")" || return 1
+  if command -v getcap >/dev/null 2>&1; then
+    # "<path> cap_x=ep" (or the older "<path> = cap_x+ep"); unreadable entries go to stderr
+    caps="$(getcap -r "$app" 2>/dev/null | sed -E 's/ (= )?[^ ]*$//')" || ok=0
+  elif command -v python3 >/dev/null 2>&1; then
+    caps="$( (set -o pipefail; find "$app" -xdev \( "${prune[@]}" -false \) -prune -o -type f -print0 | python3 -c '
+import errno, os, sys
+for p in sys.stdin.buffer.read().split(b"\0"):
+    try:
+        if p and "security.capability" in os.listxattr(p, follow_symlinks=False):
+            if b"\n" in p:
+                sys.exit(3)
+            sys.stdout.buffer.write(p + b"\n")
+    except OSError as e:
+        if e.errno not in (errno.ENOTSUP, errno.ENOENT):
+            raise
+') )" || ok=0
+  elif command -v getfattr >/dev/null 2>&1; then
+    caps="$(getfattr -R -P --absolute-names -m '^security\.capability$' "$app" 2>/dev/null | sed -n 's/^# file: //p')" || ok=0
+  else
+    ok=0
+  fi
+  if [[ $ok -eq 1 ]]; then
+    while IFS= read -r p; do
+      [[ -n "$p" ]] || continue
+      if [[ "$p" != "$app"/* || ! -f "$p" || -L "$p" ]]; then ok=0; break; fi
+      for d in "${rw[@]}"; do [[ "$p" != "$d" && "$p" != "$d"/* ]] || continue 2; done
+      [[ "$(stat -c %d "$p")" == "$dev" ]] || continue
+      strip+=("$p")
+    done <<<"$caps"
+  fi
+  if [[ $ok -eq 0 ]]; then
+    echo "WARN: no usable file-capability scan (getcap / python3 / getfattr) — chowning the code tree whole, as before" >&2
+    find "$app" -xdev \( "${prune[@]}" -false \) -prune -o -exec chown -h root:root {} + || return 1
+  elif [[ ${#strip[@]} -gt 0 ]]; then
+    if command -v setcap >/dev/null 2>&1; then
+      for p in "${strip[@]}"; do setcap -r "$p" || return 1; done
+    else
+      chown -h root:root "${strip[@]}" || return 1
+    fi
+  fi
+  # 2. Everything outside the writable dirs: root:root, and no group/other write bit left behind by
   #    a previous orwell-owned install (a root-owned but world-writable file is not root-owned in
   #    any way that matters). -h / ! -type l: act on a symlink itself, never on its target.
   #    chown: a wrong owner or group, or a non-directory whose mode a chown changes (it clears setuid,
@@ -356,7 +404,7 @@ orwell_apply_ownership() {   # $1 app dir · $2 service user · $3 service group
     \( ! -uid "$ruid" -o ! -gid "$rgid" -o ! -type d \( -perm -4000 -o -perm -2010 \) \) -exec chown -h root:root {} + -false -o \
     ! -type l \( -perm /022 -o ! -perm -444 -o -type d ! -perm -111 -o ! -type d -perm /111 ! -perm -111 \) \
     -exec chmod go-w,a+rX {} + || return 1
-  # 2. The writable dirs: the service user, recursively, entry by entry as `chown -R -h` did (no symlink
+  # 3. The writable dirs: the service user, recursively, entry by entry as `chown -R -h` did (no symlink
   #    followed, the same filter as above). A symlinked dir is left alone — never chowned through.
   for d in "${rw[@]}"; do
     [[ -d "$d" ]] || continue
