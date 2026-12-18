@@ -90,6 +90,17 @@ _OPEN = r"""(slot) => {
 }"""
 
 _RECT = "() => { const r = document.getElementById('ow-1680-drag').getBoundingClientRect(); return [r.left, r.top]; }"
+# The open animation scales the window in, and getBoundingClientRect reads the scaled box: on a slow runner a fixed
+# 60 ms is not "settled" (a main run measured the start 3 px short mid-animation). Wait by condition: no running
+# animation on either window and the box identical across two frames.
+_SETTLED = r"""() => new Promise(res => {
+  const ids = ['ow-1680-drag', 'ow-1680-sib'];
+  const box = () => ids.map(i => { const e = document.getElementById(i); if (!e) return 'x'; const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(','); }).join('|');
+  const running = () => document.getAnimations().some(a => a.playState === 'running' && ids.some(i => { const e = document.getElementById(i); return e && e.contains(a.effect && a.effect.target); }));
+  let last = null, same = 0;
+  const tick = () => { const b = box(); same = (b === last && !running()) ? same + 1 : 0; last = b; same >= 3 ? res(b) : requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+})"""
 _FRAMES = "() => new Promise(res => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(res, 60))))"
 
 
@@ -110,7 +121,7 @@ def _page(browser, base):
 
 def _drag(page, dx=120, dy=90):
     """A trusted titlebar drag; returns the window's (left, top) right after the drop."""
-    page.evaluate(_FRAMES)
+    page.evaluate(_SETTLED)
     kb = page.query_selector("#ow-1680-drag .ow-titlebar").bounding_box()
     x0, y0 = kb["x"] + 30, kb["y"] + kb["height"] / 2
     assert page.evaluate("([x, y]) => !!document.elementFromPoint(x, y).closest('#ow-1680-drag')", [x0, y0])
@@ -126,7 +137,7 @@ def _drag(page, dx=120, dy=90):
 
 
 def _assert_stays(page, dropped, what):
-    page.evaluate(_FRAMES)
+    page.evaluate(_SETTLED)
     now = page.evaluate(_RECT)
     assert abs(now[0] - dropped[0]) <= TOL and abs(now[1] - dropped[1]) <= TOL, (
         f"the dropped window moved when {what}: dropped at {dropped}, now at {now}")
