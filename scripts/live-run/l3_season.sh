@@ -2,12 +2,14 @@
 # The L3 practice season: ONE command from the staged rig to ONE report. Same rig rules as season.sh (slot, lock, stop by PID); the read is l3_read.py.
 #   L3_CARDS=<run sheet file> scripts/live-run/l3_season.sh [--read-only RUN_DIR]
 # Needs the dev model wired in the rig's secrets exactly as season.sh does. Play only: it edits no code and prints no key.
+# L3_EVICTION_LEG=1 (ORW-796, OFF by default) plays the player abrasively and keeps going past their eviction; the read then counts the exit-interview / spectator-choice cards and checks for a double advance. It tries, it does not steer: no engine back door.
+# The ORW-795 alliance probe always runs (a spoken yes to a live pitch, else a spoken named-group proposal) and the read prints its one line.
 # --read-only RUN_DIR skips staging and playing and only re-reads a finished run (the ledger, timing file and model-call archive in that run's front-end data).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); KIT=${ORWELL_KIT:-$HERE/../rehearsal-kit}
 read_run() {  # RUN_DIR FE_DATA
   local out="$1/l3"; mkdir -p "$out"
-  python3 "$HERE/l3_read.py" --fe-data "$2" --llm-io "$2/llm-io.jsonl" $([ -f "$1/fe.log" ] && echo --fe-log "$1/fe.log") ${L3_WHAT_FIRED:+--what-fired "$L3_WHAT_FIRED"} ${L3_CARDS:+--cards "$L3_CARDS"} $([ -f "$1/turns.jsonl" ] && echo --turns "$1/turns.jsonl") --out "$out"
+  python3 "$HERE/l3_read.py" --fe-data "$2" --llm-io "$2/llm-io.jsonl" $([ -f "$1/fe.log" ] && echo --fe-log "$1/fe.log") ${L3_WHAT_FIRED:+--what-fired "$L3_WHAT_FIRED"} ${L3_CARDS:+--cards "$L3_CARDS"} $([ -f "$1/turns.jsonl" ] && echo --turns "$1/turns.jsonl") ${L3_EVICTION_LEG:+--eviction-leg} --out "$out"
 }
 if [ "${1:-}" = "--read-only" ]; then
   RUN=${2:?run dir}; read_run "$RUN" "${L3_FE_DATA:-$RUN/frontend-data}"; exit $?
@@ -27,7 +29,7 @@ import json, sys
 f = sys.argv[1]; d = json.load(open(f)); d["image_gen_enabled"] = False; json.dump(d, open(f, "w"))
 P
 export TMPDIR=${TMPDIR:-$RIG_HOME/.cache/a9chrome-tmp}; mkdir -p "$TMPDIR"
-"$RIG_HOME/orwell/frontend/.venv/bin/python3" "$HERE/live_week.py" --season --fe "$RIG_BASE" --engine "$RIG_ENGINE_URL" --run-dir "$RUN" > "$RUN/live_season.out" 2>&1 & PY=$!
+"$RIG_HOME/orwell/frontend/.venv/bin/python3" "$HERE/live_week.py" --season ${L3_EVICTION_LEG:+--eviction-leg} --fe "$RIG_BASE" --engine "$RIG_ENGINE_URL" --run-dir "$RUN" > "$RUN/live_season.out" 2>&1 & PY=$!
 wait "$PY"; RC=$?; PY=""
 read_run "$RUN" "$WT/frontend/data"; RR=$?
 "$KIT/stop.sh" >/dev/null 2>&1
