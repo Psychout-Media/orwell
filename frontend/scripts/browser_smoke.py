@@ -1350,6 +1350,8 @@ def main() -> int:
             # ORW-1680: the slot engine re-stacks an undragged window (and writes its !important top over the pin above) whenever the engine-status banner shows or clears, and
             # on a slow runner that lands between the pin and the first read: the window then starts ~145 px lower, hits the bottom clamp, and "moves" 8 px. Measure the
             # window's start AFTER a settle and re-pin when it is not where it was pinned (three tries). ONLY this setup retries: the drag and its dx/dy check below run once.
+            # (The red itself was a product bug, fixed in orwellSlots.js: the finale window, still open above this one in slot top-left, hid on its next poll after the drop and the
+            # re-stack moved the dropped window up by the finale's height + GAP; a dragged window is now placed from its slot's own anchor. tests/test_orw1680_sibling_restack_browser.py.)
             for _attempt in range(3):
                 page.evaluate("""() => {
                   Object.keys(localStorage)

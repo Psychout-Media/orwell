@@ -59,7 +59,8 @@ def test_slots_source_clamps_every_placement():
     slots = _read("static", "js", "orwellSlots.js")
     assert "function clampPos(" in slots          # the shared viewport clamp exists
     # restackSlot computes a single left/top through clampPos for EVERY entry.
-    assert "clampPos(baseLeft + dx, baseTop - lift + dy" in slots  # ORW-1676: a dragged window is placed from the no-banner base
+    assert "clampPos(baseLeft + off.dx, slotAnchorTop(name, h) + off.dy" in slots  # ORW-1676/1680: a dragged window from its slot's no-banner anchor
+    assert "clampPos(baseLeft, top !== null ? top" in slots  # an undragged window from its stacked place
 
 
 _HARNESS = r"""
