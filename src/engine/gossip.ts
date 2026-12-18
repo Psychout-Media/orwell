@@ -63,9 +63,14 @@ export function makeSocialGraph(edges: ReadonlyArray<readonly [EntityId, EntityI
  * partial, distorted spread that reaches the player rarely, as a belief with source+confidence.
  * Volume is also a cost bound: every retelling is a recorded event (the B54/UAT lesson).
  */
+/** ORW-1693: the lineage id prefix of a tale an onlooker made of an off-screen threat scene (co-presence carries it; it is not a rumor-origin lineage, so retellings record claims). */
+export const SCENE_TALE_PREFIX = "scene-tale:";
+
 export const GOSSIP = {
   /** Chance per off-screen tick that one of the night's scenes becomes a rumor. */
   riseProb: 0.15,
+  /** ORW-1693: chance per off-screen tick that a threat scene leaves a tale with an onlooker (measured: the house mix holds within 2 points at this rate; 0.15 moved gossip +3). */
+  sceneTaleProb: 0.05,
   /** Per-edge chance a holder retells the rumor each round. */
   transmitProb: 0.25,
   /** Diffusion rounds per rumor (one hop per round). */
