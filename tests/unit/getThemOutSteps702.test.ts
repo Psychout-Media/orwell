@@ -48,8 +48,10 @@ describe("ORW-702: the get-them-out step is read from the state", () => {
     }
     expect([...kinds(goalOf("find-out"), view(goalOf("find-out")))]).toEqual(["fish"]);
   });
-  it("a revenge goal keeps its own covert moves (frame, plant, wedge, fish)", () => {
-    const seen = kinds(goalOf("revenge"), view(goalOf("revenge"), { hoh: HOLDER }));
-    expect([...seen].sort()).toEqual(["drive-a-wedge", "fish", "frame", "plant"]);
+  it("a revenge goal works the feud from the state too: a wedge on a close bond, a frame on a belief held, a planted story otherwise; never a dealt list or a fishing trip", () => {
+    const r = goalOf("revenge");
+    expect(kinds(r, view(r, { hoh: HOLDER, closestBondOf: () => HOUSE_LIFE.closeBond }))).toEqual(ONE("drive-a-wedge"));
+    expect(kinds(r, view(r, { hoh: HOLDER, closestBondOf: () => 0.1, holdsOn: () => true }))).toEqual(ONE("frame"));
+    expect(kinds(r, view(r, { hoh: HOLDER }))).toEqual(ONE("plant"));
   });
 });

@@ -34,7 +34,7 @@ describe("ORW-580 house-life actions that were never picked", () => {
     expect(kinds(cold).has("beg")).toBe(true);
   });
   it("leak: a get-them-out goal against a target spreads what the speaker holds", () => {
-    expect(kinds(hv({ agenda: agenda(goal("get-them-out", TARGET)) })).has("leak")).toBe(true);
+    expect(kinds(hv({ agenda: agenda(goal("get-them-out", TARGET)), holdsOn: () => true })).has("leak")).toBe(true); // ORW-702: a leak is the step when the holder holds something on the target
   });
   it("confirm: an alliance-standing goal confirms the plan with an ally", () => {
     expect(kinds(hv({ agenda: agenda(goal("last-alliance-standing", undefined)), mates: [FRIEND] })).has("confirm")).toBe(true);

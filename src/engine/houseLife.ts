@@ -476,7 +476,8 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
       // A campaign is many small moves: lobbying the HOH, but mostly working the house (stories, wedges, fishing), not one repeated pitch.
       if (v.nominees.includes(t)) return pick("flip-a-vote", ears, t);
       if (v.hoh && v.hoh !== v.owner && v2 < 0.3) return pick("campaign-against", [v.hoh], t);
-      if (goal.kind === "revenge") return pick(among(["frame", "plant", "drive-a-wedge", "fish"] as const), ears, t);
+      // ORW-702: a feud works the same way, read from the state (no dealt list): a wedge where the target has a close bond to break, a frame where the holder holds a belief to build it on, a planted story otherwise.
+      if (goal.kind === "revenge") return pick((v.closestBondOf?.(t) ?? 0) >= HOUSE_LIFE.closeBond ? "drive-a-wedge" : v.holdsOn?.(t) ? "frame" : "plant", ears, t);
       // ORW-702: getting someone out is vote work first; fishing and testing rumours are what find-out does. Each step is read from the state, not dealt from a list: with someone on the block the holder counts votes; before
       // that, if someone else holds the HOH, they work the one who nominates; otherwise (they hold it, or nobody does) the covert moves: a wedge when the target has a close bond to break, a leak when they hold something
       // on the target, and only then a planted story.
