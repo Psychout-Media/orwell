@@ -379,3 +379,28 @@ def test_tc015_class_shares_are_read_against_95_and_uncounted_classes_say_so(tmp
     assert g["ORW-1314"]["status"] == "FAIL" and g["ORW-1314"]["value"].startswith("9 of 10 (90.0%)")
     assert [g[c]["status"] for c in ("ORW-1250", "ORW-1312", "ORW-1313")] == ["n/a"] * 3
     assert l3.tc015_gates([{"counters": {}}])[1]["status"] == "n/a"
+
+
+def test_season_log_gates_count_plan_commits_photo_checks_look_rewrites_and_image_spend(tmp_path):
+    log = tmp_path / "fe.log"
+    log.write_text("\n".join([
+        "[orwell] plan-commit outcome=read ms=12 scene=True moves=0 press=False pledge=False codes=[] user=u",
+        "[orwell] plan-commit outcome=read ms=9 scene=False moves=0 press=False pledge=False codes=[] user=u",
+        "[orwell] plan-commit outcome=failed ms=9 scene=False moves=2 press=False pledge=False codes=[] user=u",
+        "[fit-audit] rewritten=4 of 6 owed=2",
+        "[fit-audit] rewrite for h1 carried nothing usable (reply keys=[])",
+        "WARN portraits:check-retry-spent s1: photo check still failing after one retry",
+    ]) + "\n")
+    (tmp_path / "image-spend.json").write_text(json.dumps({"date": "d", "count": 3, "usd": 0.15, "refused": 0}))
+    g = {x["card"]: x for x in l3.season_log_gates(str(log), str(tmp_path))}
+    assert g["ORW-1170"]["value"].startswith("3 plan-commit lines, 2 with a scene or a move")
+    assert g["ORW-1456"]["status"] == "pass" and "1 retried once" in g["ORW-1456"]["value"]
+    assert g["ORW-1457"]["status"] == "FAIL" and g["ORW-1457"]["value"].startswith("4 of 6 planned rewrites landed, 2 owed, 1 came back")
+    assert g["ORW-1146"]["status"] == "n/a" and g["ORW-1146"]["value"].startswith("3 images")
+    log.write_text("[orwell] x\nportraits:photo-unverified s2\n")
+    assert {x["card"]: x for x in l3.season_log_gates(str(log), str(tmp_path))}["ORW-1456"]["status"] == "FAIL"
+
+
+def test_season_log_gates_without_a_log_say_so(tmp_path):
+    g = l3.season_log_gates(None, str(tmp_path))
+    assert [x["status"] for x in g] == ["n/a"] * 4

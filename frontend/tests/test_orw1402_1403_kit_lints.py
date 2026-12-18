@@ -52,6 +52,17 @@ def test_the_baseline_only_shrinks_so_a_removed_rule_is_removed_from_it():
         "tests/kit_geometry_baseline.json (the ratchet only goes down):\n  " + "\n  ".join(stale))
 
 
+def test_no_stylesheet_rule_forces_geometry_on_a_kit_class_or_id_with_important():
+    ids = k.kit_window_ids(k.read_all(k.STATIC + "/js/**/*.js").values())
+    bad = [f"{f}:{line}  {sel}  {prop}" for f, text in k.read_all(k.STATIC + "/**/*.css").items() for line, sel, prop in k.kit_geometry_important(text, ids)]
+    assert not bad, "!important on a kit-owned property is a fight the kit cannot win later (ORW-1402):\n  " + "\n  ".join(bad)
+
+
+def test_the_important_scanner_sees_important_and_ignores_plain_rules():
+    css = "#a.ow-window { max-width: 500px !important; color: red !important; }\n.ow-body { overflow: auto; }\n"
+    assert k.kit_geometry_important(css, {"a"}) == [(1, "#a.ow-window", "max-width")]
+
+
 def test_the_scanner_flags_geometry_on_a_kit_class_and_id_but_not_colour():
     css = (
         ".ow-window .ow-body { overflow: auto; color: red; }\n"

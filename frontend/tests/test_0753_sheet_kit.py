@@ -9,6 +9,7 @@ contract the issue asks for so a regression can't quietly remove a piece.
 Provenance: GitHub issue #753 (Genius #15/16/17 — the foundational iOS-phase sheet primitive).
 """
 import os
+import re
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -98,8 +99,11 @@ def test_sheet_kit_uses_the_ensurecss_inline_pattern_and_style_css_region():
     # the linked-stylesheet copy of the family exists too (so the house themes paint it).
     css = _read("static", "style.css")
     for cls in (".ow-sheet", ".ow-sheet-grabber", ".ow-sheet-head", ".ow-sheet-body",
-                ".ow-sheet-scrim", ".ow-sheet.ow-sheet-anchored"):
+                ".ow-sheet-scrim"):
         assert cls in css, cls
+    # ORW-1402: the anchored sheet has ONE owner, the kit; a second copy in style.css can silently undo a kit fix.
+    assert ".ow-sheet.ow-sheet-anchored" in js
+    assert not re.search(r"\.ow-sheet-anchored\s*[{,.\s][^{}]*\{", css.replace("#orwell-notice-zone:has(> .ow-sheet-anchored)", "")), "style.css must not carry a second copy of the anchored sheet's rules"
 
 
 def test_sheet_kit_is_vault_free():

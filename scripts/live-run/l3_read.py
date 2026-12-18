@@ -506,6 +506,56 @@ def tc015_gates(rows: list) -> list[dict]:
             share("ORW-1314", "TC-0.15 class e: social scenes recorded", sm + sr, sm + sa, "(recorded by the storyteller or the backstop, over those plus the backstop's asks)")]
 
 
+PLAN_COMMIT_RX = re.compile(r"\[orwell\] plan-commit outcome=(\S+) .*? scene=(True|False) moves=(\d+)")
+FIT_AUDIT_RX = re.compile(r"\[fit-audit\] rewritten=(\d+) of (\d+)(?: owed=(\d+))?")
+
+
+def season_log_gates(fe_log: str | None, fe_data: str) -> list[dict]:
+    """ORW-1170 (plan-commit outcomes), ORW-1456 (photo checks), ORW-1457 (look rewrites) from the front end's log, ORW-1146 (image spend) from the spend file. Counts only: no log text is kept.
+    The cards that build nothing to count (ORW-1317, 1320, 1330, 1490, 1243) are not here: their card says so."""
+    out: list[dict] = []
+    no_log = "no front-end log given (--fe-log)"
+    if not fe_log or not os.path.exists(fe_log):
+        out += [_gate(c, g, None, no_log, "see card") for c, g in (("ORW-1170", "plan-commit outcomes"), ("ORW-1456", "photo checks"), ("ORW-1457", "look rewrites"))]
+    else:
+        outcomes: dict[str, int] = {}
+        committed = retry_spent = unverified = check_skipped = 0
+        done = planned = owed = nothing = 0
+        with open(fe_log, "r", errors="replace") as f:
+            for line in f:
+                if "plan-commit outcome=" in line:
+                    m = PLAN_COMMIT_RX.search(line)
+                    if m:
+                        outcomes[m.group(1)] = outcomes.get(m.group(1), 0) + 1
+                        committed += m.group(2) == "True" or int(m.group(3)) > 0
+                elif "[fit-audit]" in line:
+                    m = FIT_AUDIT_RX.search(line)
+                    if m:
+                        done += int(m.group(1)); planned += int(m.group(2)); owed += int(m.group(3) or 0)
+                    elif "carried nothing usable" in line:
+                        nothing += 1
+                if "portraits:check-retry-spent" in line:
+                    retry_spent += 1
+                elif "portraits:photo-unverified" in line:
+                    unverified += 1
+                elif "portrait-check:skipped" in line:
+                    check_skipped += 1
+        n = sum(outcomes.values())
+        out.append(_gate("ORW-1170", "plan-commit outcomes and commit rate", None, ("%d plan-commit lines, %d with a scene or a move (%s); by outcome %s" % (n, committed, _pct(committed / n), dict(sorted(outcomes.items())))) if n else "no plan-commit line in the log", "report; the card's bar is the player's next 20 group turns, read in the transcript"))
+        out.append(_gate("ORW-1456", "photo checks: unverified and retry-spent", unverified == 0 and check_skipped == 0, "%d unverified, %d check skipped, %d retried once and still failing" % (unverified, check_skipped, retry_spent), "0 unverified photos, 0 skipped checks; retry-spent is reported (the card allows one re-shoot each)"))
+        out.append(_gate("ORW-1457", "planned look rewrites land or are owed by name", None if not planned and not nothing else (owed == 0 and nothing == 0), "%d of %d planned rewrites landed, %d owed, %d came back carrying nothing usable" % (done, planned, owed, nothing), "every planned rewrite lands (owed 0, none unusable); a refusal is logged as owed"))
+    sp = os.path.join(fe_data, "image-spend.json")
+    if not os.path.exists(sp):
+        out.append(_gate("ORW-1146", "image spend recorded", None, "no image-spend.json in the front-end data dir", "report; the card's 0 images on a new account's first load is a hand check"))
+    else:
+        try:
+            st = json.load(open(sp))
+            out.append(_gate("ORW-1146", "image spend recorded", None, "%s images, %s USD, %s refused on %s" % (st.get("count"), st.get("usd"), st.get("refused"), st.get("date")), "report; a new test account's first load making 0 images is read on a fresh account, not from a season"))
+        except (OSError, ValueError):
+            out.append(_gate("ORW-1146", "image spend recorded", None, "image-spend.json unreadable", "see card"))
+    return out
+
+
 # Cards whose owed number is only half of the check: they stay listed as hand checks even when a gate above passes.
 HAND_ALSO = {"ORW-781": "a told claim reaches the engine and a question is never logged as a claim: read the player's claims in the transcript against the engine's record (the ledger counts promises recorded from the reading, not the wrong ones)",
              "ORW-52": "a houseguest voices the player's own words back and 'who told you?' answers consistently: read the played transcript",
@@ -660,7 +710,7 @@ def build(args: argparse.Namespace) -> tuple[dict, int]:
     ttfw = args.ttfw or os.path.join(args.fe_data, "ttfw.jsonl")
     r = acc.report_from_rows(rows, None, ttfw if os.path.exists(ttfw) else None)
     gates = (ledger_gates(r, rows) + llm_io_gates(args.llm_io) + what_fired_gates(args.what_fired) + wait_gates(rows, ttfw) + token_ledger_gates(args.fe_data, args.llm_io)
-             + log_gates(args.fe_log, r, rows) + told_claim_gate(rows))
+             + log_gates(args.fe_log, r, rows) + season_log_gates(args.fe_log, args.fe_data) + told_claim_gate(rows))
     cg, sample = commit_gate(rows, args.commit_review or os.path.join(args.out, COMMIT_REVIEW_FILE))
     gates += cg + temperature_gates(args.llm_io) + tc015_gates(rows)
     measured = {g["card"] for g in gates if g["status"] not in ("n/a", "PENDING")}
