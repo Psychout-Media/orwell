@@ -372,7 +372,25 @@ def test_the_incremental_pass_leaves_exactly_the_old_end_state(tmp_path, seed):
     # reset the custom dir the old run settled, so both runs start from the same state there too
     os.chmod(extra / "f", 0o6775)
     os.lchown(extra / "f", -1, _two_groups()[0])
-    p_new, _ = _run_fn(_ownership_fn(), tmp_path, new_app, tmp_path / "new.log", extra)
+    # Capabilities: a few files (code tree and writable dirs alike) carry a security.capability xattr. A test account
+    # cannot set a real one (CAP_SETFCAP), so the new run's scanner is stubbed to report exactly those (see _cap_env),
+    # and what each function leaves is read from its own log: a chown or a `setcap -r` of a file clears it.
+    import random
+    files = sorted(os.path.relpath(p, new_app) for p in new_app.rglob("*") if p.is_file() and not p.is_symlink())
+    capped = set(random.Random(seed).sample(files, min(6, len(files))))
+    scanner = ("getcap", "python3", "getfattr")[seed % 3]
+    new_log = tmp_path / "new.log"
+    script = f"set -euo pipefail\n{_ownership_fn()}\norwell_apply_ownership \"$@\"\n"
+    p_new = _bash(["-c", script, "x", str(new_app), "orwell", "orwell", str(extra)],
+                  _cap_env(tmp_path, new_log, [new_app / c for c in capped], scanner))
+    old_ops = (tmp_path / "old.log").read_text().splitlines()
+    new_ops = new_log.read_text().splitlines()
+    writable = ("data", "frontend/data", "backups", ".orwell-data")
+    in_code = {c for c in capped if not c.startswith(tuple(w + "/" for w in writable))}
+    # the code tree: no capability survives either function (the old one chowned everything there)
+    assert _caps_left(old_ops, old_app, in_code) == set() == _caps_left(new_ops, new_app, in_code)
+    # and the new one strips exactly the reported code-tree files, nothing else
+    assert sorted(o for o in new_ops if o.startswith("setcap ")) == sorted(f"setcap -r {new_app / c}" for c in in_code)
     assert p_old.returncode == 0, p_old.stderr
     assert p_new.returncode == 0, p_new.stderr
     assert _snapshot(old_app) == _snapshot(new_app)
@@ -448,3 +466,146 @@ def test_an_owner_name_that_does_not_resolve_fails_the_pass(tmp_path):
     script = f"set -euo pipefail\n{_ownership_fn()}\nif orwell_apply_ownership \"$@\"; then echo OK; else echo FAILED; fi\n"
     proc = _bash(["-c", script, "x", str(app), "no-such-service-account-x", "no-such-service-account-x"], env)
     assert "FAILED" in proc.stdout and not (tmp_path / "c.log").exists()
+
+
+# ── capabilities: the old pass's chown cleared every file capability in the code tree; the new one scans (read-only)
+# and strips exactly the files that carry one. Setting a real security.capability needs CAP_SETFCAP, which a test account
+# does not have, so the scanners are stubbed: getcap / getfattr report the files listed in CAP_FILES in their own output
+# formats, python3 runs the real scan with os.listxattr reporting the capability on those files, and setcap only logs.
+# The tools on PATH are a fixed set, so which scanner a box has is decided by the test, not by the machine it runs on.
+_GETCAP_STUB = """#!/usr/bin/env bash
+[[ "$1" == -r ]] || exit 2
+while IFS= read -r c; do
+  [[ -n "$c" && "$c" == "$2"/* ]] || continue
+  if [[ "${GETCAP_OLD_FORMAT:-0}" == 1 ]]; then echo "$c = cap_net_bind_service+ep"; else echo "$c cap_net_bind_service=ep"; fi
+done <<<"$CAP_FILES"
+"""
+_GETFATTR_STUB = """#!/usr/bin/env bash
+dir="${@: -1}"
+while IFS= read -r c; do
+  [[ -n "$c" && "$c" == "$dir"/* ]] || continue
+  printf '# file: %s\\nsecurity.capability=0sAQAAAgAEAAAAAAAAAAAAAAAAAAA=\\n\\n' "$c"
+done <<<"$CAP_FILES"
+"""
+_SETCAP_STUB = """#!/usr/bin/env bash
+printf 'setcap %s\\n' "$*" >> "$OP_LOG"
+"""
+_PY_PATCH = (
+    "import os as _o\n"
+    "_caps = set(filter(None, _o.environ.get('CAP_FILES', '').split('\\n')))\n"
+    "_real = _o.listxattr\n"
+    "_o.listxattr = lambda p, follow_symlinks=True: (['security.capability'] if _o.fsdecode(p) in _caps "
+    "else _real(p, follow_symlinks=follow_symlinks))\n"
+)
+_PY_STUB = """#!/usr/bin/env bash
+[[ "$1" == -c ]] || exec "$REAL_PY" "$@"
+code="$2"; shift 2
+exec "$REAL_PY" -c "$PY_PATCH$code" "$@"
+"""
+_BASE_TOOLS = ("bash", "env", "find", "cut", "cat", "printf", "sed", "stat", "rm", "mktemp")
+
+
+def _cap_env(tmp_path, log, cap_files, scanner, setcap=True, getcap_body=_GETCAP_STUB):
+    """scanner: 'getcap', 'python3', 'getfattr' or 'none'; only that one is on PATH."""
+    bin_dir = tmp_path / f"capbin-{scanner}-{int(setcap)}-{abs(hash(getcap_body)) % 1000}"
+    bin_dir.mkdir(exist_ok=True)
+    for tool in _BASE_TOOLS:
+        real = shutil.which(tool)
+        if real and not (bin_dir / tool).exists():
+            (bin_dir / tool).symlink_to(real)
+    _write_tool(bin_dir, "chown", _REAL_CHOWN)
+    _write_tool(bin_dir, "chmod", _LOG_CHMOD)
+    _write_tool(bin_dir, "id", _ID_STUB)
+    _write_tool(bin_dir, "getent", _GETENT_STUB)
+    if setcap:
+        _write_tool(bin_dir, "setcap", _SETCAP_STUB)
+    if scanner == "getcap":
+        _write_tool(bin_dir, "getcap", getcap_body)
+    elif scanner == "getfattr":
+        _write_tool(bin_dir, "getfattr", _GETFATTR_STUB)
+    elif scanner == "python3":
+        _write_tool(bin_dir, "python3", _PY_STUB)
+    code_gid, svc_gid = _two_groups()
+    me = os.getuid()
+    env = _clean_env(PATH=str(bin_dir), OP_LOG=str(log), CAP_FILES="\n".join(map(str, cap_files)),
+                     REAL_CHOWN_BIN=shutil.which("chown"), REAL_CHMOD_BIN=shutil.which("chmod"),
+                     REAL_PY=shutil.which("python3") or "/usr/bin/python3", PY_PATCH=_PY_PATCH,
+                     **_id_env(f"root={me}:{code_gid} orwell={me}:{svc_gid}"))
+    return env
+
+
+def _caps_left(ops, app, capped_rel):
+    """The capped files (relative to app) whose capability a logged chown / `setcap -r` did not clear."""
+    cleared = set()
+    for o in ops:
+        parts = o.split()
+        if parts[:2] == ["setcap", "-r"]:
+            cleared.update(parts[2:])
+        elif parts[:3] == ["chown", "-R", "-h"]:
+            cleared.update(str(app / c) for c in capped_rel if (str(app / c) + "/").startswith(parts[4].rstrip("/") + "/"))
+        elif parts[:2] == ["chown", "-h"]:
+            cleared.update(parts[3:])
+    return {c for c in capped_rel if str(app / c) not in cleared}
+
+
+def _run_caps(tmp_path, app, cap_files, scanner, name, **kw):
+    log = tmp_path / f"{name}.log"
+    script = f"set -euo pipefail\n{_ownership_fn()}\norwell_apply_ownership \"$@\"\n"
+    proc = _bash(["-c", script, "x", str(app), "orwell", "orwell"], _cap_env(tmp_path, log, cap_files, scanner, **kw))
+    return proc, (log.read_text().splitlines() if log.exists() else [])
+
+
+@pytest.mark.parametrize("scanner", ["getcap", "getcap-old-format", "python3", "getfattr"])
+def test_exactly_the_code_files_with_a_capability_lose_it(tmp_path, scanner, monkeypatch):
+    if scanner == "getcap-old-format":
+        monkeypatch.setenv("GETCAP_OLD_FORMAT", "1")
+    app = _make_app(tmp_path)
+    _settle(tmp_path, app)
+    capped_code = app / "node_modules" / "pkg" / "cli.js"
+    capped_data = app / "data" / "saves" / "u1" / "save.json"   # a writable dir: out of the scan, as ruled
+    proc, ops = _run_caps(tmp_path, app, [capped_code, capped_data], scanner.split("-")[0], "caps")
+    assert proc.returncode == 0, proc.stderr
+    assert ops == [f"setcap -r {capped_code}"]
+    assert "WARN" not in proc.stderr
+
+
+def test_without_setcap_the_capability_is_cleared_by_a_chown_of_just_that_file(tmp_path):
+    app = _make_app(tmp_path)
+    _settle(tmp_path, app)
+    capped = app / "dist" / "main.js"
+    proc, ops = _run_caps(tmp_path, app, [capped], "python3", "nosetcap", setcap=False)
+    assert proc.returncode == 0, proc.stderr
+    assert ops == [f"chown -h root:root {capped}"]
+
+
+@pytest.mark.parametrize("scanner", ["getcap", "python3", "getfattr"])
+def test_a_settled_tree_without_capabilities_still_gets_no_writes(tmp_path, scanner):
+    app = tmp_path / "app"
+    _random_tree(app, 9)
+    _settle(tmp_path, app)
+    _settle(tmp_path, app)
+    proc, ops = _run_caps(tmp_path, app, [], scanner, "settled")
+    assert proc.returncode == 0, proc.stderr
+    assert ops == []
+
+
+def test_with_no_capability_scanner_the_code_tree_is_chowned_whole_as_before(tmp_path):
+    app = _make_app(tmp_path)
+    _settle(tmp_path, app)
+    proc, ops = _run_caps(tmp_path, app, [], "none", "noscan")
+    assert proc.returncode == 0, proc.stderr
+    assert "no usable file-capability scan" in proc.stderr
+    chowned = [p for o in ops if o.startswith("chown -h root:root ") for p in o.split()[3:]]
+    assert str(app / "src" / "a.ts") in chowned and str(app / "node_modules" / ".bin" / "tool") in chowned
+    assert not [p for p in chowned if _under(p, [str(app / "data"), str(app / "frontend" / "data")])]
+    assert not [o for o in ops if o.startswith(("chmod", "setcap"))]
+
+
+def test_a_report_that_is_not_a_file_of_this_tree_falls_back_to_the_whole_tree(tmp_path):
+    app = _make_app(tmp_path)
+    _settle(tmp_path, app)
+    proc, ops = _run_caps(tmp_path, app, [], "getcap", "bad",
+                          getcap_body='#!/usr/bin/env bash\necho "$2/no-such-file cap_net_raw=ep"\n')
+    assert proc.returncode == 0, proc.stderr
+    assert "no usable file-capability scan" in proc.stderr
+    assert any(o.startswith("chown -h root:root ") for o in ops) and not [o for o in ops if o.startswith("setcap")]
