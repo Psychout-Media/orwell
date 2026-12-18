@@ -25,16 +25,18 @@ function start(w: unknown): void {
 }
 const first = (full: string): string => full.split(/\s+/)[0]!;
 const prompt = (w: unknown): string => s(w).getMomentPrompt({}).systemPrompt;
-const callText = (w: unknown): string => `I call a house meeting. ${first(bag(w).accused!)} is going after ${first(bag(w).other!)}.`;
+const idNamed = (w: unknown, name: string): string => s(w).getGameState().house.find((h) => h.name === name)!.id;
+// ORW-1300: what the turn's reading hands the engine when the player calls the house together over one claim.
+const callReq = (w: unknown) => ({ text: `I call a house meeting. ${first(bag(w).accused!)} is going after ${first(bag(w).other!)}.`, meeting: { accused: idNamed(w, bag(w).accused!), claim: "going-after" as const, object: idNamed(w, bag(w).other!) } });
 
 // ---- Scenario 4 (player half) ----
 Then("the player can call one by saying so in their own words", function () {
   start(this);
   s(this).resolvePlayerMove({ text: "I go to the kitchen and make a sandwich." });
-  assert.equal(s(this).houseMeetingThePlayerHeard(), undefined, "unrelated words called a meeting");
-  s(this).resolvePlayerMove({ text: "I won't call a house meeting about it." });
-  assert.equal(s(this).houseMeetingThePlayerHeard(), undefined, "a negation called a meeting");
-  s(this).resolvePlayerMove({ text: callText(this) });
+  assert.equal(s(this).houseMeetingThePlayerHeard(), undefined, "a turn with no typed call held a meeting");
+  s(this).resolvePlayerMove({ text: "I call a house meeting about it." });
+  assert.equal(s(this).houseMeetingThePlayerHeard(), undefined, "words alone held a meeting");
+  s(this).resolvePlayerMove(callReq(this));
   const heard = s(this).houseMeetingThePlayerHeard();
   assert.ok(heard, "the player's call held no meeting");
   assert.equal(heard.claim.kind, "going-after");
@@ -44,7 +46,7 @@ Then("the player can call one by saying so in their own words", function () {
 // ---- Scenario 5: the player hears it as its audience ----
 Given("the player is in the house and awake when a meeting is called", function () {
   start(this);
-  s(this).resolvePlayerMove({ text: callText(this) });
+  s(this).resolvePlayerMove(callReq(this));
   bag(this).prompt = prompt(this);
 });
 

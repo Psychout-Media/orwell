@@ -37,21 +37,21 @@ describe("a houseguest tells the player what they saw or heard (played seasons)"
         // the front end's echo: the narration voices what the engine handed it (the speaker and who it is about), or it is held and never enters the player's knowledge (ORW-877)
         const say = (s.presentKnowledgeForPrompt() ?? []).filter((x) => x.tellsYou).map((x) => `${x.name} leans in and tells you about ${x.tellsYou!.subject}${x.tellsYou!.object ? ` and ${x.tellsYou!.object}` : ""}.`);
         s.recordNarrationUse({ text: say.length ? say.join(" ") : QUIET });
+        // judged at the turn it is told: an honest teller can be wrong, and can stop believing it later
+        for (const c of s.live.claims?.items ?? []) {
+          if (c.listener !== "player" || seen.has(`${seed}:${c.id}`)) continue;
+          seen.add(`${seed}:${c.id}`);
+          told.push(c);
+          // the claims core's own belief-to-claim mapping: the speaker's belief, said as this claim kind.
+          const mine = (s.live.beliefs?.[c.speaker] ?? []).some((b) => { const m = sayable({ ...b, refuted: false } as never, c.speaker as never, "player" as never); return m !== undefined && m.kind === c.kind && m.subject === c.subject && (m.object ?? "") === (c.object ?? ""); });
+          if (mine) { ownBelief++; if (c.isTrue) trueOwn++; }
+          else if (c.isTrue === false) { expect(c.intent, "a claim the teller does not hold, and that is false, is a lie told for an aim (never a plain inform)").not.toBe("inform"); planted++; }
+        }
         if (v.finished) break;
         if (i % 25 === 0) { // a sample of what the player and the narrator are handed
           const blob = JSON.stringify([s.presentKnowledgeForPrompt(), s.getGameState(), s.whereabouts(), s.getMomentPrompt({ moment: "social" })]);
           expect(blob, "no truth flag, intent or claim id in a player projection or prompt").not.toMatch(FORBIDDEN);
         }
-      }
-      for (const c of s.live.claims?.items ?? []) {
-        if (c.listener !== "player") continue;
-        if (seen.has(`${seed}:${c.id}`)) continue;
-        seen.add(`${seed}:${c.id}`);
-        told.push(c);
-        // the claims core's own belief-to-claim mapping: the speaker's belief, said as this claim kind. Read at the season's end, so a belief the teller held then and was talked out of LATER still counts as theirs.
-        const mine = (s.live.beliefs?.[c.speaker] ?? []).some((b) => { const m = sayable({ ...b, refuted: false } as never, c.speaker as never, "player" as never); return m !== undefined && m.kind === c.kind && m.subject === c.subject && (m.object ?? "") === (c.object ?? ""); });
-        if (mine) { ownBelief++; if (c.isTrue) trueOwn++; }
-        else if (c.isTrue === false) { expect(c.intent, "a claim the teller does not hold, and that is false, is a lie told for an aim (never a plain inform)").not.toBe("inform"); planted++; }
       }
     }
     console.log(`TELLS intents=${JSON.stringify(told.reduce((m: Record<string, number>, c) => ({ ...m, [c.intent]: (m[c.intent] ?? 0) + 1 }), {}))} total=${told.length} true=${told.filter((c) => c.isTrue).length} false=${told.filter((c) => !c.isTrue).length} ownBelief=${ownBelief} trueOwn=${trueOwn} planted=${planted}`);

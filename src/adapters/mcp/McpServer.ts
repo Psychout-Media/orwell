@@ -278,6 +278,12 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         if (!okClaim && !okWho) refuse("bed", "an object {kind: \"claim\", room, prefer?} or {kind: \"swap\" | \"near\", who} when present");
       }
       if (args["search"] !== undefined) { const q = args["search"] as Record<string, unknown> | null; if (q === null || typeof q !== "object" || !isStr(q["who"])) refuse("search", "an object {who} (a houseguest id) when present"); } // ORW-1300
+      if (args["meeting"] !== undefined) { // ORW-1300: the reading's meeting call
+        const m = args["meeting"] as Record<string, unknown> | null;
+        const bare = m !== null && typeof m === "object" && m["claim"] === undefined && m["accused"] === undefined && m["object"] === undefined;
+        const claimed = m !== null && typeof m === "object" && isStr(m["accused"]) && MEETING_CLAIMS.includes(m["claim"] as string) && (m["object"] === undefined || isStr(m["object"]));
+        if (!bare && !claimed) refuse("meeting", "an object {} or {accused, claim, object?} when present");
+      }
       guardSyncFields(true); // optional expectedBeatSeq + idempotencyKey
       return;
     case "noteMessage":
@@ -1019,6 +1025,7 @@ export class McpServer {
           ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
           ...(args["bed"] !== undefined ? { bed: bedArg(args["bed"] as Record<string, unknown>) } : {}), // ORW-1659 / ORW-1666
           ...(args["source"] !== undefined && args["source"] !== null ? { source: sourceArg(args["source"] as Record<string, unknown>) } : {}), // ORW-1678
+          ...(args["meeting"] !== undefined && args["meeting"] !== null ? { meeting: meetingArg(args["meeting"] as Record<string, unknown>) } : {}), // ORW-1300
           ...(args["search"] !== undefined && args["search"] !== null ? { search: { who: String((args["search"] as Record<string, unknown>)["who"]) } } : {}), // ORW-1300
         });
       case "noteReplyDelivered":
@@ -1120,6 +1127,12 @@ export class McpServer {
   }
 }
 
+const MEETING_CLAIMS = ["going-after", "targets-you", "voted-to-evict-you", "final-two-with", "talking-about", "lying-about"];
+/** ORW-1300: the reading's meeting call, already shape-checked by `requireShape`. */
+function meetingArg(m: Record<string, unknown>): NonNullable<ResolvePlayerMoveReq["meeting"]> {
+  if (m["claim"] === undefined) return {};
+  return { accused: String(m["accused"]), claim: m["claim"] as NonNullable<NonNullable<ResolvePlayerMoveReq["meeting"]>["claim"]>, ...(m["object"] !== undefined ? { object: String(m["object"]) } : {}) };
+}
 /** ORW-1659 / ORW-1666: the reading's bed ask, already shape-checked by `requireShape`. */
 function sourceArg(s: Record<string, unknown>): NonNullable<ResolvePlayerMoveReq["source"]> {
   const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 8) : []);

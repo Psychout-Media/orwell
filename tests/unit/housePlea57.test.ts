@@ -24,7 +24,7 @@ describe("a house meeting that is not an accusation (ORW-57)", () => {
     x.rel.edge(warm, PLAYER).trust = 0.9; x.rel.edge(warm, PLAYER).affinity = 0.9;
     x.rel.edge(cold, PLAYER).trust = 0.1; x.rel.edge(cold, PLAYER).affinity = 0.1; x.rel.edge(cold, PLAYER).threat = 0.3;
     const before = x.rel.edge(cold, PLAYER).threat;
-    s.resolvePlayerMove({ text: "Everyone, living room. I want to say why I should stay." });
+    s.resolvePlayerMove({ text: "Everyone, living room. I want to say why I should stay.", meeting: {} });
     const plea = x.live.housePleas[0];
     expect(plea.caller).toBe(PLAYER);
     expect(plea.attendees).toEqual(expect.arrayContaining([PLAYER, warm, cold]));

@@ -460,7 +460,6 @@ import { CAUGHT_LIE, caughtLieTrustDrop, contradicts, overclaimedKeeps, refuteTo
 import { sameClaimKey, claimProblem, liesBy, claimsHeardBy, tellClaim, labelOfNature, type ClaimInput, type HeardClaim, type SpokenClaim, SPOKEN_CLAIM_KINDS, type SpokenClaimKind } from "../../engine/spokenClaims";
 import { answerFold, decideAsk, readAnswer, trueSourceOf, type AnswerRead } from "../../engine/sourceAsk";
 import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, ECHO_LIE_MAX, pickAskedClaim, COVER, heldBeliefFor, namedInText, namedSourceContent, noRecordNote, sourceNote } from "../../engine/claimSource";
-import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
 import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, PLEA, pleaImpact, pleaOutcome, type HousePlea, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal, meetingPrice } from "../../engine/houseMeeting";
@@ -10407,7 +10406,7 @@ export class GameSessionAdapter implements GameSession {
     if (bedChanged) this.persist();
     if (this.resolveWhoToldYou(String(req.text ?? ""), req.source)) this.persist(); // 0152 (theme 2 slice 4b): "who told you that?", read before the narrator writes (same seam)
     if (this.resolveSourceAnswer(String(req.text ?? ""), req.source)) this.persist(); // ORW-687: the player's own answer to a houseguest's "who told you that?", read before the narrator writes (same seam)
-    if (this.resolvePlayerMeetingCall(String(req.text ?? ""))) this.persist(); // 0156 slice 7b: the player calls a house meeting in their own words, before the narrator writes (same seam)
+    if (this.resolvePlayerMeetingCall(req.meeting)) this.persist(); // 0156 slice 7b / ORW-1300: the player calls a house meeting (the turn's reading says so), before the narrator writes (same seam)
     // ORW-522: claiming a bed is going to it (to drop your things on it). With no other room named, a fresh claim is a move to that bedroom, through the
     // same pin as any move: gathered for an event, the narrator is told the player stays with the house; otherwise the engine moves them before the narrator writes.
     const claimedBed = bedChanged ? this.live?.beds?.owner[PLAYER] : undefined;
@@ -11759,25 +11758,26 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /**
-   * 0156 slice 7b: the player calls a house meeting in their OWN words, resolved here before the narrator writes (the ORW-419 seam, called from `resolvePlayerMove`). A pure parse
-   * (`parsePlayerMeetingCall`); the ONE seam `canCallMeeting` decides whether the player may; the engine (`holdHouseMeeting`) decides the answer and each listener's belief. Needs a named
-   * claim (a bare "I call a house meeting" accuses nobody, so nothing is held). The narrator hears the result through `houseMeetingForNarrator`, never from here. Returns true when a meeting was held.
+   * 0156 slice 7b / ORW-1300 - the player calls a house meeting. WHETHER they did, over whom and which claim is the turn's reading's typed `meeting` (ids and a closed claim kind, never their words);
+   * the ONE seam `canCallMeeting` decides whether the player may; the engine (`holdHouseMeeting`) decides the answer and each listener's belief. A call with no claim is the player's own plea to
+   * the house. The narrator hears the result through `houseMeetingForNarrator`, never from here. Returns true when a meeting was held.
    */
-  private resolvePlayerMeetingCall(text: string): boolean {
+  private resolvePlayerMeetingCall(call: ResolvePlayerMoveReq["meeting"]): boolean {
     this.playerMeetingRefusal = null;
-    if (!this.house || this.live?.finished || this.live?.playedGame !== true || this.napAsleep) return false;
-    const living = new Set(this.livingIds());
-    const people = this.house.npcs.filter((n) => living.has(n.id)).map((n) => ({ id: n.id, names: [n.name, n.name.split(/\s+/)[0]!].filter((x) => x.length >= 2) }));
-    const call = parsePlayerMeetingCall(text, people);
-    if (!call || !canCallMeeting("player")) return false;
+    if (!call || !this.house || this.live?.finished || this.live?.playedGame !== true || this.napAsleep || !canCallMeeting("player")) return false;
     if (!call.claim || !call.accused) { // ORW-57: the house is called together and nobody is accused: the player speaks for themselves
       const why = this.pleaRefusal(PLAYER);
       if (why !== undefined) { this.playerMeetingRefusal = why; return false; }
       return this.holdHousePlea(PLAYER) !== undefined;
     }
-    const refusal = this.meetingRefusal({ caller: PLAYER, accused: call.accused, claim: call.claim });
+    const accused = call.accused as EntityId;
+    if (!this.house.npcs.some((n) => n.id === accused)) return false;
+    // A claim that needs a second party and names none is about the player themselves, who is the one calling.
+    const object = (call.object ?? (call.claim === "going-after" || call.claim === "final-two-with" || call.claim === "talking-about" ? PLAYER : undefined)) as EntityId | undefined;
+    const claim = { kind: call.claim, subject: accused, ...(object !== undefined ? { object } : {}) };
+    const refusal = this.meetingRefusal({ caller: PLAYER, accused, claim });
     if (refusal !== undefined) { if (refusal !== "invalid") this.playerMeetingRefusal = refusal; return false; } // ORW-593: a refused call is told to the narrator with its in-world reason, so no meeting is improvised
-    return this.holdHouseMeeting({ caller: PLAYER, accused: call.accused, claim: call.claim }) !== undefined;
+    return this.holdHouseMeeting({ caller: PLAYER, accused, claim }) !== undefined;
   }
   /** ORW-593: why this turn's call for a house meeting was refused (memory-only, replaced by the next `resolvePlayerMove`); the narrator voices it, the engine writes no line. */
   private playerMeetingRefusal: MeetingRefusal | null = null;

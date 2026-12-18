@@ -278,7 +278,7 @@ export function renderWorldBlock(b: WorldBlock): string {
       sleptInline = true;
     }
     if (sleptLine && !sleptInline) L.push(sleptLine);
-    if (arrivedAsleep.length) L.push(`Asleep here with you (arrived asleep): ${nameList(arrivedAsleep, Infinity)}.`);
+    if (arrivedAsleep.length) L.push(`Asleep here with you (arrived asleep, must voice): ${nameList(arrivedAsleep, Infinity)}.`);
     if (b.production.length) L.push(`Production this turn: ${b.production.map((p) => `${p.text}${p.mustVoice ? " (must voice)" : ""}`).join("; ")}.`);
     if (b.departures.length) L.push(`Left this turn (must voice): ${moveClauses(b.departures, (d) => (d.to ? `, heading to ${d.to}` : "")).join("; ")}.`);
     if (b.arrivals.length) L.push(`Arrived this turn (must voice): ${moveClauses(b.arrivals, (a) => (a.from ? ` from ${a.from}` : "")).join("; ")}.`);
