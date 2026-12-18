@@ -335,7 +335,7 @@ def _system_and_last_user(messages: List[Dict]) -> tuple[str, str]:
 def _call_site(explicit: Optional[str]) -> Optional[str]:
     try:
         from src import orwell_token_ledger as _tl
-        return str(explicit or _tl.current_call_site() or _tl.infer_call_site() or "") or None
+        return str(explicit or _tl.infer_deciding_site() or _tl.current_call_site() or _tl.infer_call_site() or "") or None
     except Exception:
         return None
 

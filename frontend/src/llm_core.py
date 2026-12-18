@@ -1814,9 +1814,12 @@ async def llm_tool_call_async(url: str, model: str, messages: List[Dict], tools:
     _t0 = time.time()
 
     def _trace(ok: bool, **resp) -> None:  # ORW-1248/1672: a tool-call row in the archive so the season can read the temperature each deciding call went out with (numbers and ids only: no messages)
-        from src import llm_trace
-        llm_trace.record_llm_call(kind="tool-call", model=model, messages=None, temperature=payload.get("temperature"), max_tokens=max_tokens, ok=ok,
-                                  duration_ms=int((time.time() - _t0) * 1000), response=resp or None)
+        try:
+            from src import llm_trace
+            llm_trace.record_llm_call(kind="tool-call", model=model, messages=None, temperature=payload.get("temperature"), max_tokens=max_tokens, ok=ok,
+                                      duration_ms=int((time.time() - _t0) * 1000), response=resp or None)
+        except Exception:  # failsoft-ok: the archive row is telemetry; the call itself goes on
+            pass
     try:
         r = await _get_http_client().post(target_url, headers=h, json=payload,
                                           timeout=httpx.Timeout(connect=3.0, read=float(timeout), write=10.0, pool=5.0))

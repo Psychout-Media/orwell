@@ -360,7 +360,9 @@ _SITE_BY_MODULE = {
     "orwell_portraits": "portrait",
     "orwell_cast_authoring": "cast-authoring",
     "faithfulness": "faithfulness",
-    # ORW-1248/1672: the deciding calls (forced tool choice or temperature 0) by name, so the season read can list each one's temperature
+}
+# ORW-1248/1672: the deciding calls by name, for the llm-io archive's own `callSite` field ONLY. The ledger's call-site labels above are NOT changed by these (cost readers key on them).
+_DECIDING_SITE_BY_MODULE = {
     "reading_call": "reading-call", "reading_turn": "reading-call", "reading_confirm": "reading-confirm", "plan_commit": "plan-commit",
     "act_first": "act-first", "orwell_toasts_shown": "toasts-shown", "canon_judge": "canon-judge", "persona_judge": "persona-judge",
     "narration_time": "narration-time-judge", "speech_clock": "speech-clock-judge", "orwell_texture": "texture-recorder",
@@ -387,6 +389,24 @@ def infer_call_site(depth: int = 60) -> str:
                     return label
                 if mod in ("agent_loop", "ai_interaction", "tool_execution", "tool_implementations"):
                     return _clean_id(f"{mod}.{fn.lstrip('_')}")
+            f = f.f_back
+            n += 1
+    except Exception:  # pragma: no cover
+        pass
+    return ""
+
+
+def infer_deciding_site(depth: int = 60) -> str:
+    """ORW-1248/1672: the name of a deciding call (the reading, its confirm, plan-commit, act-first and the judges) from the call stack, or ``""``. Used only for the llm-io archive's `callSite`
+    field; the token ledger's own labels come from `infer_call_site` and are unchanged. Pure bookkeeping; never raises."""
+    try:
+        f = sys._getframe(1)
+        n = 0
+        while f is not None and n < depth:
+            mod = (f.f_globals.get("__name__") or "").rsplit(".", 1)[-1]
+            label = _DECIDING_SITE_BY_MODULE.get(mod)
+            if label:
+                return label
             f = f.f_back
             n += 1
     except Exception:  # pragma: no cover

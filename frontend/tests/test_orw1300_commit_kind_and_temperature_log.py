@@ -69,5 +69,12 @@ def test_the_archive_row_carries_the_temperature_and_the_call_site_of_a_tool_cal
 
 def test_the_deciding_modules_have_call_site_names():
     for mod, site in (("reading_call", "reading-call"), ("reading_turn", "reading-call"), ("plan_commit", "plan-commit"), ("canon_judge", "canon-judge")):
-        assert tl._SITE_BY_MODULE[mod] == site
+        assert tl._DECIDING_SITE_BY_MODULE[mod] == site
     assert llm_trace._call_site("x-site") == "x-site"
+
+
+def test_the_token_ledgers_call_site_labels_are_unchanged_by_the_deciding_site_names():
+    """ORW-1248: the deciding-call names live in their own map and feed only the archive's `callSite`. The ledger's labels (which the cost readers key on) must not move: none of the deciding modules is in the ledger's map."""
+    from src import orwell_token_ledger as tl
+    assert not (set(tl._DECIDING_SITE_BY_MODULE) & set(tl._SITE_BY_MODULE))
+    assert tl._SITE_BY_MODULE["faithfulness"] == "faithfulness" and tl._SITE_BY_MODULE["orwell_portraits"] == "portrait"
