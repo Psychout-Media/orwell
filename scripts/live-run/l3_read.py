@@ -492,6 +492,49 @@ def render_touch(tp: dict) -> str:
             f"## The touch (turn {tp['turn']}, settled={tp['settled']})\n\nPlayer: {t.get('sent', '')}\n\nReply: {t.get('text', '')}\n")
 
 
+def alliance_probe(turns_path: str | None) -> dict:
+    """ORW-795: the played alliance probe turn (live_week.py marks it `orw795-pitch` or `orw795-propose` and records booleans). Returns {"found", "line", "turn_ids", "route"}; turn ids are the probe turn's label and position for the hand read."""
+    out = {"found": False}
+    if not turns_path or not os.path.exists(turns_path):
+        return out
+    for i, line in enumerate(open(turns_path, encoding="utf-8")):
+        try:
+            t = json.loads(line)
+        except ValueError:
+            continue
+        o = t.get("orw795")
+        if isinstance(o, dict):
+            yn = lambda b: "y" if b else "n"
+            return {"found": True, "route": o.get("route"), "turn_ids": [t.get("label"), i + 1],
+                    "line": "ORW-795: pitch staged %s, yes spoken %s, player in alliance list %s" % (yn(o.get("pitch_staged")), yn(o.get("yes_spoken")), yn(o.get("in_list")))}
+    return out
+
+
+def double_advance(rows: list) -> list:
+    """ORW-796: ledger turns (body-free) where one turn called advanceGame more than once, or beatSeq went backwards. Returns their turn ids."""
+    bad = []
+    for e in rows:
+        b, a = e.get("beatSeqBefore"), e.get("beatSeqAfter")
+        if sum(1 for x in (e.get("toolsCalled") or []) if x == "advanceGame") > 1 or (isinstance(a, int) and isinstance(b, int) and a < b):
+            bad.append(e.get("turnId"))
+    return bad
+
+
+def eviction_leg(turns_path: str | None, rows: list) -> dict:
+    """ORW-796: counts of exit-interview and spectator-choice card turns the driver saw (turns.jsonl `card_kind`; only an evicted player gets them) and the double-advance check on the ledger."""
+    kinds = {"exit-interview": 0, "spectator-choice": 0}
+    if turns_path and os.path.exists(turns_path):
+        for line in open(turns_path, encoding="utf-8"):
+            try:
+                k = json.loads(line).get("card_kind")
+            except ValueError:
+                continue
+            if k in kinds:
+                kinds[k] += 1
+    dbl = double_advance(rows)
+    return {"cards": kinds, "evicted": any(kinds.values()), "doubleAdvanceTurns": dbl, "ok": not dbl and (not any(kinds.values()) or all(kinds.values()))}
+
+
 def build(args: argparse.Namespace) -> tuple[dict, int]:
     acc = _load_acc()
     ledger_path = os.path.join(args.fe_data, "orwell_sync_ledger.json")
@@ -511,8 +554,16 @@ def build(args: argparse.Namespace) -> tuple[dict, int]:
     tp = touch_probe(args.turns)
     if tp["found"] or args.turns:
         hand = [h for h in hand if h["card"] != "ORW-900"] + [{"card": "ORW-900", "text": "read touch-read.md next to this report: did the reply to the touch take it in? (%s)" % ("the turns were played" if tp["found"] else "the turns were never played")}]
+    ap_ = alliance_probe(args.turns)
+    if args.turns:
+        hand = [h for h in hand if h["card"] != "ORW-795"] + [{"card": "ORW-795", "text": (ap_["line"] + "; read turns %s in the transcript" % ap_["turn_ids"]) if ap_["found"] else "the alliance probe turn was never played (no turn is marked `orw795-*`); say yes to a pitch by hand"}]
+    el = eviction_leg(args.turns, rows) if args.turns else None
+    if el and (args.eviction_leg or el["evicted"]):
+        hand = [h for h in hand if h["card"] != "ORW-796"] + [{"card": "ORW-796", "text": "evicted %s, exit-interview cards %d, spectator-choice cards %d, double-advance turns %d (%s)" % ("y" if el["evicted"] else "n", el["cards"]["exit-interview"], el["cards"]["spectator-choice"], len(el["doubleAdvanceTurns"]), "ok" if el["ok"] else "LOOK")}]
+    else:
+        el = None
     rep = {"turns": r["turns"], "gates": gates, "handChecks": hand, "failed": [g for g in gates if g["status"] == "FAIL"], "notMeasured": [g for g in gates if g["status"] == "n/a"],
-           "touchProbe": {"played": tp["found"]}, "_touch": tp, "counters": {"belts": {b: _belt_total(rows, b) for b in sorted({k for e in rows if isinstance(e.get("beltsFired"), dict) for k in e["beltsFired"]})},
+           "touchProbe": {"played": tp["found"]}, "allianceProbe": dict(ap_), **({"evictionLeg": el} if el else {}), "_touch": tp, "counters": {"belts": {b: _belt_total(rows, b) for b in sorted({k for e in rows if isinstance(e.get("beltsFired"), dict) for k in e["beltsFired"]})},
                         "softFails": _counters_like(rows, r"soft-?fail|dropped-fold|utility-unresolved|ack-timeout")}}
     return rep, (1 if rep["failed"] else 0)
 
@@ -540,6 +591,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--fe-log", help="the front end's log file for the season (the rig writes it as <run>/fe.log): one-check timings, loop-lag lines, casting look-check counts")
     ap.add_argument("--cards")
     ap.add_argument("--turns", help="the run's turns.jsonl (live_week.py), read for the ORW-900 flirt-then-touch turns")
+    ap.add_argument("--eviction-leg", action="store_true", help="ORW-796: the season ran with live_week.py --eviction-leg; print the eviction read even if no exit card was seen")
     ap.add_argument("--session")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
@@ -553,6 +605,8 @@ def main(argv: list[str]) -> int:
         open(os.path.join(a.out, "touch-read.md"), "w").write(render_touch(tp))   # the played text stays out of the JSON report
     open(os.path.join(a.out, "l3-report.json"), "w").write(json.dumps(rep, indent=1))
     open(os.path.join(a.out, "l3-report.md"), "w").write(render(rep))
+    if rep.get("allianceProbe", {}).get("found"):
+        print(rep["allianceProbe"]["line"], "(turns %s)" % rep["allianceProbe"]["turn_ids"])
     print("L3 READ %s: %d turns, %d failing, %d not measured, %d hand checks -> %s" % ("FAIL" if rc else "PASS", rep["turns"], len(rep["failed"]), len(rep["notMeasured"]), len(rep["handChecks"]), os.path.join(a.out, "l3-report.md")))
     return rc
 
