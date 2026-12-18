@@ -80,3 +80,58 @@ export function evaluate(shares: PhaseShares): RuleResult[] {
 /** In or out of its band, for the nightly table: "ok" or "OUT". */
 export function inBand(phase: Phase, kind: Kind, value: number): boolean { const [lo, hi] = BANDS[phase][kind]; return value >= lo && value <= hi; }
 export const fmtShare = (s: Share): string => `${s.bonding.toFixed(1)}/${s.strategy.toFixed(1)}/${s.gossip.toFixed(1)}/${s.conflict.toFixed(1)} n${s.n}`;
+
+
+// ---- ORW-702 slice 3: the guard judges on INTERVALS across seasons, not on one pooled number --------------------------------------------------------------------------------
+/** A small seeded stream (mulberry32), so the same seasons always give the same interval. */
+function mulberry(seed: number): () => number { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+export interface Interval { lo: number; hi: number }
+export type PhaseIntervals = Record<Phase, Record<Kind, Interval>>;
+/**
+ * The 90% bootstrap interval of every kind's share in every phase, resampling whole SEASONS (the unit that varies: a season is one trajectory, its scenes are not independent).
+ * Each resample is read the way the real pool is (`poolSeason`), so a phase read from the house after the player left is read the same way here. Deterministic for the same seasons.
+ */
+export function bootstrapIntervals(seasons: readonly (readonly MixScene[])[], resamples = 600, seed = 702): PhaseIntervals {
+  const rnd = mulberry(seed), draws: Record<Phase, Record<Kind, number[]>> = { early: { bonding: [], strategy: [], gossip: [], conflict: [] }, mid: { bonding: [], strategy: [], gossip: [], conflict: [] }, late: { bonding: [], strategy: [], gossip: [], conflict: [] } };
+  for (let b = 0; b < resamples; b++) {
+    const pick = Array.from({ length: seasons.length }, () => seasons[Math.floor(rnd() * seasons.length)]!);
+    const { shares } = poolSeason(pick.flat());
+    for (const p of PHASES) if (shares[p].n > 0) for (const k of MIX_KINDS) draws[p][k].push(shares[p][k]);
+  }
+  const out = {} as PhaseIntervals;
+  for (const p of PHASES) { out[p] = {} as Record<Kind, Interval>; for (const k of MIX_KINDS) { const v = draws[p][k].sort((x, y) => x - y); out[p][k] = v.length ? { lo: v[Math.floor(0.05 * (v.length - 1))]!, hi: v[Math.ceil(0.95 * (v.length - 1))]! } : { lo: 0, hi: 100 }; } }
+  return out;
+}
+
+export interface HardVerdict { id: string; phase: Phase; /** "violated": the whole interval is past the limit (the house is certainly past it). "at-risk": the point is past it but the interval still reaches it. "ok". */ status: "ok" | "at-risk" | "violated"; value: number; interval: Interval; what: string }
+/** The hard rules of HARD, judged on the intervals: a rule FAILS only when the whole 90% interval is past its limit; a point past the limit with an interval that still reaches it is a warning. */
+export function judgeHard(shares: PhaseShares, iv: PhaseIntervals): HardVerdict[] {
+  const out: HardVerdict[] = [];
+  for (const phase of PHASES) {
+    if (shares[phase].n === 0) continue;
+    const add = (id: string, kind: Kind, over: boolean, limit: number, what: string): void => {
+      const value = shares[phase][kind], i = iv[phase][kind];
+      const past = over ? value > limit : value < limit, wholly = over ? i.lo > limit : i.hi < limit;
+      out.push({ id: `${phase}:${id}`, phase, status: wholly ? "violated" : past ? "at-risk" : "ok", value: r1(value), interval: { lo: r1(i.lo), hi: r1(i.hi) }, what });
+    };
+    for (const k of MIX_KINDS) add(`${k}-at-most-45`, k, true, HARD.anyActivityAtMost, `${k} share at most ${HARD.anyActivityAtMost}%`);
+    add("strategy-below-50", "strategy", true, HARD.strategyBelow - 0.05, "strategy (game talk) under 50%");
+    add("conflict-at-most-16", "conflict", true, HARD.conflictAtMost, "conflict at most 16%");
+    if (phase !== "early") { add("gossip-at-least-22", "gossip", false, HARD.gossipAtLeastFromMid, "gossip at least 22% from mid on"); add("strategy-at-least-24", "strategy", false, HARD.strategyAtLeastFromMid, "strategy at least 24% from mid on"); }
+  }
+  return out;
+}
+
+export interface BandVerdict { id: string; phase: Phase; /** "in": the point is inside the band. "near": outside, but the interval overlaps the band. "out": the whole interval is outside it. */ status: "in" | "near" | "out"; value: number; interval: Interval; band: readonly [number, number] }
+export function judgeBands(shares: PhaseShares, iv: PhaseIntervals): BandVerdict[] {
+  const out: BandVerdict[] = [];
+  for (const phase of PHASES) {
+    if (shares[phase].n === 0) continue;
+    for (const k of MIX_KINDS) {
+      const [lo, hi] = BANDS[phase][k], v = shares[phase][k], i = iv[phase][k];
+      out.push({ id: `${phase}:band-${k}`, phase, status: v >= lo && v <= hi ? "in" : i.hi < lo || i.lo > hi ? "out" : "near", value: r1(v), interval: { lo: r1(i.lo), hi: r1(i.hi) }, band: [lo, hi] });
+    }
+  }
+  return out;
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { phaseOfWeek, poolByPhase, poolSeason, evaluate, inBand, BANDS, type PhaseShares, type Share } from "../support/wholeSeasonMix";
+import { phaseOfWeek, poolByPhase, poolSeason, evaluate, inBand, BANDS, bootstrapIntervals, judgeHard, judgeBands, type PhaseShares, type Share } from "../support/wholeSeasonMix";
 import { BROKEN, socialBroken, seasonsIdentical, poBroken, gradientBroken, juryBroken } from "../support/brokenBounds";
 import type { MixScene } from "../support/houseMixDriver";
 
@@ -109,3 +109,46 @@ describe("ORW-991: the build fails only on a broken game (Ryne 2026-11-26)", () 
   });
 });
 
+
+describe("ORW-702 slice 3: the hard rules and bands are judged on the interval across seasons", () => {
+  /** A season of one phase's scenes: `g` gossip, the rest bonding, strategy, conflict in fixed small numbers; every week is in the early phase. */
+  const season = (g: number, noise = 0): MixScene[] => [...many("gossip", 1, g + noise), ...many("bonding", 1, 30), ...many("strategy", 1, 25), ...many("conflict", 1, 8)];
+  const judge = (seasons: MixScene[][]) => { const { shares } = poolSeason(seasons.flat()); return { shares, hard: judgeHard(shares, bootstrapIntervals(seasons, 300)), bands: judgeBands(shares, bootstrapIntervals(seasons, 300)) }; };
+
+  it("a rule fails only when the whole interval is past the limit: a house certainly over 45% gossip violates", () => {
+    const { hard } = judge(Array.from({ length: 6 }, (_, i) => season(150 + i)));
+    expect(hard.find((h) => h.id === "early:gossip-at-most-45")?.status).toBe("violated");
+  });
+  it("a point past a limit with an interval that still reaches it is only at risk (a few seasons cannot tell)", () => {
+    // gossip about 47% of the pooled scenes, but the seasons differ enough (one heavy, others light) that the interval reaches under 45
+    const seasons = [season(110), season(30), season(70), season(125), season(50)];
+    const { shares, hard } = judge(seasons);
+    const h = hard.find((x) => x.id === "early:gossip-at-most-45")!;
+    expect(shares.early.gossip).toBeGreaterThan(30);
+    expect(h.status).not.toBe("violated");
+    expect(h.interval.lo).toBeLessThanOrEqual(h.value);
+    expect(h.interval.hi).toBeGreaterThanOrEqual(h.value);
+  });
+  it("a healthy house has no violated or at-risk hard rule", () => {
+    const { hard } = judge(Array.from({ length: 5 }, (_, i) => season(25 + i)));
+    expect(hard.filter((h) => h.status !== "ok")).toEqual([]);
+  });
+  it("the floors apply from mid on only: a house with no gossip violates the mid floor, never the early one", () => {
+    const mid = (n: number): MixScene[] => [...many("bonding", 5, n), ...many("strategy", 5, n), ...many("conflict", 5, 5)];
+    const { hard } = judge(Array.from({ length: 4 }, () => mid(60)));
+    expect(hard.find((h) => h.id === "mid:gossip-at-least-22")?.status).toBe("violated");
+    expect(hard.some((h) => h.id.startsWith("early:") && h.id.includes("at-least"))).toBe(false);
+  });
+  it("a band miss is 'near' while the interval overlaps the band and 'out' when it does not (a warning either way)", () => {
+    const fighty = (g: number, c: number): MixScene[] => [...many("gossip", 1, g), ...many("bonding", 1, 30), ...many("strategy", 1, 25), ...many("conflict", 1, c)];
+    const out = judge(Array.from({ length: 5 }, (_, i) => fighty(25 + i, 20))).bands; // conflict about 20%: the whole interval past the 4-9 band
+    expect(out.find((b) => b.id === "early:band-conflict")?.status).toBe("out");
+    expect(out.find((b) => b.id === "early:band-gossip")?.status).toBe("in");
+    const near = judge([fighty(25, 8), fighty(26, 5), fighty(27, 12), fighty(25, 6), fighty(28, 11)]).bands; // conflict about 9-10% with seasons that differ: the interval reaches into the band
+    expect(near.find((b) => b.id === "early:band-conflict")?.status).not.toBe("out");
+  });
+  it("the interval is deterministic for the same seasons", () => {
+    const seasons = Array.from({ length: 4 }, (_, i) => season(20 + i * 7));
+    expect(bootstrapIntervals(seasons, 200)).toEqual(bootstrapIntervals(seasons, 200));
+  });
+});

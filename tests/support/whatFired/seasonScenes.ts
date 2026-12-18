@@ -12,7 +12,8 @@ async function main(): Promise<void> {
   // ORW-832: the cost curve of the season (milliseconds per message, per block of CURVE_BLOCK messages), so a season that slows as it goes shows in the report before it hits a time limit.
   const curve: number[] = [];
   let blockStart = t0;
-  const r = await playSeason({ seed, user, maxMessages, survive: true, watch: async ({ msg }) => { if ((msg + 1) % CURVE_BLOCK === 0) { const now = Date.now(); curve.push(Math.round((now - blockStart) / CURVE_BLOCK)); blockStart = now; } return false; } });
+  const roaming = process.env.WSMIX_DRIVER === "roaming"; // ORW-702: the nightly's player (roams, probes the levers) instead of the talking one; a REPORT driver, never a gate
+  const r = await playSeason({ seed, user, maxMessages, survive: true, ...(roaming ? { probeLevers: true, roams: true } : {}), watch: async ({ msg }) => { if ((msg + 1) % CURVE_BLOCK === 0) { const now = Date.now(); curve.push(Math.round((now - blockStart) / CURVE_BLOCK)); blockStart = now; } return false; } });
   const out = { seed, stopped: r.stopped, week: r.week, messages: r.messages, playerOutWeek: r.playerOutWeek ?? null, dealStances: r.dealStances ?? {}, seconds: Math.round((Date.now() - t0) / 1000), msPerMessage: curve, scenes: r.scenes.map((s) => [s.type, s.week, s.playerOut ? 1 : 0]) };
   process.stdout.write(`SEASONSCENES ${JSON.stringify(out)}\n`);
 }
