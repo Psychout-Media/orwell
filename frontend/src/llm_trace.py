@@ -332,6 +332,14 @@ def _system_and_last_user(messages: List[Dict]) -> tuple[str, str]:
     return sys_txt, last_user
 
 
+def _call_site(explicit: Optional[str]) -> Optional[str]:
+    try:
+        from src import orwell_token_ledger as _tl
+        return str(explicit or _tl.infer_deciding_site() or _tl.current_call_site() or _tl.infer_call_site() or "") or None
+    except Exception:
+        return None
+
+
 def record_llm_call(
     *,
     kind: str,
@@ -347,6 +355,7 @@ def record_llm_call(
     call_class: Optional[str] = None,
     user: Optional[str] = None,
     fail_class: Optional[str] = None,
+    call_site: Optional[str] = None,
 ) -> None:
     """Persist one full request→response record (ring + on-disk archive).
 
@@ -410,6 +419,8 @@ def record_llm_call(
             # `response`, kept there for back-compat) and the ADR-0010 call class. None = unknown.
             "finishReason": resp.get("finishReason"),
             "callClass": str(call_class) if call_class else None,
+            # ORW-1248/1672: the call site (the token ledger's name for it), so a season read can group calls by site. A short id, never text.
+            "callSite": _call_site(call_site),
             # #1599 — the owning user, so the health rollup scopes per-class failure rates per user.
             "user": str(eff_user) if eff_user is not None else None,
             "request": req,
