@@ -131,6 +131,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   commands.setStatementSink((s) => session.recordPlayerStatement(s));
   // ORW-988: what houseguests take in of the player's own talk (took part, saw, overheard, was confided in); engine-only, nothing returns.
   commands.setPlayerSceneSink((scene) => session.notePlayerScene(engine.knowledge, scene));
+  session.setDealPitchSink((scene) => session.notePlayerScene(engine.knowledge, scene));
   // B24: an NPC's tell about the player (a recorded chat scene) is held as a belief by each named listener (flag-gated, default ON; `ORWELL_HEARD_ABOUT_ME=0` turns it off).
   commands.setHeardAboutMeSink((h) => session.recordHeardAboutMe(h));
   // Phase 2 (duration-based clock): a recorded social scene that proposed how long it FELT hands its

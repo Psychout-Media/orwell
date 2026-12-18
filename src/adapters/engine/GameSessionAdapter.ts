@@ -2448,6 +2448,26 @@ export class GameSessionAdapter implements GameSession {
     // the player, the confidant(s) and every other houseguest: a line that names no one is not worth quoting (ORW-52)
     return keptPhrase(t.text, [...new Set([PLAYER, ...parties, ...this.livingIds()])].flatMap((id) => { const full = this.nameOf(id); const first = full.split(/\s+/)[0] ?? full; return first.length >= 2 && first !== full ? [full, first] : [full]; }));
   }
+  /**
+   * ORW-1683: a player pleading to stay is not plotting with anyone. A strategy talk that names nobody outside it, held with whoever decides the player's week: anyone while the player is on the block,
+   * else the sitting HOH (and the veto holder once nominations are up) before the veto is settled. Scheming still counts: a named third person, or a pitched deal (`noteDealPitch`).
+   */
+  private isPlea(kind: string, parties: readonly EntityId[], about: readonly EntityId[]): boolean {
+    const s = this.live;
+    if (!s || kind !== "strategy" || about.length > 0 || parties.length === 0 || s.hoh === PLAYER) return false;
+    const noms: readonly EntityId[] = s.finalNominees ?? s.nominees ?? [];
+    if (noms.includes(PLAYER)) return true;
+    if (s.beat !== "nominations" && s.beat !== "veto-competition" && s.beat !== "veto-ceremony") return false;
+    return parties.every((p) => p === s.hoh || (noms.length > 0 && p === s.vetoHolder));
+  }
+  private pricingPackagePart = false;
+  private dealPitchSink?: (scene: { eventId: string; kind: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; about: readonly EntityId[] }) => void;
+  setDealPitchSink(fn: NonNullable<GameSessionAdapter["dealPitchSink"]>): void { this.dealPitchSink = fn; }
+  /** ORW-1683: a deal the player pitches is real scheming, taken in like any other strategy talk (the deal itself is passed as a named term, so it is never read as a plea). */
+  private noteDealPitch(target: EntityId, kind: string): void {
+    if (!this.live || this.pricingPackagePart) return;
+    this.dealPitchSink?.({ eventId: `pitch:${this.live.week}:${target}:${kind}`, kind: "strategy", content: "", parties: [target], witnesses: [target], about: [target] });
+  }
   private playerFactSheet(id: EntityId): PlayerFactSheet {
     const c = this.agendaCharacterOf(id);
     return { ...(c?.archetype ? { archetype: c.archetype } : {}), ...(c?.strategyStyle ? { strategyStyle: c.strategyStyle } : {}), affinity: this.rel.edge(id, PLAYER).affinity };
@@ -2456,7 +2476,7 @@ export class GameSessionAdapter implements GameSession {
    * ORW-988 - a recorded scene in which the PLAYER acted. Each houseguest who took part, saw it, overheard it (the `overheard:<event>` fragment already in their knowledge) or was confided in may come to
    * hold one thing about the player, by their own sheet. A confidence is the player's own words, held by those told; anything else is a vague gloss, never the scene's words. Engine-only: nothing is returned.
    */
-  notePlayerScene(knowledge: KnowledgeService, scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }): void {
+  notePlayerScene(knowledge: KnowledgeService, scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean; about?: readonly EntityId[] }): void {
     if (!this.playerFactsOn()) return;
     const living = new Set(this.livingIds());
     const here = (ids: readonly EntityId[]): EntityId[] => ids.filter((id) => id !== PLAYER && living.has(id));
@@ -2464,7 +2484,7 @@ export class GameSessionAdapter implements GameSession {
     const confidence = scene.confided === true && parties.length > 0 ? { factId: `${PLAYER_FACT_PREFIX}confided:${scene.eventId}`, content: this.humanize(scene.content).trim().slice(0, PLAYER_FACT.maxContent) } : undefined;
     // ORW-52: the player's own words for a confidence, as this turn's message carried them (never a Diary Room turn: it is no channel to anyone). Only the one told keeps them.
     const phrase = confidence && this.presence?.get(PLAYER) !== "diary-room" ? this.phraseOfThisTurn(parties) : undefined;
-    const fact = confidence ?? (scene.kind ? sceneFact(scene.kind, this.nameOf(PLAYER), parties.map((id) => ({ id, name: this.nameOf(id) }))) : undefined);
+    const fact = confidence ?? (scene.kind && !this.isPlea(scene.kind, parties, scene.about ?? []) ? sceneFact(scene.kind, this.nameOf(PLAYER), parties.map((id) => ({ id, name: this.nameOf(id) }))) : undefined);
     if (!fact || !fact.content) return;
     const witnesses = new Set(here(scene.witnesses));
     const onlookers = [...witnesses].filter((id) => !parties.includes(id)).length;
@@ -23606,6 +23626,7 @@ export class GameSessionAdapter implements GameSession {
         }
       }
     }
+    this.noteDealPitch(target, req.kind); // ORW-1683: heard whether or not they agree
     // NPC CONSENT (anti-sycophancy): the ENGINE decides whether the NPC agrees, BEFORE anything is recorded or folded. A refusal returns here - no event, no deal, no
     // leverage/trade fold, no persist - and (when keyed) is remembered so a re-driven duplicate replays the same refusal. Flag OFF => this block does not exist.
     if (this.npcDealConsentEnabled) {
@@ -23727,6 +23748,7 @@ export class GameSessionAdapter implements GameSession {
         ?? (duplicateLiveDeal(this.deals.all, p.kind as DealKind, PLAYER, target, this.live.week) ? "already-live" : undefined);
       if (illegal) return { refused: true, illegal };
     }
+    this.noteDealPitch(target, "package"); // ORW-1683: one pitch for the bundle, heard whether or not they agree
     if (this.npcDealConsentEnabled) {
       for (const p of parts) {
         const refusal = this.dealConsentRefusal(target, p.kind, undefined, -DEAL_CONSENT.packageDrag);
@@ -23758,7 +23780,8 @@ export class GameSessionAdapter implements GameSession {
   private makeDealPartUnchecked(req: MakeDealReq): DealView | null {
     const was = this.npcDealConsentEnabled;
     this.npcDealConsentEnabled = false;
-    try { const out = this.makeDeal(req); return out !== null && !("refused" in out) ? out : null; } finally { this.npcDealConsentEnabled = was; }
+    this.pricingPackagePart = true;
+    try { const out = this.makeDeal(req); return out !== null && !("refused" in out) ? out : null; } finally { this.npcDealConsentEnabled = was; this.pricingPackagePart = false; }
   }
 
   /**
