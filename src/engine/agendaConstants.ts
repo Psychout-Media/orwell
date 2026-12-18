@@ -87,6 +87,8 @@ export const AGENDA = {
   allyAffinity: 0.6,
   /** A memory grudge at/above this (0..1 salience) is a betrayal that can turn into a season-long REVENGE goal. */
   revengeGrudge: 0.6,
+  /** ORW-702: a held revenge goal is let go once the holder's grudge on its target (remembered grudge, or the grievance they believe) has cooled below this: a feud burns out. It forms at `revengeGrudge` and is released here, so it does not flicker. */
+  revengeLetGo: 0.3,
   /** Weight of being on the block for "stay safe" (it should beat almost anything). */
   nominatedDanger: 1.0,
   /** Baseline "stay safe" weight when not on the block, raised by a rattled mood. */
