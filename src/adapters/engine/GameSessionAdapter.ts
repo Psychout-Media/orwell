@@ -20280,6 +20280,8 @@ export class GameSessionAdapter implements GameSession {
         ...(s.npcMindsAuthored?.culture?.rituals?.length ? { rituals: s.npcMindsAuthored.culture.rituals } : {}),
         ...(houseCulture ? { culture: houseCulture } : {}),
         ...(swingRead ? { swing: swingRead } : {}),
+        closestBondOf: (target: EntityId) => Math.max(0, ...this.livingIds().filter((x) => x !== target && x !== id).map((x) => this.rel.edge(target, x).affinity)), // ORW-702 (lazy: read only by a get-them-out step)
+        holdsOn: (target: EntityId) => claimsOf(s.beliefs, id).some((b) => b.subject === target && b.value && !b.refuted), // ORW-702
         ...(!room && this.strategicGroupsEnabled && s.playedGame === true ? { groupTalks: true } : {}),
         ...(!room && habitsOf.get(id) ? { pairHabits: habitsOf.get(id)! } : {}),
         ...(!room && this.courtView(id, s.hoh) ? { court: this.courtView(id, s.hoh)! } : {}),

@@ -304,6 +304,10 @@ export interface HourView {
   court?: { pull: number; danger: boolean };
   /** ORW-590 (Fable T2-7): how much a listener is worth lying to FOR a goal aimed at `target` (0 = not a swing voter; the caller builds it from the listener's own read of the target, their credulity and a keyed rotation). Absent = the old best-friend-first order, byte-identical. */
   swing?: (listener: EntityId, target: EntityId) => number;
+  /** ORW-702: how close the target's closest bond to anyone else is (0..1): a wedge has something to break. Absent = no read (a wedge is not the pick). */
+  closestBondOf?: (target: EntityId) => number;
+  /** ORW-702: whether the holder holds something on the target (a belief they hold true about them): something to leak. Absent = nothing. */
+  holdsOn?: (target: EntityId) => boolean;
   /** ORW-620 (night owls): present only when the late-night mode is on in a played game. `playerUp`: the player is still awake, so an awake houseguest may seek THEM out (through the desire clock's own approach path); absent = byte-identical. */
   nightOwl?: { playerUp: boolean };
 }
@@ -472,8 +476,15 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
       // A campaign is many small moves: lobbying the HOH, but mostly working the house (stories, wedges, fishing), not one repeated pitch.
       if (v.nominees.includes(t)) return pick("flip-a-vote", ears, t);
       if (v.hoh && v.hoh !== v.owner && v2 < 0.3) return pick("campaign-against", [v.hoh], t);
-      const k: ActionKind = among(goal.kind === "revenge" ? (["frame", "plant", "drive-a-wedge", "fish"] as const) : (["drive-a-wedge", "plant", "fish", "test-a-rumor", "count-votes", "leak"] as const));
-      return pick(k, ears, t);
+      if (goal.kind === "revenge") return pick(among(["frame", "plant", "drive-a-wedge", "fish"] as const), ears, t);
+      // ORW-702: getting someone out is vote work first; fishing and testing rumours are what find-out does. Each step is read from the state, not dealt from a list: with someone on the block the holder counts votes; before
+      // that, if someone else holds the HOH, they work the one who nominates; otherwise (they hold it, or nobody does) the covert moves: a wedge when the target has a close bond to break, a leak when they hold something
+      // on the target, and only then a planted story.
+      if (v.nominees.length > 0) return pick("count-votes", ears, t);
+      if (v.hoh && v.hoh !== v.owner) return pick("campaign-against", [v.hoh], t);
+      if ((v.closestBondOf?.(t) ?? 0) >= HOUSE_LIFE.closeBond) return pick("drive-a-wedge", ears, t);
+      if (v.holdsOn?.(t)) return pick("leak", ears, t);
+      return pick("plant", ears, t);
     }
     case "stay-safe": {
       if (v.hoh && v.hoh !== v.owner && !v.nominees.includes(v.owner)) return pick(aff(v.hoh) > 0.5 ? "check-in" : "make-a-promise", [v.hoh]);
