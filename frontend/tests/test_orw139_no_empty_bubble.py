@@ -6,6 +6,8 @@ Real engine + FE + scripted stub narrator + Chromium; no model, no money.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from test_m0_3_midgen_join import STUB, _stack  # noqa: F401
@@ -114,5 +116,19 @@ def test_tool_first_round_no_empty_bubble(_stack, refresh):  # noqa: F811
     import uuid
     tag = f"refresh{int(refresh)}-{uuid.uuid4().hex[:6]}"
     reply = f"You glance around the room, {tag}."
-    script = [{"tool_calls": [{"name": "whereabouts", "args": {}}]}, {"deltas": ["You glance ", f"around the room, {tag}."], "delay": 0.25}]
-    _run(_stack, f"orw139-tool-{int(refresh)}", script, reply, refresh)
+    line_tag = f"orw139-tool-{tag}"  # the player line is "Interview line for <this>.", unique to this attempt
+    # ORW-1697: both entries are taken only by a request that holds this attempt's own line, so a stray streaming-with-tools request cannot use one up (CI run 50165577688 showed "Understood.").
+    script = [{"tool_calls": [{"name": "whereabouts", "args": {}}], "match": line_tag}, {"deltas": ["You glance ", f"around the room, {tag}."], "delay": 0.25, "match": line_tag}]
+    _run(_stack, line_tag, script, reply, refresh)
+
+
+def test_a_scripted_entry_with_a_match_is_taken_only_by_a_request_that_holds_it():
+    """ORW-1697: a stray streaming-with-tools request cannot use up this turn's scripted reply."""
+    from test_m0_3_midgen_join import _StubState
+    st = _StubState()
+    st.script.extend([{"deltas": ["a"], "match": "line-A"}, {"deltas": ["b"]}])
+    stray = {"messages": [{"role": "user", "content": "something else"}]}
+    mine = {"messages": [{"role": "user", "content": "Interview line for line-A."}]}
+    assert st.pop(stray) == {"deltas": ["b"]}  # the unmatched entry is the only one a stray request may take
+    assert st.pop(stray) is None  # the matched one stays for its own turn
+    assert st.pop(mine) == {"deltas": ["a"], "match": "line-A"}

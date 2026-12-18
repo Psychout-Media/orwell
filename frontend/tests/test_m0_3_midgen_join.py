@@ -69,9 +69,20 @@ class _StubState:
         self.utility_answer = None  # ORW-1240: a callable(request) -> str | None answering a NON-streaming helper call (e.g. the scene extraction); None or a None answer = the generic completion
         self.requests: list[dict] = []  # B13: every parsed request the stub saw (for pins that read what the narrator was handed)
 
-    def pop(self):
+    def pop(self, req=None):
+        """The next scripted narrator entry. ORW-1697: an entry may carry `"match": <text>`; it is then taken only by a request whose messages hold that text, so a stray streaming-with-tools request
+        (a background beat, a lifecycle call) can no longer use up a turn's scripted reply and leave the page on the generic "Understood." An entry with no `match` is taken in order, as before."""
         with self.lock:
-            return self.script.pop(0) if self.script else None
+            if not self.script:
+                return None
+            if req is None:
+                return self.script.pop(0)
+            seen = json.dumps(req.get("messages") or [], ensure_ascii=False)
+            for i, e in enumerate(self.script):
+                m = e.get("match")
+                if m is None or m in seen:
+                    return self.script.pop(i)
+            return None
 
 
 STUB = _StubState()
@@ -103,7 +114,7 @@ class _StubHandler(BaseHTTPRequestHandler):
         with STUB.lock:
             STUB.requests.append(req)
         stream = bool(req.get("stream"))
-        entry = STUB.pop() if (stream and req.get("tools")) else None
+        entry = STUB.pop(req) if (stream and req.get("tools")) else None
         if not stream:
             msg = {"role": "assistant", "content": "ok"}
             last = str(((req.get("messages") or [{}])[-1] or {}).get("content") or "")
