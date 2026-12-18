@@ -55,4 +55,35 @@ describe("ORW-795 probe reads the engine's real gameStatus fields", () => {
     expect(src).toMatch(/\.get\("alliances"\)/);
     expect(src).not.toMatch(/alliancePitch\b(?!es)/); // no near-miss spelling
   });
+
+  // ORW-796: the eviction leg reads, from the same real session, the player's name and the engine's evicted list, and from the pending card its kind. The kind strings are the ones the played
+  // eviction test (tests/uat/realPathPlayerEvicted.test.ts, heavy lane) already sees on `getGameState().pending.kind`; here the driver, the report, the ledger and the engine are pinned to the same names.
+  it("ORW-796: the eviction leg's reads exist on the real session", async () => {
+    const { server } = mk(11);
+    const state = (await server.callTool("getGameState", {})) as { player?: { name?: string } };
+    expect(typeof state.player?.name).toBe("string"); // the driver compares the player's first name to the evicted names
+    const recap = (await server.callTool("seasonRecap", {})) as { evicted?: unknown };
+    expect(Array.isArray(recap.evicted)).toBe(true); // an array of refs; empty before the first eviction
+  });
+
+  it("ORW-796: the driver, the report and the ledger name the same card kinds and ledger fields as the engine", () => {
+    const read = (rel: string): string => readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
+    const port = read("src/ports/GameSession.ts");
+    const report = read("scripts/live-run/l3_read.py");
+    const driver = read("scripts/live-run/live_week.py");
+    const ledger = read("frontend/src/orwell_sync_ledger.py");
+    for (const kind of ["exit-interview", "spectator-choice"]) {
+      expect(port, `the engine's pending kinds name ${kind}`).toContain(`"${kind}"`);
+      expect(report, `the report counts ${kind}`).toContain(`"${kind}"`);
+    }
+    expect(driver).toMatch(/pk\.get\("kind"\)/); // card_kind comes from getGameState().pending.kind
+    expect(driver).toMatch(/"card_kind"/);
+    expect(report).toMatch(/\.get\("card_kind"\)/);
+    for (const f of ["beatSeqBefore", "beatSeqAfter", "toolsCalled"]) {
+      expect(ledger, `the sync ledger writes ${f}`).toContain(`"${f}"`);
+      expect(report, `the report reads ${f}`).toContain(f);
+    }
+    expect(report).toContain('"advanceGame"');
+    expect(read("src/surfaces/tools/registry.ts")).toContain("advanceGame");
+  });
 });
