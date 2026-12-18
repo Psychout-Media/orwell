@@ -10330,9 +10330,11 @@ export class GameSessionAdapter implements GameSession {
     const h = s?.hohRoom?.held;
     if (!s || !h || h.hoh !== hoh || h.slighted || !this.house || !this.onPlayerEvent || !this.livingIds().includes(PLAYER)) return;
     h.slighted = true;
+    if (playerOutReason(s) !== undefined) return; // ORW-1702: a player who has left the house skipped nothing; the line (and its fold) belongs to a player who was still there to come up
     this.rel.applyImpactDirected(hoh, PLAYER, HOH_ROOM.snubByHoh, new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:hoh-room:snub:${h.key}:${hoh}:${PLAYER}`)));
     const witnesses = [hoh, ...this.livingIds().filter((i) => i !== hoh)];
-    this.onPlayerEvent(`${this.nameOf(PLAYER)} did not come up to ${this.nameOf(hoh)}'s room (week ${weekWords(s.week)})`, witnesses, "hoh-room");
+    const crownWeek = Number.parseInt(h.key, 10); // ORW-1702: the line names the crown's own week (the window can close in a later one), so two crowns never print the same words
+    this.onPlayerEvent(`${this.nameOf(PLAYER)} did not come up to ${this.nameOf(hoh)}'s room (week ${weekWords(Number.isFinite(crownWeek) ? crownWeek : s.week)})`, witnesses, "hoh-room");
   }
 
   movePlayer(room: string, expectedBeatSeq?: number): WhereaboutsView | null {
