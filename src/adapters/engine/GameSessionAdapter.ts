@@ -517,7 +517,7 @@ import { cloneSession, fastClone, retroArmedIntroductions } from "../../engine/s
 import { emptyCanonLedger, recordCanon, activeCanon, canonHash, normalizeCanonText, restoreCanon, serializeCanon, type CanonLedger } from "../../engine/canonLedger";
 import type { PersistedCanon, CanonCategory } from "../../domain/canon";
 import { checkCardClaim } from "../../engine/ownLifeCheck";
-import { diffuseGossip, makeSocialGraph, gossipEdgeAffinity, GOSSIP, GOSSIP_HEARD, legendFrom, legendSeedProbability } from "../../engine/gossip";
+import { diffuseGossip, makeSocialGraph, gossipEdgeAffinity, GOSSIP, GOSSIP_HEARD, SCENE_TALE_PREFIX, legendFrom, legendSeedProbability } from "../../engine/gossip";
 import { notablePlayerActs } from "../../engine/legends";
 import { stripNonActs } from "../../engine/playerText";
 import { resolvePlayerAddress } from "../../engine/addressee";
@@ -19675,7 +19675,9 @@ export class GameSessionAdapter implements GameSession {
     return (r) => {
       if (r.listener === PLAYER) return;
       const from = r.source;
-      const conviction = from === undefined ? r.confidence : gossipConviction(this.rel.edge(r.listener, from).trust, this.reliabilityReader?.(r.listener).has(from) ?? false, this.credulityOf(r.listener));
+      const told = from === undefined ? r.confidence : gossipConviction(this.rel.edge(r.listener, from).trust, this.reliabilityReader?.(r.listener).has(from) ?? false, this.credulityOf(r.listener));
+      // ORW-1693: a scene tale told on is a softer thing each time: its conviction is scaled by the confidence it arrived with, which already falls with every retelling.
+      const conviction = r.factId?.startsWith(SCENE_TALE_PREFIX) ? told * r.confidence : told;
       let delta = r.delta;
       const heard = GOSSIP_HEARD[r.type];
       if (r.unfolded && heard && r.subject !== r.listener) {

@@ -9,8 +9,8 @@ import { rollOverhears } from "../engine/presence";
 import { overheardLine } from "../engine/houseLife";
 import { spreadForScenes } from "../engine/copresenceSpread";
 import type { NetworkRoles } from "../engine/networkSpread";
-import { natureFromContent } from "../engine/gossipBeliefs";
-import { diffuseGossip, makeSocialGraph, rumorFrom, rumorSubjectOf, gossipEdgeAffinity, GOSSIP } from "../engine/gossip";
+import { natureFromContent, THREAT_NATURES } from "../engine/gossipBeliefs";
+import { diffuseGossip, makeSocialGraph, rumorFrom, rumorSubjectOf, gossipEdgeAffinity, GOSSIP, SCENE_TALE_PREFIX } from "../engine/gossip";
 import { confessionalFor, recordConfessional, selectRecentForConfessional } from "../engine/confessionals";
 import { nextHouseEvent, dayOfWeek } from "../engine/houseEvents";
 import { SOCIETY_TICK_HOURS } from "../engine/sleepConstants";
@@ -1142,9 +1142,24 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
         // B48 (ORWELL_CREDIBILITY, default ON): a lie's arriving confidence scales with how far the LISTENER believes the holder (their own caught-lie evidence + repeats to their ear). Absent => the B34 stand-in.
         ...(sandbox.session.credibilityEnabledNow() ? { credibilityOf: (h: EntityId, l: EntityId, n: number) => sandbox.session.credibilityOf(l, h, n) } : {}),
         // B24/B36: the co-presence receipt writes the SAME `heard-rumor` claim the graph path does (gated by ORWELL_NPC_BELIEFS inside the observer; undefined when off => byte-identical).
-        ...(beliefObs ? { onTold: (r: { holder: EntityId; listener: EntityId; subject: EntityId; factId: string; confidence: number; content: string }) => beliefObs({ listener: r.listener, subject: r.subject, type: natureFromContent(r.content) ?? "gossip", confidence: r.confidence, delta: {}, source: r.holder, factId: r.factId, unfolded: true }) } : {}),
+        ...(beliefObs ? { onTold: (r: { holder: EntityId; listener: EntityId; subject: EntityId; factId: string; confidence: number; content: string }) => { if (r.factId.startsWith(SCENE_TALE_PREFIX) && !THREAT_NATURES.has(natureFromContent(r.content) ?? "")) return; /* ORW-1693: a scene tale that drifted harmless records nothing */ beliefObs({ listener: r.listener, subject: r.subject, type: natureFromContent(r.content) ?? "gossip", confidence: r.confidence, delta: {}, source: r.holder, factId: r.factId, unfolded: true }); } } : {}),
       },
     );
+    // ORW-1693: co-presence replaces the graph rumor, so a plot, a fight or a turning had no teller at all. Now one of those scenes sometimes leaves a tale with a houseguest who is in the same room
+    // and is not in it; co-presence carries it from there, and the listener records the claim (its lineage is not a rumor-origin one). Own keyed stream: no other roll moves.
+    const tales = scenes.filter((s) => THREAT_NATURES.has(s.type));
+    const night = `${core.week}:${clockNow}:${tales.map((s) => `${s.initiator}>${s.partner}>${s.type}`).join(",")}`;
+    const taleRng = new SeededRandom(hashSeed(`${core.seed ?? ""}:scene-tale:${night}`));
+    if (beliefObs && occupancy && tales.length > 0 && taleRng.next() < GOSSIP.sceneTaleProb) {
+      const scene = tales[taleRng.int(tales.length)]!;
+      const room = occupancy.get(scene.initiator);
+      const onlookers = awakeIds.filter((id) => id !== PLAYER && id !== scene.initiator && id !== scene.partner && room !== undefined && occupancy.get(id) === room);
+      if (onlookers.length > 0) {
+        const teller = onlookers[taleRng.int(onlookers.length)]!;
+        const content = rumorFrom(scene.initiator, scene.partner, scene.type);
+        sandbox.engine.knowledge.seedBelief(teller, { content, originalContent: content, factId: `${SCENE_TALE_PREFIX}${teller}:${hashSeed(night)}`, confidence: 1, hops: 0, distortion: 0, source: teller, subject: rumorSubjectOf(teller, [scene.initiator, scene.partner])! }, "witnessed:scene");
+      }
+    }
   } else if (core.house && scenes.length > 0 && rng.next() < GOSSIP.riseProb) {
     const scene = scenes[rng.int(scenes.length)]!;
     // The graph is the AWAKE house (ADR 0006), exactly like the off-screen society above: a
