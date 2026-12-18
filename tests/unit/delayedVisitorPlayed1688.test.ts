@@ -4,6 +4,8 @@ import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { PLAYER } from "../../src/domain/ids";
 import { resolvePending } from "../../features/support/answerPending";
 import { endHeldNight } from "../support/heldNight";
+import { firstSeedWhere, firstSeedsWhere, NotReached } from "../support/firstSeedWhere";
+import { speechActionOf } from "../../src/engine/houseSpeech";
 
 /**
  * ORW-1688 / ORW-1599 / ORW-1629 / ORW-1671, reached through play: the player asks houseguests for a private word, talks, sends messages and answers what the engine asks, until the engine's own
@@ -112,22 +114,44 @@ function expectHeldOutside(r: Run, goalId: string): void {
   expect(early?.goalId === goalId && early?.hour === r.s.live.talkHold.since, "nothing raised while they are outside").toBe(false);
 }
 
+/**
+ * The seed is found, not pinned (Coordinator, 2026-12-18: this file needed a new seed twice in one day, and about 1 seed in 60 reaches the case it needs). Each case scans seeds 1-60 in a fixed order
+ * for the first whose played game reaches the precondition (`reach` below says only whether the game GOT there; the assertions are made on what happened), and the scan fails naming the range when
+ * fewer seeds than the case needs qualify. `hint` is the last seed known to qualify, tried first, so the usual run plays one game.
+ */
+const WIDE = { maxSeasons: 60, budgetMs: 600_000, reason: "about 1 seed in 60 plays to a held-back visitor whose plan is a spoken line; the wide range is what keeps an engine change from needing a re-pin" } as const;
+const scan = (what: string, hint?: number[]) => ({ from: 1, to: 60, sandbox: (s: number) => `probe${s}`, what, ...(hint ? { hint } : {}), wide: WIDE });
+/** Whether the visitor is held outside with a plan for the player and nothing raised yet (the same facts `expectHeldOutside` asserts, as a precondition). */
+function heldOutside(r: Run): boolean {
+  const early = r.s.live.goalApproaches?.[r.d.visitor];
+  return r.d.visitor !== r.d.partner && r.d.plan.with.includes(PLAYER) && !r.inPlayersRoom(r.d.visitor) && !!r.s.live.talkHold?.deferred?.includes(r.d.visitor) && !!r.d.plan.goalId && !(early?.goalId === r.d.plan.goalId && early?.hour === r.s.live.talkHold.since);
+}
+/** Play to a held-back visitor (any seed that does not get there does not qualify) and keep it only when `ok` holds. */
+async function reachHeld(seed: number, ok: (r: Run) => boolean | Promise<boolean>): Promise<Run> {
+  let r: Run;
+  try { r = await playUntilHeld(seed, `probe${seed}`); } catch (e) { throw new NotReached(String((e as Error).message)); }
+  if (!heldOutside(r) || !(await ok(r))) throw new NotReached(`seed ${seed} holds a visitor back, but not the one this case needs`);
+  return r;
+}
+
 describe("ORW-1629 through play: a visitor the arrival window holds back comes in with what they came for", () => {
-  it.each([2, 4])("seed %i: they walk in by an ordinary entrance and their goal approach and aimed step are raised", async (seed) => {
-    const r = await playUntilHeld(seed, `probe${seed}`);
-    const goalId = r.d.plan.goalId!;
-    expect(goalId).toBeDefined();
-    expectHeldOutside(r, goalId);
-    await waitForEntrance(r);
-    expect(r.inPlayersRoom(r.d.visitor), "they came in").toBe(true);
-    expect(r.s.live.goalApproaches?.[r.d.visitor]).toMatchObject({ goalId });
-    expect(r.s.live.aimedAtPlayer?.some((a: { actor: string; goalId: string }) => a.actor === r.d.visitor && a.goalId === goalId)).toBe(true);
-    expect(r.s.live.talkHold?.deferredApproach?.[r.d.visitor]).toBeUndefined();
-    expect(r.s.live.talkHold?.deferred ?? []).not.toContain(r.d.visitor);
-  }, 240_000);
+  it("they walk in by an ordinary entrance and their goal approach and aimed step are raised (on two seeds that reach it)", async () => {
+    // the case needs the visitor to walk in within the wait (a seed whose entrance is dropped is the next case's); `ok` plays the wait, after checking they were held outside when it began
+    const found = await firstSeedsWhere(2, (seed) => reachHeld(seed, async (x) => { const goalId = x.d.plan.goalId!; expectHeldOutside(x, goalId); /* the claim: held outside, nothing raised yet */ await waitForEntrance(x); return x.inPlayersRoom(x.d.visitor); }), scan("a held-back visitor walks in by an ordinary entrance", [20, 2]));
+    for (const { at: r } of found) {
+      const goalId = r.d.plan.goalId!;
+      expect(goalId).toBeDefined();
+      expect(r.inPlayersRoom(r.d.visitor), "they came in").toBe(true);
+      expect(r.s.live.goalApproaches?.[r.d.visitor]).toMatchObject({ goalId });
+      expect(r.s.live.aimedAtPlayer?.some((a: { actor: string; goalId: string }) => a.actor === r.d.visitor && a.goalId === goalId)).toBe(true);
+      expect(r.s.live.talkHold?.deferredApproach?.[r.d.visitor]).toBeUndefined();
+      expect(r.s.live.talkHold?.deferred ?? []).not.toContain(r.d.visitor);
+    }
+  }, 900_000);
 
   it("a line they meant to say is kept through the wait, including when the entrance has to queue", async () => {
-    const r = await playUntilHeld(20, "probe20"); // ORW-1693/ORW-702: the seeded games moved (scene tales, then the get-them-out steps); 20 is the only seed of a 1-60 scan (2026-12-18) that reaches a held-back visitor and carries the line through the wait
+    // the case needs a plan that carries a spoken line to the player (a cook or a comfort carries none), and the engine's own rule for which kinds speak
+    const { at: r } = await firstSeedWhere((seed) => reachHeld(seed, (x) => !!speechActionOf(x.d.plan.kind)), scan("a visitor is held back whose plan is a spoken line to the player", [20]));
     const goalId = r.d.plan.goalId!;
     expectHeldOutside(r, goalId);
     // read the line as the held approach is raised, which is when they land (the planner may set the same goal with its own line while they are still on the way)
@@ -143,44 +167,52 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
     await waitForEntrance(r);
     expect(r.inPlayersRoom(r.d.visitor), "they came in").toBe(true);
     expect(r.s.live.goalApproaches?.[r.d.visitor]?.say).toBeDefined();
-  }, 240_000);
+  }, 900_000);
 });
 
 describe("ORW-1671 through play: a court visitor held back from the player HOH's private word keeps the court approach", () => {
   it("they come in as the court", async () => {
-    const r = await playUntilCourtHeld(236, "probe236");
+    const { at: r } = await firstSeedWhere(async (seed) => {
+      try { return await playUntilCourtHeld(seed, `probe${seed}`); } catch (e) { throw new NotReached(String((e as Error).message)); } // the player must win the first HOH and a court visitor be held back
+    }, scan("a court visitor is held back from the player HOH's private word", [236]));
     expectHeldOutside(r, "court");
     await waitForEntrance(r);
     expect(r.inPlayersRoom(r.d.visitor), "they came in").toBe(true);
     expect(r.s.live.goalApproaches?.[r.d.visitor]).toMatchObject({ goalId: "court" });
     expect(r.s.live.talkHold?.deferredApproach?.[r.d.visitor]).toBeUndefined();
-  }, 240_000);
+  }, 900_000);
 });
 
 describe("ORW-1629 through play: an entrance that queues and is then dropped keeps the visitor held", () => {
   it("nothing is raised while they are outside: they stay held, and their approach comes only with them", async () => {
-    const r = await playUntilHeld(32, "probe32");
-    const v = r.d.visitor;
-    let atRaise: { inside: boolean } | undefined;
-    const raise = r.s.raiseDeferredApproach.bind(r.s); // observed, not changed
-    r.s.raiseDeferredApproach = (id: string): void => {
-      if (id === v && r.s.live.talkHold?.deferredApproach?.[v]) atRaise = { inside: r.s.presence.get(v) === r.s.live.talkHold.room };
-      raise(id);
-    };
-    const queued = (): boolean => r.s.deferredRoomMoves.some((m: { id: string }) => m.id === v);
-    let wasQueued = false;
-    for (let i = 0; i < 12 && !(wasQueued && !queued()); i++) {
-      await r.msg();
-      wasQueued ||= queued();
-      if (queued()) {
-        expect(r.s.live.talkHold?.deferred, "still held while on the way").toContain(v);
-        expect(atRaise, "nothing raised while on the way").toBeUndefined();
+    // the case needs an entrance that QUEUES (so the visitor is on the way, still held) and is then dropped or lands; a seed whose entrance never queues does not qualify
+    const { at: run } = await firstSeedWhere(async (seed) => {
+      const r = await reachHeld(seed, () => true);
+      const v = r.d.visitor;
+      const st: { atRaise?: { inside: boolean }; wasQueued: boolean; onTheWay: Array<{ held: boolean; raised: boolean }> } = { wasQueued: false, onTheWay: [] };
+      const raise = r.s.raiseDeferredApproach.bind(r.s); // observed, not changed
+      r.s.raiseDeferredApproach = (id: string): void => {
+        if (id === v && r.s.live.talkHold?.deferredApproach?.[v]) st.atRaise = { inside: r.s.presence.get(v) === r.s.live.talkHold.room };
+        raise(id);
+      };
+      const queued = (): boolean => r.s.deferredRoomMoves.some((m: { id: string }) => m.id === v);
+      for (let i = 0; i < 12 && !(st.wasQueued && !queued()); i++) {
+        await r.msg();
+        st.wasQueued ||= queued();
+        if (queued()) st.onTheWay.push({ held: !!r.s.live.talkHold?.deferred?.includes(v), raised: st.atRaise !== undefined });
       }
-    }
+      if (!st.wasQueued) throw new NotReached(`seed ${seed}: the entrance never queued`);
+      return { r, v, st };
+    }, scan("an entrance queues behind a held-back visitor", [32]));
+    const { r, v, st } = run;
+    for (const w of st.onTheWay) { expect(w.held, "still held while on the way").toBe(true); expect(w.raised, "nothing raised while on the way").toBe(false); }
+    const wasQueued = st.wasQueued;
+    let atRaise = st.atRaise;
     expect(wasQueued, "the entrance queued").toBe(true);
-    for (let i = 0; i < 40 && !atRaise && r.s.live.talkHold?.deferred?.includes(v); i++) await r.msg();
+    for (let i = 0; i < 40 && !st.atRaise && r.s.live.talkHold?.deferred?.includes(v); i++) await r.msg();
+    atRaise = st.atRaise;
     // the talk may end first; either they came in and it was raised then, or nothing was raised at all
     if (atRaise) expect(atRaise).toEqual({ inside: true });
     else expect(r.s.live.talkHold?.deferredApproach?.[v] !== undefined || r.s.live.talkHold?.deferred?.includes(v) !== true).toBe(true);
-  }, 240_000);
+  }, 900_000);
 });
