@@ -52,6 +52,8 @@ export const BOND = {
   /** A warm scene together (bonding / alliance talk): warmth up, strain repaired. */
   warmthPerBond: 0.08,
   repairPerBond: 0.05,
+  /** ORW-702: time spent warmly together also eases a grudge (a share of what it eases strain: bonding repairs resentment, not only strain). */
+  repairResentPerBond: 0.02,
   /** A romance scene. */
   warmthPerRomance: 0.12,
   /** Working the game together (strategy) builds a working bond, a little warmth. */
@@ -146,7 +148,7 @@ export function sceneScale(kind: SceneScaleKind, who: { lean?: number; pair?: { 
 
 function applyScene(r: BondRecord, kind: SceneFold, scale: number, moment: boolean): void {
   if (moment) r.history += 1;
-  if (kind === "bonding" || kind === "alliance") { r.warmth = clamp(r.warmth + BOND.warmthPerBond * scale, 0, 1); r.strain = clamp(r.strain - BOND.repairPerBond * scale, 0, 1); }
+  if (kind === "bonding" || kind === "alliance") { r.warmth = clamp(r.warmth + BOND.warmthPerBond * scale, 0, 1); r.strain = clamp(r.strain - BOND.repairPerBond * scale, 0, 1); r.resentment = clamp(r.resentment - BOND.repairResentPerBond * scale, 0, 1); }
   else if (kind === "showmance") { r.warmth = clamp(r.warmth + BOND.warmthPerRomance * scale, 0, 1); if (moment) r.romance += 1; r.strain = clamp(r.strain - BOND.repairPerBond * scale, 0, 1); }
   else if (kind === "strategy") { r.warmth = clamp(r.warmth + BOND.warmthPerStrategy * scale, 0, 1); if (moment) r.strategy = (r.strategy ?? 0) + 1; }
   else if (kind === "conflict") {
