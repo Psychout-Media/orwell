@@ -1788,22 +1788,36 @@ HOST_TOUCHED=1
 # .orwell-data (the engine's default save dir when ORWELL_DATA_DIR is unset — legacy/dev layouts).
 # KEEP THIS FUNCTION BYTE-IDENTICAL in orwell-install.sh and orwell-update.sh (a test pins it).
 orwell_apply_ownership() {   # $1 app dir · $2 service user · $3 service group · $4… extra writable dirs
-  local app="${1%/}" user="$2" group="$3" d; shift 3
+  local app="${1%/}" user="$2" group="$3" d ruid rgid uid gid; shift 3
   local -a rw=("${app}/data" "${app}/frontend/data" "${app}/backups" "${app}/.orwell-data")
   for d in "$@"; do rw+=("${d%/}"); done
   local -a prune=()
   for d in "${rw[@]}"; do prune+=(-path "$d" -o); done
+  # ORW-1700: act only on what is wrong. chown and chmod write every inode they touch (ctime), even when
+  # nothing changes, so a pass over an already-settled tree must not call them at all. The ids are
+  # resolved by name, as chown resolves them; one that does not resolve fails the pass.
+  ruid="$(id -u root)" || return 1
+  rgid="$(getent group root | cut -d: -f3)" || return 1
+  uid="$(id -u "$user")" || return 1
+  gid="$(getent group "$group" | cut -d: -f3)" || return 1
+  [[ "$ruid$rgid$uid$gid" =~ ^[0-9]+$ && -n "$rgid" && -n "$gid" ]] || return 1
   # 1. Everything outside the writable dirs: root:root, and no group/other write bit left behind by
   #    a previous orwell-owned install (a root-owned but world-writable file is not root-owned in
   #    any way that matters). -h / ! -type l: act on a symlink itself, never on its target.
+  #    chown: a wrong owner or group, or a non-directory whose mode a chown changes (it clears setuid,
+  #    and setgid when group-execute is set), so those end as before. chmod: exactly the entries
+  #    `go-w,a+rX` would change: a group/other write bit, a missing read bit, a directory missing an
+  #    execute bit, or a non-directory with some but not all execute bits.
   find "$app" -xdev \( "${prune[@]}" -false \) -prune -o \
-    -exec chown -h root:root {} + \( -type l -o -exec chmod go-w,a+rX {} + \) || return 1
-  # 2. The writable dirs: the service user, recursively (chown -R does not follow symlinks). A
-  #    symlinked dir is left alone — never chowned through to wherever it points.
+    \( ! -uid "$ruid" -o ! -gid "$rgid" -o ! -type d \( -perm -4000 -o -perm -2010 \) \) -exec chown -h root:root {} + -false -o \
+    ! -type l \( -perm /022 -o ! -perm -444 -o -type d ! -perm -111 -o ! -type d -perm /111 ! -perm -111 \) \
+    -exec chmod go-w,a+rX {} + || return 1
+  # 2. The writable dirs: the service user, recursively, entry by entry as `chown -R -h` did (no symlink
+  #    followed, the same filter as above). A symlinked dir is left alone — never chowned through.
   for d in "${rw[@]}"; do
     [[ -d "$d" ]] || continue
     if [[ -L "$d" ]]; then echo "WARN: ${d} is a symlink — leaving its ownership alone" >&2; continue; fi
-    chown -R -h "$user":"$group" "$d" || return 1
+    find "$d" \( ! -uid "$uid" -o ! -gid "$gid" -o ! -type d \( -perm -4000 -o -perm -2010 \) \) -exec chown -h "$user":"$group" {} + || return 1
   done
 }
 
