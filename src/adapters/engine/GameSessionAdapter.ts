@@ -421,7 +421,7 @@ import { formatClockLabel, formatClockBandLabel, restStatusFor, TIME_OF_DAY_LABE
 import { MINUTES_PER_MESSAGE, NAP, WALK_MINUTES_PER_ROOM } from "../../engine/sleepConstants";
 import { walkMinutes } from "../../engine/walkCost";
 import { APPROACH_GATE, APPROACH_COOLDOWN_STRETCHES } from "../../engine/decisionConstants";
-import { FINALE_APPEALS, type FinaleAppeal } from "../../engine/jury";
+import { FINALE_APPEALS, keptDealCount, type FinaleAppeal } from "../../engine/jury";
 import { loadReserveTwists, planReserveTwists, RESERVE_POOL } from "../../engine/reserveTwists";
 import {
   generateCastDeepLayer, recohereHair, deepProfileToVaultContent, generateDeepProfile, deriveStoryThreads,
@@ -16287,6 +16287,7 @@ export class GameSessionAdapter implements GameSession {
       ...(this.juryMemoryEnabled ? { juryMemoryFor: (j: EntityId, f: EntityId) => this.juryMemoryFor(j, f) } : {}),
       // 0182 PR 3: a bitter juror. Played games with the grudge book only, so a headless sim carries no hook (+0, byte-identical).
       ...(this.grudgesOn() ? { juryGrudgeFor: (j: EntityId, f: EntityId) => this.juryGrudgeFor(j, f) } : {}),
+      movesOf: (id: EntityId) => keptDealCount(this.deals.all, id), // ORW-1694: a kept deal is a move that worked
       ...(this.vetoMemoryEnabled ? { vetoMemoryFor: (n: EntityId, h: EntityId) => this.vetoMemoryFor(n, h) } : {}),
       ...(this.moodVetoEnabled && this.npcTellsEnabled ? { moodVetoFor: (n: EntityId, h: EntityId) => this.moodVetoFor(n, h) } : {}),
       ...(this.endgameMemoryEnabled ? { endgameMemoryFor: (s: EntityId, d: EntityId) => this.endgameMemoryFor(s, d) } : {}),
