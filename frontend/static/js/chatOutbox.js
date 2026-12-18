@@ -1041,6 +1041,9 @@ export function _setOutboxDeps(deps) {
       setTimeout(() => { try { _flushSendOutbox(); } catch (_) {} }, 200);
     });
     window.addEventListener('offline', () => { _refreshOutboxStatusTags(); });
+    // ORW-721: the live socket is back (a first connect that was slow, or a background recovery after a fallback): a line held in the queue drains now, through the normal flush (every guard and the
+    // at-most-once check against the server log still apply, so it goes out exactly once).
+    window.addEventListener('orwell:ws-active', () => { _outboxRetryDelayMs = 0; if (_outboxRetryTimer) { clearTimeout(_outboxRetryTimer); _outboxRetryTimer = null; } setTimeout(() => { try { _flushSendOutbox(); } catch (_) {} }, 200); });
     // Boot restore: attempted on pageshow + a short retry schedule (idempotent — first attempt that
     // finds the chat box wins), so the restored bubbles land after the boot history render instead
     // of being wiped by it. Mirrors the composer-draft boot pattern.
