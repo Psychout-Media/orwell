@@ -121,6 +121,7 @@ export interface RecordInteractionReq {
    * from its own records, and the listener holds it as a belief; a false one is a lie on the record. A refused or malformed statement is ignored, never an error. Absent => byte-identical.
    */
   statement?: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; /** 0184 part 2a: a `has-reputation` statement's label (a social role the player says someone has) */ label?: string;
+    /** ORW-1699: the player DENIES (or explains) a claim about THEMSELF to `to`, who holds it. No kind is needed; `kind` (a claim word: going-after, voted-against, lying-about, talking-about) narrows which one when the scene named it. The ENGINE finds the claim `to` holds, weighs the denial by trust and conviction, and moves only that holder's belief (nothing to deny => ignored). */ denies?: true;
     /** 0203 / ORW-646: the player says something they told `to` was false (coming clean). No kind needed: the ENGINE finds the player's own open lie to `to` (narrowed by `about` when given) and re-validates it. */ retracts?: true;
     /** 0203 / ORW-646: `to` is an ally the player tells the truth about a lie they told THIS other houseguest. Re-validated by the engine the same way. */ tellsAbout?: EntityId };
   /**

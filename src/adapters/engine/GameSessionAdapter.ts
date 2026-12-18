@@ -456,6 +456,7 @@ import { heardConfidence, isHeardNature, isMisheard, tellerReliability, type Hea
 import { planSpeech, speechActionOf, truthOf, type TruthFacts } from "../../engine/houseSpeech";
 import { sameMoment } from "../../engine/claimMoment";
 import { COMING_CLEAN, confessable, confessionTrustDrop, loopInTrustGain, catchRisk, confessChance, cleanActDone, otherVersionNear, buildComingCleanRetro } from "../../engine/comingClean";
+import { DENIAL, weighDenial, beliefToDeny } from "../../engine/denial";
 import { CAUGHT_LIE, caughtLieTrustDrop, contradicts, overclaimedKeeps, refuteToldBelief, voteCountRulesOut, type PublicTally } from "../../engine/caughtLies";
 import { sameClaimKey, claimProblem, liesBy, claimsHeardBy, tellClaim, labelOfNature, type ClaimInput, type HeardClaim, type SpokenClaim, SPOKEN_CLAIM_KINDS, type SpokenClaimKind } from "../../engine/spokenClaims";
 import { answerFold, decideAsk, readAnswer, trueSourceOf, type AnswerRead } from "../../engine/sourceAsk";
@@ -28260,7 +28261,9 @@ export class GameSessionAdapter implements GameSession {
    * and a false claim is a lie on the record (the player holds no engine beliefs). A kind outside the claim set, an unknown or absent houseguest, or a refused entry makes no claim and never throws. Gated by ORWELL_PROMISE_TERMS
    * and the open ledger; off => nothing.
    */
-  recordPlayerStatement(req: { to: string; about?: string; kind?: string; object?: string; label?: string; retracts?: true; tellsAbout?: string }): { accepted: boolean; reason?: string } {
+  recordPlayerStatement(req: { to: string; about?: string; kind?: string; object?: string; label?: string; retracts?: true; tellsAbout?: string; denies?: true }): { accepted: boolean; reason?: string } {
+    // ORW-1699: the player denies or explains a claim about THEMSELF to a houseguest who holds it (no claim is told: it answers one already held).
+    if (req && req.denies === true) return typeof req.to === "string" && (req.about === undefined || typeof req.about === "string") ? this.playerDeny({ to: req.to, ...(req.kind ? { kind: req.kind } : {}) }) : { accepted: false, reason: "bad-shape" };
     // 0203 / ORW-646: the player owns a lie (`retracts`) or tells an ally the truth about a lie told to someone else (`tellsAbout`). The player's words are the scene already recorded; the engine finds the player's own open lie
     // from its claim log and DROPS the act unless it matches (own, false, told to that listener; for a loop-in, told to someone other than the ally). Never exposes a claim id.
     if (req && (req.retracts === true || req.tellsAbout !== undefined)) {
@@ -28278,6 +28281,47 @@ export class GameSessionAdapter implements GameSession {
     const text = `${this.nameOf(PLAYER)} told ${this.nameOf(req.to as EntityId)} about ${this.nameOf(req.about as EntityId)}${req.object ? ` and ${this.nameOf(req.object as EntityId)}` : ""} (${req.kind.replace(/-/g, " ")})`;
     const r = this.recordOpenLedger({ text, speaker: OPEN_LEDGER_PLAYER, addressedTo: [req.to], kind: "statement", about: req.about, claim: { kind: req.kind, subject: req.about, ...(req.object ? { object: req.object } : {}), ...(req.label ? { label: req.label } : {}) } });
     return r.accepted ? { accepted: true } : { accepted: false, reason: r.reason ?? "refused" };
+  }
+
+  /**
+   * ORW-1699 (the gap in ORW-779): the player denies or explains a claim about themselves to a houseguest who holds it. The ENGINE finds the claim (the surest live belief `to` holds about the player, narrowed by the
+   * kind said when given), weighs the denial from `to`'s trust in the player against their trust in the claim's source and how sure they are (`weighDenial`), and moves ONLY that holder's conviction (or refutes the
+   * claim, or, for a distrusted player, hardens it). A holder who is persuaded may pass it on: someone who trusts them and holds the same claim is eased by a share of it (a keyed roll, no shared rng). A TRUE claim denied
+   * to a holder who is sure of it is a lie they catch (the ORW-616 caught-lie cost). Hidden: nothing is returned that names a belief, and the number never leaves the engine. Nothing to deny => no effect.
+   */
+  playerDeny(req: { to: string; kind?: string }): { accepted: boolean; reason?: string } {
+    const live = this.live;
+    if (!this.house || !live || live.playedGame !== true || !this.npcBeliefsEnabled) return { accepted: false, reason: "no-game" };
+    const to = req.to as EntityId;
+    if (to === PLAYER || !this.livingIds().includes(to)) return { accepted: false, reason: "bad-speaker" };
+    const beliefs = (live.beliefs ??= {});
+    const b = beliefToDeny(beliefs[to], PLAYER, req.kind);
+    if (!b) return { accepted: false, reason: "nothing-to-deny" };
+    const planter = (live.claims?.items ?? []).find((c) => plantedBy(b, c.id));
+    const claimTrue = planter?.isTrue === true; // a belief with no claim on the record has no known truth: it is not called a lie
+    const w = weighDenial({ trustInPlayer: this.rel.edge(to, PLAYER).trust, trustInSource: b.source !== undefined && b.source !== PLAYER ? this.rel.edge(to, b.source).trust : 0.5, conviction: b.confidence, claimTrue });
+    const before = b.confidence;
+    if (w.outcome === "sees-through") {
+      this.payForCaughtLie({ holder: to, liar: PLAYER, confidence: b.confidence, origin: "told" });
+      return { accepted: true };
+    }
+    b.confidence = w.confidence;
+    if (w.refuted) { refuteClaim(beliefs, to, b.id, (h, s) => this.rel.edge(h, s)); if (!b.refuted) b.refuted = true; }
+    if (w.outcome === "persuaded") {
+      const eased = before - w.confidence;
+      for (const x of this.livingIds()) {
+        if (x === PLAYER || x === to) continue;
+        const trust = this.rel.edge(x, to).trust;
+        if (trust < DENIAL.passTrust) continue;
+        const same = (beliefs[x] ?? []).find((c) => c.subject === PLAYER && c.kind === b.kind && c.value && !c.refuted && (b.kind !== "heard-rumor" || (c.object ?? "") === (b.object ?? "")) && c.source !== to); // the other kinds name their own holder as the object, so only a rumour is matched on it
+        if (!same) continue;
+        const roll = hashSeed(`${this.gameSeed ?? 0}:denial-pass:${live.week}:${to}:${x}`) % 1000 / 1000;
+        if (roll >= DENIAL.passOn * trust) continue;
+        same.confidence = clamp01(same.confidence - eased * DENIAL.passRelief * trust);
+        if (same.confidence < DENIAL.refuteBelow) { refuteClaim(beliefs, x, same.id, (h, s) => this.rel.edge(h, s)); if (!same.refuted) same.refuted = true; }
+      }
+    }
+    return { accepted: true };
   }
 
   /**

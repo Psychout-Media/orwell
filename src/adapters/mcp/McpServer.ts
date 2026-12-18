@@ -126,7 +126,9 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         const st = args["statement"];
         if (typeof st !== "object" || st === null || Array.isArray(st)) refuse("statement", "an object when present");
         const ss = st as Record<string, unknown>;
-        const cleanForm = ss["retracts"] === true || ss["tellsAbout"] !== undefined; // 0203 / ORW-646: coming clean names no kind
+        const denial = ss["denies"] === true; // ORW-1699: a denial names the holder (`to`) and at most a kind; no `about`
+        if (ss["denies"] !== undefined && (ss["denies"] !== true || ss["retracts"] !== undefined || ss["tellsAbout"] !== undefined)) refuse("statement", "`denies` is true when present (and not with `retracts` or `tellsAbout`)");
+        const cleanForm = denial || ss["retracts"] === true || ss["tellsAbout"] !== undefined; // 0203 / ORW-646: coming clean names no kind
         if (ss["retracts"] !== undefined && ss["retracts"] !== true) refuse("statement", "`retracts` is true when present");
         if (ss["tellsAbout"] !== undefined && (!isEntityId(ss["tellsAbout"]) || ss["retracts"] === true)) refuse("statement", "a houseguest id for `tellsAbout` when present (and not with `retracts`)");
         if (!isEntityId(ss["to"]) || (cleanForm ? (ss["about"] !== undefined && !isEntityId(ss["about"])) : !isEntityId(ss["about"]))) refuse("statement", "{ to, about: houseguest ids, kind: a claim kind } when present");
