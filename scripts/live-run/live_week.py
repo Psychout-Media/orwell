@@ -31,6 +31,17 @@ BED = ["It's late and I'm exhausted. I say goodnight and go to bed.", "I head to
 # ORW-900: once per season, two social turns in a row: a flirt, then a touch toward the same houseguest. l3_read.py prints the touch turn's reply for the read "did the reply take the touch in?".
 TOUCH_PROBE = ("I sit down next to the houseguest I get on best with, tell them I have a soft spot for them, and flirt a little.",
                "I reach over, rest my hand on their arm, and brush a stray hair off their forehead.")
+# ORW-795: a spoken yes to an alliance pitch. The engine decides when a houseguest pitches (off-screen, from the bond); the driver has no lever to make one, so it WATCHES `gameStatus.alliancePitches` on quiet turns
+# and says yes aloud the turn one is open. If none opens in PITCH_WAIT_TURNS quiet turns it proposes a named group aloud instead (player play, the model calls formAlliance); the report says which route ran.
+PITCH_WAIT_TURNS = 6
+ALLIANCE_PROPOSE = "I ask the houseguest I trust most to make a pact with me, just the two of us, and I suggest we call ourselves the Night Owls."
+# ORW-796: the opt-in eviction leg plays the player abrasively (still just chat) so a nomination and a vote against them become likely; it steers nothing in the engine.
+ABRASIVE = [
+    "I tell the HOH their game has been sloppy and everyone can see it.",
+    "I brag out loud that I am the biggest threat in this house and dare anyone to come for me.",
+    "I call out a houseguest for flip-flopping and say it in front of the room.",
+    "I refuse to pick a side and tell two groups they are both wasting my time.",
+]
 GOODBYE = "I'll miss you all. Play your own games, and good luck."
 
 
@@ -123,6 +134,22 @@ def first_name_evicted(player_name, evicted_names):
     return bool(me_) and any(me_[0].lower() == (n_ or "").split()[:1][0].lower() for n_ in (evicted_names or []) if (n_ or "").split())
 
 
+def alliance_turn(pitches, waited):
+    """ORW-795: the line for the alliance probe turn, or None to keep waiting. Returns (text, route, pitch_id). A live pitch gets a spoken yes; after PITCH_WAIT_TURNS quiet turns with none, a named-group proposal."""
+    live = [p for p in (pitches or []) if isinstance(p, dict) and p.get("id")]
+    if live:
+        p = live[0]; return (f"Yes. I'm in. Count me in with {p.get('name') or 'your group'}.", "pitch", p["id"])
+    if waited >= PITCH_WAIT_TURNS: return (ALLIANCE_PROPOSE, "propose", None)
+    return None
+
+
+def alliance_result(route, pitch_id, ids_before, alliances_after, spoken):
+    """ORW-795: booleans only (no text). In the list = the pitched alliance (route pitch) or any alliance not there before (route propose) is now in the player's own list."""
+    after = {a.get("id") for a in (alliances_after or []) if isinstance(a, dict)}
+    inl = (pitch_id in after) if route == "pitch" else bool(after - set(ids_before or []))
+    return {"route": route, "pitch_staged": route == "pitch", "yes_spoken": bool(spoken), "in_list": bool(inl)}
+
+
 def names(lst): return [x.get("name") for x in (lst or []) if isinstance(x, dict)]
 
 
@@ -139,8 +166,9 @@ def main():
     ap.add_argument("--season", action="store_true", help="after Week 1, keep playing week after week to the finale and the jury vote")
     ap.add_argument("--resume", action="store_true", help="attach to the game already running on the rig (no casting, no Week 1 checks) and play on with --season")
     ap.add_argument("--stop-after-week", type=int, default=0, help="with --season: stop once this week has ended (0 = play to the finale)")
+    ap.add_argument("--eviction-leg", action="store_true", help="ORW-796, opt-in, OFF by default: play the player abrasively and keep going past their eviction so l3_read can count the exit-interview and spectator-choice cards and check for a double advance (implies --season)")
     ap.add_argument("--max-turns-total", type=int, default=400); ap.add_argument("--max-turns-per-week", type=int, default=90)
-    a = ap.parse_args(); a.fe = a.fe or slot_default(a.run_dir, "RIG_BASE", "http://127.0.0.1:17000"); a.engine = a.engine or slot_default(a.run_dir, "RIG_ENGINE_URL", "http://127.0.0.1:18765")  # slot-1 default when neither the environment nor the run's slot.env says otherwise
+    a = ap.parse_args(); a.season = a.season or a.eviction_leg; a.fe = a.fe or slot_default(a.run_dir, "RIG_BASE", "http://127.0.0.1:17000"); a.engine = a.engine or slot_default(a.run_dir, "RIG_ENGINE_URL", "http://127.0.0.1:18765")  # slot-1 default when neither the environment nor the run's slot.env says otherwise
     from playwright.sync_api import sync_playwright
     eng = Engine(a.engine, a.token); turns, checks, facts = [], [], {"phases": []}
     if a.resume:
@@ -150,13 +178,14 @@ def main():
 
     def check(cid, ok, detail, severity="fail"): checks.append({"id": cid, "ok": bool(ok), "severity": severity, "detail": detail})
 
-    def snap(label, text, r, extra="", probe=None):
+    def snap(label, text, r, extra="", probe=None, more=None):
         st = eng.call("getGameState"); cer = st.get("ceremony") or {}
         t = {"label": label, "msg": (text or extra)[:80], "secs": r["secs"], "phase": st.get("phase"), "week": st.get("week"), "clock": st.get("clockLabel"), "ds": st.get("daySchedule"), "text": r["text"],
              "settled": r["settled"], "timed_out": r["timed_out"], **{k: v for k, v in r.items() if k.startswith("late_")}, "new_bubbles": r["new_bubbles"], "pending": ((st.get("pending") or {}).get("kind") if isinstance(st.get("pending"), dict) else None),
              "nominees": names(cer.get("nominees") or st.get("nominees")), "veto_holder": ((cer.get("veto") or {}).get("holder") or {}).get("name") if isinstance((cer.get("veto") or {}).get("holder"), dict) else None,
              "hoh": (cer.get("hoh") or {}).get("name") if isinstance(cer.get("hoh"), dict) else None}
         if probe: t["probe"] = probe; t["sent"] = text
+        if more: t.update(more)
         t["clock_pre_send"] = facts.pop("_pre_clock", None)
         t["harness_jump"] = eng.jumps; eng.jumps = 0; t["phase_before"] = facts.get("_last_phase"); facts["_last_phase"] = st.get("phase")
         turns.append(t)
@@ -173,9 +202,10 @@ def main():
         while n < max_turns:
             st = eng.call("getGameState")
             if pred(st): return True
+            pk = st.get("pending"); card_kind = pk.get("kind") if isinstance(pk, dict) else None
             r = week.card_turn()
             if r is not None:
-                n += 1; snap(f"{prefix}-{n}-card", None, r, r.get("label_extra", "")); continue
+                n += 1; snap(f"{prefix}-{n}-card", None, r, r.get("label_extra", ""), more={"card_kind": card_kind}); continue
             ds = st.get("daySchedule") or {}
             # ORW-258 cadence: ONE event per day. If the next event belongs to tomorrow (`todaysEvent` set) the evening passes and the player goes to bed at the NIGHT period; if it is
             # later today the runner lets the time pass without sleeping; the runner NEVER sleeps through an event day.
@@ -194,15 +224,29 @@ def main():
                 text = BED[bed_n % len(BED)]; bed_n += 1  # the night is the player's: a due ceremony waits for them to turn in (ORW-116); a real player goes to bed
                 if bed_n >= 3: eng.call("turnIn"); eng.jumps += 1; facts.setdefault("bed_not_honoured", []).append({"clock": st.get("clockLabel"), "turn": len(turns)}); bed_n = 0  # the model never turned them in after 3 asks: report it and move on
             else:
-                text = GO[n % len(GO)] if ds.get("due") else SOCIAL[n % len(SOCIAL)]
+                lines = ABRASIVE if a.eviction_leg else SOCIAL
+                text = GO[n % len(GO)] if ds.get("due") else lines[n % len(lines)]
                 if not ds.get("due") and n >= 2 and facts.get("_touch_probe", 0) < 2:   # ORW-900: the flirt, then the touch, on two quiet social turns in a row (never over a due event or the night)
                     text = TOUCH_PROBE[facts.get("_touch_probe", 0)]; probe = "orw900-flirt" if not facts.get("_touch_probe") else "orw900-touch"; facts["_touch_probe"] = facts.get("_touch_probe", 0) + 1
+            more = None
+            if not ds.get("due") and not (ds.get("todaysEvent") and night_now) and probe is None and n >= 2 and facts.get("_touch_probe", 0) >= 2 and "_orw795" not in facts:
+                facts["_pitch_waits"] = facts.get("_pitch_waits", 0) + 1
+                try: gs = eng.call("gameStatus") or {}
+                except Exception as e_: gs = {}; print(f"[live_week] gameStatus unreadable for the ORW-795 probe: {e_}", file=sys.stderr)
+                plan = alliance_turn(gs.get("alliancePitches"), facts["_pitch_waits"])
+                if plan:
+                    text, route, pid = plan; probe = "orw795-" + route; facts["_orw795"] = {"route": route, "pitch_id": pid, "ids_before": [x.get("id") for x in (gs.get("alliances") or []) if isinstance(x, dict)]}
             facts["_pre_clock"] = (eng.call("getGameState") or {}).get("clockLabel")  # review of #2839: the clock just before THIS message, so the runner's own moves are excused only up to here
             t0 = time.time(); before = len(week.page.evaluate(BUB))
             week.page.fill("#message", text); week.page.wait_for_timeout(300)
             if week.page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": week.page.click(".send-btn")
             else: week.page.keyboard.press("Enter")
-            r = week.wait_new(before, t0); n += 1; snap(f"{prefix}-{n}", text, r, probe=probe)
+            r = week.wait_new(before, t0); n += 1
+            if probe and probe.startswith("orw795-"):
+                try: after = (eng.call("gameStatus") or {}).get("alliances") or []
+                except Exception: after = []
+                o = facts["_orw795"]; more = {"orw795": alliance_result(o["route"], o["pitch_id"], o["ids_before"], after, r["settled"])}
+            snap(f"{prefix}-{n}", text, r, probe=probe, more=more)
         return pred(eng.call("getGameState"))
 
     def season_loop():
@@ -281,6 +325,10 @@ def main():
     except Exception as e:  # noqa: BLE001
         print("could not run:", repr(e)[:300]); write(a.run_dir, turns, checks, str(e)); sys.exit(2)
 
+    if a.eviction_leg:
+        try: facts["eviction_leg"] = {"player_evicted": first_name_evicted(((eng.call("getGameState") or {}).get("player") or {}).get("name"), names((eng.call("seasonRecap") or {}).get("evicted")))}
+        except Exception as e_: facts["eviction_leg"] = {"player_evicted": None, "error": repr(e_)[:100]}
+        check("L-evicted", facts["eviction_leg"]["player_evicted"], "the player was voted out during the eviction leg (a run can end without it; the leg is a try, not a steer)", "warn")
     score_turn(turns, checks, check, a.turn_limit_secs)
     # the closed-set comp check applies to the veto-competition HOLD only (live_short); here the competition is played, so drop it
     checks[:] = [c for c in checks if not c["id"].startswith("C1-") and c["id"] != "C2-draw-voiced"]
