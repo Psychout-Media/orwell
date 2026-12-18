@@ -233,5 +233,9 @@ def test_banner_host_holds_at_most_one_card_structurally():
 # (never the stack's banner shift) can move it. The render proof is the browser smoke's "keeps its place" check.
 def test_dragged_window_offset_is_kept_from_the_no_banner_base():
     js = _read("static", "js", "orwellSlots.js")
-    assert "baseTop - lift + dy" in js, "restackSlot must place a dragged window from the no-banner base."
-    assert "rect.top - (base.top - lift)" in js, "saveDragOffset must measure the offset from the no-banner base."
+    # ORW-1680: the no-banner base is the slot's own anchor (no siblings either), shared by the save and the restack.
+    assert "slotAnchorTop(name, h) + off.dy" in js, "restackSlot must place a dragged window from the no-banner anchor."
+    assert "rect.top - slotAnchorTop(slotName, h)" in js, "saveDragOffset must measure the offset from the same anchor."
+    anchor = js[js.index("function slotAnchorTop("):]
+    anchor = anchor[: anchor.index("\n  }\n")]
+    assert "bannerInset" not in anchor, "the anchor a dragged window is measured from must not include the banner."
