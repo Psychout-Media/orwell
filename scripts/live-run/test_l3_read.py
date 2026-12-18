@@ -310,3 +310,72 @@ def test_orw781_counts_are_reported_and_the_card_stays_a_hand_check(tmp_path):
     rc, rep, out = run(tmp_path, season(tmp_path))
     assert status(rep, "ORW-781") == ["n/a"] and "ORW-781" in [h["card"] for h in rep["handChecks"]]
     assert {"ORW-52", "ORW-1611", "ORW-554", "ORW-1531"} <= {h["card"] for h in rep["handChecks"]}
+
+
+def _commit_season(tmp, n_turns, counters_each):
+    fe = tmp / "fe"
+    fe.mkdir(exist_ok=True)
+    rows = [{"ts": 1_000_000 + i, "session": "s", "turnId": "s#t%d" % i, "sentencesCut": 0, "counters": {"reading-calls": 1, **counters_each(i)}, "beltsFired": {}} for i in range(n_turns)]
+    (fe / "orwell_sync_ledger.json").write_text(json.dumps({"user": rows}))
+    return fe
+
+
+def test_orw1300_wrong_commits_pending_until_the_review_file_then_pass_or_fail(tmp_path):
+    fe = _commit_season(tmp_path, 40, lambda i: {"reading-commit:privacy": 1} if i % 2 else {"reading-commit:act-moveTo": 1, "reading-commit:promise": 1})
+    rc, rep, out = run(tmp_path, fe)
+    g = [x for x in rep["gates"] if x["gate"] == "wrong commits from the reading"][0]
+    assert g["status"] == "PENDING" and "commits 60, sample to review 60" in g["value"] and rc == 0
+    assert g["gate"] in [x["gate"] for x in rep["notMeasured"]]
+    md = (out / "reading-commits.md").read_text()
+    assert "turn s#t1: privacy" in md and "turn s#t0: act-moveTo" in md and "- promise: 20" in md
+    review = tmp_path / "review.json"
+    review.write_text(json.dumps({"reviewed": 60, "wrong": 1}))
+    rc = l3.main(["--fe-data", str(fe), "--out", str(out), "--commit-review", str(review)])
+    g = [x for x in json.loads((out / "l3-report.json").read_text())["gates"] if x["gate"] == "wrong commits from the reading"][0]
+    assert g["status"] == "FAIL" and "commits 60, reviewed 60, wrong 1" in g["value"] and "review.json" in g["value"] and rc == 1  # 1 in 60 is over 1 in 200
+    review.write_text(json.dumps({"reviewed": 60, "wrong": 0}))
+    l3.main(["--fe-data", str(fe), "--out", str(out), "--commit-review", str(review)])
+    assert [x["status"] for x in json.loads((out / "l3-report.json").read_text())["gates"] if x["gate"] == "wrong commits from the reading"] == ["pass"]
+
+
+def test_orw1300_one_wrong_in_two_hundred_passes_and_the_sample_is_a_fixed_stride(tmp_path):
+    ent = [{"turn": "t%d" % i, "kind": "k"} for i in range(450)]
+    s1, s2 = l3.commit_sample(ent), l3.commit_sample(ent)
+    assert len(s1) == 200 and s1 == s2 and s1[0]["turn"] == "t0" and s1[1]["turn"] == "t2" and len({c["turn"] for c in s1}) == 200
+    assert l3.commit_sample(ent[:200]) == ent[:200]
+    rows = [{"turnId": "t%d" % i, "counters": {"reading-commit:alliance": 1}} for i in range(450)]
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"reviewed": 200, "wrong": 1}))
+    assert l3.commit_gate(rows, str(p))[0][0]["status"] == "pass"
+    p.write_text(json.dumps({"reviewed": 200, "wrong": 2}))
+    assert l3.commit_gate(rows, str(p))[0][0]["status"] == "FAIL"
+    p.write_text("not json")
+    assert l3.commit_gate(rows, str(p))[0][0]["status"] == "PENDING"
+    assert l3.commit_gate([{"counters": {}}], None)[0][0]["status"] == "n/a"
+
+
+def _archive(tmp, rows):
+    p = tmp / "llm-io.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in rows))
+    return str(p)
+
+
+def test_orw1248_deciding_calls_at_temperature_zero_list_the_ones_that_are_not(tmp_path):
+    ok = [{"kind": "tool-call", "callSite": "reading-call", "request": {"temperature": 0.0}}, {"kind": "call", "callSite": "faithfulness", "request": {"temperature": 0}},
+          {"kind": "stream", "callSite": "agent_loop.run", "request": {"temperature": 0.9}}]  # narration is not a deciding call
+    g = l3.temperature_gates(_archive(tmp_path, ok))
+    assert [x["status"] for x in g] == ["pass", "pass", "pass"] and g[-1]["value"] == "none off 0"
+    bad = ok + [{"kind": "tool-call", "callSite": "reading-call", "request": {"temperature": 0.3}}, {"kind": "call", "callSite": "plan-commit", "request": {"temperature": None}}]
+    g = l3.temperature_gates(_archive(tmp_path, bad))
+    assert g[-1]["status"] == "FAIL" and "off 0: plan-commit, reading-call" in g[-1]["value"]
+    assert [x["value"] for x in g if x["gate"] == "temperature 0: reading-call"] == ["1 at 0, 1 at 0.3"]
+    assert l3.temperature_gates(None)[0]["status"] == "n/a" and l3.temperature_gates(_archive(tmp_path, [{"kind": "call", "request": {"temperature": 0}}]))[0]["status"] == "n/a"
+
+
+def test_tc015_class_shares_are_read_against_95_and_uncounted_classes_say_so(tmp_path):
+    rows = [{"counters": {"canon-recorded": 19, "canon-refused": 1, "scene-record:model": 9, "scene-record:asked": 1, "scene-record:recorded": 0}}]
+    g = {x["card"]: x for x in l3.tc015_gates(rows)}
+    assert g["ORW-1311"]["status"] == "pass" and g["ORW-1311"]["value"].startswith("19 of 20 (95.0%)")
+    assert g["ORW-1314"]["status"] == "FAIL" and g["ORW-1314"]["value"].startswith("9 of 10 (90.0%)")
+    assert [g[c]["status"] for c in ("ORW-1250", "ORW-1312", "ORW-1313")] == ["n/a"] * 3
+    assert l3.tc015_gates([{"counters": {}}])[1]["status"] == "n/a"

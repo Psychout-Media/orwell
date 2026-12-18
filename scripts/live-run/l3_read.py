@@ -44,6 +44,13 @@ CACHE_BASELINE = {"faith": 0.142, "condense": 0.0}  # ORW-1590: the 12-08 hit ra
 MIN_SITE_CALLS = 20
 TOKEN_REPORT_TOLERANCE = 0.05  # ORW-554: the report within 5% of the provider's counts
 LOOKS_FAILED_MAX, LOOKS_FALLBACK_MAX = 5, 3  # ORW-1215: look-check failures under 5, fallbacks under 3 for a cast of 15
+COMMIT_SAMPLE_MAX = 200       # ORW-1300 criterion 3: a hand review of all commits, or of 200 when there are more
+WRONG_COMMIT_MAX = 1.0 / 200  # ... at most 1 wrong in 200
+COMMIT_REVIEW_FILE = "commit-review.json"  # hand-filled by the reviewer: {"reviewed": M, "wrong": W}
+TC015_MIN = 0.95              # ORW-1250 / 1311 / 1312 / 1313 / 1314: each class's share of recorded facts kept
+# The deciding calls (forced tool choice or temperature 0), by the call-site name the model-call archive carries (ORW-1248 / 1672: every one goes out at temperature 0).
+DECIDING_SITES = ("reading-call", "reading-confirm", "plan-commit", "act-first", "toasts-shown", "canon-judge", "persona-judge", "narration-time-judge",
+                  "speech-clock-judge", "texture-recorder", "faithfulness", "room-canon", "open-ledger")
 LOOP_LAG_FRAMES = ("setting_room_conflict", "_connect_stdio")  # ORW-1493
 
 
@@ -392,6 +399,113 @@ def log_gates(path: str | None, r: dict, rows: list) -> list[dict]:
     return out
 
 
+def commit_entries(rows: list) -> list[dict]:
+    """ORW-1300 criterion 3: every kind the reading committed, with its turn id, from the ledger's ``reading-commit:<kind>`` counters (a count of n is n entries)."""
+    out: list[dict] = []
+    for e in rows:
+        c = e.get("counters")
+        if not isinstance(c, dict):
+            continue
+        for k in sorted(c):
+            if str(k).startswith("reading-commit:") and isinstance(c[k], int) and not isinstance(c[k], bool) and c[k] > 0:
+                out += [{"turn": str(e.get("turnId") or e.get("ts") or ""), "kind": str(k)[len("reading-commit:"):]} for _ in range(c[k])]
+    return out
+
+
+def commit_sample(entries: list[dict]) -> list[dict]:
+    """Every commit when there are 200 or fewer; otherwise 200 at an even fixed stride (no randomness, so a re-read picks the same ones)."""
+    n = len(entries)
+    if n <= COMMIT_SAMPLE_MAX:
+        return list(entries)
+    return [entries[i * n // COMMIT_SAMPLE_MAX] for i in range(COMMIT_SAMPLE_MAX)]
+
+
+def commit_gate(rows: list, review_path: str | None) -> tuple[list[dict], list[dict]]:
+    """The ORW-1300 criterion 3 gate. Returns (gates, sample). PENDING until the reviewer's file exists; FAIL when wrong/reviewed exceeds 1 in 200."""
+    bar = "at most 1 wrong in 200, from a hand review of all commits (or of 200 if more); a wrong commit is a write the player's own message plainly did not ask for"
+    entries = commit_entries(rows)
+    sample = commit_sample(entries)
+    name = "wrong commits from the reading"
+    if not entries:
+        return [_gate("ORW-1300", name, None, "no reading-commit counter in the ledger (the season made none, or predates the counter)", bar)], sample
+    where = review_path or COMMIT_REVIEW_FILE
+    if not review_path or not os.path.exists(review_path):
+        g = _gate("ORW-1300", name, None, 'commits %d, sample to review %d, wrong ? (PENDING: hand-enter {"reviewed": M, "wrong": W} in %s)' % (len(entries), len(sample), where), bar)
+        return [{**g, "status": "PENDING"}], sample
+    try:
+        d = json.load(open(review_path))
+        m, w = d["reviewed"], d["wrong"]
+        if not all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in (m, w)) or m <= 0 or w > m:
+            raise ValueError("bad numbers")
+    except (OSError, ValueError, KeyError, TypeError):
+        g = _gate("ORW-1300", name, None, 'commits %d: %s is not readable as {"reviewed": M>0, "wrong": W<=M} (PENDING)' % (len(entries), where), bar)
+        return [{**g, "status": "PENDING"}], sample
+    rate = w / m
+    short = m < len(sample)
+    return [_gate("ORW-1300", name, rate <= WRONG_COMMIT_MAX and not short,
+                  "commits %d, reviewed %d, wrong %d (hand-entered in %s), rate %s%s" % (len(entries), m, w, where, _pct(rate),
+                                                                                      "; reviewed fewer than the sample of %d" % len(sample) if short else ""), bar)], sample
+
+
+def render_commits(entries: list[dict], sample: list[dict]) -> str:
+    L = ["# Reading commits (ORW-1300 criterion 3)", "",
+         "Every kind the reading committed, with its turn id. Review the sample against the player's own message in the transcript: a commit is WRONG when it is an engine write "
+         "the message plainly did not ask for (wrong kind, wrong target or wrong room). Then write `{\"reviewed\": M, \"wrong\": W}` in `%s` and re-read the season." % COMMIT_REVIEW_FILE, "",
+         "Commits: %d. Sample for the hand review: %d (all when 200 or fewer, else an even stride)." % (len(entries), len(sample)), "", "## Sample", ""]
+    L += ["%d. turn %s: %s" % (i + 1, c["turn"], c["kind"]) for i, c in enumerate(sample)] or ["- none"]
+    kinds: dict[str, int] = {}
+    for c in entries:
+        kinds[c["kind"]] = kinds.get(c["kind"], 0) + 1
+    L += ["", "## Every committed kind (counts)", ""] + ["- %s: %d" % kv for kv in sorted(kinds.items())]
+    return "\n".join(L) + "\n"
+
+
+def temperature_gates(path: str | None) -> list[dict]:
+    """ORW-1248 / ORW-1672: for each deciding call site the model-call archive names, did every call go out at temperature 0. Numbers and site names only."""
+    bar = "every deciding call at temperature 0"
+    if not path or not os.path.exists(path):
+        return [_gate("ORW-1248", "deciding calls at temperature 0", None, "no model-call archive given", bar)]
+    per: dict[str, dict[str, int]] = {}
+    for j in _read_jsonl(path):
+        req = j.get("request") if isinstance(j.get("request"), dict) else {}
+        site = str(j.get("callSite") or "")
+        if not (site in DECIDING_SITES or (j.get("kind") == "tool-call" and site)):
+            continue
+        t = req.get("temperature", j.get("temperature"))
+        key = "0" if _num(t) and t == 0 else ("not sent" if t is None else ("%g" % t if _num(t) else "?"))
+        d = per.setdefault(site, {})
+        d[key] = d.get(key, 0) + 1
+    if not per:
+        return [_gate("ORW-1248", "deciding calls at temperature 0", None, "no archived call carries a deciding call-site name (an archive from before the callSite field)", bar)]
+    out = []
+    bad = []
+    for site in sorted(per):
+        d = per[site]
+        ok = set(d) == {"0"}
+        if not ok:
+            bad.append(site)
+        out.append(_gate("ORW-1248", "temperature 0: " + site, ok, ", ".join("%d at %s" % (v, k) for k, v in sorted(d.items())), bar))
+    unseen = [x for x in DECIDING_SITES if x not in per]
+    out.append(_gate("ORW-1672", "every deciding call at temperature 0", not bad, "none off 0" if not bad else "off 0: " + ", ".join(bad),
+                     bar + (" (no archived call from: %s)" % ", ".join(unseen) if unseen else "")))
+    return out
+
+
+def tc015_gates(rows: list) -> list[dict]:
+    """TC-0.15: each class's share of its recorded facts kept, against the cards' >= 95%. Only the classes the front end counts are measured, by the same counters the post-playtest readout
+    uses (``canon-recorded`` / ``canon-refused`` for room details, ``scene-record:*`` for social scenes); a class nothing counts says so (n/a), never a pass."""
+    def share(card: str, name: str, kept: int, tried: int, note: str) -> dict:
+        return _gate(card, name, None if not tried else kept / tried >= TC015_MIN, "%d of %d (%s) %s" % (kept, tried, _pct(kept / tried if tried else None), note), ">= 95%")
+    ok, no = _counter_total(rows, "canon-recorded"), _counter_total(rows, "canon-refused")
+    sm, sa, sr = _counter_total(rows, "scene-record:model"), _counter_total(rows, "scene-record:asked"), _counter_total(rows, "scene-record:recorded")
+    nothing = "not counted: no ledger counter exists for this class yet"
+    return [_gate("ORW-1250", "TC-0.15 facts recorded (all classes)", None, nothing + " (the readout says the share of facts the story introduced is not listed anywhere, ORW-1274)", ">= 95%"),
+            share("ORW-1311", "TC-0.15 class b: room details recorded", ok, ok + no, "(tried records that were kept)"),
+            _gate("ORW-1312", "TC-0.15 class c: life statements recorded", None, nothing, ">= 95%"),
+            _gate("ORW-1313", "TC-0.15 class d: invitations and assurances recorded", None, nothing, ">= 95%"),
+            share("ORW-1314", "TC-0.15 class e: social scenes recorded", sm + sr, sm + sa, "(recorded by the storyteller or the backstop, over those plus the backstop's asks)")]
+
+
 # Cards whose owed number is only half of the check: they stay listed as hand checks even when a gate above passes.
 HAND_ALSO = {"ORW-781": "a told claim reaches the engine and a question is never logged as a claim: read the player's claims in the transcript against the engine's record (the ledger counts promises recorded from the reading, not the wrong ones)",
              "ORW-52": "a houseguest voices the player's own words back and 'who told you?' answers consistently: read the played transcript",
@@ -547,7 +661,9 @@ def build(args: argparse.Namespace) -> tuple[dict, int]:
     r = acc.report_from_rows(rows, None, ttfw if os.path.exists(ttfw) else None)
     gates = (ledger_gates(r, rows) + llm_io_gates(args.llm_io) + what_fired_gates(args.what_fired) + wait_gates(rows, ttfw) + token_ledger_gates(args.fe_data, args.llm_io)
              + log_gates(args.fe_log, r, rows) + told_claim_gate(rows))
-    measured = {g["card"] for g in gates if g["status"] != "n/a"}
+    cg, sample = commit_gate(rows, args.commit_review or os.path.join(args.out, COMMIT_REVIEW_FILE))
+    gates += cg + temperature_gates(args.llm_io) + tc015_gates(rows)
+    measured = {g["card"] for g in gates if g["status"] not in ("n/a", "PENDING")}
     cards = parse_cards(args.cards)
     hand = [{"card": c, "text": t} for c, t in cards if c not in measured and c not in HAND_ALSO]
     hand += [{"card": c, "text": "the number above is half of it: " + t} for c, t in HAND_ALSO.items()]
@@ -562,7 +678,8 @@ def build(args: argparse.Namespace) -> tuple[dict, int]:
         hand = [h for h in hand if h["card"] != "ORW-796"] + [{"card": "ORW-796", "text": "evicted %s, exit-interview cards %d, spectator-choice cards %d, double-advance turns %d (%s)" % ("y" if el["evicted"] else "n", el["cards"]["exit-interview"], el["cards"]["spectator-choice"], len(el["doubleAdvanceTurns"]), "ok" if el["ok"] else "LOOK")}]
     else:
         el = None
-    rep = {"turns": r["turns"], "gates": gates, "handChecks": hand, "failed": [g for g in gates if g["status"] == "FAIL"], "notMeasured": [g for g in gates if g["status"] == "n/a"],
+    rep = {"turns": r["turns"], "gates": gates, "handChecks": hand, "failed": [g for g in gates if g["status"] == "FAIL"], "notMeasured": [g for g in gates if g["status"] in ("n/a", "PENDING")],
+           "_commits": commit_entries(rows), "_commitSample": sample,
            "touchProbe": {"played": tp["found"]}, "allianceProbe": dict(ap_), **({"evictionLeg": el} if el else {}), "_touch": tp, "counters": {"belts": {b: _belt_total(rows, b) for b in sorted({k for e in rows if isinstance(e.get("beltsFired"), dict) for k in e["beltsFired"]})},
                         "softFails": _counters_like(rows, r"soft-?fail|dropped-fold|utility-unresolved|ack-timeout")}}
     return rep, (1 if rep["failed"] else 0)
@@ -591,6 +708,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--fe-log", help="the front end's log file for the season (the rig writes it as <run>/fe.log): one-check timings, loop-lag lines, casting look-check counts")
     ap.add_argument("--cards")
     ap.add_argument("--turns", help="the run's turns.jsonl (live_week.py), read for the ORW-900 flirt-then-touch turns")
+    ap.add_argument("--commit-review", help='the reviewer\'s hand-filled {"reviewed": M, "wrong": W} for the reading\'s commits (default <out>/%s); the gate reads PENDING until it exists' % COMMIT_REVIEW_FILE)
     ap.add_argument("--eviction-leg", action="store_true", help="ORW-796: the season ran with live_week.py --eviction-leg; print the eviction read even if no exit card was seen")
     ap.add_argument("--session")
     ap.add_argument("--out", required=True)
@@ -601,6 +719,8 @@ def main(argv: list[str]) -> int:
         print("L3 READ COULD-NOT-RUN: %s" % rep["error"])
         return 2
     tp = rep.pop("_touch", {"found": False})
+    commits, csample = rep.pop("_commits"), rep.pop("_commitSample")
+    open(os.path.join(a.out, "reading-commits.md"), "w").write(render_commits(commits, csample))   # the hand-review list: kinds and turn ids only
     if a.turns:
         open(os.path.join(a.out, "touch-read.md"), "w").write(render_touch(tp))   # the played text stays out of the JSON report
     open(os.path.join(a.out, "l3-report.json"), "w").write(json.dumps(rep, indent=1))
