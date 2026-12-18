@@ -62,7 +62,9 @@ const memo = new Map<number, Promise<Run>>();
 const seedRun = (seed: number): Promise<Run> => { let p = memo.get(seed); if (!p) { p = play(seed, { flagOn: true, messages: 900, stopOnTold: true }); memo.set(seed, p); } return p; };
 
 describe("ORW-767: a couple is told, through a played game", () => {
-  for (const seed of SEEDS.slice(0, 2)) it(`seed ${seed} plays (stopping at the first couple told to the player)`, async () => { const r = await seedRun(seed); expect(r.seed).toBe(seed); }, 300_000);
+  // ORW-1681: only the first seed is played ahead in its own test. Pre-playing the second as well (slice(0, 2)) played seed 12 in full even when seed 11 already told the player a couple, which is
+  // what happens (the aggregate stops at 11), so that game was thrown away; the aggregate below still plays 12 and on, in order, whenever an earlier seed does not tell.
+  for (const seed of SEEDS.slice(0, 1)) it(`seed ${seed} plays (stopping at the first couple told to the player)`, async () => { const r = await seedRun(seed); expect(r.seed).toBe(seed); }, 300_000);
   it("houseguests who saw a romance scene hold the pair, and a pair is told to the player as a belief with a source", async () => {
     let found: Run | undefined;
     const tried: string[] = [];

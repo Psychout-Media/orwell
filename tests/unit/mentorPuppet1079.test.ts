@@ -101,8 +101,11 @@ describe("ORW-1079 in a played season (the real decision path)", () => {
 
   it("steering is recorded from real ballots and leads real votes (the flag-off half is in mentorPuppet1079Off.test.ts)", () => {
     const on = playedGame({ seed: 3, user: "mp1079-on" });
-    on.playToCrown();
-    const liveOn = (on.s as unknown as { live: { steering?: { marks: Record<string, boolean[]> }; decisionWhy?: Why[] } }).live;
+    const liveOf = () => (on.s as unknown as { live: { steering?: { marks: Record<string, boolean[]> }; decisionWhy?: Why[] } }).live;
+    // ORW-1681: both claims below are "at least one", so the season is played until they first hold (a few weeks in on this seed), not on to the crown (~2,000 more
+    // turns that could only add to both counts). Same seed, same decision path, same assertions; never reaching them before the crown still fails (NotReached).
+    on.playUntil(() => Object.keys(liveOf().steering?.marks ?? {}).length > 0 && steerDecided(liveOf().decisionWhy ?? []) > 0, 20_000, "a steered vote");
+    const liveOn = liveOf();
     expect(Object.keys(liveOn.steering?.marks ?? {}).length, "the steering record read the season's ballots").toBeGreaterThan(0);
     expect(steerDecided(liveOn.decisionWhy ?? []), "a mentor or puppet-master leaned at least one real vote").toBeGreaterThan(0);
   }, 900_000);

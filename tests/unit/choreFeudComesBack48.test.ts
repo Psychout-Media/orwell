@@ -4,12 +4,35 @@ import { playMixGame } from "../support/houseMixDriver";
 /** ORW-48 slice 1: a quarrel over chores is remembered by the pair, who come back to it; "again" is said only of one the player saw before. Played seasons, roles only. */
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** One played season and what the player knew of each pair's routines at the step its blow-up was first seen (not the final knowledge). */
+interface Season { sess: Any; knownAtBlowup: Record<string, string[]> }
+const knownNow = (s: Any, key: string): string[] => key.split("|").flatMap((id) => (s.live.routines?.[id] ?? []).filter((x: Any) => x.gist && (s.live.routineSightings?.[id]?.[`${x.slot}:${x.place}:${x.action}`]?.length ?? 0) >= 3).map((x: Any) => x.gist as string));
+// ORW-1681: a seed's season is played once per file and read by both tests (the same seed, sandbox name and driver options play the same game; both reads are read-only).
+const memo = new Map<number, Promise<Season>>();
+const season = (seed: number): Promise<Season> => {
+  let p = memo.get(seed);
+  if (!p) {
+    p = (async () => {
+      let sess: Any;
+      const knownAtBlowup: Record<string, string[]> = {};
+      await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 8, onStep: (s: Any) => {
+        sess = s;
+        for (const [key, r] of Object.entries((s.live.choreFeuds ?? {}) as Record<string, { blown?: true }>)) if (r.blown && !knownAtBlowup[key]) knownAtBlowup[key] = knownNow(s, key);
+      } });
+      return { sess, knownAtBlowup };
+    })();
+    memo.set(seed, p);
+  }
+  return p;
+};
+
 describe("a chore quarrel comes back (ORW-48)", () => {
   it("the pair's record grows with repeats, and the player is told 'again' only after seeing one", async () => {
     let repeats = 0;
-    for (const seed of [8, 11]) {
-      let sess: Any;
-      await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 8, onStep: (s) => { sess = s; } });
+    // ORW-1681: seeds 2 and 8 (was 8 and 11). Seed 2 is the season the second test plays anyway, and it is the one of the three where an "again" line is said at all (1 line, 5 seen quarrels;
+    // 8 and 11 say none), so the bound below is tested, not vacuous. Seed 8 kept for a second season. Seed 11 hit the same branches as 8 (quarrels recorded, repeats, 0 "again" lines) and is dropped.
+    for (const seed of [2, 8]) {
+      const { sess } = await season(seed);
       const recs = Object.values((sess.live.choreFeuds ?? {}) as Record<string, { n: number; seen: number }>);
       expect(recs.length, `seed ${seed}: quarrels are recorded`).toBeGreaterThan(0);
       repeats += recs.filter((r) => r.n >= 2).length;
@@ -22,14 +45,7 @@ describe("a chore quarrel comes back (ORW-48)", () => {
   it("a repeat is about the same thing, and a pair's third quarrel is heard through the house, once", async () => {
     let blown = 0, repeated = 0;
     for (let seed = 2 /* ORW-1693: scene tales moved the seeded games; seed 1 now has one blow-up heard by a single houseguest (3 witnesses), seed 2 is the first whose every blow-up is far more than the pair (scan 1-12, 2026-12-18) */; seed <= 14 && !(blown && repeated); seed++) {
-      let sess: Any;
-      // what the player knew of each pair's routines at the step the blow-up was first seen (not the final knowledge)
-      const knownAtBlowup: Record<string, string[]> = {};
-      const knownNow = (s: Any, key: string): string[] => key.split("|").flatMap((id) => (s.live.routines?.[id] ?? []).filter((x: Any) => x.gist && (s.live.routineSightings?.[id]?.[`${x.slot}:${x.place}:${x.action}`]?.length ?? 0) >= 3).map((x: Any) => x.gist as string));
-      await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 8, onStep: (s: Any) => {
-        sess = s;
-        for (const [key, r] of Object.entries((s.live.choreFeuds ?? {}) as Record<string, { blown?: true }>)) if (r.blown && !knownAtBlowup[key]) knownAtBlowup[key] = knownNow(s, key);
-      } });
+      const { sess, knownAtBlowup } = await season(seed);
       const events = sess.record.events() as Any[];
       for (const [key, r] of Object.entries((sess.live.choreFeuds ?? {}) as Record<string, { n: number; subject?: string; blown?: true }>)) {
         expect(r.subject, `seed ${seed}: every quarrel has a subject`).toBeTruthy();
