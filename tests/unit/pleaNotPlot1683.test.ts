@@ -30,6 +30,14 @@ async function house(tag: string) {
     }
     return held();
   };
+  /** ORW-1696: the same twelve strategy scenes, but recorded through the player's real `recordInteraction` (the scene's `about` is derived by the engine, never set by hand). */
+  const talkRecorded = async (to: EntityId, named?: EntityId): Promise<number> => {
+    for (let i = 0; i < 12; i++) {
+      await mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, to], kind: "strategy", content: `a talk ${i}`,
+        ...(named ? { consequence: { aboutEdges: [{ holder: to, about: named, direction: "more-threatened" }] } } : {}) });
+    }
+    return held();
+  };
   /** Twelve pitched deals to different houseguests, through the player channel. */
   const pitch = async (): Promise<number> => {
     for (const to of session.livingIds().filter((id) => id !== PLAYER).slice(0, 12)) await mcp.callTool("makeDeal", { with: to, kind: "final-two", terms: "look after me" });
@@ -47,7 +55,7 @@ async function house(tag: string) {
     for (const to of session.livingIds().filter((id) => id !== PLAYER).slice(0, 12)) await mcp.callTool("makeDeal", { with: to, ...PACKAGE });
     return held();
   };
-  return { live: session.live, hoh, voter, third, talk, pitch, pitched, pitchPackages };
+  return { live: session.live, hoh, voter, third, talk, talkRecorded, pitch, pitched, pitchPackages };
 }
 
 describe("ORW-1683 - a plea to stay is not plotting", () => {
@@ -90,5 +98,18 @@ describe("ORW-1683 - a plea to stay is not plotting", () => {
     const h = await house("bundles");
     Object.assign(h.live, { hoh: h.hoh, nominees: undefined, beat: "nominations" });
     expect(await h.pitchPackages()).toBeGreaterThan(0);
+  });
+  it("ORW-1696: through the real recordInteraction, a nominee's plea leaves no tale, and the same scene off the block does", async () => {
+    const block = await house("rec-block");
+    Object.assign(block.live, { hoh: block.hoh, nominees: [PLAYER, block.third], beat: "eviction" });
+    expect(await block.talkRecorded(block.voter)).toBe(0);
+    const free = await house("rec-free");
+    Object.assign(free.live, { hoh: free.hoh, nominees: undefined, beat: "nominations" });
+    expect(await free.talkRecorded(free.voter), "the recorded path does reach the house").toBeGreaterThan(0);
+  });
+  it("ORW-1696: through the real recordInteraction, naming a target while on the block is scheming", async () => {
+    const h = await house("rec-target");
+    Object.assign(h.live, { hoh: h.hoh, nominees: [PLAYER, h.third], beat: "eviction" });
+    expect(await h.talkRecorded(h.voter, h.third)).toBeGreaterThan(0);
   });
 });
