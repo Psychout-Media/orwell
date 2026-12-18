@@ -836,7 +836,14 @@ export class Orchestrator {
         }
         return false;
       };
-      const sanctioned = (c: string): boolean => playerFacts.some((f) => f.includes(c)) || saidFirst(c);
+      // ORW-1701: a hidden record and a shown record of the SAME event (same type, same initiator, same words) are one happening told twice, whichever was written first (the HOH-room snub line is recorded for the house and
+      // again with the player in the room). Order does not make that a leak. Identity is the whole of (type, initiator, content): a hidden line that merely shares words with a shown line of another type or another
+      // speaker is still a leak, and a hidden line with no shown copy at all still is. Only the flagged contents are looked up (rare), so this adds nothing to the sweep.
+      const shownCopy = (c: string): boolean => {
+        const hiddenOnes = candidate.events.filter((e) => e.hidden && e.content === c);
+        return hiddenOnes.length > 0 && hiddenOnes.every((h) => candidate.events.some((v) => !v.hidden && v.witnessSet.includes(PLAYER) && v.type === h.type && v.initiator === h.initiator && v.content === h.content));
+      };
+      const sanctioned = (c: string): boolean => playerFacts.some((f) => f.includes(c)) || saidFirst(c) || shownCopy(c);
       // ORW-832: one pass over the view for every hidden line at once (was one `view.includes` scan per line: hidden x view, both growing with the season); the same verdict.
       if ((hidden.length <= 12 ? hidden.filter((c) => c && view.includes(c)) : [...patternsFoundIn(view, hidden)]).some((c) => !sanctioned(c))) faults.push({ when, kind: "vault-leak" });
     }

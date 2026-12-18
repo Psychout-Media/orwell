@@ -353,6 +353,22 @@ describe("R3 — the Vault-leak sweep scans the DELTA hidden contents, and stays
     }
   });
 
+  it("ORW-1701: a hidden record and a shown record of the SAME event (type, initiator, words) are no leak in either order; a mere look-alike still is", () => {
+    const { reg, orch, U } = liveRig(13);
+    const sb = reg.sandboxFor(U);
+    const baseline = reg.snapshot(U);
+    const leaks = (): boolean => orch.checkpoint(baseline, reg.snapshot(U), sb, "player-turn", { trustEventPrefix: false }).some((f) => f.kind === "vault-leak");
+    // The HOH-room case: the house line is written hidden first, the same event is shown later with the player in the room.
+    sb.engine.events.record({ id: "snub:h", ts: 1, type: "hoh-room", initiator: npc(1), witnessSet: [npc(1), npc(2), npc(3)], hidden: true, content: "a houseguest did not come up to the head of household's room SNUB-SENTINEL" });
+    expect(leaks(), "hidden alone, in no player view").toBe(false);
+    sb.engine.events.record({ id: "snub:v", ts: 2, type: "hoh-room", initiator: npc(1), witnessSet: [PLAYER, npc(1), npc(2)], hidden: false, content: "a houseguest did not come up to the head of household's room SNUB-SENTINEL" });
+    expect(leaks(), "shown after the hidden twin: the same event").toBe(false);
+    // A real hidden line: the same words shown by ANOTHER type or ANOTHER speaker is not the same event.
+    sb.engine.events.record({ id: "real:h", ts: 3, type: "conversation", initiator: npc(2), witnessSet: [npc(2), npc(3)], hidden: true, content: "a scheme REAL-SENTINEL" });
+    sb.engine.events.record({ id: "real:v", ts: 4, type: "house-event", initiator: npc(2), witnessSet: [PLAYER, npc(2)], hidden: false, content: "a scheme REAL-SENTINEL" });
+    expect(leaks(), "a real hidden line surfacing in another event's words").toBe(true);
+  });
+
   it("the delta sweep scans only the NEW hidden contents, not the whole hidden history", () => {
     const { reg, orch, U } = liveRig(21);
     const sb = reg.sandboxFor(U);
