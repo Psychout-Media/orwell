@@ -28,6 +28,7 @@ FOOTER_ACTION = ".msg-footer button"
 _T0 = [0.0]
 _STACK: dict = {}
 _LAPS: list = []
+_CONSOLE: list = []
 
 
 def _lap(what):
@@ -45,7 +46,10 @@ def _diag(page):
     """What the page and the stub look like at a stall: the outbox, the stream flag, the last bubbles and the stub's own request tail."""
     try:
         pg = page.evaluate(
-            """() => ({online: navigator.onLine, composer: (document.querySelector('#message')||{}).value, stream: !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream()),
+            """() => ({online: navigator.onLine, composer: (document.querySelector('#message')||{}).value, cdis: (document.querySelector('#message')||{}).disabled, ro: (document.querySelector('#message')||{}).readOnly,
+              active: (document.activeElement && (document.activeElement.id || document.activeElement.tagName)), sendMode: (document.querySelector('.send-btn')||{dataset:{}}).dataset.mode, bodyCls: document.body.className.slice(0, 120),
+              atComposer: (() => { const m = document.querySelector('#message'); if (!m) return null; const r = m.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return t && (t.id || t.className || t.tagName); })(),
+              ws: window.OrwellWs ? [window.OrwellWs.mode && window.OrwellWs.mode(), window.OrwellWs.lastFallback && window.OrwellWs.lastFallback()] : null, gate: !!(window._orwellChatGate && window._orwellChatGate.blocked && window._orwellChatGate.blocked()), outboxN: (window.chatModule && window.chatModule._sendOutbox || []).length, stream: !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream()),
               outbox: Object.keys(sessionStorage).filter(k => /outbox|queue|pending/i.test(k)).map(k => k + '=' + String(sessionStorage.getItem(k)).slice(0, 160)),
               last: Array.from(document.querySelectorAll('#chat-history .msg')).slice(-3).map(e => e.className.replace(/\\s+/g, '.') + ':' + (e.textContent||'').replace(/\\s+/g, ' ').slice(0, 50))})""")
     except Exception as e:  # noqa: BLE001
@@ -60,7 +64,7 @@ def _diag(page):
             tail = [ln.strip()[:170] for ln in fh.read().splitlines() if "agent-run" in ln or "queued" in ln or "ORW-1222" in ln or "house-entry" in ln or "authoring" in ln.lower()][-14:]
     except Exception as e:  # noqa: BLE001
         tail = [f"fe log unreadable: {e}"]
-    return f"{pg} | {st} | fe-log agent-run tail={tail}"
+    return f"{pg} | {st} | console={_CONSOLE[-12:]} | fe-log agent-run tail={tail}"
 
 
 def _launch(pw):
@@ -82,6 +86,9 @@ def _count_containing(page, selector, needle):
 
 def _open(browser, stack, ctx=None):
     page = (ctx or browser.new_context()).new_page()
+    _CONSOLE.clear()
+    page.on("console", lambda m: _CONSOLE.append(f"{m.type}: {m.text[:160]}"))
+    page.on("pageerror", lambda e: _CONSOLE.append(f"pageerror: {str(e)[:200]}"))
     page.goto(stack["fe"] + "/", wait_until="load")
     # ORW-865: a loaded runner (a merge-queue run with the browser shards side by side) did not enable the composer within 20 s; the same test then passed on its rerun. It is a signal wait, so a longer
     # cap costs a passing run nothing and only a page that never enables still fails (after 60 s, not 20 s).

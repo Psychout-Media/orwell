@@ -40,6 +40,7 @@
   var API_BASE = window.API_BASE || "";
   var PROTOCOL = 1;
   var HELLO_TIMEOUT_MS = 3000;   // ~3s to first `ack` (§6 negotiation)
+  var CONNECT_MAX_MS = 20000;   // ORW-721: a first-connect socket still CONNECTING (not yet open) in the game build waits this long before it is called a blocked network: a loaded box can take longer than 3 s to accept the upgrade
   var HELLO_SILENT_MAX_MS = 60000;   // ORW-1587: a first-connect socket that OPENED waits for its hello answer while frames still arrive (the server pings every 20 s); this long with no frame at all = no answer
   var RECONNECT_BASE_MS = 500;
   var RECONNECT_MAX_MS = 15000;
@@ -985,6 +986,10 @@
         if (_now() - _lastFrameAt < HELLO_SILENT_MAX_MS) { _helloTimer = setTimeout(onHelloTimeout, 250); return; }
         try { sock.close(); } catch (_) {} _goFallback("no-answer"); return;
       }
+      // ORW-721: the socket has not even OPENED after 3 s. On a loaded server (a busy box, a CI runner under load) the upgrade is only slow: the old verdict ("proxy", permanent) left the
+      // game build with no transport for the rest of the page load, so every send was refused and its line bounced back into the box. A first connect waits up to CONNECT_MAX_MS for the
+      // open (an immediate refusal or close still reaches onclose at once); a send riding the wait keeps its line queued (isConnecting). Only a socket still not open after that is a blocked network.
+      if (!_everLive && _gameBuild() && _sock === sock && sock.readyState === 0 && _now() - _connectStartedAt < CONNECT_MAX_MS) { _helloTimer = setTimeout(onHelloTimeout, 250); return; }
       // ORW-308: a RECONNECT whose hello is unanswered is a flaky link, not a blocked proxy: close and let onclose schedule the retry.
       if (_everLive && _gameBuild()) { try { sock.close(); } catch (_) {} if (_sock === sock) _onSocketGone(sock); return; }
       try { sock.close(); } catch (_) {} _goFallback("proxy");

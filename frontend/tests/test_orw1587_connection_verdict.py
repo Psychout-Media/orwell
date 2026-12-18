@@ -78,7 +78,10 @@ const blocked = (events) => events.filter((e) => e.type === "orwell:ws-blocked")
   {
     const { WS, events } = boot();
     advance(3100);
-    assert(WS.mode() === "fallback", "a socket that never opened falls back at 3 s, got " + WS.mode());
+    assert(WS.mode() === "negotiating" && WS.isConnecting(), "ORW-721: a socket still connecting at 3 s is a slow server, not a blocked network, got " + WS.mode());
+    assert(blocked(events).length === 0, "ORW-721: no blocked announcement while the connect is only slow");
+    advance(17000);
+    assert(WS.mode() === "fallback", "a socket that never opened falls back at 20 s, got " + WS.mode());
     assert(WS.lastFallback().kind === "blocked", "never opened => blocked, got " + JSON.stringify(WS.lastFallback()));
     assert(blocked(events).length === 1 && blocked(events)[0].detail.opened === false, "the banner is told the socket never opened");
   }
