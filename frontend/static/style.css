@@ -22034,35 +22034,7 @@ body.glass-full .chat-input-bar::before {
   padding: 0 .9rem calc(.9rem + env(safe-area-inset-bottom, 0px));
 }
 
-/* ANCHORED (non-modal action-sheet) — the decision card lives here. */
-.ow-sheet.ow-sheet-anchored {
-  position: relative; left: auto; bottom: auto; transform: none;
-  width: 100%; max-width: min(760px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px))); margin: 0 auto var(--space-2, .45rem);
-  height: auto !important; z-index: auto; pointer-events: auto;
-  /* #1245 (VIS-1): this sheet mounts as a flex ITEM of #on-notice-zone (orwellNotice.js), a
-     max-height-capped flex column with its OWN overflow-y:auto scroll. A flex item's automatic
-     minimum main size is its content size UNLESS the item itself sets overflow != visible — this
-     sheet does (overflow:hidden, for the rounded-corner clip), so its floor silently collapsed to
-     0 and the zone's flex-shrink:1 default squeezed it down to fit the zone's cap instead of
-     letting the ZONE scroll to reveal the full sheet. On phone-390 during a comp-round beat that
-     visibly guillotined the card's own footer/Confirm button with no scrollbar to reach it (the
-     0113 harness geometry gate, VIS-1: el bottom exceeded the sheet's own clipped box by
-     10-45px). flex-shrink:0 keeps the sheet at its natural (content-capped-by-its-OWN
-     .ow-sheet-body max-height:60vh) height regardless of the zone's tighter cap — the zone scrolls
-     around the whole sheet instead of crushing it, so Confirm is ALWAYS reachable (M1-4's
-     invariant). No-op wherever the sheet isn't inside a shrinking flex ancestor (the desktop/
-     tablet fallback-host cases), so this cannot regress the non-mobile layout. */
-  flex-shrink: 0;
-  border-radius: var(--ow-glass-radius-inner, 14px);
-  border: 1px solid var(--accent, var(--red, #e06c75));
-  border-bottom: 1px solid var(--accent, var(--red, #e06c75));
-  box-shadow: var(--win-shadow, 0 8px 32px rgba(0, 0, 0, .45));
-}
-.ow-sheet.ow-sheet-anchored .ow-sheet-grabber { min-height: 18px; padding-top: 6px; cursor: default; }
-.ow-sheet.ow-sheet-anchored .ow-sheet-grabber::after { display: none; }  /* not draggable */
-.ow-sheet.ow-sheet-anchored .ow-sheet-body { max-height: 60vh; }  /* ORW-1404: the detents and the one scroller are the kit's (orwellSheet.js), which loads after this */
-@keyframes ow-sheet-anchored-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.ow-sheet.ow-sheet-anchored.ow-sheet-anim-in { animation: ow-sheet-anchored-in .22s cubic-bezier(.22, .61, .36, 1) both; }
+/* ANCHORED (non-modal action-sheet): all of its rules (geometry, detents, the one scroller, the mount animation) live in orwellSheet.js, the single source (ORW-1402). */
 
 /* reduced motion strips every sheet animation/transition. */
 @media (prefers-reduced-motion: reduce) {
