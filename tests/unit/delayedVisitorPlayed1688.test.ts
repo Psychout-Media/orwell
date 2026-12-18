@@ -127,7 +127,7 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
   }, 240_000);
 
   it("a line they meant to say is kept through the wait, including when the entrance has to queue", async () => {
-    const r = await playUntilHeld(10, "probe10"); // ORW-1693: off-screen scene tales move the seeded games; 39 no longer reaches a held-back visitor, 10 is the first seed (scan 1-140, 2026-12-18) that reaches one and carries the line through the wait
+    const r = await playUntilHeld(20, "probe20"); // ORW-1693/ORW-702: the seeded games moved (scene tales, then the get-them-out steps); 20 is the only seed of a 1-60 scan (2026-12-18) that reaches a held-back visitor and carries the line through the wait
     const goalId = r.d.plan.goalId!;
     expectHeldOutside(r, goalId);
     // read the line as the held approach is raised, which is when they land (the planner may set the same goal with its own line while they are still on the way)

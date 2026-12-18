@@ -39,6 +39,7 @@ describe("a later clash re-aims a chore feud, once per clash (ORW-1611)", () => 
     }
     expect(found, `never reached: a feud that formed first and was clashed over later, in ${tried} of ${BOUND} seasons (bound ${BOUND})`).toBeDefined();
     const { sess, key } = found!;
+    sess.choreFeudSubject(key, "kitchen", "evening", 1); // ORW-702: settle the feud onto the newest clash on record first (a season can hold a later real clash than the one it formed on); the checks below are about what happens from there
     const rec = sess.live.choreFeuds[key] as Any;
     const [a, b] = key.split("|");
     const events = sess.record.events() as Any[];

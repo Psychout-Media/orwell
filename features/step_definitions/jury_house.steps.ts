@@ -609,7 +609,7 @@ function playedDriver(seed: number): PlayedDriver {
 /** The newcomer's arrival has run: they have brought their news, and a read of their own has been retold. */
 const arrivalRan = (nc: EntityId) => (x: UserSandbox): boolean => (x.session.snapshot().live?.juryGossip?.told ?? []).includes(nc) && retoldReadsOf(x, nc).length > 0;
 
-const PINNED_ARRIVAL_SEED: number | undefined = 8; // ORW-1693: off-screen scene tales moved the seeded games; seed 4 no longer reaches the arrival, 8 is the first that does (scout 1..12, 2026-12-18)
+const PINNED_ARRIVAL_SEED: number | undefined = 1; // ORW-1693/ORW-702: the seeded games moved (scene tales, then the get-them-out steps); 1 is the first seed of the 1..12 scout that reaches the arrival (2026-12-18)
 
 Given("the player is a juror and another houseguest is then evicted", function (this: W) {
   // The seed is one where the first newcomer after the player brings news and a read of their own is retold (a scout run); the scenario then replays it and stops BEFORE that arrival
