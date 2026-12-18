@@ -345,6 +345,9 @@ jobs:
           # `npm run test:heavy:jury`, `:gradient`, `:jury-reweight`, `:gradient-reweight`, `:uat-reweight` (and `npm run test:heavy`).
           - leg: uat-rest
             scripts: "uat-5seed uat-decisions"
+          # ORW-702: the assurance-pull rule over 24 played seeds (it moved out of the unit lane: about 25 s a seed, run four at a time here).
+          - leg: assurance-pull
+            scripts: "assurance-pull"
           # ORW-551 slice 4: the 12-season house-mix guard (replaces the 2-seed unit guard). About two minutes of play in one process.
           - leg: house-mix
             scripts: "house-mix"
