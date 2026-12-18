@@ -180,11 +180,15 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
 describe("ORW-1671 through play: a court visitor held back from the player HOH's private word keeps the court approach", () => {
   it("they come in as the court", async () => {
     const { at: r } = await firstSeedWhere(async (seed) => {
-      try { return await playUntilCourtHeld(seed, `probe${seed}`); } catch (e) { throw new NotReached(String((e as Error).message)); } // the player must win the first HOH and a court visitor be held back
-    }, scan("a court visitor is held back from the player HOH's private word", [236]));
-    expectHeldOutside(r, "court");
-    await waitForEntrance(r);
-    expect(r.inPlayersRoom(r.d.visitor), `they came in ${entranceState(r)}`).toBe(true);
+      let run: Awaited<ReturnType<typeof playUntilCourtHeld>>;
+      try { run = await playUntilCourtHeld(seed, `probe${seed}`); } catch (e) { throw new NotReached(String((e as Error).message)); } // the player must win the first HOH and a court visitor be held back
+      expectHeldOutside(run, "court");
+      // ORW-1688: the claim is about a visitor who DOES come in, so a seed where the talk ends first (they were held, then never arrive) does not reach the precondition. The nightly seed catalog hands the scan seeds that
+      // only reach "held back"; taking one of those straight into the entrance assertions is what failed the PR runs of 2026-12-18 (the main push runs scanned from the hint and found one that enters).
+      await waitForEntrance(run);
+      if (!run.inPlayersRoom(run.d.visitor)) throw new NotReached(`held back, but never came in: ${entranceState(run)}`);
+      return run;
+    }, scan("a court visitor is held back from the player HOH's private word and then comes in", [236]));
     expect(r.s.live.goalApproaches?.[r.d.visitor]).toMatchObject({ goalId: "court" });
     expect(r.s.live.talkHold?.deferredApproach?.[r.d.visitor]).toBeUndefined();
   }, 900_000);
