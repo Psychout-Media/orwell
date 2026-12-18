@@ -1811,11 +1811,25 @@ async def llm_tool_call_async(url: str, model: str, messages: List[Dict], tools:
         payload["max_completion_tokens" if _uses_max_completion_tokens(model) else "max_tokens"] = max_tokens
     if _is_host_dead(target_url):
         raise HTTPException(503, f"Upstream {_host_key(target_url)} marked unreachable (cooldown active)")
-    r = await _get_http_client().post(target_url, headers=h, json=payload,
-                                      timeout=httpx.Timeout(connect=3.0, read=float(timeout), write=10.0, pool=5.0))
+    _t0 = time.time()
+
+    def _trace(ok: bool, **resp) -> None:  # ORW-1248/1672: a tool-call row in the archive so the season can read the temperature each deciding call went out with (numbers and ids only: no messages)
+        from src import llm_trace
+        llm_trace.record_llm_call(kind="tool-call", model=model, messages=None, temperature=payload.get("temperature"), max_tokens=max_tokens, ok=ok,
+                                  duration_ms=int((time.time() - _t0) * 1000), response=resp or None)
+    try:
+        r = await _get_http_client().post(target_url, headers=h, json=payload,
+                                          timeout=httpx.Timeout(connect=3.0, read=float(timeout), write=10.0, pool=5.0))
+    except Exception as e:
+        _trace(False, error={"type": type(e).__name__, "message": ""})
+        raise
     if not r.is_success:
+        _trace(False, error={"type": "HTTPException", "message": str(r.status_code)})
         raise HTTPException(r.status_code, _format_upstream_error(r.status_code, r.text, target_url))
     body = r.json()
+    _first = (body.get("choices") or [{}])[0] or {}
+    _names = [{"name": (((c or {}).get("function") or {}).get("name"))} for c in ((_first.get("message") or {}).get("tool_calls") or [])]
+    _trace(True, toolCalls=_names, finishReason=_first.get("finish_reason"))
     if usage_out is not None and isinstance(body.get("usage"), dict):  # ORW-1249 C.2: the caller's token and cost count (absent => untouched)
         usage_out.update(body["usage"])
     msg = ((body.get("choices") or [{}])[0] or {}).get("message") or {}

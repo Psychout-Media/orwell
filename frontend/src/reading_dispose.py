@@ -100,6 +100,7 @@ async def dispose_promises(proposals: Any, *, user: Optional[str], text: str, ro
             try:
                 from src import orwell_sync_ledger as _led
                 _led.note_counter(user, "reading-promise-recorded", n)
+                _led.note_counter(user, "reading-commit:promise", n)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
             except Exception:  # failsoft-ok: telemetry only
                 pass
     except Exception as exc:  # failsoft-ok: the old promise paths run (nothing was marked unless the engine answered)
@@ -181,6 +182,7 @@ async def dispose_asks(asks: list, *, user: Optional[str], text: str, roster: di
             try:
                 from src import orwell_sync_ledger as _led
                 _led.note_counter(user, "reading-ask-answered", n)
+                _led.note_counter(user, "reading-commit:ask-answered", n)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
             except Exception:  # failsoft-ok: telemetry only
                 pass
     except Exception as exc:  # failsoft-ok: the turn goes on without an engine answer (the block carries none)
@@ -230,6 +232,7 @@ async def dispose_privacy(proposals: Any, *, user: Optional[str], text: Any, cli
     try:
         from src import orwell_sync_ledger as _led
         _led.note_counter(user, "reading-disposed", 1)
+        _led.note_counter(user, "reading-commit:privacy", 1)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
     except Exception:  # failsoft-ok: telemetry only
         pass
     return True
@@ -487,6 +490,7 @@ async def _record_other(rec: dict, *, text: Any, user: Optional[str], client_msg
     try:
         from src import orwell_sync_ledger as _led
         _led.note_counter(user, "reading-disposed", 1)
+        _led.note_counter(user, "reading-commit:record-other", 1)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
     except Exception:  # failsoft-ok: telemetry only
         pass
     return True
@@ -523,6 +527,7 @@ async def _dispose_offer_answer(ans: dict, offer: dict, *, text: Any, user: Opti
     try:
         from src import orwell_sync_ledger as _led
         _led.note_counter(user, "reading-disposed", 1)
+        _led.note_counter(user, "reading-commit:offer-answer", 1)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
     except Exception:  # failsoft-ok: telemetry only
         pass
     return True
@@ -588,6 +593,7 @@ async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_
     try:
         from src import orwell_sync_ledger as _led
         _led.note_counter(user, "reading-disposed", 1)
+        _led.note_counter(user, "reading-commit:deal-pitch", 1)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
     except Exception:  # failsoft-ok: telemetry only
         pass
     return True
@@ -650,6 +656,7 @@ async def _dispose_alliance(pitch: dict, *, text: Any, user: Optional[str], clie
     try:
         from src import orwell_sync_ledger as _led
         _led.note_counter(user, "reading-disposed", 1)
+        _led.note_counter(user, "reading-commit:alliance", 1)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
     except Exception:  # failsoft-ok: telemetry only
         pass
     return True
@@ -681,6 +688,7 @@ async def _dispose_social(pitch: dict, *, text: Any, user: Optional[str], client
     try:
         from src import orwell_sync_ledger as _led
         _led.note_counter(user, "reading-disposed", 1)
+        _led.note_counter(user, "reading-commit:social", 1)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
     except Exception:  # failsoft-ok: telemetry only
         pass
     return True
@@ -773,6 +781,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
                 try:
                     from src import orwell_sync_ledger as _led
                     _led.note_counter(user, "reading-disposed", 1)
+                    _led.note_counter(user, "reading-commit:private-talk", 1)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
                 except Exception:  # failsoft-ok: telemetry only
                     pass
                 return True
@@ -836,6 +845,7 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
             try:
                 from src import orwell_sync_ledger as _led
                 _led.note_counter(user, "reading-disposed", 1)
+                _led.note_counter(user, "reading-commit:escort", 1)  # ORW-1300: which kind the reading committed (the ledger row carries the turn id)
             except Exception:  # failsoft-ok: telemetry only
                 pass
             return True
@@ -898,6 +908,8 @@ async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str],
         try:
             from src import orwell_sync_ledger as _led
             _led.note_counter(user, "reading-disposed", len(acts))
+            for _a in acts:
+                _led.note_counter(user, "reading-commit:act-" + str(_a[0]), 1)  # ORW-1300: one per committed act, by its tool name
         except Exception:  # failsoft-ok: telemetry only
             pass
         logger.info("[reading-dispose] acts=%s user=%s", [a[0] for a in acts], user)  # no content

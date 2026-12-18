@@ -360,6 +360,10 @@ _SITE_BY_MODULE = {
     "orwell_portraits": "portrait",
     "orwell_cast_authoring": "cast-authoring",
     "faithfulness": "faithfulness",
+    # ORW-1248/1672: the deciding calls (forced tool choice or temperature 0) by name, so the season read can list each one's temperature
+    "reading_call": "reading-call", "reading_turn": "reading-call", "reading_confirm": "reading-confirm", "plan_commit": "plan-commit",
+    "act_first": "act-first", "orwell_toasts_shown": "toasts-shown", "canon_judge": "canon-judge", "persona_judge": "persona-judge",
+    "narration_time": "narration-time-judge", "speech_clock": "speech-clock-judge", "orwell_texture": "texture-recorder",
 }
 # Frames that are plumbing, not a call site.
 _SITE_SKIP_MODULES = {"llm_core", "orwell_token_ledger", "llm_trace", "asyncio", "contextlib", "threading",
