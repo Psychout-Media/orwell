@@ -59,6 +59,10 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
 
         def socket(ws):
             server = ws.connect_to_server()
+            # ORW-1714: hold only the NEW page's socket. The old page's socket stays routed through the reload and, under load, the server still answers it then (a late ack or pong):
+            # holding that answer started the hold clock at the reload, not at the new socket's first answer, so a page that took 2-5 s to boot had its answer held well under hold_s
+            # and the line's hand-over landed in the hold's last 3 s, or after it.
+            new_page = tl["t0"] is not None
             def up(m):
                 try:
                     f = json.loads(m)
@@ -78,7 +82,7 @@ def _queued_line_through_a_slow_answer(stack, hold_s, label):
                     f = {}
                 if f.get("t") == "ack" and f.get("cid") in tl.get("turn_cids", []) and tl["t0"]:
                     tl["turn_ack"].append(round(time.time() - tl["t0"], 2))
-                if slow["on"] and (slow["until"] is None or slow["held"]):
+                if new_page and slow["on"] and (slow["until"] is None or slow["held"]):
                     if slow["until"] is None:
                         slow["until"] = time.time() + hold_s  # the first answer to the new page's socket is late
                     slow["held"].append((ws, msg))
@@ -164,7 +168,7 @@ def test_a_queued_line_waits_out_a_ten_second_answer_and_shows_it_is_sending(_st
     sending = [["sending", "sending…"]]
     first = next((i for i, (_, s) in enumerate(samples) if s == sending), None)
     assert first is not None, f"the queued line never read as sending while the server was slow: {samples[-3:]}"
-    # Before the outbox hands it to the send (about 2-5 s after the reload) it reads queued; from then until the answer comes it must read sending, never anything else.
+    # Before the outbox hands it to the send it reads queued; from then until the answer comes it must read sending, never anything else.
     assert all(s[0][0] == "queued" for _, s in samples[:first]), f"before the hand-over the line read something other than queued: {samples[:first][-3:]}"
     later = [(left, s) for left, s in samples[first:] if s != sending]
     assert not later, f"once sending, the line stopped reading as sending during the hold: {later[:3]}"
