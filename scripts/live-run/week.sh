@@ -36,7 +36,7 @@ PY=${ORWELL_PY:-$RIG_HOME/orwell/frontend/.venv/bin/python3}; LLMIO="$WT/fronten
 python3 "$KIT/spend_guard.py" "$LLMIO" "$CAP" "$RUN" > "$RUN/spend-guard.out" 2>&1 & echo $! > "$RUN/spend.pid"
 sleep 2; kill -0 "$(cat "$RUN/spend.pid")" 2>/dev/null || { echo "LIVE-WEEK COULD-NOT-RUN $SHA the spend guard did not stay alive (see $RUN/spend-guard.out); the paid driver was not started"; "$KIT/stop.sh" >/dev/null 2>&1; exit 2; }
 EXTRA=""; [ "${RIG_WEEKS:-1}" -gt 1 ] && EXTRA="--season --stop-after-week $RIG_WEEKS"   # RIG_WEEKS=3: Week 1 then weeks 2 and 3 (ORW-350), stopping when week 3 ends
-"$PY" "$HERE/live_week.py" --fe "$RIG_BASE" --engine "$RIG_ENGINE_URL" --run-dir "$RUN" $EXTRA > "$RUN/live_week.out" 2>&1 & echo $! > "$RUN/driver.pid"
+"$PY" "$HERE/live_week.py" --fe "$RIG_BASE" --engine "$RIG_ENGINE_URL" --run-dir "$RUN" $EXTRA ${RIG_LIVE_WEEK_ARGS:-} > "$RUN/live_week.out" 2>&1 & echo $! > "$RUN/driver.pid"
 DPID=$(cat "$RUN/driver.pid"); SPID=$(cat "$RUN/spend.pid")
 ( while kill -0 "$DPID" 2>/dev/null; do kill -0 "$SPID" 2>/dev/null || { kill "$DPID" 2>/dev/null; echo guard-died > "$RUN/GUARD-DIED"; break; }; sleep 2; done ) &   # a dead guard must never leave the paid driver uncapped
 WATCH=$!

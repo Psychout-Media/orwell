@@ -167,6 +167,7 @@ def main():
     ap.add_argument("--resume", action="store_true", help="attach to the game already running on the rig (no casting, no Week 1 checks) and play on with --season")
     ap.add_argument("--stop-after-week", type=int, default=0, help="with --season: stop once this week has ended (0 = play to the finale)")
     ap.add_argument("--eviction-leg", action="store_true", help="ORW-796, opt-in, OFF by default: play the player abrasively and keep going past their eviction so l3_read can count the exit-interview and spectator-choice cards and check for a double advance (implies --season)")
+    ap.add_argument("--alliance-early", action="store_true", help="ORW-1735: after the premiere early ask, send the named-pact ask on a quiet, non-ceremony turn, record the reply and the engine alliance list, and stop (a few cents)")
     ap.add_argument("--max-turns-total", type=int, default=400); ap.add_argument("--max-turns-per-week", type=int, default=90)
     a = ap.parse_args(); a.season = a.season or a.eviction_leg; a.fe = a.fe or slot_default(a.run_dir, "RIG_BASE", "http://127.0.0.1:17000"); a.engine = a.engine or slot_default(a.run_dir, "RIG_ENGINE_URL", "http://127.0.0.1:18765")  # slot-1 default when neither the environment nor the run's slot.env says otherwise
     from playwright.sync_api import sync_playwright
@@ -286,6 +287,17 @@ def main():
             t0 = time.time(); before = len(page.evaluate(BUB)); page.fill("#message", EARLY_ASK); page.keyboard.press("Enter")
             t, st = snap("early-ask-hoh", EARLY_ASK, week.wait_new(before, t0))
             check("P1-production-hold", not st.get("hoh") and st.get("phase") in ("premiere", "hoh-competition"), f"asked for the HOH comp at {t['clock']}; engine phase {st.get('phase')}")
+            if a.alliance_early:   # ORW-1735: the pact ask on a quiet premiere-day turn (no ceremony); what the houseguest answers and what the engine kept
+                try: gs0 = eng.call("gameStatus") or {}
+                except Exception: gs0 = {}
+                ids0 = [x.get("id") for x in (gs0.get("alliances") or []) if isinstance(x, dict)]
+                t0 = time.time(); before = len(page.evaluate(BUB)); page.fill("#message", ALLIANCE_PROPOSE); page.keyboard.press("Enter")
+                r = week.wait_new(before, t0)
+                try: after = (eng.call("gameStatus") or {}).get("alliances") or []
+                except Exception: after = []
+                snap("pact-early", ALLIANCE_PROPOSE, r, probe="orw1735-pact", more={"orw795": alliance_result("propose", None, ids0, after, r["settled"])})
+                facts["_orw1735"] = {"alliances_before": len(ids0), "alliances_after": len(after)}
+                b.close(); raise _Resume()
             eng.to_just_before_due("m1")
             cap = a.max_turns_per_phase
             ok = play_until(lambda s: s.get("phase") == "nominations" or (s.get("phase") == "veto-competition"), "hoh", cap)
