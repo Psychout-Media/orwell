@@ -127,6 +127,11 @@ def test_the_headshot_studio_fits(fe, vw, vh, dsf):
             _wait(page, "!!document.getElementById('user-bar-settings')", "the settings entry never appeared")
             page.evaluate("document.getElementById('user-bar-settings').click()")
             _wait(page, "!!document.querySelector('#settings-headshot .hs-cand, #settings-headshot button')", "the studio never mounted in settings")
+            _check(page, "#settings-modal", vw, vh, dsf)   # the tab Settings opens on (Appearance) fits too
+            # ORW-1722: the studio lives on the Account tab; on any other tab it is hidden and the probe above skips every control in it
+            page.evaluate("document.getElementById('settings-tab-account').click()")
+            _wait(page, "(() => { const b = document.querySelector('#settings-headshot .hs-cand, #settings-headshot button');"
+                        " return !!b && b.getBoundingClientRect().width > 0; })()", "the studio is not showing on the Account tab")
             page.evaluate("document.getElementById('settings-headshot').scrollIntoView()")
             _check(page, "#settings-modal", vw, vh, dsf)
         finally:

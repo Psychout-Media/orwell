@@ -158,7 +158,11 @@
       "  pointer-events: none; }" +   // the column is inert; each card re-enables pointer events
       "#" + ZONE_ID + ":empty { display: none; margin: 0; }" +
       "@media (min-width: 769px) { #" + ZONE_ID + " > #orwell-premiere-tutorial { order: -2; } }" +   // ORW-1004: on a desktop or TV the closable welcome card leads the zone, whole (the room is also in the side panel)
-      "@media (min-width: 769px) and (min-height: 900px) { #" + ZONE_ID + ":has(> #orwell-premiere-tutorial) { max-height: min(60vh, 440px); max-height: min(60dvh, 440px); } }" +   // and a tall screen has room for the strip under it too
+      // and the screen has room for the who-is-here strip under it too. ORW-1722: the cap is keyed off the height left once the top bar and
+      // the composer have theirs (100dvh - 190px, at most 440px, never under the 40dvh default), not a height breakpoint: a 1920x1080 TV is
+      // a 720px page at 150% and a 617px page at 175%, and under the 40dvh cap the strip sat below the bottom of the zone's scroll area
+      // with every face cut. The card plus a wrapped full room is ~416px.
+      "@media (min-width: 769px) { #" + ZONE_ID + ":has(> #orwell-premiere-tutorial) { max-height: max(40vh, min(440px, 100vh - 190px)); max-height: max(40dvh, min(440px, 100dvh - 190px)); } }" +
       "#" + ZONE_ID + ":has(> .ow-sheet-anchored) { max-height: none; overflow: visible; }" +   // ORW-1404: a decision sheet sizes itself; no scroll around its scroll
       // A single notice card — the shared above-composer chrome. The visual language matches
       // the existing hand-rolled cards (panel bg, accent border, 12px radius, .85rem mono-ish
