@@ -87,7 +87,9 @@ describe("the player's absence is noticed (ORW-47)", () => {
 
   it("played seasons: somebody comes over about it", async () => {
     let visits = 0;
-    for (let seed = 1; seed <= 12 && visits === 0; seed++) { // a rare visit: scan, do not pin seeds
+    // a rare visit: scan, do not pin seeds. ORW-1681: the seed that reaches it today (4) is tried first; seeds 1-3 were played and thrown away (about 50 s). Same twelve seeds, only the order moved.
+    for (const seed of [4, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12]) {
+      if (visits > 0) break;
       const seen = new Set<string>();
       await playMixGame(seed, 900, { advanceEvery: 6, stopAtWeek: 4,
         // the player befriends whoever is in the room for the first stretch (the real tool), then simply goes about the game

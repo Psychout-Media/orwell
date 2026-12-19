@@ -39,7 +39,7 @@ async def _maybe_cascade_calendar_event(task) -> None:
 
     # ORW-179: in process (no HTTP loopback, no token, no owner header); acts for the task's owner.
     from src.tool_implementations import in_process_client  # the checked wrapper: an owner-less task on a build without accounts is a system call, not a refused one
-    owner = task.owner or None
+    owner = task.owner or None  # ORW-1698: an owner-less call is judged by the checked wrapper (system-level only with no accounts or auth off), never marked system here
 
     # Strategy 1: explicit UID marker in prompt.
     event_uid = ""
@@ -53,7 +53,7 @@ async def _maybe_cascade_calendar_event(task) -> None:
 
     async def _try_delete(uid: str) -> bool:
         try:
-            async with in_process_client(owner=owner, timeout=10, system=not owner) as client:
+            async with in_process_client(owner=owner, timeout=10) as client:
                 r = await client.delete(
                     f"{internal_api_base()}/api/calendar/events/{uid}",
                 )
@@ -77,7 +77,7 @@ async def _maybe_cascade_calendar_event(task) -> None:
     if not task.name:
         return
     try:
-        async with in_process_client(owner=owner, timeout=10, system=not owner) as client:
+        async with in_process_client(owner=owner, timeout=10) as client:
             # Find the Cookbook calendar.
             cal_r = await client.get(f"{internal_api_base()}/api/calendar/calendars")
             if cal_r.status_code >= 400:

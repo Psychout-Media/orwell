@@ -288,8 +288,7 @@
   }
 
   function fitHeight(el, name, w) {
-    const base = name.endsWith("right") ? rightBase(w)
-      : name.endsWith("left") ? leftBase() : (window.innerWidth - w) / 2;
+    const base = slotBaseLeft(name, w);
     const cap = Math.max(120, Math.floor(visibleBottom(base, w) - (4 + safe().top + bannerInset()) - 4));
     const explicit = parseFloat(el.style.height);
     if (Number.isFinite(explicit)) {
@@ -297,6 +296,15 @@
     } else {
       setMaxH(el, cap);
     }
+  }
+
+  // ORW-1680: a slot's own anchor, the place of its FIRST window with no banner up: what a dragged window's offset is
+  // measured from (on save) and applied to (on restack), so the two can never disagree about siblings or the banner.
+  function slotBaseLeft(name, w) {
+    return name.endsWith("right") ? rightBase(w) : name.endsWith("left") ? leftBase() : (window.innerWidth - w) / 2;
+  }
+  function slotAnchorTop(name, h) {
+    return name.startsWith("top") ? TOP_BASE : window.innerHeight - bottomBase() - h;
   }
 
   function restackSlot(name) {
@@ -322,18 +330,16 @@
 
       setStyle(el, "position", "fixed");
       // Derive the slot's anchor coordinates numerically — no intermediate writes.
-      const baseLeft = name.endsWith("right") ? rightBase(w)
-        : name.endsWith("left") ? leftBase()
-        : (window.innerWidth - w) / 2;
-      const baseTop = top !== null ? top : (window.innerHeight - bottom - h);
+      const baseLeft = slotBaseLeft(name, w);
       const off = entry.key ? loadOffset(entry.key) : null;
-      const dx = off && Number.isFinite(off.dx) ? off.dx : 0;
-      const dy = off && Number.isFinite(off.dy) ? off.dy : 0;
-      // A window the player dragged stays where they put it when a top banner comes or goes: its offset is
-      // kept from the base WITHOUT the banner, and the clamp's top floor alone keeps it clear of a banner.
-      // (An undragged window still stacks below the banner, #758.)
-      const lift = off && top !== null ? bannerInset() : 0;
-      const pos = clampPos(baseLeft + dx, baseTop - lift + dy, w, h);
+      // An undragged window stacks: below the banner (#758) and below the windows ahead of it in its slot. A window
+      // the player DRAGGED is placed from its slot's own anchor instead (no banner, no siblings), so it stays where
+      // they dropped it when a top banner comes or goes (#4485) and when another window in its slot shows, hides or
+      // changes height (ORW-1680: the finale hiding above the smoke window moved the dropped window up 81 px). The
+      // clamp's top floor alone keeps a dragged window clear of a banner.
+      const pos = off
+        ? clampPos(baseLeft + off.dx, slotAnchorTop(name, h) + off.dy, w, h)
+        : clampPos(baseLeft, top !== null ? top : (window.innerHeight - bottom - h), w, h);
       setStyle(el, "left", pos.left + "px");
       setStyle(el, "top", pos.top + "px");
       setStyle(el, "right", "auto");
@@ -383,20 +389,16 @@
       /** Record a drag-end as an offset from the slot base (never while hidden). */
       saveDragOffset(rect) {
         if (!o.key || !visible(el)) return;
-        // Re-derive the base by restacking with no offset, then diff. The whole
-        // dance runs under the reentrancy guard so the style observer stays
-        // quiet until the final clamped position is applied (F2).
+        // The offset is diffed against the slot's anchor; the final restack runs under the
+        // reentrancy guard so the style observer stays quiet until it is applied (F2).
         _restacking = true;
         try {
-          // R5/#1416: offsetKey(o.key) is null when there is no data-user — guard so the null key
-          // never reaches Web Storage (which would coerce it into a shared "null" namespace).
-          const k = offsetKey(o.key);
-          if (k) { try { localStorage.removeItem(k); } catch (_) {} }
-          restackSlot(slotName);
-          const base = el.getBoundingClientRect();
-          // Measured from the no-banner base (see restackSlot), so the saved place does not move with a banner.
-          const lift = slotName.startsWith("top") ? bannerInset() : 0;
-          saveOffset(o.key, rect.left - base.left, rect.top - (base.top - lift));
+          // ORW-1680: measured from the slot's own anchor (the left restackSlot uses, the top of slotAnchorTop), never
+          // from the stacked place, so neither a banner nor another window in the slot moves the saved place. No
+          // intermediate no-offset restack either: the window is never written back to its slot base mid-save.
+          // (saveOffset is a no-op when there is no data-user, R5/#1416.)
+          const w = el.offsetWidth || rect.width || 0, h = el.offsetHeight || rect.height || 0;
+          saveOffset(o.key, rect.left - slotBaseLeft(slotName, w), rect.top - slotAnchorTop(slotName, h));
           restackSlot(slotName);
         } finally { _restacking = false; }
       },

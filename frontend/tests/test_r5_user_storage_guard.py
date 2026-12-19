@@ -153,8 +153,13 @@ def test_the_two_greptile_paths_null_guard_before_storage():
     slots = _read("static", "js", "orwellSlots.js")
     seam = slots[slots.index("saveDragOffset("):]
     seam = seam[: seam.index("restack()")]
-    assert "const k = offsetKey(o.key);" in seam and "if (k)" in seam, \
-        "the drag-save path must route offsetKey(o.key) through a guarded local var"
+    # ORW-1680: the save no longer clears the key first; it writes only through saveOffset, whose own key is guarded.
+    assert "localStorage" not in seam and "saveOffset(o.key," in seam, \
+        "the drag-save path must reach storage only through the guarded saveOffset"
+    save = slots[slots.index("function saveOffset("):]
+    save = save[: save.index("\n  }\n")]
+    assert "const k = offsetKey(key);" in save and "if (!k) return;" in save, \
+        "saveOffset must route offsetKey(key) through a guarded local var"
 
 
 # ── #1416b — the two former-fenced follow-up files ───────────────────────────
