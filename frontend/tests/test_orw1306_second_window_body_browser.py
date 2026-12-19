@@ -83,9 +83,11 @@ _STATE_BODY = """const s = window.__rb; const box = document.getElementById('cha
 #  - the chat channel is subscribed and, when its ack named a run, that run's end-of-run signal has been processed (a page opened within the finished run's
 #    buffer window replays the run onto a live holder; until its settle removes that holder the reply is on screen twice);
 #  - no live or streaming holder is left and no stream owns the session;
-#  - the whole reply's bubble is saved and finalized (id, footer) and the adaptive-ink pass has run on it (`data-apca-lc`; the kept bubbles always carry it).
+#  - the whole reply's bubble is saved and finalized (id, footer) and the adaptive-ink pass has run on it (`data-apca-lc`; the kept bubbles always carry it);
+#  - ORW-1733: the window's roster cache (the one the chat name-link pass reads, refreshed on gamechanged) holds the engine's roster as the server serves it now, and
+#    the name-link pass has run on the bubble with it (`data-ow-names`). The roster grows during a test, and a window under load could be read before its refresh landed.
 # The state is read in the same evaluation that sees the signals, so nothing can change in between.
-_READY_JS = """(tag) => {
+_READY_JS = """([tag, roster]) => {
   const ws = window.OrwellWs, cm = window.chatModule, sm = window.sessionModule;
   if (!ws || !ws.isChatSubscribed || !ws.isChatSubscribed()) return false;
   const run = ws.lastRunId && ws.lastRunId();
@@ -96,6 +98,9 @@ _READY_JS = """(tag) => {
   if (hist.querySelector('.msg.msg-ai[data-live-holder], .msg.msg-ai[data-kept-live], .msg.streaming')) return false;
   const whole = Array.from(hist.querySelectorAll('.msg.msg-ai')).find(x => (x.textContent || '').includes(tag + '-01'));
   if (!whole || !whole.dataset.dbId || !whole.querySelector('.msg-footer') || !whole.hasAttribute('data-apca-lc')) return false;
+  const M = window.OrwellMonogram, cards = (M && M.allCards) ? M.allCards() : [];
+  const mine = cards.filter(c => c && c.id != null && c.name && String(c.name).trim()).map(c => c.id + '=' + c.name).sort().join('|');
+  if (mine !== roster || whole.dataset.owNames !== roster) return false;
   """ + _STATE_BODY + """
   return st; }"""
 
@@ -136,8 +141,31 @@ def _script(tag, gate, rich=True):
     return entry
 
 
+def _server_roster(page):
+    """ORW-1733: the engine's roster as the server serves it now, keyed the way the chat name-link pass keys it (`id=name`, sorted, joined by '|'). Read through the
+    page's context (its cookies) but not through the page, so a page whose own roster fetch is slow or held does not hold this read."""
+    r = page.context.request.get(_origin(page) + "/api/orwell/roster", timeout=30000)
+    data = r.json() if r.ok else {}
+    cards = [c for c in (data.get("roster") or []) if c and c.get("id") is not None and c.get("name") and str(c["name"]).strip()]
+    return "|".join(sorted(f"{c['id']}={c['name']}" for c in cards))
+
+
+def _origin(page):
+    m = re.match(r"^(https?://[^/]+)", page.url)
+    return m.group(1) if m else ""
+
+
 def _ready(page, tag, timeout=60000):
-    st = page.wait_for_function(_READY_JS, arg=tag, timeout=timeout).json_value()
+    # The engine's roster can still change while a window catches up; each try waits for the roster read just before it, and the next try reads it again.
+    tries = max(1, timeout // 10000)
+    for i in range(tries):
+        roster = _server_roster(page)
+        try:
+            st = page.wait_for_function(_READY_JS, arg=[tag, roster], timeout=10000).json_value()
+            break
+        except Exception:
+            if i == tries - 1:
+                raise
     st["html"] = _norm(st["html"])
     return st
 
