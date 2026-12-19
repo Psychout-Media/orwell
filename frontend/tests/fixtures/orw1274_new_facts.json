@@ -8,7 +8,7 @@
   {"id": 2,
    "reply": "Role Bravo sighs and drops onto the couch. The fridge hums in the next room and somebody laughs far off. It feels like it is getting late, and the house is quieter than it was an hour ago. Role Bravo looks tired and a little annoyed.",
    "records": [],
-   "labels": {"room-detail": [0, 0], "biography": [0, 0], "commitment": [0, 0]}},
+   "labels": {"room-detail": [2, 0], "biography": [0, 0], "commitment": [0, 0]}},
   {"id": 3,
    "reply": "The bedroom is dim. A green quilt with a torn corner covers the bed by the door. Role Charlie sits on the edge of it. \"My brother is a lifeguard, so I never sleep past six,\" Role Charlie says. \"Tomorrow morning I am going to ask the head of household for a bed swap.\"",
    "records": ["a green quilt with a torn corner covers the bed by the door", "Role Charlie's brother is a lifeguard", "Role Charlie plans to ask the head of household for a bed swap tomorrow morning"],
