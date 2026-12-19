@@ -130,7 +130,7 @@ def test_restored_and_requeued_items_leave_the_aggregation_lane():
     restore = restore[:restore.index("function _outboxConfirmDelivery")]
     assert "coalesce: false" in restore, "the restore must force the item OUT of the aggregation lane"
     assert "needsDedupe: true" in restore, "…and still arm the #891 per-item dedupe gate"
-    rq = js[js.index("function _requeueOutboxItem(clientMsgId, text, bubbleEl, sessionId)"):]
+    rq = js[js.index("function _requeueOutboxItem(clientMsgId, text, bubbleEl, sessionId"):]
     rq = rq[:rq.index("function _isNetworkSendFailure")]
     assert "item.coalesce = false;" in rq, (
         "a network-requeued item (incl. a failed folded batch) must never fold AGAIN"

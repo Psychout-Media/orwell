@@ -802,6 +802,9 @@
     return { reason: _mode === "fallback" ? _fallbackReason : null, opened: _connectOpened, kind: notReady ? "not-ready" : (_connectOpened ? "no-answer" : "blocked") };
   }
   function isReconnecting() { return _everLive && (_mode === "negotiating" || (_mode === "ws" && !!_sock && _sock.readyState !== 1)); }
+  // ORW-1711: is the page still trying to get the socket back in the background (ORW-721)? A recovery attempt in flight, or a fallback whose cause is retried on the backoff (paused while
+  // the page is hidden or offline, resumed on return). A queued line refused only because the socket is not up yet waits for that recovery instead of spending its retries on it.
+  function isRecovering() { return _recovering || (_mode === "fallback" && _permanentCause(_fallbackReason) && _flagOn() && _gameBuild()); }
 
   // ORW-406 slice 2: send a turn that waits out a reconnect gap. Waits (up to maxMs) for the socket, then sends. Retries ONLY when the frame provably never left the device
   // (`ws-not-open` / `ws-send-failed`: the socket closed between ensure() and the send), reusing the SAME clientMsgId. A turn whose frame may have been transmitted (`ws-closed`
@@ -1284,6 +1287,7 @@
     _setTurnAckTimingForTest: function (graceMs, timeoutMs) { if (typeof graceMs === "number") TURN_ACK_GRACE_MS = graceMs; if (typeof timeoutMs === "number") TURN_ACK_TIMEOUT_MS = timeoutMs; },
     isReconnecting: isReconnecting,
     isConnecting: isConnecting,   // ORW-1587
+    isRecovering: isRecovering,   // ORW-1711
     lastFallback: lastFallback,   // ORW-1587
     sendDecision: sendDecision,
     cancelRequest: cancelRequest,

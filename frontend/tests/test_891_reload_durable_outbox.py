@@ -218,7 +218,7 @@ def test_network_failure_classification_and_requeue():
     assert "!accumulated && _userMsgEl && _isNetworkSendFailure(err)" in hook_region + js[hook_at - 120:hook_at + 120], \
         "requeue must be gated on zero bytes + a real user bubble + the network classifier"
     # the requeue helper: idempotent, dedupe-armed, capped
-    rq = ob[ob.index("function _requeueOutboxItem(clientMsgId, text, bubbleEl, sessionId)"):]
+    rq = ob[ob.index("function _requeueOutboxItem(clientMsgId, text, bubbleEl, sessionId"):]
     rq = rq[:rq.index("function _isNetworkSendFailure")]
     assert "item.needsDedupe = true;" in rq, "a requeued POST may have reached the server — must re-verify"
     assert "_OUTBOX_MAX_RETRIES" in rq, "requeue must be capped (a misclassified error can't loop forever)"
