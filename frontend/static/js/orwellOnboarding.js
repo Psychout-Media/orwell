@@ -403,8 +403,16 @@
   // chat was resolved (whether or not we had to switch to it), false if nothing is bound yet. This is
   // the shared kernel of the casting-phase convergence; route() also calls it on the started-season
   // branch so a window opened FRESH mid-game (the live two-window split-brain) joins the shared game.
-  async function _convergeOnCanonicalGame() {
+  // ORW-1723: `switchesAtStart` is the chat-switch count (sessions.js getSessionSwitchCount) noted when the caller began;
+  // omitted, it is noted here. If the player switched chats since, the window is left where they went (a slow start-up read
+  // must not pull them back); the return value still says whether a game chat is bound.
+  function _switchCount() {
     const sm = window.sessionModule;
+    try { return sm && sm.getSessionSwitchCount ? sm.getSessionSwitchCount() : null; } catch (_) { return null; }
+  }
+  async function _convergeOnCanonicalGame(switchesAtStart) {
+    const sm = window.sessionModule;
+    const atStart = switchesAtStart === undefined ? _switchCount() : switchesAtStart;
     let bound = null;
     try {
       const r = await fetch("/api/orwell/game-session", { credentials: "same-origin" });
@@ -414,7 +422,8 @@
     if (sm && sm.selectSession) {
       try {
         const known = !sm.getSessions || (sm.getSessions() || []).some((s) => s && s.id === bound);
-        if (known && !(sm.getCurrentSessionId && sm.getCurrentSessionId() === bound)) {
+        const switched = atStart !== null && _switchCount() !== atStart;
+        if (known && !switched && !(sm.getCurrentSessionId && sm.getCurrentSessionId() === bound)) {
           await sm.selectSession(bound);
         }
       } catch (_) { /* fall through */ }
@@ -976,6 +985,7 @@
 
   async function route() {
     const gameBuild = document.body && document.body.hasAttribute("data-game-build");
+    const switchesAtStart = _switchCount();  // ORW-1723: noted before the (possibly slow) state read
     try {
       const st = await fetchState();
       if (!st || st.started !== false) {
@@ -995,7 +1005,7 @@
         // game chat, not sit on its own per-tab session and fork a parallel game (the live two-window
         // split-brain). Best-effort; the sessions.js canonical ladder is the primary belt — this just
         // makes the convergence fire reliably at app boot for a started season too.
-        if (st && st.started !== false) { try { await _convergeOnCanonicalGame(); } catch (_) {} }
+        if (st && st.started !== false) { try { await _convergeOnCanonicalGame(switchesAtStart); } catch (_) {} }
         return;
       }
       if (!(await anyModelConfigured())) {

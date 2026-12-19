@@ -421,9 +421,11 @@ def test_onboarding_generalizes_canonical_convergence_to_in_game():
     """§3.3: the casting-only convergence is generalized — route() converges onto the canonical game
     chat on the STARTED-season branch too, so a fresh mid-game window joins the shared game."""
     src = _read("static", "js", "orwellOnboarding.js")
-    assert "async function _convergeOnCanonicalGame()" in src
-    # called from BOTH the casting open AND the started-season branch of route().
-    assert src.count("_convergeOnCanonicalGame()") >= 2
+    assert "async function _convergeOnCanonicalGame(switchesAtStart)" in src
+    # called from BOTH the casting open AND the started-season branch of route() (ORW-1723: route() passes the
+    # chat-switch count it noted before its state read, so a player who switched meanwhile is not pulled back).
+    assert src.count("_convergeOnCanonicalGame()") >= 1
+    assert "await _convergeOnCanonicalGame(switchesAtStart)" in src
 
 
 def test_g15_single_dispatcher_not_violated_by_canonical_step():
