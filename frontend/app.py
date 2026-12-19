@@ -1332,6 +1332,11 @@ async def _startup_activate():
         _startup_tasks.append(asyncio.create_task(knowledge_paraphrase_run.watch_ops_flag()))
     except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
         logger.warning("Failed to start the knowledge-paraphrase ops watcher: %s", _e)
+    try:  # ORW-1274: the ops-file trigger that classifies the season's replies for the new-facts share
+        from src import newfacts_run
+        _startup_tasks.append(asyncio.create_task(newfacts_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the new-facts ops watcher: %s", _e)
     try:  # ORW-1530: the ops-file trigger for the speech-clock rule's measurement
         from src import one_check_speech_run
         _startup_tasks.append(asyncio.create_task(one_check_speech_run.watch_ops_flag()))

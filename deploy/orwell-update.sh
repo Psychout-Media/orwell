@@ -1172,6 +1172,26 @@ elif mode == "zip":
             bad("the tarball holds a link, device or FIFO")
         if not safe(m.name):
             bad("the tarball holds an absolute or .. path")
+elif mode == "runid":
+    # ORW-1700: the newest push run of ci.yml on main at the target (the run whose build job may still be making the release asset).
+    want = args[0]
+    runs = [r for r in (json.load(sys.stdin).get("workflow_runs") or []) if r.get("head_sha") == want and r.get("head_branch") == "main"
+            and r.get("event") == "push" and (r.get("path") or "").split("@")[0] == ".github/workflows/ci.yml"]
+    if not runs:
+        sys.exit(1)
+    print(max(runs, key=lambda r: (r.get("run_number") or 0, r.get("id") or 0)).get("id") or "")
+elif mode == "wait":
+    # Is the release asset still to come? Yes (exit 0) while the build job is not finished or has succeeded and the publish job has not finished.
+    jobs = json.load(sys.stdin).get("jobs") or []
+    def last(n):
+        c = [j for j in jobs if j.get("name") == n]
+        return max(c, key=lambda j: (j.get("run_attempt") or 0, j.get("id") or 0)) if c else None
+    b, pub = last("build-artifact"), last("publish-build-release")
+    if b is None or b.get("status") != "completed":
+        sys.exit(0)
+    if b.get("conclusion") != "success":
+        sys.exit(1)
+    sys.exit(1 if pub is not None and pub.get("status") == "completed" else 0)
 elif mode == "tgz":
     # ORW-1700: the release-asset form: the tarball and its .sha256 file, downloaded as they are (no zip around them).
     tp, sp, want = args
@@ -1284,11 +1304,25 @@ _art_download_public() {   # $1 url · $2 output file
   lowprio curl -sS -L --max-time "${ORWELL_ARTIFACT_TIMEOUT:-180}" --max-filesize 67108864 -o "$2" -w '%{http_code}' "$1" 2>/dev/null
 }
 # ORW-1700: the artifact as a RELEASE asset (tag build-<sha40>: the tarball and its .sha256, published by CI for every commit on main).
+# A commit that has no release YET is waited for while its CI build or publish job is still running (the update is requested within seconds of
+# the merge, the asset appears a few minutes later): every ORWELL_ARTIFACT_POLL_SECONDS (20), for at most ORWELL_ARTIFACT_WAIT_SECONDS (900).
 # Returns 1 when the commit has no release (nothing printed: the caller tries the Actions artifact next), 0 when it dealt with it: ART_DIR set
 # when the tarball verified (its checksum file, plain files with safe names, MANIFEST.json for this commit, every file's sha256), else the one
 # "not used" line (an alert for a checksum or manifest failure on a box that verified before).
+# ORW-1700: is this commit's CI build or publish job still to finish (so a missing release asset is "not yet", not "never")? Any doubt: no.
+_art_build_pending() {
+  local repo body rid
+  repo="$(ci_gate_repo)"
+  body="$(ci_gate_api "/repos/${repo}/actions/runs?head_sha=${ART_SHA}&event=push&per_page=10")" || return 1
+  rid="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" runid "$ART_SHA" 2>/dev/null)" && [[ "$rid" =~ ^[0-9]+$ ]] || return 1
+  body="$(ci_gate_api "/repos/${repo}/actions/runs/${rid}/jobs?filter=latest&per_page=100")" || return 1
+  printf '%s' "$body" | python3 -I -c "$_ART_PY" wait 2>/dev/null
+}
 build_artifact_fetch_release() {
-  local repo base name code rc=0 why
+  local repo base name code rc=0 why waited=0 max step announced=0
+  max="${ORWELL_ARTIFACT_WAIT_SECONDS:-900}"; step="${ORWELL_ARTIFACT_POLL_SECONDS:-20}"
+  [[ "$max" =~ ^[0-9]+$ ]] || max=900
+  [[ "$step" =~ ^[0-9]+$ && "$step" -ge 1 ]] || step=20
   repo="$(ci_gate_repo)"
   base="${ORWELL_RELEASE_BASE:-https://github.com}/${repo}/releases/download/build-${ART_SHA}"
   name="orwell-build-${ART_SHA}.tar.gz"
@@ -1297,7 +1331,16 @@ build_artifact_fetch_release() {
   mkdir -p "${ART_TMP}/pkg" "${ART_TMP}/x"
   code="$(_art_download_public "${base}/${name}" "${ART_TMP}/pkg/${name}")" || rc=$?
   if [[ $rc -eq 28 ]]; then build_artifact_not_used "the release download timed out"; return 0; fi
+  while [[ $rc -eq 0 && "$code" == 404 && $waited -lt $max ]] && _art_build_pending; do
+    if [[ $announced -eq 0 ]]; then
+      echo "==> waiting for the CI build of ${ART_SHA:0:12} to publish its artifact (up to $((max / 60)) min, checking every ${step} s); the box builds if it does not"
+      announced=1
+    fi
+    sleep "$step"; waited=$((waited + step)); rc=0
+    code="$(_art_download_public "${base}/${name}" "${ART_TMP}/pkg/${name}")" || rc=$?
+  done
   if [[ $rc -eq 0 && "$code" == 404 ]]; then rm -rf "$ART_TMP"; ART_TMP=""; return 1; fi
+  if [[ $rc -eq 28 ]]; then build_artifact_not_used "the release download timed out"; return 0; fi
   if [[ $rc -ne 0 || "$code" != 200 ]]; then build_artifact_not_used "the release download failed (HTTP ${code:-none}, curl ${rc})"; return 0; fi
   rc=0
   code="$(_art_download_public "${base}/${name}.sha256" "${ART_TMP}/pkg/${name}.sha256")" || rc=$?
