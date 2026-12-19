@@ -74,9 +74,10 @@ def test_a_card_mounting_above_the_composer_never_hides_the_newest_reply(_stack)
         browser.close()
 
 
-def test_a_player_who_scrolled_up_to_read_is_never_pulled_down_by_a_card(_stack):  # noqa: F811
+@pytest.mark.parametrize("how", ["wheel", "keyboard"])
+def test_a_player_who_scrolled_up_to_read_is_never_pulled_down_by_a_card(_stack, how):  # noqa: F811
     from playwright.sync_api import sync_playwright
-    _session(_stack, "orw974b")
+    _session(_stack, "orw974b-" + how)
     with sync_playwright() as pw:
         browser = _launch(pw)
         page = _open(browser, _stack)
@@ -85,11 +86,74 @@ def test_a_player_who_scrolled_up_to_read_is_never_pulled_down_by_a_card(_stack)
         _send(page, "I look around the house.", n0)
         _wait_settled(page, TAIL)
         _settle(page)
-        # the player scrolls up to the top of the transcript (a real wheel event, so the follow rule sees a player scroll)
-        page.evaluate("() => { const b = document.getElementById('chat-history'); b.scrollTop = 0; b.dispatchEvent(new Event('scroll')); }")
+        # the player scrolls up to the top of the transcript (ORW-1726: by a real gesture, so the follow rule sees the player behind the scroll; a bare scroll event is the browser's). The keyboard leg is the one
+        # only the follow rule guards: a wheel or a touch also turns app.js's older auto-scroll switch off.
+        if how == "wheel":
+            r = page.evaluate("() => { const r = document.getElementById('chat-history').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }")
+            page.mouse.move(r[0], r[1])
+            for _ in range(12):
+                page.mouse.wheel(0, -400)
+                page.wait_for_timeout(30)
+            page.wait_for_function("() => document.getElementById('chat-history').scrollTop < 5", timeout=5000)
+        else:
+            for attempt in (1, 2, 3):   # the page may hand focus back to the composer after a reply settles; a Home press there does not scroll the chat
+                page.evaluate("() => { const b = document.getElementById('chat-history'); if (!b.hasAttribute('tabindex')) b.setAttribute('tabindex', '-1'); b.focus(); }")
+                page.keyboard.press("Home")
+                try:
+                    page.wait_for_function("() => document.getElementById('chat-history').scrollTop < 5", timeout=5000)
+                    break
+                except Exception:
+                    if attempt == 3:
+                        raise
         page.wait_for_timeout(200)
         assert page.evaluate(_MOUNT_CARD, ["t974-b", 260])
         _settle(page, follow=False)
         top = page.evaluate("() => document.getElementById('chat-history').scrollTop")
         assert top < 40, f"a card pulled a reading player down the transcript (scrollTop {top})"
+        browser.close()
+
+
+# The notice zone reflows mid-reply with no player input (on the premiere the welcome card shrinks while the reply is held, then revealed): for one layout the notices are out of the way, the chat box grows
+# and the browser CLAMPS scrollTop down to the new bottom; then the notices take their room back. The scroll event that clamp fires arrives with the bottom out of reach and scrollTop below where the follow
+# code last put it, which ORW-919's rule read as the player scrolling up: the follow stopped and the rest of the reply was revealed off screen. Here the zone reflows every 30 ms while the reply is revealed
+# (reading `scrollTop` while it is out forces the intermediate layout, i.e. the clamp), between the page's frames, so the clamps land after the follow code's own steps however slow the page is.
+_REFLOW_WHILE_REVEALING = """() => {
+  const box = document.getElementById('chat-history');
+  const zone = document.querySelector('[data-t1726]').closest('#orwell-notice-zone') || document.querySelector('[data-t1726]').closest('.on-card');
+  const st = window.__t1726 = { reflows: 0, clamps: 0, done: false };
+  const revealing = () => { const m = box.querySelectorAll('.msg.msg-ai'); return m.length > 0 && !!m[m.length - 1].querySelector('[data-reveal-sr]'); };
+  const h = setInterval(() => {
+    if (!revealing()) { clearInterval(h); st.done = true; return; }
+    st.reflows++;
+    const top = box.scrollTop;
+    zone.style.display = 'none';
+    if (box.scrollTop < top - 2) st.clamps++;   // reading scrollTop forces layout: the browser clamps it to the grown box
+    zone.style.display = '';
+  }, 30);
+  return true;
+}"""
+
+
+def test_a_notice_that_reflows_mid_reply_never_strands_the_newest_reply(_stack):  # noqa: F811
+    """ORW-1726: the browser's scroll clamp (the chat box growing for a moment when the card above the composer reflows) is not the player scrolling up; only a player gesture unpins the follow."""
+    from playwright.sync_api import sync_playwright
+    _session(_stack, "orw1726")
+    with sync_playwright() as pw:
+        browser = _launch(pw)
+        page = _open(browser, _stack)
+        assert page.evaluate(_MOUNT_CARD.replace('px">tall', 'px" data-t1726>tall'), ["t1726", 460])
+        STUB.script.append({"deltas": LINES, "delay": 0.04})
+        n0 = len(STUB.script)
+        _send(page, "I look around the house.", n0)
+        # the reply is being revealed (ORW-1385: the held reply paints word by word; `[data-reveal-sr]` is its screen-reader copy, present only while the reveal runs)
+        page.wait_for_function("""() => { const m = document.querySelectorAll('#chat-history .msg.msg-ai'); return m.length > 0 && !!m[m.length - 1].querySelector('[data-reveal-sr]'); }""", timeout=60000, polling="raf")
+        assert page.evaluate(_REFLOW_WHILE_REVEALING)
+        page.wait_for_function("() => window.__t1726.done", timeout=60000)
+        reflow = page.evaluate("() => window.__t1726")
+        assert reflow["clamps"] > 0, f"the reflow must clamp scrollTop mid-reveal for this test to mean anything: {reflow}"
+        _wait_settled(page, TAIL)
+        _settle(page)
+        end = page.evaluate(_VISIBLE, [TAIL])
+        assert end["found"] and end["room"] > 100, f"the reply must overflow the chat for this test to mean anything: {end}"
+        assert end["overshoot"] <= 3, f"the notice reflow stranded the newest reply off screen ({reflow}): {end}"
         browser.close()

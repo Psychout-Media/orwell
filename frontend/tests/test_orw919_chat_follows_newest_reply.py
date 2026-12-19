@@ -18,9 +18,22 @@ def test_follow_survives_a_big_block_and_only_the_player_unpins():
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out == {"followsABigBlock": True, "playerScrolledUpUnpins": True, "staysUnpinnedWhileReading": True, "backAtBottomRepins": True,
-                   "ourStepMidwayStaysPinned": True}, out
+                   "ourStepMidwayStaysPinned": True,
+                   # ORW-1726: only a player gesture unpins; the browser's scroll clamp (the box growing) never does, and the gesture window has an edge
+                   "aClampWithNoInputStaysPinned": True, "twoClampsStayPinned": True, "slackBranchRebaselines": True, "wheelDownAfterAClampStaysPinned": True,
+                   "gestureAtWindowEdgeUnpins": True, "staleGestureDoesNotUnpin": True,
+                   "lateFirstScrollAfterAGestureUnpins": True, "tooLateFirstScrollDoesNotUnpin": True,
+                   "unknownScrollNoGestureStaysPinned": True, "unknownScrollWithGestureUnpins": True,
+                   "heldScrollbarDragUnpins": True, "releasedPointerDoesNotUnpin": True}, out
 
 
 def test_ui_uses_the_follow_state_not_the_300px_guess():
     assert "diff > 300" not in UI, "a big block of new content is not the player scrolling up"
     assert "createFollow" in UI and "shouldFollow()" in UI and "noteSet(" in UI
+
+
+def test_ui_feeds_the_players_gestures_to_the_follow_state():
+    """ORW-1726: the follow state can only tell a player scroll from the browser's clamp if ui.js tells it about the player's input."""
+    for ev in ("'wheel'", "'touchstart'", "'touchmove'", "'pointerdown'", "'pointerup'", "'pointercancel'", "'keydown'"):
+        assert ev in UI, f"ui.js does not listen for {ev}"
+    assert "noteGesture(" in UI and "notePointer(" in UI
