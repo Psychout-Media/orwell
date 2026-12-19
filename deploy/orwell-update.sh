@@ -12,14 +12,29 @@
 # env, so its existing data/.env keeps working untouched.
 set -euo pipefail
 
-# ORW-229: a fingerprint of THIS updater's own text, taken before the fetch below replaces the file on disk. It
-# is part of the install record, so a change to HOW this script installs (flags, steps) forces one full
-# reinstall. Unreadable (e.g. run as `bash -c "..."`) => a value that never matches, i.e. always the full install.
-__UPDATER_FP=""
-if [[ -r "${BASH_SOURCE[0]:-}" ]]; then
-  __UPDATER_FP="$( { sha256sum < "${BASH_SOURCE[0]}" || shasum -a 256 < "${BASH_SOURCE[0]}"; } 2>/dev/null | cut -d' ' -f1 || true)"
-fi
-[[ -n "$__UPDATER_FP" ]] || __UPDATER_FP="unknown-$$-${RANDOM}"
+# ORW-229 / ORW-1597: a fingerprint of HOW this updater installs (its install recipe), taken before the fetch below
+# replaces the file on disk. It is part of the install record, so a change to an install step (a command, a flag, the
+# install environment) forces one full reinstall, and any other edit of this script does not (ORW-1597: hashing the
+# whole file made every edit cost every box a full npm ci + pip install + /play build). The recipe is every line
+# between an ">>> install-recipe" and a "<<< install-recipe" marker comment, without comments, blank lines, echo lines
+# or indentation; frontend/tests/test_orw1597_install_recipe_fp.py fails when an install command sits outside one.
+# Unreadable (e.g. run as `bash -c "..."`) or broken markers => a value that never matches, i.e. always the full install.
+install_recipe_fp() {
+  local recipe
+  [[ -r "${1:-}" ]] || return 0
+  recipe="$(awk '
+    /^[[:space:]]*# >>> install-recipe/ { if (on) bad = 1; on = 1; next }
+    /^[[:space:]]*# <<< install-recipe/ { if (!on) bad = 1; on = 0; next }
+    on {
+      l = $0; sub(/^[[:space:]]+/, "", l); sub(/[[:space:]]+$/, "", l)
+      if (l == "" || l ~ /^#/ || l ~ /^echo[[:space:]]/) next
+      buf = buf l "\n"; n++
+    }
+    END { if (on || bad || !n) exit 1; printf "%s", buf }' "$1" 2>/dev/null)" || return 0
+  printf '%s\n' "$recipe" | { sha256sum || shasum -a 256; } 2>/dev/null | cut -d' ' -f1 || true
+}
+__INSTALL_RECIPE_FP="$(install_recipe_fp "${BASH_SOURCE[0]:-}")"
+[[ -n "$__INSTALL_RECIPE_FP" ]] || __INSTALL_RECIPE_FP="unknown-$$-${RANDOM}"
 
 APP_DIR_EXPLICIT="${APP_DIR:-}"     # honor an explicit override; otherwise auto-detect below
 BRANCH="${BRANCH:-main}"
@@ -278,7 +293,9 @@ APP_DIR="$(find_app || true)"; APP_DIR="${APP_DIR:-/opt/orwell}"
 # script runs (build, build-tools restore, revert, rollback) skips that download; an operator's explicit value
 # still wins. Proven on the dev box: after a clean `npm ci` with the skip the engine boots with fastembed and
 # `orwell-doctor.sh --status` reports `embeddings: provider=fastembed, degraded=false`. (Same in orwell-install.sh.)
+# >>> install-recipe (ORW-1597: part of the install record — see install_recipe_fp)
 export ONNXRUNTIME_NODE_INSTALL="${ONNXRUNTIME_NODE_INSTALL:-skip}"
+# <<< install-recipe
 
 # ── ORW-206: don't restart the app in the middle of a live game. Runs BEFORE the update lock on purpose:
 # a deferred run holds nothing, so `--force`, --rollback and a manual run are never blocked behind it.
@@ -522,6 +539,7 @@ FE_DIRTY=0       # pip install into frontend/.venv
 DIST_DIRTY=0     # `npm run build` rewrites dist/
 HOST_TOUCHED=0   # the host reconcile (units, log policy, login panel) started — it is NOT undone by a revert
 
+# >>> install-recipe (ORW-1597: part of the install record — see install_recipe_fp)
 install_frontend_deps() {   # cwd = frontend/
   # Pinned lockfile first (audit E83): updates re-install exactly what CI tested, never a blind
   # re-resolution of unpinned ranges.
@@ -531,6 +549,7 @@ install_frontend_deps() {   # cwd = frontend/
     lowprio ./.venv/bin/pip install -q -r requirements.txt
   fi
 }
+# <<< install-recipe
 
 # ORW-1459 — the CI gate. ci_gate_state <sha> prints green | running | failed:<conclusion> | none | unknown:<why>. Only `green` (the newest
 # `ci-gate` check run on that commit completed with conclusion success) lets a commit deploy; every other word, including an API error or
@@ -823,7 +842,7 @@ engine_inputs_fp() {
   local tree; tree="$(git -C "$APP_DIR" ls-tree HEAD 2>/dev/null)" || { echo none; return 0; }
   { node -v || true; npm -v || true; awk -F'\t' -v re="$_ENGINE_NOT_INPUTS" '$2 !~ re' <<<"$tree"; } 2>/dev/null | _fp_sum
 }
-# What `npm ci` itself consumes, plus this updater's own text (how it installs).
+# What `npm ci` itself consumes, plus this updater's install recipe (how it installs, ORW-1597).
 # The npm environment and config that change what an install produces: npm_config_* / NPM_CONFIG_* (registry,
 # omit/include, ignore-scripts, ...), ONNXRUNTIME_NODE_INSTALL*, NODE_ENV, and the user + global npmrc files.
 # Only ever hashed (an npmrc or an npm_config_ value can hold a registry token). Computed once per run.
@@ -842,20 +861,20 @@ npm_env_fp() {
 }
 engine_deps_fp() {
   local tree; tree="$(git -C "$APP_DIR" ls-tree HEAD -- package.json package-lock.json npm-shrinkwrap.json patches .npmrc 2>/dev/null)" || { echo none; return 0; }
-  { node -v || true; npm -v || true; printf 'updater=%s\nnpmenv=%s\n%s\n' "$__UPDATER_FP" "$(npm_env_fp)" "$tree"; } 2>/dev/null | _fp_sum
+  { node -v || true; npm -v || true; printf 'recipe=%s\nnpmenv=%s\n%s\n' "$__INSTALL_RECIPE_FP" "$(npm_env_fp)" "$tree"; } 2>/dev/null | _fp_sum
 }
-# What install_frontend_deps consumes, plus the venv's interpreter and this updater's own text.
+# What install_frontend_deps consumes, plus the venv's interpreter and this updater's install recipe.
 frontend_deps_fp() {
   local tree; tree="$(git -C "$APP_DIR" ls-tree HEAD -- frontend/requirements.lock.txt frontend/requirements.txt 2>/dev/null)" || { echo none; return 0; }
-  { "${APP_DIR}/frontend/.venv/bin/python" -V || true; printf 'updater=%s\n%s\n' "$__UPDATER_FP" "$tree"; } 2>/dev/null | _fp_sum
+  { "${APP_DIR}/frontend/.venv/bin/python" -V || true; printf 'recipe=%s\n%s\n' "$__INSTALL_RECIPE_FP" "$tree"; } 2>/dev/null | _fp_sum
 }
 # What the /play build consumes: all of frontend/web (lockfile, src, config) and frontend/static/js (the
-# classic markdown module /play imports through its `@classic` alias), plus node + npm and this updater's text.
+# classic markdown module /play imports through its `@classic` alias), plus node + npm and this updater's install recipe.
 play_inputs_fp() {
   local tree; tree="$(git -C "$APP_DIR" ls-tree HEAD -- frontend/web frontend/static/js 2>/dev/null)" || { echo none; return 0; }
-  { node -v || true; npm -v || true; printf 'updater=%s\nnpmenv=%s\n%s\n' "$__UPDATER_FP" "$(npm_env_fp)" "$tree"; } 2>/dev/null | _fp_sum
+  { node -v || true; npm -v || true; printf 'recipe=%s\nnpmenv=%s\n%s\n' "$__INSTALL_RECIPE_FP" "$(npm_env_fp)" "$tree"; } 2>/dev/null | _fp_sum
 }
-# ORW-498: the same inputs WITHOUT the updater's own text: what a --rollback matches a kept build on (the new updater's hash can never equal the old one's).
+# ORW-498: the same inputs WITHOUT the updater's install recipe: what a --rollback matches a kept build on (a new recipe's hash never equals the old one's).
 play_source_fp() {
   local tree; tree="$(git -C "$APP_DIR" ls-tree HEAD -- frontend/web frontend/static/js 2>/dev/null)" || { echo none; return 0; }
   { node -v || true; npm -v || true; printf 'npmenv=%s\n%s\n' "$(npm_env_fp)" "$tree"; } 2>/dev/null | _fp_sum
@@ -937,7 +956,7 @@ play_build_fp() {   # the inputs fingerprint a /play build dir was made from; ""
   _owned_by_us "$1" && _owned_by_us "${1}/${PLAY_STAMP}" || return 0
   head -c 64 "${1}/${PLAY_STAMP}" | tr -cd '0-9a-f'
 }
-play_build_src_fp() {   # ORW-498: the SOURCE fingerprint kept beside the stamp (no updater text in it), under the same trust rule; "" for a build without one
+play_build_src_fp() {   # ORW-498: the SOURCE fingerprint kept beside the stamp (no install recipe in it), under the same trust rule; "" for a build without one
   [[ -n "$(play_build_fp "$1")" && -f "${1}/${PLAY_STAMP}.src" ]] || return 0
   _owned_by_us "${1}/${PLAY_STAMP}.src" || return 0
   head -c 64 "${1}/${PLAY_STAMP}.src" | tr -cd '0-9a-f'
@@ -962,6 +981,7 @@ _stage_play_build() {
 # nor read the service user's data/.env, in a clean environment (nothing of this script's environment reaches it),
 # with its own npm cache (ORWELL_PLAY_NPM_CACHE). Root takes the output back before reading it, so nothing the build
 # left running can change it afterwards. If privileges cannot be dropped, /play is not built at all.
+# >>> install-recipe (ORW-1597: part of the install record — see install_recipe_fp)
 ORWELL_PLAY_BUILD_USER="${ORWELL_PLAY_BUILD_USER:-nobody}"
 ORWELL_PLAY_NPM_CACHE="${ORWELL_PLAY_NPM_CACHE:-/var/cache/orwell/play-npm}"
 _PLAY_BUILD_CMD='cd "$1" && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund && npm run build'
@@ -984,6 +1004,7 @@ _play_run_build() {   # $1 = the exported frontend/web dir, inside $PLAY_TMP
   chown -R -h root:root "$PLAY_TMP" || return 1
   return "$rc"
 }
+# <<< install-recipe
 build_play_app() {
   local fp out
   rm -rf "$PLAY_NEXT"
@@ -1006,6 +1027,7 @@ build_play_app() {
   out="${PLAY_TMP}/frontend/web"
   # --ignore-scripts: building /play needs no package install script, so none of its dependencies' scripts run.
   # The build itself (the commit's own `npm run build`) runs unprivileged — see _play_run_build.
+  # >>> install-recipe (ORW-1597: part of the install record — see install_recipe_fp)
   if git -C "$APP_DIR" archive --format=tar HEAD frontend/web frontend/static/js | tar -x --no-same-owner -C "$PLAY_TMP" \
      && _play_run_build "$out" \
      && [[ -f "${out}/dist/index.html" && ! -L "${out}/dist" ]] \
@@ -1018,6 +1040,7 @@ build_play_app() {
     rm -rf "$PLAY_NEXT"
     echo "WARN: the /play build FAILED (see above) — the update continues; /play keeps its current build (or its 503 'not built yet' page). The classic UI is unaffected."
   fi
+  # <<< install-recipe
   rm -rf "$PLAY_TMP"
   PLAY_TMP=""
   return 0
@@ -1646,6 +1669,7 @@ PHASE="the engine build"
 ops_progress_step 2 "rebuilding engine"
 cd "$APP_DIR"
 ENGINE_PLAN="$(engine_plan)"
+# >>> install-recipe (ORW-1597: part of the install record — see install_recipe_fp)
 case "${ENGINE_PLAN%%:*}" in
   reuse)
     # ORW-229: dist/ and node_modules are exactly what this commit would build, so neither is touched; dist/ is
@@ -1682,6 +1706,7 @@ if [[ "${ENGINE_PLAN%%:*}" != reuse ]]; then
   # dev-chain — see README "Dependency advisories"). Non-fatal; the next update re-installs it to build.
   lowprio npm prune --omit=dev || echo "WARN: npm prune --omit=dev failed (dev deps remain; harmless)"
 fi
+# <<< install-recipe
 
 # ORW-229: the React /play app — non-fatal by construction (see build_play_app); goes live after the commit point.
 PHASE="the /play build (non-fatal)"

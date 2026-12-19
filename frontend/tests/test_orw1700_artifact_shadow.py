@@ -197,7 +197,7 @@ class Rig:
                 "GIT_CONFIG_GLOBAL": "/dev/null"}
         full.update(env or {})
         script = (f"set -euo pipefail; APP_DIR='{self.app}'; PLAY_DIR='{web}'; PLAY_DIST='{web}/dist'; PLAY_NEXT='{web}/dist.next'; "
-                  f"PLAY_STAMP=.orwell-web-inputs; __UPDATER_FP=test; update_defer_alert() {{ echo \"HOOK $1\" >> '{self.root}/hook.log'; }}; "
+                  f"PLAY_STAMP=.orwell-web-inputs; __INSTALL_RECIPE_FP=test; update_defer_alert() {{ echo \"HOOK $1\" >> '{self.root}/hook.log'; }}; "
                   f". '{self.root}/lib.sh'; build_artifact_fetch '{self.sha}' || true; {between} build_artifact_compare || true; "
                   f"[[ -z \"$ART_TMP\" ]] || echo LEFTOVER; echo SHADOW-DONE")
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=120, env=full)

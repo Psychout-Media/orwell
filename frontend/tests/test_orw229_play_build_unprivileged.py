@@ -101,7 +101,7 @@ exit 0
         full.update(env or {})
         web = self.app / "frontend" / "web"
         script = (f"set -euo pipefail; APP_DIR='{self.app}'; PLAY_DIR='{web}'; PLAY_DIST='{web}/dist'; PLAY_NEXT='{web}/dist.next'; "
-                  f"PLAY_PREV='{web}/dist.prev'; PLAY_STAMP=.orwell-web-inputs; __UPDATER_FP=test; "
+                  f"PLAY_PREV='{web}/dist.prev'; PLAY_STAMP=.orwell-web-inputs; __INSTALL_RECIPE_FP=test; "
                   f". '{self.root}/lib.sh'; build_play_app || true; echo BUILD-DONE")
         r = subprocess.run([str(self.bin / "bash"), "-c", script], capture_output=True, text=True, timeout=60, env=full)
         assert r.returncode == 0 and "BUILD-DONE" in r.stdout, r.stdout + r.stderr
