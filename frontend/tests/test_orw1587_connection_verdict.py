@@ -96,8 +96,13 @@ const blocked = (events) => events.filter((e) => e.type === "orwell:ws-blocked")
     assert(allSocks.length === 1, "no retry before about 2 s (with jitter, 1.6 s at the earliest), got " + allSocks.length);
     advance(1000);
     assert(allSocks.length === 2, "the first background retry comes at about 2 s, got " + allSocks.length + " sockets");
-    advance(3500);   // that retry never opens: it gives up at the 3 s budget, quietly
-    assert(WS.mode() === "fallback" && blocked(events).length === 1, "a failed retry is silent, got " + WS.mode() + " / " + blocked(events).length + " notices");
+    // ORW-1710: that retry has not opened at the 3 s budget: like a first connect it waits out the open (a server that is only slow is recovered), quietly
+    const slow = (evs) => evs.filter((e) => e.type === "orwell:ws-slow").length;
+    advance(3500);
+    assert(WS.mode() === "negotiating" && blocked(events).length === 1 && slow(events) === 1, "ORW-1710: a retry still connecting at 3 s keeps waiting, quietly, got " + WS.mode() + " / " + blocked(events).length + " notices / " + slow(events) + " slow");
+    assert(allSocks.length === 2, "one retry at a time, got " + allSocks.length + " sockets");
+    advance(17000);   // it never opens within the 20 s grace: back to fallback, quietly
+    assert(WS.mode() === "fallback" && blocked(events).length === 1 && slow(events) === 1, "a failed retry is silent, got " + WS.mode() + " / " + blocked(events).length + " notices");
     advance(6200);
     assert(allSocks.length === 3, "the second retry comes at about 5 s, got " + allSocks.length + " sockets");
     // a hidden page does not try; coming back to it does, at once
