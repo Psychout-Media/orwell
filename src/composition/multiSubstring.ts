@@ -14,17 +14,23 @@ export function patternsFoundIn(text: string, patterns: Iterable<string>): Set<s
   let top = 1; // B^(k-1): the weight of the code unit that leaves the window
   for (let i = 1; i < k; i++) top = Math.imul(top, B);
   const filed = new Map<number, string[]>();
+  // ORW-1703: a one-bit-per-bucket filter over the filed hashes (2^20 buckets, keyed on the hash's top 20 bits), so the text walk asks the Map only where some pattern's hash could be; a set bit
+  // still goes to the Map, so the answer is unchanged (a bucket shared by two hashes only costs a Map miss). About half the time of a full sweep late in a season.
+  const filter = new Uint32Array(1 << 15);
   for (const p of unique) {
     let h = 0;
     for (let i = 0; i < k; i++) h = (Math.imul(h, B) + p.charCodeAt(i)) | 0;
     const list = filed.get(h);
     if (list) list.push(p); else filed.set(h, [p]);
+    filter[h >>> 17]! |= 1 << ((h >>> 12) & 31);
   }
   let h = 0;
   for (let i = 0; i < k; i++) h = (Math.imul(h, B) + text.charCodeAt(i)) | 0;
   for (let at = 0; ; at++) {
-    const list = filed.get(h);
-    if (list) for (const p of list) if (!found.has(p) && text.startsWith(p, at)) found.add(p);
+    if (filter[h >>> 17]! & (1 << ((h >>> 12) & 31))) {
+      const list = filed.get(h);
+      if (list) for (const p of list) if (!found.has(p) && text.startsWith(p, at)) found.add(p);
+    }
     if (at + k >= text.length) break;
     h = (Math.imul((h - Math.imul(text.charCodeAt(at), top)) | 0, B) + text.charCodeAt(at + k)) | 0;
   }
