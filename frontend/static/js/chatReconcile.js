@@ -575,12 +575,19 @@ export function _setReconcileDeps(deps) {
     const _pendingToPreserve = Array.from(box.querySelectorAll('.msg'))
       .filter(el => _isPendingOptimisticBubble(el) && !_serverClientIds.has(el.dataset.clientMsgId) && !_retryHolderSuperseded(el, visible));
 
+    // ORW-1306 (PR 3): a game reply held until checked arrives as ONE delta and is shown whole; the settle below must not swap it for a new node. A bubble the WS splice
+    // marked `_orwKeepOnSettle` (that one delivered delta, its saved row id stamped) is rebuilt IN PLACE: the same element takes the authoritative render (footer, header,
+    // classes), so the reply stays the same node. Only when its row renders as exactly one bubble; a row the history splits into several text bubbles is rebuilt as before.
+    const _keepById = new Map();
+    box.querySelectorAll('.msg.msg-ai').forEach((el) => { if (el._orwKeepOnSettle && el.dataset.dbId) { el._orwKeepOnSettle = false; _keepById.set(el.dataset.dbId, el); } });
     const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 120;
     const prevScrollTop = box.scrollTop;
     box.classList.add('no-animate');
     box.innerHTML = '';
     for (const msg of visible) {
       const meta = msg.metadata ? { ...msg.metadata, _fromHistory: true } : { _fromHistory: true };
+      const _keepEl = msg.role === 'assistant' ? _keepById.get(_serverMsgId(msg)) : null;
+      if (_keepEl && _expectedVisibleBubbleCount([msg]) === 1) meta._intoEl = _keepEl;
       chatRenderer.addMessage(msg.role, markdownModule.renderContent(_historyMsgText(msg)), modelName, meta);
     }
     // Re-append the rescued pending sends after the authoritative log (they are the newest turn — the row
