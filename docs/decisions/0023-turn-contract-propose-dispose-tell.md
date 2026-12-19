@@ -94,7 +94,7 @@ Every deciding or judging model call runs at temperature 0. The narrator stays a
 - mid-talk departures (a houseguest in an active conversation with the player leaves) that were voiced in the same reply with a visible exit and a reason: 100% (principle 13d); the report also counts how many there were
 - new facts the narrator introduced that were recorded: at least 95%
 - replies written twice: under 5% of turns
-- time from message to the whole checked reply: target set from the first measured week (the first-word measure is retired by the hold-until-checked ruling; today's first-word median of about 7 seconds is kept as the baseline for comparison)
+- time from message to the whole checked reply: target set from the first measured week (the first-word measure is retired by the hold-until-checked ruling; today's first-word median of about 7 seconds is kept as the baseline for comparison). The report's first-word alarm (`TTFW_MAX_MS`) is retargeted from 7 to 15 seconds (ORW-1306, owner record 2026-12-19): under the hold the first word the player sees is the checked reply's one delivery, so it reads against the accepted 10 to 15 seconds. The report also carries the wait the hold adds (first prose held to delivery, p50 and p90)
 
 ## Order of work (each step ships alone and is measured before the next)
 1. The fixes already in flight (guards, overseer rule table, judge snapshot, arrivals voiced, toast circle). ORW-1246.

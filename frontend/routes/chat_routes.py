@@ -115,6 +115,18 @@ def _game_build_ws_only() -> bool:
         return False
 
 
+def _note_screen_replace(user, game_turn) -> None:
+    """ORW-1306: count a body replace forwarded to the client during a game turn (``screen-replace:realign`` on the turn row's counters): text the player
+    already read is swapped on screen. Under hold-until-checked the hold keeps ``realign_body`` off the wire, so this reads 0 in a normal run. Name and count only. Never raises."""
+    if not game_turn:
+        return
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(user, "screen-replace:realign")
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+
+
 def _game_build_on() -> bool:
     """ORW-1359: True in the game build, where the player's line is speech to the house (settings unreadable -> False: ordinary chat rules)."""
     try:
@@ -2066,6 +2078,7 @@ def setup_chat_routes(
                                         if _realigned and _realigned != full_response:
                                             full_response = _realigned
                                             _stream_set(session, partial=full_response)
+                                            _note_screen_replace(_user, ctx.game_active)  # ORW-1306: a structural zero under the hold
                                             yield f'data: {json.dumps({"type": "realign_body", "text": full_response})}\n\n'
                             except json.JSONDecodeError:
                                 yield chunk
