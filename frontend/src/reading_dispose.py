@@ -435,6 +435,11 @@ def pitch_disposed(user) -> bool:
     return False
 
 
+def pitch_answered_now(user) -> bool:
+    """ORW-1735: a look that does NOT consume the one-shot: has the engine already answered this message's pitch (a deal, alliance or favour committed or refused, with its own note for the narrator)?"""
+    return (user or "default") in _PITCH_DISPOSED
+
+
 _OTHER_RECORDED: set = set()  # users whose CURRENT message's unmatched act was recorded here (the scene-record belt stands down: one scene record per message)
 
 
