@@ -1235,7 +1235,7 @@ export class OrwellWindow {
       e.preventDefault();
       // R5/#1416b: per-user via the shared fail-closed helper; null-guarded so a missing identity
       // skips the removeItem rather than coercing a null key into a shared 'null' namespace.
-      const k = window.orwellUserKey && window.orwellUserKey('orwell-slot-offset:' + this.o.slotKey);
+      const k = window.orwellUserKey && window.orwellUserKey('orwell-slot-offset:v2:' + this.o.slotKey);   // ORW-1712: the versioned key orwellSlots.js reads
       if (k) { try { localStorage.removeItem(k); } catch (_) {} }
       this._slot.restack();
       return;

@@ -175,8 +175,8 @@ def test_1416b_window_kit_parked_docked_and_slot_reset_use_the_helper_and_guard(
     # dockedKey — base 'orwell-<id>-docked' preserved.
     assert "window.orwellUserKey('orwell-' + id + '-docked')" in js, \
         "dockedKey must derive 'orwell-<id>-docked:<user>' via the shared helper"
-    # the Home-key slot-offset reset — base 'orwell-slot-offset:<slotKey>' preserved.
-    assert "window.orwellUserKey('orwell-slot-offset:' + this.o.slotKey)" in js, \
+    # the Home-key slot-offset reset — base 'orwell-slot-offset:v2:<slotKey>' (ORW-1712: the versioned key orwellSlots.js reads).
+    assert "window.orwellUserKey('orwell-slot-offset:v2:' + this.o.slotKey)" in js, \
         "the slot-offset reset key must derive via the shared helper"
     # every parked/docked read+write routes the (nullable) key through a guarded local var
     for fn, end in (("function loadParked(id) {", "function saveParked"),

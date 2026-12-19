@@ -1229,7 +1229,7 @@ def main() -> int:
             # is silently overridden — that left the panel parked at the edge).
             page.evaluate("""() => {
               Object.keys(localStorage)
-                .filter(k => /^orwell-slot-offset:finale/.test(k))
+                .filter(k => /^orwell-slot-offset:(v2:)?finale/.test(k))
                 .forEach(k => { try { localStorage.removeItem(k); } catch (_) {} });
               const el = document.getElementById('orwell-finale');
               if (el) {
@@ -1261,7 +1261,7 @@ def main() -> int:
                   f"F2: dragging the title bar MOVES the panel by ~the drag delta "
                   f"(dx {f_dx:.0f}~{FIN_DX}, dy {f_dy:.0f}~{FIN_DY}, tol +/-{DRAG_TOL})")
             off = page.evaluate("""() => {
-              const k = Object.keys(localStorage).find(k => k.startsWith('orwell-slot-offset:finale'));
+              const k = Object.keys(localStorage).find(k => k.startsWith('orwell-slot-offset:v2:finale'));
               if (!k) return null;
               try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; }
             }""")
@@ -1355,7 +1355,7 @@ def main() -> int:
             for _attempt in range(3):
                 page.evaluate("""() => {
                   Object.keys(localStorage)
-                    .filter(k => /^(winsize-ow-smoke-window|winpos-ow-smoke-window|orwell-slot-offset:owsmoke)/.test(k))
+                    .filter(k => /^(winsize-ow-smoke-window|winpos-ow-smoke-window|orwell-slot-offset:(v2:)?owsmoke)/.test(k))
                     .forEach(k => { try { localStorage.removeItem(k); } catch (_) {} });
                   const el = document.getElementById('ow-smoke-window');
                   if (el) {

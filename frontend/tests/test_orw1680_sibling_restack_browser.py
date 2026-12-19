@@ -82,7 +82,7 @@ _SEED = ("try { localStorage.setItem('orwell-theme', JSON.stringify({ name: 'dar
 
 # Two windows in ONE slot: the sibling first (it stacks above), then the window the test drags.
 _OPEN = r"""(slot) => {
-  Object.keys(localStorage).filter(k => /orwell-slot-offset:orw1680|winsize-ow-1680/.test(k)).forEach(k => localStorage.removeItem(k));
+  Object.keys(localStorage).filter(k => /orwell-slot-offset:(v2:)?orw1680|winsize-ow-1680/.test(k)).forEach(k => localStorage.removeItem(k));
   const mk = (id, key, html) => { const w = window.OrwellWindowKit.create({ id, title: id, slot, slotKey: key, content: html, icon: '' });
                                   w.open(document.body); return w; };
   window._sib = mk('ow-1680-sib', 'orw1680sib', '<div style="width:260px;height:40px">sibling</div>');
@@ -190,5 +190,36 @@ def test_the_dropped_place_survives_a_reload_with_a_different_sibling_set(_app):
                                      content: '<div style="width:300px;height:120px">dragged</div>', icon: '' }).open(document.body); }""")
             page.wait_for_timeout(400)  # the open animation scales the window in; read it settled
             _assert_stays(page, dropped, "the page reloaded without the sibling")
+        finally:
+            browser.close()
+
+
+def test_an_offset_saved_before_the_fix_is_dropped_not_misread(_app):
+    """ORW-1712: an offset saved by the pre-ORW-1680 code (under the unversioned key) was measured from the window's stacked place, below its
+    siblings. Read with the new meaning (from the slot's own anchor) it moved the window up by the siblings' height + GAP on the first load after
+    the update. The key is versioned now: the old offset is dropped (and removed), so the window stacks in its slot as an undragged window."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = _page(browser, _app)
+            page.evaluate(_OPEN, "top-left")
+            page.evaluate(_SETTLED)
+            stacked = page.evaluate(_RECT)
+            # the pre-fix code saved {dx, dy} under the unversioned key for a drop 120 right and 90 down of the stacked place
+            legacy = page.evaluate("""() => { const k = window.orwellUserKey('orwell-slot-offset:orw1680drag');
+                                         localStorage.setItem(k, JSON.stringify({ dx: 120, dy: 90 })); window.OrwellSlots.restackAll(); return k; }""")
+            assert legacy, "the page has a storage namespace"
+            page.evaluate(_SETTLED)
+            now = page.evaluate(_RECT)
+            assert abs(now[0] - stacked[0]) <= TOL and abs(now[1] - stacked[1]) <= TOL, (
+                f"a pre-fix offset was read with the new meaning: stacked at {stacked}, now at {now}")
+            assert page.evaluate("(k) => localStorage.getItem(k)", legacy) is None, "the pre-fix offset is removed"
+            # a drag after the update is saved under the versioned key and still holds
+            dropped = _drag(page)
+            assert page.evaluate("() => !!localStorage.getItem(window.orwellUserKey('orwell-slot-offset:v2:orw1680drag'))")
+            page.evaluate("() => window.OrwellSlots.restackAll()")
+            _assert_stays(page, dropped, "the slot re-stacked after a drag saved under the versioned key")
         finally:
             browser.close()
