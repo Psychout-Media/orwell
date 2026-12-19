@@ -10,20 +10,13 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-    # ORW-1333: fastembed 0.9.1 (the newest release) caps huggingface-hub below 2 and loguru below 0.8, so a bump of either cannot resolve and
-    # every group PR that carried one failed at install. Skip those two until a fastembed release lifts the caps (then delete these lines).
+    # ORW-1716: the ORW-1333 ignores for huggingface-hub 2, loguru 0.8 and python-dateutil 3+ are gone: fastembed 0.10.0 allows huggingface-hub <3
+    # and loguru <0.9, and recurring-ical-events 3.10.3 allows python-dateutil <5.
     ignore:
-      - dependency-name: "huggingface-hub"
-        versions: [">=2.0.0"]
-      - dependency-name: "loguru"
-        versions: [">=0.8.0"]
-      # websockets is the game's only live transport and a test pins the exact version in both requirement files; a 17.x move needs a deliberate
-      # two-window live check first, not a bot bump.
+      # Kept (ORW-1716, from #3956): websockets is the game's only live transport and test_ws_turnon_plumbing pins the exact version in both
+      # requirement files; a 17.x move needs a deliberate two-window live check first, not a bot bump.
       - dependency-name: "websockets"
         versions: [">=17.0.0"]
-      # recurring-ical-events (via caldav) requires python-dateutil below 3, so 4.0.0 cannot resolve.
-      - dependency-name: "python-dateutil"
-        versions: [">=3.0.0"]
     groups:
       # The OpenTelemetry packages pin each other exactly (sdk 1.45.x needs semantic-conventions 0.66bN, the exporters need the same bN), and the 0.xxbN ones
       # arrive as their own update type, so a single bump of one cannot install (#3952 and #3954 both failed at the lock install). One group, whatever the
