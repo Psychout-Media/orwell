@@ -61,6 +61,12 @@ out.lateFirstScrollAfterAGestureUnpins = !f.shouldFollow();
 f = createFollow(); f.noteSet(900); f.noteGesture?.(10000);
 f.onScroll({ scrollTop: 300, scrollHeight: 3000, clientHeight: 600 }, 10000 + GESTURE_LATE_MS + 1);
 out.tooLateFirstScrollDoesNotUnpin = f.shouldFollow();
+// ORW-1730: a scroll event at the bottom (in the slack) between a key press and its scroll is not the key's scroll: it leaves the gesture fresh, so the key's scroll, rendered late
+// on a slow page, still counts as the player's (CI: Home, an event at the bottom 300 ms later, the scroll to the top 750 ms after the key; a card then pulled the reader down)
+f = createFollow(); f.noteSet(2400); f.noteGesture?.(10000);
+f.onScroll({ scrollTop: 2400, scrollHeight: 3000, clientHeight: 600 }, 10300);
+f.onScroll({ scrollTop: 0, scrollHeight: 3000, clientHeight: 600 }, 10750);
+out.aBottomScrollLeavesTheGestureFresh = !f.shouldFollow();
 // a scroll up we never set (lastSetTop null): unpins with a gesture, not without
 f = createFollow(); f.onScroll({ scrollTop: 0, scrollHeight: 3000, clientHeight: 600 }, 1000);
 out.unknownScrollNoGestureStaysPinned = f.shouldFollow();
