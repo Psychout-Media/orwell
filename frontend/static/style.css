@@ -7699,6 +7699,28 @@ body.hide-thinking .thinking-section { display: none !important; }
 .ai-spinner {
   color: var(--red);
 }
+/* ORW-1306: the "writing" place-holder of a held game reply (static/js/heldWriting.js), shown in the reply bubble between `held` and the delivered reply.
+   No colour of its own: it takes the bubble's ink (each house theme and the light/glass tiers already set it) and quiets it. The dots only pulse when
+   the player allows motion; under reduced motion they stand still. */
+.ow-held-writing {
+  display: inline-flex;
+  align-items: baseline;
+  color: inherit;
+  font-style: italic;
+  opacity: 0.72;
+}
+.ow-held-writing-dots span {
+  display: inline-block;
+}
+@keyframes ow-held-writing-dot {
+  0%, 80%, 100% { opacity: 0.25; }
+  40% { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ow-held-writing-dots span { animation: ow-held-writing-dot 1.4s ease-in-out infinite both; }
+  .ow-held-writing-dots span:nth-child(2) { animation-delay: 0.2s; }
+  .ow-held-writing-dots span:nth-child(3) { animation-delay: 0.4s; }
+}
 /* Nudge the Tidy button 2px left. */
 #memory-tidy-btn { position: relative; left: -2px; }
 /* Tidy button's whirlpool nudge — sits 1px lower so it visually centers on

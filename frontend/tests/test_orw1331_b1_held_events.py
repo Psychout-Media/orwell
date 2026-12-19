@@ -1,6 +1,6 @@
 """ORW-1331 B1 (for /play): under the hold, `{"type":"held"}` goes out once when the first piece of prose is taken into the hold, and `{"type":"held_end","redo":N,"fallback":bool}`
-goes out just before the one delivered delta. Additive: the chat route relays them like keepalive, and the classic page ignores them (the WS splice returns early; the SSE loop only
-counts them as stream activity). With the hold off, neither is sent. Stubbed model, invented names."""
+goes out just before the one delivered delta. Additive: the chat route relays them like keepalive; the classic page's WS splice turns them into the "writing" place-holder
+(ORW-1306, test_orw1306_held_writing*.py) and returns before the delta branch, so they never reach the reply; the SSE loop only counts them as stream activity. With the hold off, neither is sent. Stubbed model, invented names."""
 from pathlib import Path
 
 import pytest
@@ -42,11 +42,12 @@ def test_the_hold_off_sends_neither(monkeypatch):
     assert not [d for _, d in _frames(extra["chunks"]) if d.get("type") in ("held", "held_end")]
 
 
-def test_the_route_relays_them_and_the_classic_page_ignores_them():
+def test_the_route_relays_them_and_the_classic_page_never_renders_them_as_reply():
     routes = ROOT.joinpath("routes", "chat_routes.py").read_text(encoding="utf-8")
     assert 'data.get("type") in ("keepalive", "held", "held_end")' in routes
     splice = ROOT.joinpath("static", "js", "chatWsSplice.js").read_text(encoding="utf-8")
-    assert "if (d.type === 'held' || d.type === 'held_end') return;" in splice
-    assert splice.index("if (d.type === 'held' || d.type === 'held_end') return;") < splice.index("if (typeof d.delta === 'string')")
+    held, end = "if (d.type === 'held') { _wsShowWriting(); return; }", "if (d.type === 'held_end') { _wsClearWriting(_wsRound); return; }"
+    assert held in splice and end in splice  # ORW-1306: the place-holder only, then out
+    assert splice.index(held) < splice.index("if (typeof d.delta === 'string')") and splice.index(end) < splice.index("if (typeof d.delta === 'string')")
     chat = ROOT.joinpath("static", "js", "chat.js").read_text(encoding="utf-8")
     assert "json.type === 'keepalive' || json.type === 'held' || json.type === 'held_end')" in chat  # stream activity only: resets the idle timer, renders nothing
