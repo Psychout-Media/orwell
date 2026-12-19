@@ -99,9 +99,26 @@ def tool_outcomes(tool_events) -> "list[str]":
     return list(dict.fromkeys(out))[:6]
 
 
+_CONTENT_FREE_MARK = "leave it out"  # the closing words of one_check._content_free: a correction that names no fact for the rewrite to use
+
+
+def content_free_by_rule(found) -> dict:
+    """ORW-1737: how many of each rule's findings reached the rewrite with a content-free correction (nothing to fix it with). Counts and rule names only."""
+    out: dict = {}
+    for f in found or ():
+        if _CONTENT_FREE_MARK in str(getattr(f, "correction", "") or ""):
+            out[f.rule] = out.get(f.rule, 0) + 1
+    return out
+
+
 def _plain(snap_facts: dict, outcomes=()) -> Optional[str]:
     facts = {k: snap_facts[k] for k in ("present", "part_of_day") if k in snap_facts}
     facts["outcomes"] = list(outcomes)
+    try:  # ORW-1731/1737: why a plain line is as short as it is - key names and counts only, never a name or any text
+        _pr = snap_facts.get("present")
+        logger.info("[one-check-diag] plain line facts: snapshot-keys=%s present=%s outcomes=%d", ",".join(sorted(str(k) for k in snap_facts)) or "-", ("absent" if "present" not in snap_facts else str(len(_pr)) if isinstance(_pr, (list, tuple)) else "unusable"), len(facts["outcomes"]))
+    except Exception:  # failsoft-ok: a diagnostic line never changes the reply
+        pass
     return one_check.plain_line(facts, "game")
 
 
@@ -161,6 +178,10 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
     rules = tuple(dict.fromkeys(f.rule for f in res.findings))
     snap_facts = one_check.snapshot_facts(await ctx.snapshot(), ctx)
     t1, good, good_check = time.monotonic(), None, None
+    try:
+        logger.info("[one-check-diag] rewrite asked: findings=%d content-free=%s", len(found), ",".join(f"{k}:{v}" for k, v in sorted(content_free_by_rule(found).items())) or "-")  # ORW-1737: counts only
+    except Exception:  # failsoft-ok: a diagnostic line never changes the reply
+        pass
     try:
         raw = await asyncio.wait_for(rewrite(one_check.rewrite_messages(messages, draft, found, limit=MAX_FINDINGS)), REWRITE_TIMEOUT_S)
         raw = (raw or "").strip()
