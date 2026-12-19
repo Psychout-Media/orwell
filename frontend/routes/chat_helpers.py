@@ -10747,6 +10747,22 @@ def _production_call_steer(phase: str, briefing=None) -> str:
             "gathers. Voice the interruption and the gathering; the engine resolves the event itself, so do NOT invent its outcome.")
 
 
+@_counted_steer
+def _ceremony_aside_steer(user) -> str:
+    """ORW-1735: the player put a proposal (a pact, an alliance, a deal) to a houseguest in the same message that production's call turned into a ceremony. The ceremony takes the turn, so without this the ask went
+    unanswered and unremembered. The houseguest answers in one line; the engine made no deal, so never a yes. Empty when this turn's reading found no pitch, and when the engine already answered it this turn (a deal,
+    alliance or favour committed or refused: its own note tells the narrator, and a pact the engine did form must not be contradicted)."""
+    try:
+        from src.reading_turn import take as _take_reading, deal_pitch_of
+        from src.reading_dispose import pitch_answered_now
+        if deal_pitch_of(_take_reading(user)) is not True or pitch_answered_now(user):
+            return ""
+    except Exception:  # failsoft-ok: no reading, no aside; the call steer stands alone
+        return ""
+    return ("THE PLAYER ALSO PUT A PROPOSAL TO A HOUSEGUEST as the call came. Before the gathering carries on, that houseguest answers it in ONE short line, in character, quietly: "
+            "they put it off until after the gathering, or they turn it down. The engine has made no deal, pact or alliance, so never voice a yes and never say one was made. Then the call and the gathering go on.")
+
+
 def _hold_for_social(game_state: dict) -> dict:
     """Return the state with its moment overridden to the engine's `social` beat, so the framing
     builds the social moment prompt (lingering/scheming) instead of the not-yet-resolved ceremony.
@@ -11371,7 +11387,7 @@ async def _pre_resolve_npc_ceremony(user, game_state: dict, *, retry: bool, play
                     pass
             elif not ready and _comp_hops == 0:
                 # A7: the event came due while the player was still talking (no readiness cue) - production calls everyone; narrate the interruption.
-                _arm_schedule_steer(_hkey, _production_call_steer(phase, briefing=_arm_b), _ds, game_state)
+                _arm_schedule_steer(_hkey, " ".join(x for x in (_production_call_steer(phase, briefing=_arm_b), _ceremony_aside_steer(user)) if x), _ds, game_state)  # ORW-1735
             _PRODUCTION_HOLD.pop(_hkey, None)
             ready = True            # due (or released): resolve it now - the runway/readiness holds below must not delay a scheduled event
             _RUNWAY_LEFT[_hkey] = 0
