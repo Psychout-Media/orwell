@@ -28,7 +28,7 @@ async function waitDone(page, t = 180000) {
   const t0 = Date.now(); let last = -1, stable = 0;
   while (Date.now() - t0 < t) {
     await page.waitForTimeout(1500);
-    const info = await page.evaluate(() => { const e = document.querySelectorAll('#chat-history .msg-ai'); const el = e[e.length - 1]; if (!el) return { len: 0, done: false, ph: true }; const c = el.cloneNode(true); c.querySelectorAll('.thinking-content,.thinking,[class*=thinking],.msg-footer').forEach(n => n.remove()); const txt = (c.innerText || '').trim(); return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph: /^(thinking|still|generating)/i.test(txt) || txt.length < 8 }; });
+    const info = await page.evaluate(() => { const e = document.querySelectorAll('#chat-history .msg-ai'); const el = e[e.length - 1]; if (!el) return { len: 0, done: false, ph: true }; const c = el.cloneNode(true); c.querySelectorAll('.thinking-content,.thinking,[class*=thinking],.msg-footer').forEach(n => n.remove()); const txt = (c.innerText || '').trim(); return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph: !!el.querySelector('[data-held-writing]') || /^(thinking|still|generating)/i.test(txt) || txt.length < 8 }; });
     if (info.done && !info.ph) { await page.waitForTimeout(800); return; }
     if (!info.ph && info.len > 40 && info.len === last) { if (++stable >= 6) return; } else stable = 0;
     last = info.len;

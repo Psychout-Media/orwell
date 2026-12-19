@@ -77,7 +77,7 @@ async function waitDone(t = 220000) {
       const c = el.cloneNode(true);
       c.querySelectorAll('.thinking-content,.thinking,[class*=thinking],.msg-footer').forEach(n => n.remove());
       const txt = (c.innerText || '').trim();
-      return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph: /^(thinking|still|generating)/i.test(txt) || txt.length < 8 };
+      return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph: !!el.querySelector('[data-held-writing]') || /^(thinking|still|generating)/i.test(txt) || txt.length < 8 };
     });
     if (info.done && !info.ph) { await page.waitForTimeout(700); return { ok: true }; }
     if (!info.ph && info.len > 40 && info.len === last) { if (++stable >= 6) return { ok: true, soft: true }; } else stable = 0;

@@ -125,3 +125,22 @@ def test_the_copy_is_diegetic_and_phase_aware():
     for v in out.values():
         assert not re.search(r"check|judg|held|hold|model|\bai\b|generat|token|process|load", v, re.I), f"machinery word in the copy: {v!r}"
     assert "producer" not in out["started"].lower(), "a started season does not read as pre-game"
+
+
+def test_every_harness_settle_check_reads_the_place_holder_as_waiting():
+    """The mirror-hud CI gate (and every playtest-harness settle check) decides "A has settled" from the last reply bubble's text: a spinner frame or a
+    short stub is a place-holder, real reply text is not. The "writing" place-holder is static, long text with no spinner frames, so without this rule
+    `waitSettled` called A settled ('stable') while its reply was still held, and the HUD parity lag (B's push vs A's settle) read seconds too long
+    (#4657's mirror-parity (hud) red: A "settled" at +8.7 s, the push landed at +11.5 s with the reply). Every such check must treat it as waiting."""
+    harness = os.path.join(os.path.dirname(FRONTEND), "docs", "audits", "playtest-harness")
+    rule = re.compile(r"ph\s*[:=]\s*(.*?)/\^\(thinking\|still\|generating\)/i")
+    checked = []
+    for name in sorted(os.listdir(harness)):
+        if not name.endswith(".mjs"):
+            continue
+        with open(os.path.join(harness, name), encoding="utf-8") as fh:
+            src = fh.read()
+        for m in rule.finditer(src):
+            checked.append(name)
+            assert "[data-held-writing]" in m.group(1), f"{name}: its settle check does not treat the 'writing' place-holder as a place-holder"
+    assert "mirrorlib.mjs" in checked and "mirror_live_parity.mjs" in checked and "mirror_toolturn_parity.mjs" in checked, checked

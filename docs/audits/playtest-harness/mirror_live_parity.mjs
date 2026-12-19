@@ -334,7 +334,7 @@ async function waitSettledNewTurn(page, prevText, timeoutMs = 180000) {
       const txt = (c.innerText || '').replace(/\s+/g, ' ').trim();
       // ph: a live placeholder — "thinking…", the animated tool-beat spinner (block chars U+2581–2588),
       // or too-short-to-be-a-reply. Same rule as mirrorlib.waitSettled (kept in lockstep).
-      const ph = /^(thinking|still|generating)/i.test(txt) || /[\u2581-\u2588]/.test(txt) || txt.length < 8;
+      const ph = !!el.querySelector('[data-held-writing]') || /^(thinking|still|generating)/i.test(txt) || /[\u2581-\u2588]/.test(txt) || txt.length < 8;
       return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph, txt, sseDone, errShown };
     });
     if (info.errShown && info.sseDone) return 'error-or-no-model';
