@@ -1055,6 +1055,9 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // B29 - observers react to a visible tell (comfort / exploit / avoid). SELF-GATED: a no-op (zero draws) unless ORWELL_TELL_REACTIONS and ORWELL_NPC_TELLS are on.
   sandbox.session.tellReactionsTick();
 
+  // ORW-1707 - a persuaded denial of a true claim is caught when its holder later learns the truth. SELF-GATED (no denial lie on record => nothing); no rng.
+  sandbox.session.denialLiesTick();
+
   // ORW-466 slice 3 - later bed moves + the house noticing an evictee's empty bed. SELF-GATED: a no-op unless a person is playing (headless/calibration games own no beds); side streams only, never this tick's rng.
   sandbox.session.bedsTick();
 
