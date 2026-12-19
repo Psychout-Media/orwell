@@ -48,7 +48,8 @@ _CUT = """(items) => { const W = window.innerWidth, H = window.innerHeight, cut 
 
 # the premiere welcome card is up in both cases (it stays until the player closes it); they differ in who is still to meet
 @pytest.mark.parametrize("one_met", [False, True], ids=["everyone-met", "one-met"])
-@pytest.mark.parametrize("vw,vh,dsf", CASES)
+# ORW-1722: and at 175% (1920x1080 / 1.75 = 1097x617 css px), a page wider than the phone breakpoint but well under 700px tall
+@pytest.mark.parametrize("vw,vh,dsf", CASES + [(1097, 617, 1.75)])
 def test_both_cast_strips_show_every_face(fe, vw, vh, dsf, one_met):
     sync_api = pytest.importorskip("playwright.sync_api")
     with sync_api.sync_playwright() as p:
@@ -75,6 +76,9 @@ def test_both_cast_strips_show_every_face(fe, vw, vh, dsf, one_met):
             page.wait_for_timeout(300)
             for box, items in (("#os-prem-strip", "#os-prem-strip .os-tile"), ("#orwell-room-strip .ors-row", "#orwell-room-strip .ors-chip")):
                 assert page.evaluate(_OUTSIDE, [box, items]) == 0, f"{vw}x{vh}@{dsf}: faces past the edge of {box}"
+            if page.evaluate("document.getElementById('gadget-rail').getBoundingClientRect().left >= innerWidth"):
+                page.evaluate("document.getElementById('gadget-rail-open').click()")   # a narrower page keeps the side panel in a drawer: open it
+                page.wait_for_timeout(400)
             for items in ("#os-prem-strip .os-tile", "#orwell-room-strip .ors-chip"):   # a whole chip: the face and the name under it
                 cut = page.evaluate(_CUT, items)
                 assert not cut, f"{vw}x{vh}@{dsf} one_met={one_met}, welcome card open: faces cut by a scroll area or the screen: {cut}"
