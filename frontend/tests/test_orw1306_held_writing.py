@@ -57,8 +57,8 @@ def test_the_new_code_never_touches_the_body_buffers():
 
 
 def test_the_markers_return_before_the_delta_branch_and_reasoning_leaves_the_label_up():
-    i_held = SPLICE.index("if (d.type === 'held') { _wsShowWriting(); return; }")
-    i_end = SPLICE.index("if (d.type === 'held_end') { _wsCancelPendingWriting(); return; }")
+    i_held = SPLICE.index("if (d.type === 'held') { _wsShowWriting(); _onWsChatFrame._afterHeldEnd = false; return; }")
+    i_end = SPLICE.index("if (d.type === 'held_end') { _wsCancelPendingWriting(); _onWsChatFrame._afterHeldEnd = true; return; }")  # PR 3: held_end also marks the next delta as the whole reply
     i_delta = SPLICE.index("if (typeof d.delta === 'string')")
     assert i_held < i_delta and i_end < i_delta
     # the reply delta that follows held_end replaces it where the spinner used to go (clearing on held_end itself would leave an empty bubble between the two frames)

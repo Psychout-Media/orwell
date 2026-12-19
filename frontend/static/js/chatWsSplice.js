@@ -463,6 +463,10 @@ function _wireRevealSkip() {
 
 export function _onWsChatFrame(frame) {
   const d = (frame && frame.d) || {};
+  // ORW-1306 (PR 3): did the frame just before this one end the hold (`held_end`)? The server sends the checked reply as ONE delta right behind it. Kept on the
+  // function itself (not a module variable) so the harnesses that run this function body alone still run it.
+  const afterHeldEnd = !!_onWsChatFrame._afterHeldEnd;
+  _onWsChatFrame._afterHeldEnd = false;
   if (Array.isArray(d.announcements)) { _dispatchAnnouncements(d.announcements); return; }
   // F1 (concurrent-session consistency): the run buffer leads with the prompting USER turn (seq 0),
   // so it arrives BEFORE any assistant delta. Render the observer's user bubble AHEAD of the reply
@@ -472,8 +476,9 @@ export function _onWsChatFrame(frame) {
   // ORW-408: the server's "still working" beat while a sentence is being re-voiced; nothing to render (the socket stays warm, the idle timers see traffic).
   if (d.type === 'keepalive') return;
   // ORW-1331 B1 / ORW-1306: the hold's start and end markers drive the "writing" place-holder (the same in every window: this one consumer renders them all).
-  if (d.type === 'held') { _wsShowWriting(); return; }
-  if (d.type === 'held_end') { _wsCancelPendingWriting(); return; }   // the reply delta right behind it replaces the place-holder (below)
+  // PR 3: `held_end` also marks the next delta as the whole checked reply (`_heldWhole` below), so the settle keeps its bubble.
+  if (d.type === 'held') { _wsShowWriting(); _onWsChatFrame._afterHeldEnd = false; return; }
+  if (d.type === 'held_end') { _wsCancelPendingWriting(); _onWsChatFrame._afterHeldEnd = true; return; }   // the reply delta right behind it replaces the place-holder (below)
   if (d.error || (typeof d.status === 'number' && d.status >= 400)) _wsClearWriting(_wsRound);   // ORW-1306: a failed turn is not still being written
   if (d.type === 'user_message') {
     try { _renderUserMessage(d, { beforeEl: (_wsRound && _wsRound.holder) || null }); } catch (_) {}
@@ -504,6 +509,9 @@ export function _onWsChatFrame(frame) {
     // can NEVER paint in the public reply container, by construction.
     if (d.thinking) round.reasoning += d.delta;
     else            round.reply += d.delta;
+    // ORW-1306 (PR 3): a reply delivered whole = the round's only reply delta, the one right behind `held_end`. Any other reply delta (unheld streaming, a second
+    // delivery) clears it, so only the held reply keeps its node at the settle (below); everything else settles exactly as before.
+    if (!d.thinking) { round._replyDeltas = (round._replyDeltas || 0) + 1; round._heldWhole = afterHeldEnd && round._replyDeltas === 1; }
     if (!d.thinking && (round._revealOk || (round._reveal && round._reveal.active()))) {
       _wireRevealSkip();
       _revealFor(round).update(round.reply, !!round._revealOk);   // paints (paced, or at once when it is real streaming)
@@ -566,10 +574,16 @@ export function _onWsChatFrame(frame) {
                 (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId());
     if (round && round._spinner) { try { round._spinner.destroy(); } catch (_) {} }
     try { clearHeldWriting(document.getElementById('chat-history')); } catch (_) { /* ORW-1306: the run is over: no "writing" place-holder outlives it, in any bubble */ }
+    // ORW-1306 (PR 3): a reply delivered whole (held until checked) stays on screen and keeps its node: the reconcile below builds the saved row INTO this bubble
+    // (chatReconcile, `_orwKeepOnSettle`), never a new one, and never removes it first. It needs the saved row's id to be matched (message_saved stamps it).
+    const keepWhole = !!(round && round.holder && round._heldWhole && round.holder.dataset && round.holder.dataset.dbId);
+    if (keepWhole) round.holder._orwKeepOnSettle = true;
     // A RICH (multi-round) run's live holder holds rounds 1..N MERGED — never adoptable (history
     // reconstructs the turn as N bubbles). Discard it; the reload below rebuilds the real shape.
     // Mirrors the SSE observer's rich resume contract (mirror-toolturn parity, #1087).
-    if (rich && round && round.holder) { try { round.holder.remove(); } catch (_) {} }
+    // ORW-1306: except a reply delivered whole: removing it here blanked the reply until the history fetch came back; it is rebuilt in place (or, when its row
+    // renders as several text bubbles, replaced by them) by the same reconcile.
+    if (rich && round && round.holder && !keepWhole) { try { round.holder.remove(); } catch (_) {} }
     _wsResetRound();
     // #1570 — release the OBSERVER live-render lock (added in _wsEnsureRound) so the settle reconcile
     // below can actually rebuild. Harmless no-op for the SENDER (it never took the resuming lock).

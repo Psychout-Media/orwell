@@ -46,8 +46,8 @@ def test_the_route_relays_them_and_the_classic_page_never_renders_them_as_reply(
     routes = ROOT.joinpath("routes", "chat_routes.py").read_text(encoding="utf-8")
     assert 'data.get("type") in ("keepalive", "held", "held_end")' in routes
     splice = ROOT.joinpath("static", "js", "chatWsSplice.js").read_text(encoding="utf-8")
-    held, end = "if (d.type === 'held') { _wsShowWriting(); return; }", "if (d.type === 'held_end') { _wsCancelPendingWriting(); return; }"
-    assert held in splice and end in splice  # ORW-1306: the place-holder only, then out
+    held, end = "if (d.type === 'held') { _wsShowWriting(); _onWsChatFrame._afterHeldEnd = false; return; }", "if (d.type === 'held_end') { _wsCancelPendingWriting(); _onWsChatFrame._afterHeldEnd = true; return; }"
+    assert held in splice and end in splice  # ORW-1306: the place-holder, and (PR 3) held_end marks the next delta as the whole reply; nothing is rendered
     assert splice.index(held) < splice.index("if (typeof d.delta === 'string')") and splice.index(end) < splice.index("if (typeof d.delta === 'string')")
     chat = ROOT.joinpath("static", "js", "chat.js").read_text(encoding="utf-8")
     assert "json.type === 'keepalive' || json.type === 'held' || json.type === 'held_end')" in chat  # stream activity only: resets the idle timer, renders nothing
