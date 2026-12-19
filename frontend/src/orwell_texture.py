@@ -198,7 +198,14 @@ async def after_turn(narration: str, owner, llm: LlmFn) -> int:
         present = (wa.get("present") if isinstance(wa, dict) else None) or []
 
         async def _write(mid: str, items: list) -> dict:
-            return await _oe.record_texture(mid, items, user=owner)
+            res = await _oe.record_texture(mid, items, user=owner)
+            rows = res.get("results") if isinstance(res, dict) else None
+            if isinstance(rows, list):  # ORW-1274: what this turn recorded, for the new-facts share (the items the engine accepted, in order)
+                from src import orwell_turn_records
+                for it, r in zip(items, rows):
+                    if isinstance(r, dict) and r.get("accepted") is True and isinstance(it, dict) and isinstance(it.get("entry"), dict):
+                        orwell_turn_records.note_record(owner, "biography", it["entry"].get("text"))
+            return res
 
         said: list = []
         room = wa.get("room") if isinstance(wa, dict) else None

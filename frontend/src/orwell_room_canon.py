@@ -194,6 +194,9 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers, llm: O
             res = await _oe.record_room_canon(payload["roomId"], payload["feature"], user=owner, contradicts=payload.get("contradicts"))
             from src import orwell_sync_ledger  # ORW-1311: the readout's room-detail numbers (names and counts only; note_counter never raises)
             orwell_sync_ledger.note_counter(owner, "canon-recorded" if isinstance(res, dict) and res.get("accepted") is True else "canon-refused")
+            if isinstance(res, dict) and res.get("accepted") is True:  # ORW-1274: what this turn recorded, for the new-facts share
+                from src import orwell_turn_records
+                orwell_turn_records.note_record(owner, "room-detail", payload.get("feature"))
             return res
 
         est = []

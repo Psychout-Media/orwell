@@ -41,6 +41,13 @@ MIDTALK_TARGET = 1.0          # mid-talk departures voiced with a visible exit a
 TTFW_MAX_MS = 15000
 
 
+#: ORW-1274 (TC-0.15): the share of new facts a shown reply introduced that the turn recorded; below it the report says so. ``newfacts.jsonl`` (next to the timing file) is written by the offline
+#: classifier (``src/newfacts_run.py``), one line per classified reply: ``{"ts", "m": message id, "facts": [{"kind", "recorded": bool}], "reply": text, "records": [text, ...]}``.
+NEWFACTS_TARGET = 0.95
+NEWFACTS_SAMPLE_N = 20   # the replies a human checks the classification against, spread across the season
+NEWFACTS_KINDS = ("room-detail", "biography", "commitment")   # what the three recorders write: room canon, the houseguest's own life, the open ledger (promise, plan, offer, invitation, claim)
+
+
 #: ORW-1299 (TC-3.11): the removal gate, per extractor: the reading leaves under this share of read turns for it to commit.
 SHADOW_MAX_RATE = 0.01
 
@@ -76,6 +83,45 @@ def _move_line(days: list) -> str:
         return "moves by reason: not measured"
     # the doctor's line keeps the latest three days; the JSON report holds every day
     return "moves by reason: " + "; ".join("day %d (%d) %s, held %d" % (d["day"], d["moves"], ", ".join("%s %s" % (c, _pct(v)) for c, v in d["shares"].items()), d["held"]) for d in days[-3:])
+
+
+def newfacts_path(ttfw_path: str | None) -> str | None:
+    return os.path.join(os.path.dirname(os.path.abspath(ttfw_path)), "newfacts.jsonl") if ttfw_path else None
+
+
+def newfacts_summary(path: str | None, since_s: float, until_s: float, max_lines: int = 20000) -> dict:
+    """ORW-1274: the new-facts share over the classified replies stamped inside [since_s, until_s] (epoch seconds): ``{introduced, recorded, replies, share, sample}``.
+    ``share`` is None until a reply is classified ("not measured"). ``sample`` is up to NEWFACTS_SAMPLE_N replies spread evenly across the window, with the shown text and the turn's
+    records, for a human to check the classification against. A malformed line, or a fact of another kind, is skipped. Never raises."""
+    out: dict = {"introduced": 0, "recorded": 0, "replies": 0, "share": None, "sample": []}
+    if not path:
+        return out
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()[-max_lines:]
+    except OSError:
+        return out
+    kept: list[dict] = []
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        ts = e.get("ts") if isinstance(e, dict) else None
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not since_s <= ts <= until_s or not isinstance(e.get("facts"), list):
+            continue
+        facts = [f for f in e["facts"] if isinstance(f, dict) and f.get("kind") in NEWFACTS_KINDS and isinstance(f.get("recorded"), bool)]
+        out["replies"] += 1
+        out["introduced"] += len(facts)
+        out["recorded"] += sum(1 for f in facts if f["recorded"])
+        kept.append({"ts": ts, "m": str(e.get("m") or "")[:80], "facts": facts, "reply": str(e.get("reply") or "")[:1200],
+                     "records": [str(r)[:240] for r in (e.get("records") if isinstance(e.get("records"), list) else [])[:12]]})
+    if out["introduced"]:
+        out["share"] = round(out["recorded"] / out["introduced"], 3)
+    if kept:
+        step = max(1, len(kept) // NEWFACTS_SAMPLE_N)
+        out["sample"] = kept[::step][:NEWFACTS_SAMPLE_N]
+    return out
 
 
 def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str | None = None) -> dict:
@@ -188,8 +234,13 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     win = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60) if (ttfw_path and stamps) else {}
     whole = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60, field="whole_ms") if (ttfw_path and stamps) else {}  # ORW-1276
     held = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60, field="held_ms") if (ttfw_path and stamps) else {}  # ORW-1306: only rows that carry held_ms
-    counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
-    return {"turns": n, "unreadableRows": unreadable,
+    nf = newfacts_summary(newfacts_path(ttfw_path), min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60) if (ttfw_path and stamps) else newfacts_summary(None, 0, 0)
+    counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_NOT_COUNTED) + len(REMOVAL_SITES_COUNTED)
+    return {"turns": n,
+            # ORW-1274 (TC-0.15): "not measured" until the offline classifier has read this season's replies
+            "newFactsShare": nf["share"] if nf["share"] is not None else "not measured", "newFactsGoal": NEWFACTS_TARGET, "newFactsIntroduced": nf["introduced"],
+            "newFactsRecorded": nf["recorded"], "newFactsReplies": nf["replies"], "newFactsUnderGoal": bool(nf["share"] is not None and nf["share"] < NEWFACTS_TARGET),
+            "newFactsSample": nf["sample"], "unreadableRows": unreadable,
             "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
             "cutLedgerByRule": ledger_cuts, "roundTextMismatches": mismatches,
             "removalSitesCounted": counted, "removalSitesKnown": known,
@@ -296,7 +347,7 @@ def reports_all(data: Any, ttfw_path: str | None = None) -> list[tuple[str, str,
 
 def missed_targets(r: dict) -> list[str]:
     """ORW-1269 (TC-0.10): the names of the contract measures this report misses, one short phrase each; empty when every measured one is met. A measure with nothing to measure yet
-    (no events handed, no departures, no turns) is not a miss. New facts recorded is not here: nothing counts it yet (TC-0.15)."""
+    (no events handed, no departures, no turns) is not a miss. New facts recorded (TC-0.15, ORW-1274) is a measure once the classifier has read the season's replies."""
     out: list[str] = []
     if r.get("sentencesCut", 0) > 0:
         out.append("sentences deleted from a shown reply: %d (target 0)" % r["sentencesCut"])
@@ -307,6 +358,8 @@ def missed_targets(r: dict) -> list[str]:
         out.append("turns flagged out of sync: %d (target 0)" % r["desyncTurns"])
     if r.get("voicedUnderGoal"):
         out.append("engine events voiced the same turn: %s (target %d%%)" % (_pct(r.get("voicedRate")), round(VOICED_TARGET * 100)))
+    if r.get("newFactsUnderGoal"):
+        out.append("new facts recorded: %s of %d introduced (target %d%%)" % (_pct(r.get("newFactsShare")), int(r.get("newFactsIntroduced") or 0), round(NEWFACTS_TARGET * 100)))
     mt = r.get("midTalkVoicedRate")
     if isinstance(mt, (int, float)) and not isinstance(mt, bool) and mt < MIDTALK_TARGET:
         out.append("mid-talk departures voiced: %s (target 100%%)" % _pct(mt))
@@ -338,9 +391,15 @@ def save_season_files(rows: list, directory: str) -> int:
         name = re.sub(r"[^A-Za-z0-9_-]+", "_", "%s-%s" % (user, season or "none"))[:120]
         tmp = os.path.join(directory, "." + name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"user": user, "season": season, "report": r, "misses": missed_targets(r)}, fh, indent=1)
+            json.dump({"user": user, "season": season, "report": {k: v for k, v in r.items() if k != "newFactsSample"}, "misses": missed_targets(r)}, fh, indent=1)
         os.replace(tmp, os.path.join(directory, name + ".json"))
         n += 1
+        sample = r.get("newFactsSample") if isinstance(r, dict) else None
+        if sample:  # ORW-1274: the replies a human checks the classification against, with each turn's records; a file of its own (the report file stays numbers and ids)
+            stmp = os.path.join(directory, "." + name + ".newfacts.tmp")
+            with open(stmp, "w", encoding="utf-8") as fh:
+                json.dump({"user": user, "season": season, "share": r.get("newFactsShare"), "sample": sample}, fh, indent=1)
+            os.replace(stmp, os.path.join(directory, name + ".newfacts-sample.json"))
     return n
 
 
@@ -397,13 +456,20 @@ def _stitch_gate_line(r: dict) -> str:
         r.get("screenReplaceRealign") or 0, r.get("heldSecondDelivery") or 0)
 
 
+def _newfacts_line(r: dict) -> str:
+    if r.get("newFactsShare") in (None, "not measured"):
+        return "new facts recorded not measured"
+    return "new facts recorded %s (%d of %d, target %d%%%s)" % (_pct(r["newFactsShare"]), r.get("newFactsRecorded", 0), r.get("newFactsIntroduced", 0),
+                                                              round(NEWFACTS_TARGET * 100), ", BELOW TARGET" if r.get("newFactsUnderGoal") else "")
+
+
 def format_line(user: str, season: str, r: dict) -> str:
     """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
     whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
     whole += (" (hold added p50 %dms p90 %dms, %d turns)" % (r["heldAddedP50Ms"], r["heldAddedP90Ms"], r.get("heldAddedN") or 0)  # ORW-1306
               if r.get("heldAddedP50Ms") is not None else " (hold added n/a)")
-    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r) + _judge_line(r)
+    return _format_base(user, season, r) + ", " + whole + ", " + _newfacts_line(r) + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r) + _judge_line(r)
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:
@@ -474,7 +540,7 @@ def main(argv: list[str]) -> int:
                 print("MISS %s season %s: %s" % (user, season or "-", "; ".join(m)))
         return 3 if missed else (0 if rows else 1)
     if "--json" in argv:  # ORW-1249: the whole report per user and season, numbers and row ids only
-        print(json.dumps([{"user": u, "season": s, "report": r} for u, s, r in rows], indent=1))
+        print(json.dumps([{"user": u, "season": s, "report": {k: v for k, v in r.items() if k != "newFactsSample"}} for u, s, r in rows], indent=1))
         return 0 if rows else 1
     for user, season, r in rows:
         print(format_line(user, season, r))
