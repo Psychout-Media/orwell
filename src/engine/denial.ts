@@ -31,6 +31,8 @@ export const DENIAL = {
   passOn: 0.6,
   /** Only an onlooker who trusts the persuaded holder at least this much is moved by the retelling. */
   passTrust: 0.45,
+  /** ORW-1705: a denial said AGAIN to the same holder about the same claim in the same week is not weighed; it reads as protesting too much and costs this much of the holder's trust in the player. */
+  repeatCost: 0.04,
 } as const;
 
 export type DenialOutcome = "persuaded" | "unmoved" | "backfires" | "sees-through";
@@ -70,4 +72,19 @@ export function beliefToDeny(beliefs: readonly BeliefClaim[] | undefined, player
     if (!best || b.confidence > best.confidence) best = b;
   }
   return best;
+}
+
+/**
+ * ORW-1705 / ORW-1706 (VAULT-CLASS, engine-only, persisted, append-only): one denial per (holder, claim) per week. `lie` marks a denial of a claim that was TRUE and still moved the holder: the player's own lie, kept on
+ * the record so it can be caught. Absent until one is made.
+ */
+export interface DenialAct { holder: string; claimId: string; week: number; lie?: true }
+export function denialDone(acts: readonly DenialAct[] | undefined, holder: string, claimId: string, week: number): boolean {
+  return (acts ?? []).some((a) => a.holder === holder && a.claimId === claimId && a.week === week);
+}
+/** Non-degradation: every denial in `earlier` is still in `later` (a denial once made is never lost). */
+export function denialsSuperset(later: readonly DenialAct[] | undefined, earlier: readonly DenialAct[] | undefined): boolean {
+  if (!earlier || earlier.length === 0) return true;
+  const have = new Set((later ?? []).map((a) => `${a.holder}|${a.claimId}|${a.week}`));
+  return earlier.every((a) => have.has(`${a.holder}|${a.claimId}|${a.week}`));
 }

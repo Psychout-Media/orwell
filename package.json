@@ -31,6 +31,7 @@
     "test:heavy:seek-identity-b": "SEEK_IDENTITY_SHARD=1 vitest run tests/uat/seekIndexIdentity844.test.ts",
     "test:heavy:uat-5seed": "vitest run tests/uat/fullGameUat.5seed.test.ts",
     "test:heavy:uat-decisions": "vitest run tests/uat/fullGameUat.decisions.test.ts",
+    "test:heavy:checkpoint-identity": "vitest run tests/uat/checkpointIdentity1703.test.ts",
     "test:calib:po": "vitest run tests/calibration/calibrationPoTarget.test.ts",
     "test:heavy:jury": "vitest run tests/property/juryReach.property.test.ts",
     "test:heavy:gradient": "vitest run tests/property/calibrationGradient.property.test.ts",
