@@ -10,7 +10,8 @@
 // only within GESTURE_WINDOW_MS of a player gesture (wheel, touch, a scroll key) or while the player holds a pointer pressed on the box (a scrollbar thumb drag can be held
 // for seconds). A scroll with no gesture behind it is the browser's: it never unpins, it only re-baselines where the box is.
 // Scroll events are dispatched once per rendered frame, and a slow page (a busy phone, CI's headless Chromium: frames ~200 ms apart) can render the scroll a key press asked
-// for later than GESTURE_WINDOW_MS. So the FIRST scroll event after a gesture still counts as the player's up to GESTURE_LATE_MS after it; any scroll event uses the gesture up.
+// for later than GESTURE_WINDOW_MS. So the FIRST scroll event after a gesture still counts as the player's up to GESTURE_LATE_MS after it; any scroll event away from the bottom
+// uses the gesture up (ORW-1730: one AT the bottom does not; a key press's scroll was rendered after one, and counted as the browser's).
 export const PIN_SLACK_PX = 48;
 export const GESTURE_WINDOW_MS = 500;
 export const GESTURE_LATE_MS = 1500;
@@ -34,8 +35,9 @@ export function createFollow() {
     /** A scroll event on the history box (ours, the player's, or the browser's clamp). */
     onScroll(box, now = _now()) {
       const player = playerIsScrolling(now);
-      gestureFresh = false;
+      // ORW-1730: an event at the bottom is not the gesture's scroll (a key press's scroll can render after one, on a slow page): it leaves the gesture fresh.
       if (gap(box) <= PIN_SLACK_PX) { pinned = true; lastSetTop = box.scrollTop; return; }
+      gestureFresh = false;
       const movedUp = lastSetTop === null || box.scrollTop < lastSetTop - 2;   // below where we put it (or a scroll away from the bottom we never made)
       if (!movedUp) return;
       if (player) pinned = false;          // the player scrolling up
