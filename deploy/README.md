@@ -442,6 +442,15 @@ start-up work until the promote flag `<ORWELL_RUN_DIR>/promote-<instance>` appea
 writes its own `turns-in-flight.<instance>` count; `GET /api/admin/fe-state` (direct loopback only) reports standby/promoted, turns in flight, background steps and the
 cast-activity age. The turn-hold file may carry `retry_ms=<ms>` (500 to 5000) so the page re-sends a refused turn quickly.
 
+**The CI build artifact (ORW-1700).** CI builds every main commit once (the engine bundle and the /play build, with a manifest of checksums) and publishes it as a release asset
+(`build-<commit>`: the tarball and its `.sha256`; the newest 40 are kept). The updater fetches it with no token (the repository is public), checks the checksum file, that the
+tarball holds plain files only, that the manifest names this commit and its tree and engine inputs, and every file's sha256. Only then it stands in for the box's own build: the
+engine gets a clean runtime-only `npm ci --omit=dev` (none when the tree is already that) and the two bundles in `dist/`, and /play is staged from the artifact; no esbuild, vite
+or dev dependencies on the box. Any failure (no release yet, a bad checksum, a manifest that is not this checkout) logs one `==> build artifact: not used (...)` line and the box
+builds exactly as before. Switches in `data/.env`: `ORWELL_UPDATE_ARTIFACT=0` keeps it a shadow check (fetch, verify, compare, build on the box anyway); `ORWELL_UPDATE_ARTIFACT_SHADOW=0`
+turns the whole fetch off; `ORWELL_ARTIFACT_TIMEOUT` (default 180 s per download); `ORWELL_ARTIFACT_STATE_DIR` (default `/var/lib/orwell`, where the last verified commit is
+recorded: an artifact that FAILS verification raises an alert only on a box that has verified one before). `ORWELL_UPDATE_LOWPRIO=0` (ORW-1475) runs the update's heavy steps at normal priority.
+
 **The gap update (ORW-1475).** `orwell-update.sh --gap` (or `ORWELL_UPDATE_GAP=1`, forwarded over the
 host bridge) drops the "quiet for N minutes" wait. In a running game the swap goes in the gap between
 turns at once: new turns are held, the turn in flight finishes, the services restart, the new build

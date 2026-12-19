@@ -1135,6 +1135,43 @@ jobs:
         with:
           subject-path: artifact/orwell-build-${{ github.sha }}.tar.gz
 
+  # Publishes the verified artifact as a RELEASE asset (ORW-1700): tag build-<sha>, the tarball and its .sha256, so the updater on a box fetches
+  # it with no token at all (the repository is public). Main pushes only; a job of its own so the write permission belongs to a step that runs
+  # only the runner's gh CLI on the downloaded tarball, never the repository's build. Pre-releases (never "latest"); the newest 40 are kept.
+  # The tag is made by the release itself at this commit; nothing in this repository runs on a tag push.
+  publish-build-release:
+    needs: build-artifact
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build-artifact.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-build-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: orwell-build-${{ github.sha }}
+          path: artifact
+      - name: publish the release asset and prune old ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="build-${SHA}"
+          (cd artifact && sha256sum -c "orwell-build-${SHA}.tar.gz.sha256")
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "artifact/orwell-build-${SHA}.tar.gz" "artifact/orwell-build-${SHA}.tar.gz.sha256" --clobber
+          else
+            gh release create "$tag" "artifact/orwell-build-${SHA}.tar.gz" "artifact/orwell-build-${SHA}.tar.gz.sha256" \
+              --target "$SHA" --prerelease --title "build ${SHA:0:12}" --notes "CI build artifact of commit ${SHA}: the engine bundle and the /play build, with a manifest. Fetched and checked by the updater."
+          fi
+          gh release list --limit 200 --json tagName,createdAt --jq '[.[] | select(.tagName | startswith("build-"))] | sort_by(.createdAt) | reverse | .[40:] | .[].tagName' \
+            | while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
+
   # ── Keep the backlog whole (ORW-758) ────────────────────────────────────────────────
   # Ryne: "if the backlog has holes, then the code that it's built off of also has holes." Every PR, docs-only included, and never reused (the PR body
   # differs even when the tree does not): a line that says work is left names its ORW card (feature docs and the PR body), a spec-only feature says

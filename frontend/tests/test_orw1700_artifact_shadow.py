@@ -46,13 +46,15 @@ out = args[args.index("-o") + 1] if "-o" in args else None
 fmt = (args[args.index("-w") + 1] if "-w" in args else "").replace("\\n", "\n")   # curl expands \n in -w
 url = [a for a in args if a.startswith("http")][-1]
 d = os.environ["FAKE_API"]
-route = ("zip" if url.endswith("/zip") else "list" if "/actions/artifacts?" in url else "jobs" if "/jobs?" in url
+route = ("relsha" if "/releases/download/" in url and url.endswith(".sha256") else "reltgz" if "/releases/download/" in url
+         else "zip" if url.endswith("/zip") else "list" if "/actions/artifacts?" in url else "jobs" if "/jobs?" in url
          else "run" if "/actions/runs/" in url else "other")
 if route == "run" and os.path.exists(os.path.join(d, "run.%s.body" % url.rsplit("/", 1)[1])):
     route = "run.%s" % url.rsplit("/", 1)[1]   # a run body of its own for this run id
 if os.path.exists(os.path.join(d, route + ".timeout")):
     sys.exit(28)
-code = open(os.path.join(d, route + ".code")).read().strip() if os.path.exists(os.path.join(d, route + ".code")) else "200"
+code = (open(os.path.join(d, route + ".code")).read().strip() if os.path.exists(os.path.join(d, route + ".code"))
+        else "404" if route.startswith("rel") and not os.path.exists(os.path.join(d, route + ".body")) else "200")   # ORW-1700: no release unless served
 body = open(os.path.join(d, route + ".body"), "rb").read() if os.path.exists(os.path.join(d, route + ".body")) else b"{}"
 if out:
     open(out, "wb").write(body)
@@ -385,6 +387,9 @@ def test_the_token_never_reaches_argv_and_the_download_is_authenticated_on_stdin
     assert calls, "no request was made"
     for argv in calls:
         assert TOKEN not in " ".join(argv)
+        if any("/releases/download/" in x for x in argv):
+            assert "-K" not in argv   # ORW-1700: a release asset of the public repository is fetched with no token at all
+            continue
         assert "-K" in argv and argv[argv.index("-K") + 1] == "-"
     dl = [a for a in calls if any(x.endswith("/actions/artifacts/77/zip") for x in a)]
     assert len(dl) == 1 and "-L" in dl[0] and "--max-time" in dl[0]
