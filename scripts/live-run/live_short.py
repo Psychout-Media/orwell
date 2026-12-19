@@ -560,6 +560,9 @@ def score(turns, checks, check, turn_limit):
                 check(f"K1-clock-jump-ceremony[{t['label']}]", True, f"+{gap:.1f}h: the eviction night's ballots read inside one reply (5 min per staged step)", "note")
             elif t.get("label") in _e1_resolved() and gap <= 4.5:
                 check(f"K1-clock-jump-ceremony[{t['label']}]", True, f"+{gap:.1f}h: the eviction resolved inside this reply (the engine's staged ceremony: the vote, the tally, the exit), read from the engine's own record", "note")
+            elif t.get("phase_before") == t.get("phase") in ("hoh-competition", "veto-competition") and gap <= 2.0 and str(t.get("msg") or "").startswith("card[Competition round"):
+                # ORW-1732: answering the staged comp's round card plays that round, and a round charges its share of the felt hours (liveSeason competitionRoundHours: the unpaid hours over the reveals still to come, the crown among them), about 1.2h for the first round of a 16-person field. Sanctioned spread, not skipped time.
+                check(f"K1-clock-jump-competition-round[{t['label']}]", True, f"+{gap:.1f}h: one staged competition round (its share of the felt hours, ORW-232)", "note")
             elif t.get("phase_before") == t.get("phase") == "veto-competition" and gap <= 1.5 and draw_voiced(t.get("text")):
                 # ORW-281: the veto chip draw is its own morning mini ceremony and costs a ceremony's felt hours (~1h, daySchedule DURATION_CATEGORY "veto-draw": "ceremony"),
                 # so the reply that voices the draw moves the clock about an hour. Sanctioned, not skipped time.
