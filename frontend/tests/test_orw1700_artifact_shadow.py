@@ -46,11 +46,18 @@ out = args[args.index("-o") + 1] if "-o" in args else None
 fmt = (args[args.index("-w") + 1] if "-w" in args else "").replace("\\n", "\n")   # curl expands \n in -w
 url = [a for a in args if a.startswith("http")][-1]
 d = os.environ["FAKE_API"]
-route = ("relsha" if "/releases/download/" in url and url.endswith(".sha256") else "reltgz" if "/releases/download/" in url
+route = ("runs" if "/actions/runs?" in url else "relsha" if "/releases/download/" in url and url.endswith(".sha256") else "reltgz" if "/releases/download/" in url
          else "zip" if url.endswith("/zip") else "list" if "/actions/artifacts?" in url else "jobs" if "/jobs?" in url
          else "run" if "/actions/runs/" in url else "other")
 if route == "run" and os.path.exists(os.path.join(d, "run.%s.body" % url.rsplit("/", 1)[1])):
     route = "run.%s" % url.rsplit("/", 1)[1]   # a run body of its own for this run id
+if route == "reltgz" and os.path.exists(os.path.join(d, "reltgz.after")):   # ORW-1700: the asset appears after N requests (a build still publishing)
+    cnt = os.path.join(d, "reltgz.count")
+    n = int(open(cnt).read()) + 1 if os.path.exists(cnt) else 1
+    open(cnt, "w").write(str(n))
+    if n <= int(open(os.path.join(d, "reltgz.after")).read()):
+        open(os.path.join(d, "reltgz.late"), "w").write("")
+        route = "reltgz404"
 if os.path.exists(os.path.join(d, route + ".timeout")):
     sys.exit(28)
 code = (open(os.path.join(d, route + ".code")).read().strip() if os.path.exists(os.path.join(d, route + ".code"))
