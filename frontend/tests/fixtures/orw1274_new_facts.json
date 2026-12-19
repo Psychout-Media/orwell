@@ -1,0 +1,25 @@
+{
+ "note": "ORW-1274: five shown replies (invented roles) with the turn's records and hand labels: per kind [introduced, recorded]. The labels were written by hand, before any classifier existed. An item is one (reply, kind, introduced or recorded) cell; the bar is agreement on at least 90% of the 30 items.",
+ "rows": [
+  {"id": 1,
+   "reply": "Role Alpha wipes the counter and nods at the stove. \"That dented copper kettle on the back burner has been there since week one,\" Role Alpha says, \"and the chipped blue mug rack by the window is where everyone leaves their cups. I used to run a bakery with my sister, so I can't stand a messy kitchen. Stay for dinner. I'll save you a seat.\"",
+   "records": ["a dented copper kettle sits on the back burner", "Role Alpha will save the player a seat at dinner"],
+   "labels": {"room-detail": [2, 1], "biography": [1, 0], "commitment": [1, 1]}},
+  {"id": 2,
+   "reply": "Role Bravo sighs and drops onto the couch. The fridge hums in the next room and somebody laughs far off. It feels like it is getting late, and the house is quieter than it was an hour ago. Role Bravo looks tired and a little annoyed.",
+   "records": [],
+   "labels": {"room-detail": [0, 0], "biography": [0, 0], "commitment": [0, 0]}},
+  {"id": 3,
+   "reply": "The bedroom is dim. A green quilt with a torn corner covers the bed by the door. Role Charlie sits on the edge of it. \"My brother is a lifeguard, so I never sleep past six,\" Role Charlie says. \"Tomorrow morning I am going to ask the head of household for a bed swap.\"",
+   "records": ["a green quilt with a torn corner covers the bed by the door", "Role Charlie's brother is a lifeguard", "Role Charlie plans to ask the head of household for a bed swap tomorrow morning"],
+   "labels": {"room-detail": [1, 1], "biography": [1, 1], "commitment": [1, 1]}},
+  {"id": 4,
+   "reply": "In the living room a cracked leather armchair faces the television, a stack of old board games is wedged under the low table, and the wall clock runs fast. Role Delta leans on the armchair. \"Come out to the backyard at sunset,\" Role Delta says. \"I'll show you the garden I've been working on.\"",
+   "records": ["a cracked leather armchair faces the television"],
+   "labels": {"room-detail": [3, 1], "biography": [0, 0], "commitment": [1, 0]}},
+  {"id": 5,
+   "reply": "Role Echo lowers their voice. \"I grew up on a farm, and I was a teacher before the show,\" Role Echo says. \"I won't tell anyone what you said tonight.\" A door bangs somewhere upstairs and the lights flicker. It is almost midnight.",
+   "records": ["Role Echo grew up on a farm", "Role Echo promised not to tell anyone what the player said"],
+   "labels": {"room-detail": [0, 0], "biography": [2, 1], "commitment": [1, 1]}}
+ ]
+}
