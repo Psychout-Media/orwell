@@ -23,6 +23,7 @@ def test_follow_survives_a_big_block_and_only_the_player_unpins():
                    "aClampWithNoInputStaysPinned": True, "twoClampsStayPinned": True, "slackBranchRebaselines": True, "wheelDownAfterAClampStaysPinned": True,
                    "gestureAtWindowEdgeUnpins": True, "staleGestureDoesNotUnpin": True,
                    "lateFirstScrollAfterAGestureUnpins": True, "tooLateFirstScrollDoesNotUnpin": True,
+                   "aBottomScrollLeavesTheGestureFresh": True,   # ORW-1730
                    "unknownScrollNoGestureStaysPinned": True, "unknownScrollWithGestureUnpins": True,
                    "heldScrollbarDragUnpins": True, "releasedPointerDoesNotUnpin": True}, out
 
