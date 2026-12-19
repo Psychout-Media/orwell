@@ -60,11 +60,14 @@ _IDLE_JS = ("() => { const cm = window.chatModule, sm = window.sessionModule; co
 # The settled reply: how many bubbles carry the tag, whether the one bubble is the node first painted, its saved id, body text, and its markup (for the parity
 # with a fresh load: the bubble's outerHTML, the expando is not an attribute so it does not show).
 _STATE_JS = """(tag) => { const s = window.__rb; const box = document.getElementById('chat-history');
+  const ser = (n) => { if (n.nodeType === 3) return n.textContent; if (n.nodeType !== 1) return '';
+    const attrs = Array.from(n.attributes).map(a => a.name + '="' + a.value + '"').sort().join(' ');
+    return '<' + n.tagName.toLowerCase() + (attrs ? ' ' + attrs : '') + '>' + Array.from(n.childNodes).map(ser).join('') + '</' + n.tagName.toLowerCase() + '>'; };
   const els = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(e => (e.textContent || '').includes(tag));
   const el = els[0];
   return { n: els.length, same: els.length === 1 && el.__orwFirst === 1, after: s.after, gone: s.gone, pos0: s.pos0, pos: s.pos,
            db: el ? (el.dataset.dbId || '') : '', body: el ? ((el.querySelector('.body') || el).textContent || '').trim() : '',
-           html: el ? el.outerHTML : '', footer: !!(el && el.querySelector('.msg-footer')) }; }"""
+           html: el ? ser(el) : '', footer: !!(el && el.querySelector('.msg-footer')) }; }"""
 
 
 def _norm(html):
@@ -133,6 +136,12 @@ def _fresh(browser, fbase, canon, tag):
     page = _open(_ctx(browser), fbase, canon, tag)
     page.wait_for_function("(t) => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(x => (x.textContent || '').includes(t + '-01') && x.querySelector('.msg-footer'))",
                            arg=tag, timeout=30000)
+    # ORW-1725: the adaptive-ink pass (data-adaptive-ink / -veil / apca-lc and the inline style) runs a moment after the bubble lands: wait for the signal, not a fixed span.
+    try:
+        page.wait_for_function("(t) => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(x => (x.textContent || '').includes(t + '-01') && x.hasAttribute('data-adaptive-ink'))",
+                               arg=tag, timeout=8000)
+    except Exception:
+        pass  # a theme that sets no ink: the comparison below still holds
     page.wait_for_timeout(500)
     st = page.evaluate(_STATE_JS, tag)
     st["html"] = _norm(st["html"])
