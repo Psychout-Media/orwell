@@ -599,7 +599,11 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers, player
                                         call_class="utility-extraction", user=(owner or "default"))
 
         async def _write(payload: dict) -> dict:
-            return await _oe.record_open_ledger(payload, user=owner)
+            res = await _oe.record_open_ledger(payload, user=owner)
+            if isinstance(res, dict) and res.get("accepted") is True:  # ORW-1274: what this turn recorded, for the new-facts share
+                from src import orwell_turn_records
+                orwell_turn_records.note_record(owner, "commitment", payload.get("text"))
+            return res
 
         async def _resolve(payload: dict) -> dict:
             return await _oe.resolve_open_ledger(payload, user=owner)

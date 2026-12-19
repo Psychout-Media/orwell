@@ -13352,6 +13352,11 @@ async def _stream_agent_loop_impl(
                         # free text (engine-validated; fail-soft; same gating as the room canon above).
                         _one = _recorder_box.get("call")
                         try:
+                            from src import orwell_turn_records as _trec
+                            _trec.note_reply(owner, _turn_narration_visible)  # ORW-1274: the shown reply, kept beside what the turn recorded (the new-facts share)
+                        except Exception:  # failsoft-ok: turn-records (note_reply swallows its own failures; this guards the import)
+                            pass
+                        try:
                             from src import orwell_open_ledger as _ol
                             await _ol.after_turn(_turn_narration_visible, owner, _belt_endpoint, _belt_model, _belt_headers, player_message=_extract_last_user_message(messages) or "", **({"llm": _one.llm("ledger")} if _one else {}))  # ORW-586: the player's own typed words reach the extractor (T2-11)
                         except Exception as _ol_e:  # failsoft-ok: open-ledger-hook (after_turn records its own failures RED; this guards the import and the call itself)
