@@ -108,6 +108,8 @@ export interface AgendaView {
   grudges: Array<{ toward: EntityId; salience: number; ref: string }>;
   /** 0150 / ORW-330 slice 2: grievances the holder BELIEVES (they were told or deduced it; it can be wrong), strong enough to act on (0..1). Absent => none (byte-identical). */
   believedGrievances?: Array<{ toward: EntityId; strength: number; ref: string }>;
+  /** ORW-1704: the strength of EVERY believed grievance the holder still holds (not only those at the revenge bar), so a revenge goal founded on a belief cools at `revengeLetGo`, not the week the belief dips under the bar. Absent => only `believedGrievances` is read. */
+  heldGrievances?: Array<{ toward: EntityId; strength: number }>;
   /** The holder's soul emotional state (0..1, 0.5 calm). */
   emotional: number;
   /** The holder's alliance mates right now. */
@@ -425,7 +427,7 @@ export function recheckAgenda(agenda: Agenda, view: AgendaView, board: AgendaBoa
   // ORW-702: feuds burn out. A revenge goal is held while the holder still feels the grudge (a remembered one, or a grievance they believe); once it has cooled below `revengeLetGo` they let it go (it forms at `revengeGrudge`, so it does not flicker).
   goals = goals.filter((g) => {
     if (g.kind !== "revenge" || !g.target) return true;
-    const felt = Math.max(view.grudges.find((x) => x.toward === g.target)?.salience ?? 0, ...(view.believedGrievances ?? []).filter((b) => b.toward === g.target).map((b) => b.strength));
+    const felt = Math.max(view.grudges.find((x) => x.toward === g.target)?.salience ?? 0, ...(view.believedGrievances ?? []).filter((b) => b.toward === g.target).map((b) => b.strength), ...(view.heldGrievances ?? []).filter((b) => b.toward === g.target).map((b) => b.strength));
     if (felt >= AGENDA.revengeLetGo) return true;
     history.push(resolve(g, "dropped", board.day, "let it go: the grudge cooled"));
     return false;

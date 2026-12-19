@@ -380,7 +380,7 @@ import { buildSeasonArchive, carriedNudge, nextSeasonNumber, planReturner, retur
 import { STEER, isSeasoned, isMentorBond, isPuppetBond, steerLead, markEviction, emptySteerState, type SteerPerson } from "../../engine/mentorPuppet"; // ORW-1079
 import { recordRumorClaim, recordClaim, refuteClaim, claimsOf, targetsMeTilt, edgeDelta, plantedBy, type EdgeDelta } from "../../engine/beliefStore";
 import { gossipConviction, gossipBeliefStream } from "../../engine/gossipBeliefs";
-import { BELIEF_RULES, PERCEIVED_BOND, OWN_VIEW, beliefPull, believedGrievances, blameForTargeting, believedRegard } from "../../engine/beliefDecisions";
+import { BELIEF_RULES, PERCEIVED_BOND, OWN_VIEW, beliefPull, believedGrievances, heldGrievances, blameForTargeting, believedRegard } from "../../engine/beliefDecisions";
 import { CONVICTION, credulityOf, dealTrust, pathwayEvidence, testRef, underTest } from "../../engine/beliefConviction";
 import { RelationshipModel, relationshipLabel, currentReadOf } from "../../engine/relationships";
 import { HERD, dissentMove, findScapegoat, heardDissenters, herdPull, herdVoices, holdsGrievance, knownBreaches, normStrength, scapegoatLean, shunMove, weekHardness } from "../../engine/houseNorms";
@@ -20669,8 +20669,9 @@ export class GameSessionAdapter implements GameSession {
       : character;
     // 0150 / ORW-330 slice 2: grievances the holder BELIEVES (they can be wrong) are reasons too; absent without the belief layer.
     const believed = this.npcBeliefsEnabled ? believedGrievances(s.beliefs, owner, others, s.week) : [];
+    const held = this.npcBeliefsEnabled ? heldGrievances(s.beliefs, owner, others, s.week) : []; // ORW-1704: still-held grievances below the bar, so a belief-founded feud cools at revengeLetGo
     return {
-      owner, character: character2, threats, affinity, grudges, ...(believed.length ? { believedGrievances: believed } : {}), emotional: this.soulObj(owner)?.emotionalState ?? 0.5,
+      owner, character: character2, threats, affinity, grudges, ...(believed.length ? { believedGrievances: believed } : {}), ...(held.length ? { heldGrievances: held } : {}), emotional: this.soulObj(owner)?.emotionalState ?? 0.5,
       allianceMates: [...mates].sort(), secretExposed, ...this.questionsFor(owner), powerWins: s.resume?.[owner] ?? 0,
     };
   }

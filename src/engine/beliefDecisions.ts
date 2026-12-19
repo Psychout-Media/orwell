@@ -150,6 +150,21 @@ export function believedGrievances(store: BeliefStore | undefined, holder: Entit
   return out.sort((a, b) => b.strength - a.strength || a.toward.localeCompare(b.toward));
 }
 
+/**
+ * ORW-1704: how strongly the holder STILL holds each believed grievance, whatever its strength (`believedGrievances` lists only those at or above the revenge bar, so a belief that has faded to 0.7 is not in it). A revenge goal that
+ * formed on a belief is held while this is at or above `revengeLetGo`, not dropped the week the belief dips under the bar. Only the grievances that exist (a top kind) and have some strength left are listed.
+ */
+export function heldGrievances(store: BeliefStore | undefined, holder: EntityId, others: readonly EntityId[], week: number, rules = BELIEF_RULES): Array<{ toward: EntityId; strength: number }> {
+  if (rules.strength !== "full") return [];
+  const out: Array<{ toward: EntityId; strength: number }> = [];
+  for (const toward of others) {
+    if (toward === holder) continue;
+    const g = believedGrievance(store, holder, toward, week);
+    if (g.top && g.strength > 0) out.push({ toward, strength: g.strength });
+  }
+  return out.sort((a, b) => b.strength - a.strength || a.toward.localeCompare(b.toward));
+}
+
 /** 0163 / ORW-539: how much one witnessed bonding scene between two others raises the bond the decider sees (four scenes = the full floater span). */
 export const PERCEIVED_BOND = { perScene: 0.25, /** v2: how much of the read is what they saw (the rest is the true bond: tone and glances a houseguest picks up). */ seenShare: 0.5 } as const;
 
