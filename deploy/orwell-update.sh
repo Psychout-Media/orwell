@@ -1060,8 +1060,10 @@ play_follow_rollback() {
 # exactly as before, and afterwards the box's build is compared with the artifact's, byte for byte. It never fails an
 # update and never changes what is built or installed. One log line says how it went:
 #   ==> build artifact: verified and byte-identical | verified, differs: <names> | not used (<short reason>)
-# Verified means ALL of: the API's digest equals the sha256 of the download; the artifact came from a successful `push`
-# run of .github/workflows/ci.yml on main at this exact commit; the tarball's own checksum file matches; it holds plain
+# Used only when: it was uploaded by a run in this repository (not a fork) on main at this exact commit, that run is a `push`
+# of .github/workflows/ci.yml, and its build-artifact job succeeded (the whole run's conclusion is not judged: jobs outside
+# ci-gate may fail it). Any other artifact of that name is skipped, never alerted on. Verified means ALL of: the API's digest
+# equals the sha256 of the download; the tarball's own checksum file matches; it holds plain
 # files and directories only, with safe relative names (extracted with --no-same-owner, as _stage_play_build copies);
 # MANIFEST.json names this commit and every file's sha256 matches; and, after the reset, the manifest's tree and the
 # engine / play inputs equal what git on this box says for HEAD. The token reaches curl on stdin only (ci_gate_api's way).
@@ -1084,21 +1086,38 @@ def sha(p):
 def safe(n):
     return n and not n.startswith("/") and "\\" not in n and all(p not in ("", ".", "..") for p in n.rstrip("/").split("/"))
 if mode == "pick":
-    want = args[0]
-    arts = [a for a in (json.load(sys.stdin).get("artifacts") or []) if a.get("name") == want and not a.get("expired")]
+    # ORW-1700: only artifacts of a run in THIS repository (not a fork) on main at the target commit are candidates, newest first.
+    # Any run can upload an artifact named orwell-build-<sha> (a pull request, a fork); a newer one of those must not hide the real one.
+    want, sha = args
+    def ours(a):
+        wr = a.get("workflow_run") or {}
+        return (a.get("name") == want and not a.get("expired") and wr.get("head_sha") == sha and wr.get("head_branch") == "main"
+                and wr.get("repository_id") is not None and wr.get("repository_id") == wr.get("head_repository_id"))
+    arts = sorted((a for a in (json.load(sys.stdin).get("artifacts") or []) if ours(a)),
+                  key=lambda a: (a.get("created_at") or "", a.get("id") or 0), reverse=True)
     if not arts:
         sys.exit(1)
-    a = max(arts, key=lambda a: (a.get("created_at") or "", a.get("id") or 0))
-    print(a.get("id") or "", (a.get("digest") or "none"), (a.get("workflow_run") or {}).get("id") or "")
+    for a in arts[:5]:
+        print(a.get("id") or "", (a.get("digest") or "none"), (a.get("workflow_run") or {}).get("id") or "")
 elif mode == "run":
+    # The run that made it: a push of .github/workflows/ci.yml on main at the target. The conclusion of the whole run is not judged: jobs outside
+    # ci-gate (the non-blocking a11y matrix, the artifact and attest jobs, record-proof) can fail a run whose ci-gate the updater has seen green.
     r = json.load(sys.stdin)
-    if r.get("status") != "completed":
-        print("pending"); sys.exit(1)
-    for key, want in (("head_sha", args[0]), ("head_branch", "main"), ("event", "push"), ("conclusion", "success")):
+    for key, want in (("head_sha", args[0]), ("head_branch", "main"), ("event", "push")):
         if r.get(key) != want:
-            bad("the CI run has %s %s" % (key, "the wrong value" if key == "head_sha" else repr(str(r.get(key))[:40])))
+            bad("its CI run has %s %s" % (key, "the wrong value" if key == "head_sha" else repr(str(r.get(key))[:40])))
     if (r.get("path") or "").split("@")[0] != ".github/workflows/ci.yml":
-        bad("the artifact was not built by .github/workflows/ci.yml")
+        bad("it was not built by .github/workflows/ci.yml")
+elif mode == "jobs":
+    # The job that built the artifact must have succeeded (a failed or unfinished one: not used, nothing to verify).
+    jobs = [j for j in (json.load(sys.stdin).get("jobs") or []) if j.get("name") == "build-artifact"]
+    if not jobs:
+        bad("its CI run has no build-artifact job")
+    j = max(jobs, key=lambda j: (j.get("run_attempt") or 0, j.get("id") or 0))
+    if j.get("status") != "completed":
+        bad("its build-artifact job has not finished")
+    if j.get("conclusion") != "success":
+        bad("its build-artifact job did not succeed (%s)" % str(j.get("conclusion"))[:20])
 elif mode == "zip":
     zp, out, want = args
     tgz = "orwell-build-%s.tar.gz" % want
@@ -1222,14 +1241,22 @@ build_artifact_fetch() {
   [[ -n "$repo" ]] || { build_artifact_not_used "no repository"; return 0; }
   body="$(ci_gate_api "/repos/${repo}/actions/artifacts?name=orwell-build-${ART_SHA}&per_page=10")" \
     || { build_artifact_not_used "cannot list the artifacts: ${body#ERR }"; return 0; }
-  out="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" pick "orwell-build-${ART_SHA}" 2>/dev/null)" \
+  out="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" pick "orwell-build-${ART_SHA}" "$ART_SHA" 2>/dev/null)" \
     || { build_artifact_not_used "no artifact for this commit"; return 0; }
-  read -r id digest run <<<"$out"
-  [[ "$id" =~ ^[0-9]+$ && "$run" =~ ^[0-9]+$ ]] || { build_artifact_not_used "the artifact listing is unreadable"; return 0; }
-  body="$(ci_gate_api "/repos/${repo}/actions/runs/${run}")" || { build_artifact_not_used "cannot read its CI run: ${body#ERR }"; return 0; }
-  why="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" run "$ART_SHA" 2>/dev/null)" || rc=$?
-  if [[ $rc -eq 1 ]]; then build_artifact_not_used "its CI run has not finished"; return 0; fi
-  if [[ $rc -ne 0 ]]; then build_artifact_not_used "${why:-its CI run is unreadable}" 1; return 0; fi
+  # The newest candidate whose run is a push of ci.yml on main. None of these failures is a verification failure (no alert): an artifact
+  # from another kind of run is not ours, and a failed or unfinished build-artifact job left nothing to verify.
+  id=""; why="no artifact from a push run of ci.yml on main"
+  while read -r cid cdigest crun; do
+    [[ "$cid" =~ ^[0-9]+$ && "$crun" =~ ^[0-9]+$ ]] || continue
+    body="$(ci_gate_api "/repos/${repo}/actions/runs/${crun}")" || { why="cannot read its CI run: ${body#ERR }"; continue; }
+    out="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" run "$ART_SHA" 2>/dev/null)" || { why="${out:-its CI run is unreadable}"; continue; }
+    id="$cid"; digest="$cdigest"; run="$crun"; break
+  done <<<"$out"
+  [[ -n "$id" ]] || { build_artifact_not_used "$why"; return 0; }
+  body="$(ci_gate_api "/repos/${repo}/actions/runs/${run}/jobs?filter=latest&per_page=100")" \
+    || { build_artifact_not_used "cannot read its CI jobs: ${body#ERR }"; return 0; }
+  why="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" jobs 2>/dev/null)" \
+    || { build_artifact_not_used "${why:-its CI jobs are unreadable}"; return 0; }
   ART_TMP="$(mktemp -d "${APP_DIR}/.orwell-artifact.XXXXXX" 2>/dev/null)" || { ART_TMP=""; build_artifact_not_used "no temp dir"; return 0; }
   chmod 700 "$ART_TMP" || true
   mkdir -p "${ART_TMP}/pkg" "${ART_TMP}/x"
