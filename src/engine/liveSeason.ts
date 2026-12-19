@@ -691,6 +691,8 @@ export interface LiveSeasonState {
   meetingCallsDecided?: string[];
   /** 0203 / ORW-646 (VAULT-CLASS, engine-only, persisted, append-only): every coming-clean act (a confession, a loop-in), each naming the claim it is about. Absent until one is done. */
   cleanActs?: import("./comingClean").CleanAct[];
+  /** ORW-1705 / ORW-1706 (VAULT-CLASS, engine-only, persisted, append-only): the player's denials, one per (holder, claim) per week; a `lie` is a denial of a true claim that moved the holder. Absent until one is made. */
+  denials?: import("./denial").DenialAct[];
   /** 0203: the last in-game day the NPC coming-clean pass ran (it runs once a day). */
   cleanDay?: number;
   vetoField?: EntityId[];
