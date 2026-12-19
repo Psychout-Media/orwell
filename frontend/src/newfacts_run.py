@@ -34,7 +34,7 @@ _SYSTEM = (
     "biography: something a houseguest says about their own life or past. "
     "commitment: a promise, plan, offer or invitation, or a claim, that someone in the reply makes to or about another. "
     "Stances, opinions, sounds, moods, what someone feels or looks like, remarks about the time of day, and what the player does are not facts. "
-    "RECORDED lists what the turn's recorders stored, one numbered line each. For each new fact give record: the number of the recorded line that states the same thing, or null when no line does. "
+    "RECORDED lists what the turn's recorders stored, one numbered line each. For each new fact give record: the number of a recorded line that carries that same detail, whatever its wording (one line can cover one fact; a fact is recorded when any line carries it), or null when no line does. "
     "List every new fact once, and none when there is none. Answer with JSON only: {\"facts\": [{\"kind\": ..., \"fact\": a few words, \"record\": a number or null}]}."
 )
 
