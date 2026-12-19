@@ -1,4 +1,4 @@
-import type { BeliefClaim, ClaimKind } from "./beliefStore";
+import { evidenceKey, type BeliefClaim, type ClaimKind } from "./beliefStore";
 import { clamp01 } from "../domain/num";
 
 /**
@@ -99,18 +99,19 @@ export function denialsSuperset(later: readonly DenialAct[] | undefined, earlier
 }
 
 /**
- * ORW-1707: how much evidence a holder has that the player did what a denied claim says: every told, witnessed or overheard piece of it (a repeat from one source counts once, as `alsoClaims` folds it; a refuted
+ * ORW-1707: how much evidence a holder has that the player did what a denied claim says: every distinct piece of it (`evidenceKey`: a repeat from one source counts once; a refuted
  * one still counts as evidence ever held) and the surest confidence among the pieces the holder still stands behind. A rumour is matched on who it names.
  */
 export function denialEvidence(beliefs: readonly BeliefClaim[] | undefined, player: string, kind: string, object?: string): { pieces: number; standing: number } {
-  let pieces = 0, standing = 0;
+  const keys = new Set<string>();
+  let standing = 0;
   for (const b of beliefs ?? []) {
     if (b.subject !== player || !b.value || b.kind !== kind) continue;
     if (kind === "heard-rumor" && (b.object ?? "") !== (object ?? "")) continue;
-    pieces += 1 + (b.alsoClaims?.length ?? 0);
+    keys.add(evidenceKey(b)); // ORW-591: one source saying it again is one piece of evidence, a second source is another
     if (!b.refuted) standing = Math.max(standing, b.confidence);
   }
-  return { pieces, standing };
+  return { pieces: keys.size, standing };
 }
 
 /**

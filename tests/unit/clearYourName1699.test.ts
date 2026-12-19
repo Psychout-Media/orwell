@@ -5,7 +5,7 @@ import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { weighDenial, beliefToDeny, denialsSuperset, DENIAL } from "../../src/engine/denial";
 
 /** ORW-1699 - the player can clear their name: a denial to a houseguest who holds a claim about them, weighed by trust, that can travel. Roles only: the holder, the source, an onlooker. */
-type Belief = { id: string; holder: string; kind: string; subject: string; object?: string; value: boolean; origin: string; source?: string; confidence: number; week: number; refuted?: boolean };
+type Belief = { alsoClaims?: string[]; id: string; holder: string; kind: string; subject: string; object?: string; value: boolean; origin: string; source?: string; confidence: number; week: number; refuted?: boolean };
 type Rel = { edge(a: EntityId, b: EntityId): { trust: number; affinity: number; threat: number } };
 type Sess = { live: { playedGame?: boolean; week: number; beliefs?: Record<string, Belief[]> }; livingIds(): EntityId[]; rel: Rel; setNpcBeliefsEnabled(on: boolean): void };
 
@@ -26,7 +26,7 @@ async function house(seed = 3) {
   };
   const trust = (a: EntityId, b: EntityId, t: number): void => { s.rel.edge(a, b).trust = t; };
   const deny = (to: EntityId, kind?: string) => mcp.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, to], kind: "conflict", content: "the player answers it", statement: { to, denies: true, ...(kind ? { kind } : {}) } });
-  return { s, holder, source, onlooker, plant, trust, deny };
+  return { s, mcp, holder, source, onlooker, plant, trust, deny };
 }
 
 describe("ORW-1699 - the weighing", () => {
@@ -186,5 +186,60 @@ describe("ORW-1706 - a real caught lie, or a real vote, cannot be denied away", 
     await h.deny(h.holder);
     expect(b.confidence).toBeLessThan(0.5);
     expect((h.s.live as { denials?: { lie?: true }[] }).denials![0]!.lie).toBe(true);
+  });
+});
+
+describe("ORW-1707 - a persuaded lie is caught when the holder later learns the truth", () => {
+  const lieFor = async (seed: number) => {
+    const h = await house(seed);
+    const b = h.plant(h.holder, 0.5, h.source);
+    (h.s.live as { claims?: { items: unknown[] } }).claims = { items: [{ id: "c1", speaker: h.source, listener: h.holder, kind: "targets-you", subject: PLAYER, isTrue: true, origin: "engine", week: 1, day: 1 }], next: 2 } as never;
+    b.id = `${h.holder}|targets-me|${PLAYER}|told:${h.source}|c1`;
+    h.trust(h.holder, PLAYER, 0.95); h.trust(h.holder, h.source, 0.2);
+    await h.deny(h.holder);
+    const act = (h.s.live as { denials?: { lie?: true; seen?: number; caught?: true; kind?: string }[] }).denials![0]!;
+    const tick = (): void => (h.s as unknown as { denialLiesTick(): void }).denialLiesTick();
+    const another = (): void => { ((h.s.live.beliefs ??= {})[h.holder] ??= []).push({ id: `${h.holder}|targets-me|${PLAYER}|told:${h.onlooker}|1`, holder: h.holder, kind: "targets-me", subject: PLAYER, object: h.holder, value: true, origin: "told", source: h.onlooker, confidence: 0.7, week: 1 }); };
+    return { h, b, act, tick, another };
+  };
+  it("a persuaded lie records what it denied and how much the holder held then", async () => {
+    const { act } = await lieFor(20);
+    expect(act.lie).toBe(true); expect(act.kind).toBe("targets-me"); expect(act.seen).toBe(1);
+  });
+  it("nothing is caught while the holder has learned nothing new, or only heard the same source again", async () => {
+    const { h, b, act, tick } = await lieFor(21);
+    tick(); expect(act.caught).toBeUndefined();
+    b.alsoClaims = ["again"]; // the same source's retelling folds in as one piece, never two
+    tick(); expect(act.caught).toBeUndefined();
+    expect(h.s.rel.edge(h.holder, PLAYER).trust).toBeGreaterThan(0.5);
+  });
+  it("another houseguest's telling catches it once, at the usual cost, and no one is told", async () => {
+    const { h, act, tick, another } = await lieFor(22);
+    const before = h.s.rel.edge(h.holder, PLAYER).trust;
+    another(); tick();
+    expect(act.caught).toBe(true);
+    const after = h.s.rel.edge(h.holder, PLAYER).trust;
+    expect(after).toBeLessThan(before);
+    expect((h.s.live.beliefs![h.holder] ?? []).some((c) => c.kind === "lied-to-me" && c.subject === PLAYER)).toBe(true);
+    tick(); expect(h.s.rel.edge(h.holder, PLAYER).trust).toBe(after); // paid once
+  });
+  it("a denial that was honest is never caught, and the caught mark is never lost on save", async () => {
+    const h = await house(23);
+    h.plant(h.holder, 0.5, h.source);
+    h.trust(h.holder, PLAYER, 0.95); h.trust(h.holder, h.source, 0.2);
+    await h.deny(h.holder);
+    const act = (h.s.live as { denials?: { lie?: true }[] }).denials![0]!;
+    expect(act.lie).toBeUndefined();
+    expect(denialsSuperset([{ holder: "h", claimId: "c", week: 1, lie: true, caught: true }], [{ holder: "h", claimId: "c", week: 1, lie: true, caught: true }])).toBe(true);
+    expect(denialsSuperset([{ holder: "h", claimId: "c", week: 1, lie: true }], [{ holder: "h", claimId: "c", week: 1, lie: true, caught: true }])).toBe(false);
+    expect(denialsSuperset([{ holder: "h", claimId: "c", week: 1 }], [{ holder: "h", claimId: "c", week: 1, lie: true }])).toBe(false);
+  });
+  it("nothing of it reaches the player's own views", async () => {
+    const { h, another, tick } = await lieFor(24);
+    another(); tick();
+    for (const tool of ["getGameState", "gameStatus", "whereabouts"]) {
+      const out = JSON.stringify(await h.mcp.callTool(tool, {}));
+      expect(out).not.toMatch(/denial|caught|lied-to-me|seen/);
+    }
   });
 });
