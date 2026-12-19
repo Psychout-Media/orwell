@@ -126,20 +126,6 @@ async def _check_nameless_search(text: str, res: dict, *, call, roster: dict, us
     return {**res, "proposals": c["proposals"], "latencyMs": res.get("latencyMs", 0.0) + (time.monotonic() - t0) * 1000.0}
 
 
-def recent_player_lines(sess: Any, text: Any, n: int = 3) -> list:
-    """ORW-1248 (R2-5): the player's last few earlier messages this season, oldest first, as reading history. A pitch built over several messages and closed with "so we are agreed?" names no one in its last
-    message; the reading needs the earlier ones. The current message is left out (it is the message). Fail-soft: nothing on any error."""
-    try:
-        from routes.chat_helpers import _current_season_rows
-        rows = _current_season_rows(getattr(sess, "history", None))
-        mine = [m.content for m in rows if getattr(m, "role", None) == "user" and isinstance(m.content, str) and m.content.strip()]
-        if mine and isinstance(text, str) and mine[-1].strip() == text.strip():
-            mine = mine[:-1]  # the message itself, already saved to the history
-        return [{"role": "user", "content": c} for c in mine[-n:]]
-    except Exception:  # failsoft-ok: the reading is made without them
-        return []
-
-
 async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None, previous_reply: Optional[str] = None,
                                call: Any = None, engine: Any = None) -> Optional[dict]:
     """Make (or reuse) this message's reading. Returns the `reading_call.read` result, or None when nothing was read (flag off, no game started, a card decision open, nothing to read)."""
@@ -175,7 +161,7 @@ async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Op
                 put(user, client_msg_id, res)
                 return res
             call, kw = got
-        history = recent_player_lines(sess, text) + ([{"role": "assistant", "content": previous_reply}] if previous_reply else [])  # ORW-1248: a pitch made over several messages is read with them, not only the last reply
+        history = [{"role": "assistant", "content": previous_reply}] if previous_reply else []
         from routes.chat_helpers import room_names_of
         res = await rc.read(text, call=call, roster=roster, rooms=list(_HOUSE_ROOMS), history=history, here=str(here or ""), fence=_EXTRACTION_UNTRUSTED_FENCE, user=user,
                             room_names=room_names_of(wa), own_bed_room=str((wa or {}).get("playerBedRoom") or "") if isinstance(wa, dict) else "", **kw)  # ORW-1347: what a person in the house would know
