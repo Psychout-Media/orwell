@@ -38,7 +38,7 @@ def _strip_comments(src):
 
 SPLICE = _read("chatWsSplice.js")
 HELPER = _read("heldWriting.js")
-NEW_SPLICE_FNS = ("_wsShowWriting", "_wsMountWriting", "_wsClearWriting")
+NEW_SPLICE_FNS = ("_wsShowWriting", "_wsMountWriting", "_wsCancelPendingWriting", "_wsClearWriting")
 
 # the reply/reasoning buffers and the reply container (chat.js names and the splice's round fields), and the render seam that writes them
 _BODY = re.compile(r"roundReplyText|roundReasoningText|roundText|accumulated|\.reply\b|\.reasoning\b|contentDiv|stream-content|live-reply-content|"
@@ -58,10 +58,11 @@ def test_the_new_code_never_touches_the_body_buffers():
 
 def test_the_markers_return_before_the_delta_branch_and_reasoning_leaves_the_label_up():
     i_held = SPLICE.index("if (d.type === 'held') { _wsShowWriting(); return; }")
-    i_end = SPLICE.index("if (d.type === 'held_end') { _wsClearWriting(_wsRound); return; }")
+    i_end = SPLICE.index("if (d.type === 'held_end') { _wsCancelPendingWriting(); return; }")
     i_delta = SPLICE.index("if (typeof d.delta === 'string')")
     assert i_held < i_delta and i_end < i_delta
-    assert "if (!d.thinking && (round._writing || round._writingTimer)) _wsClearWriting(round);" in SPLICE, "only the reply itself (not a reasoning delta) replaces the place-holder"
+    # the reply delta that follows held_end replaces it where the spinner used to go (clearing on held_end itself would leave an empty bubble between the two frames)
+    assert "if (!d.thinking && (round._writing || _wsWritingTimer)) _wsClearWriting(round);" in SPLICE, "only the reply itself (not a reasoning delta) replaces the place-holder"
 
 
 def test_every_exit_path_clears_it():
@@ -72,7 +73,7 @@ def test_every_exit_path_clears_it():
     assert "if (d.error || (typeof d.status === 'number' && d.status >= 400)) _wsClearWriting(_wsRound);" in frame, "an error frame clears it"
     assert "clearHeldWriting(document.getElementById('chat-history'))" in frame[frame.index("if (d.done)"):], "the end of the run sweeps the transcript"
     clear = _fn(SPLICE, "_wsClearWriting")
-    assert "clearTimeout(round._writingTimer)" in clear, "a pending (replay-deferred) mount is cancelled too"
+    assert "_wsCancelPendingWriting();" in clear and "clearTimeout(_wsWritingTimer)" in _fn(SPLICE, "_wsCancelPendingWriting"), "a pending (replay-deferred) mount is cancelled too"
     assert "round._writing = null" in clear
     # the Stop and resync paths release through _wsResetRound
     stop = _read("chatStop.js")

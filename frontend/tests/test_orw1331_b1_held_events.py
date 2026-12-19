@@ -46,7 +46,7 @@ def test_the_route_relays_them_and_the_classic_page_never_renders_them_as_reply(
     routes = ROOT.joinpath("routes", "chat_routes.py").read_text(encoding="utf-8")
     assert 'data.get("type") in ("keepalive", "held", "held_end")' in routes
     splice = ROOT.joinpath("static", "js", "chatWsSplice.js").read_text(encoding="utf-8")
-    held, end = "if (d.type === 'held') { _wsShowWriting(); return; }", "if (d.type === 'held_end') { _wsClearWriting(_wsRound); return; }"
+    held, end = "if (d.type === 'held') { _wsShowWriting(); return; }", "if (d.type === 'held_end') { _wsCancelPendingWriting(); return; }"
     assert held in splice and end in splice  # ORW-1306: the place-holder only, then out
     assert splice.index(held) < splice.index("if (typeof d.delta === 'string')") and splice.index(end) < splice.index("if (typeof d.delta === 'string')")
     chat = ROOT.joinpath("static", "js", "chat.js").read_text(encoding="utf-8")

@@ -120,28 +120,36 @@ const _wsLiveRender = (t) => markdownModule.processWithThinking(markdownModule.s
 export function _wsResetRound() { const r = _wsRound; _wsRound = null; _wsRichRun = false; _wsClearWriting(r); if (r && r._reveal) { try { r._reveal.cancel(); } catch (_) { /* best-effort */ } } if (r && r.onRelease) { const f = r.onRelease; r.onRelease = null; setTimeout(f, 0); } }
 
 // ── ORW-1306 (PR 2): the "writing" place-holder of a held reply ───────────────────────────────────────────────────────────────────
-// `held` (the first prose went into the hold) swaps the round's waiting spinner for the diegetic place-holder (heldWriting.js); it goes on `held_end`, on the
-// first reply delta, on an error frame and with the round itself (the end of the run, Stop, a resync, a new run, a refused send: every path releases the round
-// through _wsResetRound). Chrome only: it never reads or writes round.reply / round.reasoning or the reply container. Game build only; a turn that sends no
-// `held` (casting, the non-game build, the hold off) never shows it.
+// `held` (the first prose went into the hold) swaps the round's waiting spinner for the diegetic place-holder (heldWriting.js). The reply delta that follows
+// `held_end` replaces it, at the very point the spinner used to go (clearing it on `held_end` itself would leave the bubble empty between the two frames); an
+// error frame and the round's release clear it too (the end of the run, Stop, a resync, a new run, a refused send: every path releases the round through
+// _wsResetRound). Chrome only: it never reads or writes round.reply / round.reasoning or the reply container. Game build only; a turn that sends no `held`
+// (casting, the non-game build, the hold off) never shows it.
+let _wsWritingTimer = null;   // a deferred mount (see _wsShowWriting); module-level so it can be cancelled before any round or bubble exists
 function _wsShowWriting() {
   try { if (!(document.body && document.body.hasAttribute && document.body.hasAttribute('data-game-build'))) return; } catch (_) { return; }
-  const round = _wsEnsureRound();
-  if (!round || !round.holder) return;   // (`held` always precedes the reply's delta on the wire, so there is no reply on screen yet)
-  if (round._spinner) { _wsMountWriting(round); return; }   // a live wait: the place-holder takes over from the spinner at once
-  // No waiting spinner: this may be a replay (a reload or a join), where `held`, `held_end`, the reply and the end of the run arrive in one burst. Wait a moment
-  // so a reply that was already delivered never flashes a place-holder; a reply that is really still held gets it a moment later.
-  if (round._writingTimer) return;
-  round._writingTimer = setTimeout(() => { round._writingTimer = null; if (_wsRound === round) _wsMountWriting(round); }, 250);
+  const live = _wsRound;
+  if (live && live._spinner && live.holder && live.holder.isConnected) { _wsMountWriting(live); return; }   // a live wait: the place-holder takes over from the spinner at once
+  // No waiting spinner on screen: this may be a replay (a reload or a join), where `held`, `held_end`, the reply and the end of the run arrive in one burst. Wait
+  // a moment, creating nothing yet, so an already-delivered reply never flashes a place-holder or an empty bubble; a reply really still held gets it a moment later.
+  if (_wsWritingTimer) return;
+  _wsWritingTimer = setTimeout(() => {
+    _wsWritingTimer = null;
+    const round = _wsEnsureRound();
+    if (round && round.holder) _wsMountWriting(round);
+  }, 250);
 }
 function _wsMountWriting(round) {
   if (!round.holder || !round.holder.isConnected) return;
   if (round._spinner) { round._waited = true; try { round._spinner.destroy(); } catch (_) { /* best-effort */ } round._spinner = null; }   // ORW-1385: a waited-for reply is still revealed
   round._writing = mountHeldWriting(round.holder, narratorWaitCopy('writing') || 'The story is taking shape');
 }
+function _wsCancelPendingWriting() {
+  if (_wsWritingTimer) { clearTimeout(_wsWritingTimer); _wsWritingTimer = null; }
+}
 function _wsClearWriting(round) {
+  _wsCancelPendingWriting();
   if (!round) return;
-  if (round._writingTimer) { clearTimeout(round._writingTimer); round._writingTimer = null; }
   round._writing = null;
   if (round.holder) clearHeldWriting(round.holder);
 }
@@ -465,7 +473,7 @@ export function _onWsChatFrame(frame) {
   if (d.type === 'keepalive') return;
   // ORW-1331 B1 / ORW-1306: the hold's start and end markers drive the "writing" place-holder (the same in every window: this one consumer renders them all).
   if (d.type === 'held') { _wsShowWriting(); return; }
-  if (d.type === 'held_end') { _wsClearWriting(_wsRound); return; }
+  if (d.type === 'held_end') { _wsCancelPendingWriting(); return; }   // the reply delta right behind it replaces the place-holder (below)
   if (d.error || (typeof d.status === 'number' && d.status >= 400)) _wsClearWriting(_wsRound);   // ORW-1306: a failed turn is not still being written
   if (d.type === 'user_message') {
     try { _renderUserMessage(d, { beforeEl: (_wsRound && _wsRound.holder) || null }); } catch (_) {}
@@ -489,7 +497,7 @@ export function _onWsChatFrame(frame) {
     if (round._spinner) round._waited = true;
     if (!d.thinking && round._revealOk === undefined) round._revealOk = !!round._waited;
     if (round._spinner) { try { round._spinner.destroy(); } catch (_) {} round._spinner = null; }
-    if (!d.thinking && (round._writing || round._writingTimer)) _wsClearWriting(round);   // ORW-1306: the reply itself replaces the place-holder (reasoning leaves it up)
+    if (!d.thinking && (round._writing || _wsWritingTimer)) _wsClearWriting(round);   // ORW-1306: the reply itself replaces the place-holder (reasoning leaves it up)
     // The reasoning CHANNEL SPLIT is sacred (§3.4): thinking → the accordion, the
     // clean reply → the body. `_renderLiveStream` places reasoning in a default-
     // collapsed `.thinking-section` and the reply in `.live-reply-content` — reasoning
