@@ -14,3 +14,26 @@ def test_the_other_ten_of_you_is_a_remainder_not_a_house_total():  # ORW-549: si
     assert not ls.headcount_claims("Nine are in the room; the rest of you stay put.")
     assert ls.headcount_claims("There are ten of you left.")   # a true house total still scores
     assert ls.headcount_claims("Ten of you, all friends.")     # unqualified still warns
+
+
+def _k1(turns):
+    checks = []
+    def check(cid, ok, detail, severity="fail"): checks.append({"id": cid, "ok": bool(ok), "severity": severity, "detail": detail})
+    ls.score(turns, checks, check, 120)
+    return [c for c in checks if c["id"].startswith(("K1", "K2")) and not c["ok"]]
+
+
+def _t(label, clock, msg, phase="hoh-competition"):
+    return {"label": label, "msg": msg, "secs": 5, "phase": phase, "phase_before": phase, "week": 1, "clock": clock, "clock_pre_send": None, "harness_jump": 0, "text": "A round of the competition plays out.", "settled": True, "timed_out": False, "new_bubbles": 1, "pending": None}
+
+
+def test_a_staged_competition_round_of_over_an_hour_is_not_skipped_time():  # ORW-1732: the first round of a staged comp charges its share of the felt hours (1.2h in a real run)
+    a = _t("hoh-1", "12:00pm, Day 2", "I look around")
+    b = _t("hoh-2-card", "1:12pm, Day 2", "card[Competition round — set your approach] -> ['compete']")
+    assert not _k1([a, b])
+
+
+def test_a_conversation_turn_that_jumps_over_an_hour_is_still_skipped_time():  # the allowance is for a comp-round card only
+    a = _t("hoh-1", "12:00pm, Day 2", "I look around")
+    b = _t("hoh-2", "1:12pm, Day 2", "I chat with someone about the weather")
+    assert _k1([a, b])
