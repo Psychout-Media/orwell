@@ -833,6 +833,14 @@ def make_ws_turn_stream_factory(prepare_chat_stream):
                 yield "data: [DONE]\n\n"
                 return
             if isinstance(prepared, _PreparedChatTurn):
+                # ORW-1719 (F1 on the WS leg): the HTTP tail seeds the run with the persisted player line (`lead_event`); a WS turn never did, so a second window
+                # got the line only from the end-of-run history reload, inserted above a reply already on screen (it jumped ~80 px). The prepare step has just
+                # persisted the line, so lead the run's events with it here, before any reply event: every window renders it now (the sender's own bubble is
+                # adopted by clientMsgId, never doubled). Framed turns only, exactly as the HTTP tail; None ⇒ nothing extra.
+                _lead = (_build_lead_user_event(prepared.sess, prepared.message, prepared.client_msg_id)
+                         if bool(getattr(prepared.ctx, "framed", False)) else None)
+                if _lead:
+                    yield _lead
                 async for chunk in prepared.producer():
                     yield chunk
             else:

@@ -8,6 +8,10 @@ fetch returned: the second window showed the reply, then no reply, then the repl
 Real engine + real FE + the scripted stub (a tool round, then the prose; the ORW-1235 GATE keeps the stream open after the prose so the reply is held while the
 test arranges the windows) + a real Chromium. Each window tags the reply bubble the moment the whole delivered body is first on screen (an expando, `__orwFirst`)
 and records every change of the reply's text from then on. Roles only; the reply text is a tag, never player text.
+
+ORW-1719: the probe also records the reply's layout top from its first paint. A WebSocket turn used to send the second window no lead `user_message` frame, so the
+player's line arrived only with the end-of-run history reload and was inserted above the reply (it moved down ~80 px). The second window now shows the line while
+the reply is still held, once, and the reply never moves.
 """
 from __future__ import annotations
 
@@ -25,7 +29,9 @@ pytestmark = pytest.mark.browser
 # Every change in the transcript is sampled. `first` is the reply bubble as it was when the whole delivered body was first on screen (`full` = the last sentence's
 # tag is in it); `after` lists the reply text at every change from then on ('' = no reply on screen); `gone` counts samples where that first bubble was off the page.
 _PROBE = """
-window.__rb = { tag: '', full: '', first: null, after: [], gone: 0 };
+window.__rb = { tag: '', full: '', first: null, after: [], gone: 0, pos0: null, pos: [] };
+// ORW-1719: where the reply bubble sits in the transcript: its layout top (offsetTop, so neither scrolling nor the bubble's own entrance transform moves it; anything inserted above it does).
+const posOf = (el) => { const box = document.getElementById('chat-history'); return el.offsetParent === box ? el.offsetTop : el.offsetTop - box.offsetTop; };
 const rec = () => {
   const s = window.__rb; if (!s.tag) return;
   const box = document.getElementById('chat-history'); if (!box) return;
@@ -36,9 +42,11 @@ const rec = () => {
     if (!whole) return;
     s.first = whole; whole.__orwFirst = 1;
     s.after.push(text);
+    s.pos0 = posOf(whole);
     return;
   }
   if (!s.first.isConnected) s.gone += 1;
+  else { const p = posOf(s.first); if (p !== s.pos0 && s.pos[s.pos.length - 1] !== p) s.pos.push(p); }
   if (s.after[s.after.length - 1] !== text) s.after.push(text);
 };
 document.addEventListener('DOMContentLoaded', () => {
@@ -54,7 +62,7 @@ _IDLE_JS = ("() => { const cm = window.chatModule, sm = window.sessionModule; co
 _STATE_JS = """(tag) => { const s = window.__rb; const box = document.getElementById('chat-history');
   const els = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(e => (e.textContent || '').includes(tag));
   const el = els[0];
-  return { n: els.length, same: els.length === 1 && el.__orwFirst === 1, after: s.after, gone: s.gone,
+  return { n: els.length, same: els.length === 1 && el.__orwFirst === 1, after: s.after, gone: s.gone, pos0: s.pos0, pos: s.pos,
            db: el ? (el.dataset.dbId || '') : '', body: el ? ((el.querySelector('.body') || el).textContent || '').trim() : '',
            html: el ? el.outerHTML : '', footer: !!(el && el.querySelector('.msg-footer')) }; }"""
 
@@ -112,6 +120,12 @@ def _assert_kept(st, who, tag):
     assert len(st["after"]) == 1, f"{who}: the reply text changed after it was first shown whole: {st['after']}"
     assert f"{tag}-00" in st["body"] and f"{tag}-01" in st["body"], f"{who}: not the whole reply: {st['body']!r}"
     assert st["footer"], f"{who}: the kept bubble was never finalized (no footer)"
+    # ORW-1719: nothing is inserted above the reply after it is first shown (the second window used to get the player's own line only at the settle, ~80 px above it).
+    assert st["pos"] == [], f"{who}: the reply moved after it was first shown: top {st['pos0']} then {st['pos']}"
+
+
+# ORW-1719: the player's own line, as a user bubble, in a window (the sending window's optimistic bubble, or the second window's copy from the lead frame).
+_USER_LINE_JS = ("(t) => Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).filter(e => ((e.querySelector('.body') || e).textContent || '').includes(t)).length")
 
 
 def _fresh(browser, fbase, canon, tag):
@@ -141,14 +155,20 @@ def test_a_held_reply_keeps_its_node_through_the_settle_in_both_windows(_stack, 
             a = _open(_ctx(browser), fbase, canon, tag)
             b = _open(_ctx(browser), fbase, canon, tag)   # a second window on the same game, watching
             entry = _script(tag, gate, rich)
-            _type_send(a, "Wait in the hall and listen.")
+            line = "Wait in the hall and listen." if rich else "Wait in the hall and listen closely."
+            _type_send(a, line)
             _wait_stub_took(entry)
             for p in (a, b):
                 assert not p.evaluate("(t) => (document.getElementById('chat-history').textContent || '').includes(t)", tag), "part of the held reply was shown"
+            # ORW-1719 (ADR 0008/0012): the second window shows the player's line when the send happens, while the reply is still held, not at the settle.
+            b.wait_for_function(f"(t) => ({_USER_LINE_JS})(t) >= 1", arg=line, timeout=15000)
+            assert b.evaluate(_USER_LINE_JS, line) == 1 and a.evaluate(_USER_LINE_JS, line) == 1, (
+                f"the player's line is shown once per window: A={a.evaluate(_USER_LINE_JS, line)} B={b.evaluate(_USER_LINE_JS, line)}")
             gate.set()
             sa, sb = _settle(a, tag), _settle(b, tag)
             _assert_kept(sa, "sending window", tag)
             _assert_kept(sb, "second window", tag)
+            assert a.evaluate(_USER_LINE_JS, line) == 1 and b.evaluate(_USER_LINE_JS, line) == 1, "the player's line is shown twice after the settle"
             assert sa["db"] and sa["db"] == sb["db"] and sa["body"] == sb["body"], f"the windows ended on different replies: A={sa['db']} {sa['body']!r} B={sb['db']} {sb['body']!r}"
             fresh = _fresh(browser, fbase, canon, tag)
             assert fresh["n"] == 1 and fresh["db"] == sa["db"], f"a fresh window reads a different reply: {fresh['db']} {fresh['body']!r}"
@@ -214,6 +234,7 @@ def test_an_unheld_reply_settles_as_before(_stack):
             fresh = _fresh(browser, fbase, canon, tag)
             for st, who in ((sa, "sending window"), (sb, "second window")):
                 assert st["n"] == 1 and st["db"] == fresh["db"] and st["html"] == fresh["html"], f"{who}: differs from a reload:\n{st['html']}\nfresh: {fresh['html']}"
+                assert st["pos"] == [], f"{who}: the reply moved after it was first shown: top {st['pos0']} then {st['pos']}"   # ORW-1719
             browser.close()
     finally:
         _set_hold(_stack, True)
