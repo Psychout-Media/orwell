@@ -208,19 +208,10 @@ export function _wsPinRound(round) {
 export function _wsEnsureRound() {
   // ORW-1727: a run that had already ended when this window subscribed (a window opened or reloaded within the run's buffer window) is saved, and the history
   // paint shows its reply. An observer holder for its replay painted that reply a second time until the run's settle; if the next turn started first, the copy
-  // sat above the next reply until ITS settle removed it, and that reply moved up. Such a replay gets no observer holder (a waiting one mounted for it, e.g. by
-  // a ring-replayed `run-started` edge, is taken down): its end-of-run settle reconciles from history. The sender's own round is never touched.
+  // sat above the next reply until ITS settle removed it, and that reply moved up. Such a replay gets no observer holder: its end-of-run settle reconciles from
+  // history. The sender's own round is never touched.
   try {
-    if (window.OrwellWs && window.OrwellWs.isFinishedReplay && window.OrwellWs.isFinishedReplay() && !(_wsRound && _wsRound.clientMsgId)) {
-      const r = _wsRound;
-      if (r) {
-        if (r._spinner) { try { r._spinner.destroy(); } catch (_) { /* best-effort */ } }
-        if (r.holder) { try { r.holder.remove(); } catch (_) { /* best-effort DOM cleanup */ } }
-        if (r.sessionId) { try { chatState._resumingStreams.delete(r.sessionId); } catch (_) { /* Set may be absent in a bare import */ } }
-        _wsResetRound();
-      }
-      return null;
-    }
+    if (!(_wsRound && _wsRound.clientMsgId) && window.OrwellWs && window.OrwellWs.isFinishedReplay && window.OrwellWs.isFinishedReplay()) return null;
   } catch (_) { /* no socket module: as before */ }
   if (_wsRound && _wsRound.holder && _wsRound.holder.isConnected) return _wsRound;
   const box = document.getElementById('chat-history');

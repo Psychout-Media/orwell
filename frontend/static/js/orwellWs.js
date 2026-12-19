@@ -121,7 +121,7 @@
   // Cleared by the run's `done`, a `hasRun:false` ack, and the drop itself (after being remembered in `_runInFlightAtDrop`).
   var _liveRunKnown = false;
   // ORW-1727: the chat channel is replaying a run that had already FINISHED when it subscribed (its ack: hasRun, not running). Its reply is saved, so the history
-  // paint shows it; the render layer must not paint it a second time on a live holder. Cleared by every new subscribe and every new run.
+  // paint shows it; the render layer must not paint it a second time on a live holder. Set from every chat subscribe's ack (a new run's ack says running).
   var _finishedReplay = false;
   // CodeRabbit fix (2026-07-17): a monotonic generation stamped on each `_onRunStarted` re-attach's
   // OWN `_subscribeChat(0)` call. `_chatTailActive` is a single shared boolean — a STALE reattach A's
@@ -553,7 +553,6 @@
     var from = (typeof fromSeq === "number") ? fromSeq : (_highestChatSeq + 1);
     if (from < 0) from = 0;
     _chatTailActive = true;   // after a subscribe we ARE tailing this run (until its `done`)
-    _finishedReplay = false;
     return _request("subscribe", "chat", { fromSeq: from }, "subscribe");
   }
 
@@ -593,7 +592,6 @@
       // the WS analog of the SSE observer's resumeStream(id)-per-run (sessionSync.js). Fall through.
     }
     if (runId != null) _lastRunId = runId; // provisional; the subscribe ack confirms/overwrites it
-    _finishedReplay = false;              // ORW-1727: a new run is live, never a finished replay
     _highestChatSeq = -1;          // a NEW run's buffer restarts at seq 0 — replay it from the top
     _chatSubscribed = false;
     // Tell the render layer a genuinely-NEW run is beginning (reconcile-by-id already applied above, so
