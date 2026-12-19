@@ -456,7 +456,7 @@ import { heardConfidence, isHeardNature, isMisheard, tellerReliability, type Hea
 import { planSpeech, speechActionOf, truthOf, type TruthFacts } from "../../engine/houseSpeech";
 import { sameMoment } from "../../engine/claimMoment";
 import { COMING_CLEAN, confessable, confessionTrustDrop, loopInTrustGain, catchRisk, confessChance, cleanActDone, otherVersionNear, buildComingCleanRetro } from "../../engine/comingClean";
-import { DENIAL, weighDenial, beliefToDeny } from "../../engine/denial";
+import { DENIAL, weighDenial, beliefToDeny, denialDone } from "../../engine/denial";
 import { CAUGHT_LIE, caughtLieTrustDrop, contradicts, overclaimedKeeps, refuteToldBelief, voteCountRulesOut, type PublicTally } from "../../engine/caughtLies";
 import { sameClaimKey, claimProblem, liesBy, claimsHeardBy, tellClaim, labelOfNature, type ClaimInput, type HeardClaim, type SpokenClaim, SPOKEN_CLAIM_KINDS, type SpokenClaimKind } from "../../engine/spokenClaims";
 import { answerFold, decideAsk, readAnswer, trueSourceOf, type AnswerRead } from "../../engine/sourceAsk";
@@ -28300,8 +28300,18 @@ export class GameSessionAdapter implements GameSession {
     const b = beliefToDeny(beliefs[to], PLAYER, req.kind);
     if (!b) return { accepted: false, reason: "nothing-to-deny" };
     const planter = (live.claims?.items ?? []).find((c) => plantedBy(b, c.id));
-    const claimTrue = planter?.isTrue === true; // a belief with no claim on the record has no known truth: it is not called a lie
+    // ORW-1706: what makes the claim true is the engine's own record: the planted claim's truth; a caught lie (a lied-to-me about the player the engine itself wrote, carrying no source); a vote the player really cast against the holder.
+    const claimTrue = planter?.isTrue === true
+      || (!planter && b.kind === "lied-to-me" && b.source === undefined)
+      || (b.kind === "voted-against-me" && (live.voteRecord ?? []).some((v) => v.voteOf[PLAYER] === to));
+    // ORW-1705: one denial per holder and claim per week. Said again it is not weighed (it cannot ratchet the holder's certainty down) and reads as protesting too much.
+    if (denialDone(live.denials, to, b.id, live.week)) {
+      const e = this.rel.edge(to, PLAYER);
+      e.trust = Math.max(0, e.trust - DENIAL.repeatCost);
+      return { accepted: true };
+    }
     const w = weighDenial({ trustInPlayer: this.rel.edge(to, PLAYER).trust, trustInSource: b.source !== undefined && b.source !== PLAYER ? this.rel.edge(to, b.source).trust : 0.5, conviction: b.confidence, claimTrue });
+    (live.denials ??= []).push({ holder: to, claimId: b.id, week: live.week, ...(claimTrue && w.outcome === "persuaded" ? { lie: true as const } : {}) });
     const before = b.confidence;
     if (w.outcome === "sees-through") {
       this.payForCaughtLie({ holder: to, liar: PLAYER, confidence: b.confidence, origin: "told" });
