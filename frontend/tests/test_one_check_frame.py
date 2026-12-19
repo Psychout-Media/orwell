@@ -279,7 +279,7 @@ def test_plain_line_accepts_the_natural_shapes(present):
 
 def test_plain_line_single_name_string_and_empty_list():
     assert oc.plain_line({"present": "Bo Kestrel"}) == "Bo Kestrel is the only one here with you right now."
-    assert oc.plain_line({"present": []}) == "Nobody else is here with you right now."
+    assert oc.plain_line({"present": []}) == "Nobody else is awake here with you right now."
 
 
 @pytest.mark.parametrize("facts", [None, {}, {"present": None}, {"present": 5}, {"present": {"name": "x"}}, {"present": [{"id": 1}]}, {"draft": "x"}, {"part_of_day": 3}])

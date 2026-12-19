@@ -614,7 +614,7 @@ def plain_line(facts: Optional[dict], game_mode: Any = "game") -> Optional[str]:
     names = _names(f.get("present")) if "present" in f else None
     if names is not None:
         if not names:
-            parts.append("Nobody else is here with you right now.")
+            parts.append("Nobody else is awake here with you right now.")
         else:
             parts.append(f"{_join(names[:_MAX_LIST_ITEMS])} {'is the only one' if len(names) == 1 else 'are the only ones'} here with you right now.")
     pod = f.get("part_of_day")
