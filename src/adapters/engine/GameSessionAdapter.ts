@@ -421,7 +421,7 @@ import { formatClockLabel, formatClockBandLabel, restStatusFor, TIME_OF_DAY_LABE
 import { MINUTES_PER_MESSAGE, NAP, WALK_MINUTES_PER_ROOM } from "../../engine/sleepConstants";
 import { walkMinutes } from "../../engine/walkCost";
 import { APPROACH_GATE, APPROACH_COOLDOWN_STRETCHES } from "../../engine/decisionConstants";
-import { FINALE_APPEALS, keptDealCount, type FinaleAppeal } from "../../engine/jury";
+import { FINALE_APPEALS, keptDealCount, resumeOfWins, type FinaleAppeal } from "../../engine/jury";
 import { loadReserveTwists, planReserveTwists, RESERVE_POOL } from "../../engine/reserveTwists";
 import {
   generateCastDeepLayer, recohereHair, deepProfileToVaultContent, generateDeepProfile, deriveStoryThreads,
@@ -8567,7 +8567,7 @@ export class GameSessionAdapter implements GameSession {
     const s = this.live!;
     const jurors = this.jurorsNow();
     const bond = (j: EntityId, f: EntityId): number => (this.perceivedBondsEnabled ? this.perceivedBond(me, j, f) : this.rel.bondStrength(j, f));
-    return beatShare(me, rival, jurors, bond, (id) => s.resume?.[id] ?? 0);
+    return beatShare(me, rival, jurors, bond, (id) => resumeOfWins(s.resume?.[id] ?? 0, keptDealCount(this.deals.all, id))); // ORW-1709: the jury's own résumé (kept deals count)
   }
   /** 0193: "can I beat you?" as a push on evicting / nominating `target` (+ = `decider` can't beat them). NPC deciders only: the player makes their own call. */
   private endgameFor(target: EntityId, decider: EntityId): number {
