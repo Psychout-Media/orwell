@@ -377,10 +377,32 @@ let _scrollThrottleTimer = null;
 // ORW-919: whether to keep following the newest reply; only the player's own scroll-up unpins it (see chatFollow.js).
 const _follow = createFollow();
 let _followBound = null;
+let _followGlobalBound = false;   // ORW-1726: the window/document gesture listeners are added once
 function _bindFollow(box) {
   if (!box || _followBound === box) return;
   _followBound = box;
   try { box.addEventListener('scroll', () => _follow.onScroll(box), { passive: true }); } catch (_) {}
+  // ORW-1726: only a player gesture may unpin the follow; a scroll event with none behind it is the browser clamping scrollTop when the box grows. Tell the follow state about the player's scroll input:
+  // a wheel or touch on the box, a pointer pressed on it (its scrollbar thumb included: a press on an element's scrollbar is dispatched to the element) and held until released, a scroll key outside a text field.
+  try {
+    const gesture = () => _follow.noteGesture();
+    box.addEventListener('wheel', gesture, { passive: true });
+    box.addEventListener('touchstart', gesture, { passive: true });
+    box.addEventListener('touchmove', gesture, { passive: true });
+    box.addEventListener('pointerdown', () => _follow.notePointer(true), { passive: true });
+    if (!_followGlobalBound) {   // once per page, whichever box is bound
+      _followGlobalBound = true;
+      window.addEventListener('pointerup', () => _follow.notePointer(false), { passive: true });
+      window.addEventListener('pointercancel', () => _follow.notePointer(false), { passive: true });
+      const SCROLL_KEYS = new Set(['PageUp', 'ArrowUp', 'Home', ' ', 'Spacebar']);
+      document.addEventListener('keydown', (e) => {
+        if (!SCROLL_KEYS.has(e.key)) return;
+        const t = e.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;   // typing in the composer is not scrolling the chat
+        gesture();
+      }, { passive: true });
+    }
+  } catch (_) {}
   // ORW-974: the chat area changes HEIGHT without any new content (a card mounting above the composer, a dismissed card, a composer that grows): `scrollTop` stays, so the tail of the newest reply slides under
   // whatever took the room. While the player is following the newest reply, keep the bottom in view across a resize; a player who scrolled up to read is never pulled down (`shouldFollow`).
   try {
