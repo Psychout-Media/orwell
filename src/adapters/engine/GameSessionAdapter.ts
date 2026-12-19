@@ -2751,6 +2751,7 @@ export class GameSessionAdapter implements GameSession {
   assuranceBindFor(voter: EntityId, fn: readonly [EntityId, EntityId]): EntityId | undefined {
     if (!this.assurancePullEnabled || voter === PLAYER || !this.live || this.live.playedGame !== true || voter === this.live.hoh || fn.includes(voter) || !this.livingIds().includes(voter)) return undefined;
     if (!fn.every((n) => this.livingIds().includes(n))) return undefined;
+    if (this.dealPlansEnabled && this.live.dealPlans && fn.some((n) => this.flipsAtThisVote(voter, n))) return undefined; // ORW-1708: a two-faced deal plan to flip at this vote decides the ballot first (`voteChoice` takes the flip before the bind), so the voter is not bound: the bind must not claim a spared nominee the ballot will not spare
     const kept = fn.filter((n) => { const r = this.assuranceVoteRead(n, voter); return !!r && r.pulled && r.kept && (this.live!.assurances?.items ?? []).some((a) => a.status === "open" && a.from === voter && a.to === n && (a.kind === "vote" || a.kind === "safe") && a.sincerity >= ASSURANCE.sincereAt); });
     // ORW-1534: a vow to vote one nominee out, kept, spares the other. Two promises that disagree bind nothing: the voter's own read decides.
     const bound = new Set<EntityId>([...kept, ...this.keptEvictVows(voter, fn).map((out) => (fn[0] === out ? fn[1] : fn[0]))]);
