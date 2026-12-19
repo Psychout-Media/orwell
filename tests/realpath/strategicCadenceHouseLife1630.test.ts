@@ -7,7 +7,7 @@ import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAd
  * This plays a real season through the session (noteMessage, advanceGame, the pending answered) with each switch on and off, and shows the switch changes the hidden society a played game lives.
  * Roles only.
  */
-const SEEDS = [3, 7, 4, 13]; // ORW-702: was [3, 7, 11, 13]. The gap holds on 15 of 16 played seeds (cadence on 913 scheming scenes, off 1122, -19%); seed 11 alone reverses (73 vs 53), and the remap moved the four-seed sum onto it. 4 replaces 11.
+const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8]; // ORW-1708: eight consecutive seeds, not four. After the wedge step read the believed bond the per-seed gap moved (a played season by seed, cadence on vs off: seed 13 63 vs 62, seed 4 65 vs 51), and over all 16 played seeds it is on 937 vs off 992 (-5.5%); four seeds were within the noise, eight hold (on 443, off 474). Earlier note, ORW-702, for the old four [3, 7, 4, 13]: ORW-702: was [3, 7, 11, 13]. The gap holds on 15 of 16 played seeds (cadence on 913 scheming scenes, off 1122, -19%); seed 11 alone reverses (73 vs 53), and the remap moved the four-seed sum onto it. 4 replaces 11.
 const TURNS = 250;
 const TARGET_CLAUSE = /plotting to take .+ out| fed up with | wants .+ gone next/;
 
@@ -43,5 +43,5 @@ describe("ORW-1630: the 0120 switches act in a played game", () => {
     const off = SEEDS.map((sd) => play(sd, (s) => { s.setStrategicCadenceEnabled(false); s.setSchemeTargetsEnabled(false); }));
     expect(sum(off, "scheming")).toBeGreaterThan(0);
     expect(sum(on, "scheming")).toBeLessThan(sum(off, "scheming"));
-  }, 300_000);
+  }, 600_000);
 });
