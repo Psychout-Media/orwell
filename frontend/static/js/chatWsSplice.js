@@ -356,7 +356,11 @@ export function _onWsRunBoundary() {
     // and forces a full DESTRUCTIVE rebuild instead of the cheap adopt path (avoidable churn — exactly
     // the case this PR's interrupt-mid-tail scenario can hit). A plain (single-round) run's holder is
     // adoptable by {id, seq}, so it stays in the DOM and its own settle/history reconcile adopts it.
-    if (priorRich) { try { prior.holder.remove(); } catch (_) { /* best-effort DOM cleanup */ } }
+    // ORW-1725: a prior observer holder that never received a reply or reasoning (the speculative holder a stale ring-replayed `run-started` edge mounted, whose
+    // empty-ack teardown was skipped because this new run's edge came first) has nothing to adopt: it would sit as an empty bubble above the new reply until the
+    // settle removed it (the reply moved up after it was shown). Discard it too.
+    const priorEmpty = !prior.clientMsgId && !prior.reply && !prior.reasoning;
+    if (priorRich || priorEmpty) { try { prior.holder.remove(); } catch (_) { /* best-effort DOM cleanup */ } }
     _wsResetRound();
     if (priorSid) { try { chatState._resumingStreams.delete(priorSid); } catch (_) { /* Set may be absent in a bare import */ } }
   }
