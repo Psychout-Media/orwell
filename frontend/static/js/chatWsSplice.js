@@ -54,6 +54,8 @@ import markdownModule from './markdown.js';
 import chatRenderer from './chatRenderer.js';
 import { chatState } from './chatState.js';
 import { createReveal } from './replyReveal.js';   // ORW-1385
+import { mountHeldWriting, clearHeldWriting } from './heldWriting.js';   // ORW-1306
+import { narratorWaitCopy } from './orwellToolBeats.js';   // ORW-1306: the diegetic copy lives with the other wait copy
 
 // shortModel is a chatRenderer helper (same binding chat.js uses).
 const _shortModel = chatRenderer.shortModel;
@@ -115,7 +117,42 @@ let _wsRound = null;   // { holder, contentDiv, state, reply, reasoning, session
 // run at `done` (frames arrive in run order, `done` last).
 let _wsRichRun = false;
 const _wsLiveRender = (t) => markdownModule.processWithThinking(markdownModule.squashOutsideCode(t));
-export function _wsResetRound() { const r = _wsRound; _wsRound = null; _wsRichRun = false; if (r && r._reveal) { try { r._reveal.cancel(); } catch (_) { /* best-effort */ } } if (r && r.onRelease) { const f = r.onRelease; r.onRelease = null; setTimeout(f, 0); } }
+export function _wsResetRound() { const r = _wsRound; _wsRound = null; _wsRichRun = false; _wsClearWriting(r); if (r && r._reveal) { try { r._reveal.cancel(); } catch (_) { /* best-effort */ } } if (r && r.onRelease) { const f = r.onRelease; r.onRelease = null; setTimeout(f, 0); } }
+
+// ── ORW-1306 (PR 2): the "writing" place-holder of a held reply ───────────────────────────────────────────────────────────────────
+// `held` (the first prose went into the hold) swaps the round's waiting spinner for the diegetic place-holder (heldWriting.js). The reply delta that follows
+// `held_end` replaces it, at the very point the spinner used to go (clearing it on `held_end` itself would leave the bubble empty between the two frames); an
+// error frame and the round's release clear it too (the end of the run, Stop, a resync, a new run, a refused send: every path releases the round through
+// _wsResetRound). Chrome only: it never reads or writes round.reply / round.reasoning or the reply container. Game build only; a turn that sends no `held`
+// (casting, the non-game build, the hold off) never shows it.
+let _wsWritingTimer = null;   // a deferred mount (see _wsShowWriting); module-level so it can be cancelled before any round or bubble exists
+function _wsShowWriting() {
+  try { if (!(document.body && document.body.hasAttribute && document.body.hasAttribute('data-game-build'))) return; } catch (_) { return; }
+  const live = _wsRound;
+  if (live && live._spinner && live.holder && live.holder.isConnected) { _wsMountWriting(live); return; }   // a live wait: the place-holder takes over from the spinner at once
+  // No waiting spinner on screen: this may be a replay (a reload or a join), where `held`, `held_end`, the reply and the end of the run arrive in one burst. Wait
+  // a moment, creating nothing yet, so an already-delivered reply never flashes a place-holder or an empty bubble; a reply really still held gets it a moment later.
+  if (_wsWritingTimer) return;
+  _wsWritingTimer = setTimeout(() => {
+    _wsWritingTimer = null;
+    const round = _wsEnsureRound();
+    if (round && round.holder) _wsMountWriting(round);
+  }, 250);
+}
+function _wsMountWriting(round) {
+  if (!round.holder || !round.holder.isConnected) return;
+  if (round._spinner) { round._waited = true; try { round._spinner.destroy(); } catch (_) { /* best-effort */ } round._spinner = null; }   // ORW-1385: a waited-for reply is still revealed
+  round._writing = mountHeldWriting(round.holder, narratorWaitCopy('writing') || 'The story is taking shape');
+}
+function _wsCancelPendingWriting() {
+  if (_wsWritingTimer) { clearTimeout(_wsWritingTimer); _wsWritingTimer = null; }
+}
+function _wsClearWriting(round) {
+  _wsCancelPendingWriting();
+  if (!round) return;
+  round._writing = null;
+  if (round.holder) clearHeldWriting(round.holder);
+}
 
 // ── ORW-1379: the sender's turn after the hand-off ───────────────────────────
 // The sender's pinned round lives until its run's end-of-run signal; chat.js keeps the Stop button for exactly that long (`onRelease` runs when the round is released by any teardown path).
@@ -159,6 +196,7 @@ export function _wsPinRound(round) {
   // same turn, which pins a SENDER holder: two waiting bubbles for one reply. An observer round that has shown nothing yet gives way to the pinned one (its
   // spinner and holder go, its render lock is released); one with text is left alone.
   const prior = _wsRound;
+  if (prior && prior !== round) _wsClearWriting(prior);   // ORW-1306: a new turn ends any earlier wait
   if (prior && prior !== round && !prior.clientMsgId && !prior.reply && !prior.reasoning) {
     try { if (prior._spinner) prior._spinner.destroy(); } catch (_) { /* best-effort */ }
     try { if (prior.holder) prior.holder.remove(); } catch (_) { /* best-effort DOM cleanup */ }
@@ -336,6 +374,7 @@ export function _onWsRunBoundary() {
 export function _onWsRunInFlight() {
   try { if (chatState._streamSessionId) return; } catch (_) { /* observer path only */ }
   const round = _wsEnsureRound();
+  if (round && round._writing && round._writing.isConnected) { round._waited = true; return; }   // ORW-1306: the "writing" place-holder is already the waiting state
   if (round && round.holder && !round._spinner && !round.reply) {
     try { round._spinner = _mountThinkingSpinner(round.holder); } catch (_) { /* best-effort UX only */ }
   }
@@ -424,6 +463,10 @@ function _wireRevealSkip() {
 
 export function _onWsChatFrame(frame) {
   const d = (frame && frame.d) || {};
+  // ORW-1306 (PR 3): did the frame just before this one end the hold (`held_end`)? The server sends the checked reply as ONE delta right behind it. Kept on the
+  // function itself (not a module variable) so the harnesses that run this function body alone still run it.
+  const afterHeldEnd = !!_onWsChatFrame._afterHeldEnd;
+  _onWsChatFrame._afterHeldEnd = false;
   if (Array.isArray(d.announcements)) { _dispatchAnnouncements(d.announcements); return; }
   // F1 (concurrent-session consistency): the run buffer leads with the prompting USER turn (seq 0),
   // so it arrives BEFORE any assistant delta. Render the observer's user bubble AHEAD of the reply
@@ -432,8 +475,11 @@ export function _onWsChatFrame(frame) {
   // clientMsgId and only stamps {id, seq} (never a duplicate). Cause-before-effect on the WS leg too.
   // ORW-408: the server's "still working" beat while a sentence is being re-voiced; nothing to render (the socket stays warm, the idle timers see traffic).
   if (d.type === 'keepalive') return;
-  // ORW-1331 B1: the hold's start and end markers are for /play's waiting state; the classic page shows its own spinner until the one delta, so it ignores them.
-  if (d.type === 'held' || d.type === 'held_end') return;
+  // ORW-1331 B1 / ORW-1306: the hold's start and end markers drive the "writing" place-holder (the same in every window: this one consumer renders them all).
+  // PR 3: `held_end` also marks the next delta as the whole checked reply (`_heldWhole` below), so the settle keeps its bubble.
+  if (d.type === 'held') { _wsShowWriting(); _onWsChatFrame._afterHeldEnd = false; return; }
+  if (d.type === 'held_end') { _wsCancelPendingWriting(); _onWsChatFrame._afterHeldEnd = true; return; }   // the reply delta right behind it replaces the place-holder (below)
+  if (d.error || (typeof d.status === 'number' && d.status >= 400)) _wsClearWriting(_wsRound);   // ORW-1306: a failed turn is not still being written
   if (d.type === 'user_message') {
     try { _renderUserMessage(d, { beforeEl: (_wsRound && _wsRound.holder) || null }); } catch (_) {}
     return;
@@ -456,12 +502,16 @@ export function _onWsChatFrame(frame) {
     if (round._spinner) round._waited = true;
     if (!d.thinking && round._revealOk === undefined) round._revealOk = !!round._waited;
     if (round._spinner) { try { round._spinner.destroy(); } catch (_) {} round._spinner = null; }
+    if (!d.thinking && (round._writing || _wsWritingTimer)) _wsClearWriting(round);   // ORW-1306: the reply itself replaces the place-holder (reasoning leaves it up)
     // The reasoning CHANNEL SPLIT is sacred (§3.4): thinking → the accordion, the
     // clean reply → the body. `_renderLiveStream` places reasoning in a default-
     // collapsed `.thinking-section` and the reply in `.live-reply-content` — reasoning
     // can NEVER paint in the public reply container, by construction.
     if (d.thinking) round.reasoning += d.delta;
     else            round.reply += d.delta;
+    // ORW-1306 (PR 3): a reply delivered whole = the round's only reply delta, the one right behind `held_end`. Any other reply delta (unheld streaming, a second
+    // delivery) clears it, so only the held reply keeps its node at the settle (below); everything else settles exactly as before.
+    if (!d.thinking) { round._replyDeltas = (round._replyDeltas || 0) + 1; round._heldWhole = afterHeldEnd && round._replyDeltas === 1; }
     if (!d.thinking && (round._revealOk || (round._reveal && round._reveal.active()))) {
       _wireRevealSkip();
       _revealFor(round).update(round.reply, !!round._revealOk);   // paints (paced, or at once when it is real streaming)
@@ -523,10 +573,17 @@ export function _onWsChatFrame(frame) {
                 (window.OrwellWs && window.OrwellWs.canonicalId && window.OrwellWs.canonicalId()) ||
                 (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId());
     if (round && round._spinner) { try { round._spinner.destroy(); } catch (_) {} }
+    try { clearHeldWriting(document.getElementById('chat-history')); } catch (_) { /* ORW-1306: the run is over: no "writing" place-holder outlives it, in any bubble */ }
+    // ORW-1306 (PR 3): a reply delivered whole (held until checked) stays on screen and keeps its node: the reconcile below builds the saved row INTO this bubble
+    // (chatReconcile, `_orwKeepOnSettle`), never a new one, and never removes it first. It needs the saved row's id to be matched (message_saved stamps it).
+    const keepWhole = !!(round && round.holder && round._heldWhole && round.holder.dataset && round.holder.dataset.dbId);
+    if (keepWhole) round.holder._orwKeepOnSettle = true;
     // A RICH (multi-round) run's live holder holds rounds 1..N MERGED — never adoptable (history
     // reconstructs the turn as N bubbles). Discard it; the reload below rebuilds the real shape.
     // Mirrors the SSE observer's rich resume contract (mirror-toolturn parity, #1087).
-    if (rich && round && round.holder) { try { round.holder.remove(); } catch (_) {} }
+    // ORW-1306: except a reply delivered whole: removing it here blanked the reply until the history fetch came back; it is rebuilt in place (or, when its row
+    // renders as several text bubbles, replaced by them) by the same reconcile.
+    if (rich && round && round.holder && !keepWhole) { try { round.holder.remove(); } catch (_) {} }
     _wsResetRound();
     // #1570 — release the OBSERVER live-render lock (added in _wsEnsureRound) so the settle reconcile
     // below can actually rebuild. Harmless no-op for the SENDER (it never took the resuming lock).

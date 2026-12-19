@@ -80,7 +80,9 @@ describe("SOC-1/4 - the player's pathway-surfaced facts reach the per-turn narra
       const all = learned(s);
       if (all.length <= WINDOW) return undefined;
       const inWin = new Set(windowOf(s).map((f) => text(s, f)));
-      return all.slice(0, -WINDOW).reverse().find((f) => !inWin.has(text(s, f)));
+      const inText = [...inWin];
+      // ORW-1708: an older fact whose words sit inside a longer fact of the window (a retelling) would be in the block by that fact, so it proves nothing about the window
+      return all.slice(0, -WINDOW).reverse().find((f) => !inWin.has(text(s, f)) && !inText.some((w) => w.includes(text(s, f).slice(0, 40))));
     };
     const at = await firstStop((s) => outside(s) !== undefined, wfScan(HINT));
     const block = playerBlock(prompt(at));

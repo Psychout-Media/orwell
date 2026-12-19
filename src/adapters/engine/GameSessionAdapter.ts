@@ -2751,6 +2751,7 @@ export class GameSessionAdapter implements GameSession {
   assuranceBindFor(voter: EntityId, fn: readonly [EntityId, EntityId]): EntityId | undefined {
     if (!this.assurancePullEnabled || voter === PLAYER || !this.live || this.live.playedGame !== true || voter === this.live.hoh || fn.includes(voter) || !this.livingIds().includes(voter)) return undefined;
     if (!fn.every((n) => this.livingIds().includes(n))) return undefined;
+    if (this.dealPlansEnabled && this.live.dealPlans && fn.some((n) => this.flipsAtThisVote(voter, n))) return undefined; // ORW-1708: a two-faced deal plan to flip at this vote decides the ballot first (`voteChoice` takes the flip before the bind), so the voter is not bound: the bind must not claim a spared nominee the ballot will not spare
     const kept = fn.filter((n) => { const r = this.assuranceVoteRead(n, voter); return !!r && r.pulled && r.kept && (this.live!.assurances?.items ?? []).some((a) => a.status === "open" && a.from === voter && a.to === n && (a.kind === "vote" || a.kind === "safe") && a.sincerity >= ASSURANCE.sincereAt); });
     // ORW-1534: a vow to vote one nominee out, kept, spares the other. Two promises that disagree bind nothing: the voter's own read decides.
     const bound = new Set<EntityId>([...kept, ...this.keptEvictVows(voter, fn).map((out) => (fn[0] === out ? fn[1] : fn[0]))]);
@@ -20285,7 +20286,7 @@ export class GameSessionAdapter implements GameSession {
         ...(s.npcMindsAuthored?.culture?.rituals?.length ? { rituals: s.npcMindsAuthored.culture.rituals } : {}),
         ...(houseCulture ? { culture: houseCulture } : {}),
         ...(swingRead ? { swing: swingRead } : {}),
-        closestBondOf: (target: EntityId) => Math.max(0, ...this.livingIds().filter((x) => x !== target && x !== id).map((x) => this.rel.edge(target, x).affinity)), // ORW-702 (lazy: read only by a get-them-out step)
+        closestBondOf: (target: EntityId) => this.closestBondBelieved(id, target), // ORW-702 (lazy: read only by a get-them-out step); ORW-1708: as the schemer reads it
         holdsOn: (target: EntityId) => claimsOf(s.beliefs, id).some((b) => b.subject === target && b.value && !b.refuted), // ORW-702
         ...(!room && this.strategicGroupsEnabled && s.playedGame === true ? { groupTalks: true } : {}),
         ...(!room && habitsOf.get(id) ? { pairHabits: habitsOf.get(id)! } : {}),
@@ -25703,6 +25704,17 @@ export class GameSessionAdapter implements GameSession {
       s.hiding = { week: s.week, pairs };
     }
     return new Set(s.hiding.pairs);
+  }
+  /**
+   * ORW-1708: how close `target` is to their closest friend, AS `schemer` reads it (the wedge step's input). A schemer acts on the bonds they have seen or been told (`perceivedBond`: scenes they were in or
+   * watched, plus allied-with beliefs), never on the target's hidden affinities. With the perceived-bond layer off, the old read of the target's own edges stands.
+   */
+  private closestBondBelieved(schemer: EntityId, target: EntityId): number {
+    const others = this.livingIds().filter((x) => x !== target && x !== schemer);
+    if (!this.perceivedBondsEnabled) return Math.max(0, ...others.map((x) => this.rel.edge(target, x).affinity));
+    // A read of two OTHERS tops out at the baseline plus `floaterBondSpan` (0.60), so it is put on the 0..1 scale `closeBond` is written on: the share of the way from the baseline to the most a read can show (`edgeStrength`, ORW-636).
+    const base = (RELATIONSHIP_CONSTANTS.baseline.trust + RELATIONSHIP_CONSTANTS.baseline.affinity) / 2;
+    return Math.max(0, ...others.map((x) => clamp01((this.perceivedBond(schemer, target, x) - base) / DECISION.nomination.floaterBondSpan)));
   }
   private perceivedBond(holder: EntityId, from: EntityId, to: EntityId): number {
     const own = this.ownViewOn();

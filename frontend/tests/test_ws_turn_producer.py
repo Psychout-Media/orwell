@@ -205,3 +205,56 @@ def test_attachments_map_into_the_form_only_when_present(run):
         await H.aclose_runs()
 
     run(main())
+
+
+# ── ORW-1719: a framed WS turn leads its run with the player's persisted line (F1 on the WS leg) ────
+
+def _framed_prepare(framed, seen=None):
+    """A prepare stand-in that, like the real pipeline, has persisted the player's line on `sess.history` (with its db id + seq + clientMsgId) before returning."""
+    async def _prepare(request):
+        form = await request.form()
+        sess = types.SimpleNamespace(history=[types.SimpleNamespace(
+            role="user", content=form["message"], metadata={"_db_id": "u_7", "_seq": 12, "client_msg_id": form["client_msg_id"]})])
+
+        async def _safe_stream():
+            yield H.sse_delta("The hall goes quiet.", thinking=False)
+            yield H.sse_message_saved("m_8", 13)
+            yield H.sse_done()
+
+        return chat_routes._PreparedChatTurn(_safe_stream, form["session"], types.SimpleNamespace(framed=framed), False,
+                                             sess=sess, message=form["message"], client_msg_id=form["client_msg_id"])
+    return _prepare
+
+
+def test_a_framed_turn_leads_with_the_players_line_before_any_reply_event(run):
+    _register_real_factory(_framed_prepare(True))
+
+    async def main():
+        canon = H.seed_live_game(None, "live-canon")
+        ws = H.new_ws(); t = H.spawn(ws)
+        await H.hello(ws, canon)
+        events = await _turn_then_mirror(ws, canon, {"message": "wait in the hall", "clientMsgId": "c_lead", "mode": "agent"})
+        # Every window subscribed to the chat channel gets the line first (the second window renders it at once; the sender adopts its own bubble by clientMsgId).
+        assert events[0]["d"] == {"type": "user_message", "id": "u_7", "seq": 12, "content": "wait in the hall", "clientMsgId": "c_lead", "role": "user"}
+        assert events[1]["d"] == {"delta": "The hall goes quiet.", "thinking": False}
+        assert sum(1 for e in events if e["d"].get("type") == "user_message") == 1
+        await H.stop(ws, t)
+        await H.aclose_runs()
+
+    run(main())
+
+
+def test_an_unframed_turn_adds_no_lead_line(run):
+    _register_real_factory(_framed_prepare(False))
+
+    async def main():
+        canon = H.seed_live_game(None, "live-canon")
+        ws = H.new_ws(); t = H.spawn(ws)
+        await H.hello(ws, canon)
+        events = await _turn_then_mirror(ws, canon, {"message": "hello", "clientMsgId": "c_plain", "mode": "agent"})
+        assert not any(e["d"].get("type") == "user_message" for e in events)
+        assert events[0]["d"] == {"delta": "The hall goes quiet.", "thinking": False}
+        await H.stop(ws, t)
+        await H.aclose_runs()
+
+    run(main())

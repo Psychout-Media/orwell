@@ -642,7 +642,7 @@ _HELD_SAMPLE_JS = """
   const box = document.getElementById('chat-history');
   if (!box) return { ready: false };
   const ai = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(el => !(el.style && el.style.display === 'none'));
-  return { ready: true, bodies: ai.map(el => (el.textContent || '').trim()), waiting: ai.some(el => !!el.querySelector('.ai-spinner')),
+  return { ready: true, bodies: ai.map(el => (el.textContent || '').trim()), waiting: ai.some(el => !!el.querySelector('.ai-spinner, [data-held-writing]')),
            inflight: window.__inflight || 0 };
 }
 """
@@ -652,7 +652,7 @@ _HELD_WAITING_JS = """
   const box = document.getElementById('chat-history');
   if (!box) return false;
   const ai = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(el => !(el.style && el.style.display === 'none'));
-  return ai.some(el => !!el.querySelector('.ai-spinner')) && !ai.some(el => (el.textContent || '').includes('held-00'));
+  return ai.some(el => !!el.querySelector('.ai-spinner, [data-held-writing]')) && !ai.some(el => (el.textContent || '').includes('held-00'));
 }
 """
 
@@ -730,11 +730,12 @@ def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
         release.set()  # never leave the stub's stream open
 
 
-_SPINNERS_JS = "() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length"
+# ORW-1306: the waiting state is the spinner, or the "writing" place-holder that replaces it once the reply is held (never both)
+_SPINNERS_JS = "() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length"
 _LIVE_JS = """() => { const cm = window.chatModule, sm = window.sessionModule; const cur = sm && sm.getCurrentSessionId && sm.getCurrentSessionId();
   const btn = document.querySelector('.send-btn');
   return { live: !!(cm && cm.hasActiveStream && cm.hasActiveStream(cur)), mode: btn && btn.getAttribute('data-mode'),
-           spinners: document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length }; }"""
+           spinners: document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length }; }"""
 
 
 def _type_send(page, text):
@@ -769,7 +770,7 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
 
             STUB.script.append({"deltas": ["stopme-00. stopme-01."], "delay": 0, "gate": release})
             _type_send(page, "Look out of the window for a while.")
-            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length >= 1", timeout=30000)
             most = 0
             for _ in range(8):  # the sender's own wait: one spinner, never a second one from the in-flight signal
                 most = max(most, page.evaluate(_SPINNERS_JS))
@@ -778,7 +779,7 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
 
             page.reload(wait_until="load", timeout=30000)  # now an observer of its own run
             try:
-                page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 1", timeout=30000)
+                page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length === 1", timeout=30000)
             except Exception:
                 raise AssertionError("the reloaded window shows no waiting state while its own reply is held: "
                                      f"{page.evaluate(_LIVE_JS)} inflight={page.evaluate('window.__inflight || 0')} "
@@ -795,7 +796,7 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
             stopped = _post_json(fbase, f"/api/chat/stop/{canon}", {})
             assert stopped.get("stopped") is True, f"the held run was not stoppable: {stopped}"
             try:
-                page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+                page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length === 0", timeout=20000)
             except Exception:
                 raise AssertionError(f"the observing window kept its waiting spinner after Stop: {page.evaluate(_LIVE_JS)}")
             page.wait_for_function(
@@ -836,7 +837,7 @@ def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
             first_entry = {"deltas": ["firstrun-00."], "delay": 0, "gate": first}
             STUB.script.append(first_entry)
             _type_send(page, "Count the cups on the shelf.")
-            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length >= 1", timeout=30000)
             # Stop as another window presses it (the stop endpoint, no run id); the sender's own button is covered by the ORW-1379 tests below.
             # Stop only once the run has reached the narrator (the stub took its entry): a run stopped before that leaves the entry queued for the NEXT turn.
             _deadline = time.time() + 60
@@ -852,7 +853,7 @@ def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
             STUB.script.append({"deltas": ["secondrun-00."], "delay": 0, "gate": second})
             _type_send(page, "Forget the cups, sit by the fire.")
             page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).some(e => (e.textContent || '').includes('sit by the fire'))", timeout=30000)
-            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length >= 1", timeout=30000)
             low = 9
             for _ in range(16):  # the second turn is held (its gate is closed): its spinner must stay up
                 low = min(low, page.evaluate(_SPINNERS_JS))
@@ -902,12 +903,12 @@ def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
             page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
             STUB.script.append({"deltas": ["onewait-00."], "delay": 0, "gate": release})
             _type_send(page, "Listen at the door for a moment.")
-            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length >= 1", timeout=30000)
 
             page.add_init_script(_SLOW_SOCKET)
             page.add_init_script(_INFLIGHT_PROBE)
             page.reload(wait_until="load", timeout=30000)
-            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length >= 1", timeout=30000)
             # the waiting state is the socket's own: never an indicator drawn before the socket said a reply is being written (the other face of the same race:
             # test_a_joiner_during_a_held_reply_waits_then_converges saw a waiting state with no in-flight signal behind it)
             page.wait_for_function("() => (window.__inflight || 0) >= 1", timeout=30000)  # ORW-1392: waited for, not sampled: the slow socket's frames land in a load-dependent order
@@ -919,7 +920,7 @@ def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
             release.set()
             page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('onewait-00'))",
                                    timeout=60000)
-            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length === 0", timeout=20000)
             browser.close()
     finally:
         release.set()
@@ -979,7 +980,7 @@ def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
             assert page.evaluate(_BUTTON_JS), "an older run's end-of-run signal took the Stop button away"
 
             page.click(".send-btn")
-            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner, #chat-history .msg.msg-ai [data-held-writing]').length === 0", timeout=20000)
             page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=20000)
             deadline = time.time() + 20
             while time.time() < deadline and not stops:

@@ -225,7 +225,7 @@ async function waitToolTurnSettled(page, timeoutMs) {
       if (!el) return { done: false, ph: true, running, sseDone, errShown, len: 0 };
       const c = el.cloneNode(true); c.querySelectorAll('.thinking-content,.thinking,[class*=thinking],.msg-footer').forEach((n) => n.remove());
       const txt = (c.innerText || '').trim();
-      return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph: /^(thinking|still|generating)/i.test(txt) || txt.length < 8, running, sseDone, errShown };
+      return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph: !!el.querySelector('[data-held-writing]') || /^(thinking|still|generating)/i.test(txt) || txt.length < 8, running, sseDone, errShown };
     });
     if (info.errShown && info.sseDone) return 'error-or-no-model';
     if (info.sseDone && info.running === 0 && info.done && !info.ph) return 'settled';

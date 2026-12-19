@@ -54,7 +54,8 @@ CASES = [
 
 # A88: the live turn bubble first shows a WAIT label (the spinner copy: "Responding", or the orwellToolBeats _WAIT_COPY lines), not reply text. A poll that takes that for the "first paint of the reply" compares a
 # placeholder shell (always a plain `msg msg-ai streaming`) with the reload - the source of the old "ooc class lands a state late" xfails (A88 drift 3), which was a HARNESS artifact, not a render drift.
-_WAIT_LABEL = re.compile(r"^(Responding|The (house is in motion|producers are)|The feeds are rolling|Cameras are still rolling)")
+# ORW-1306: and, once the reply is held, the "writing" place-holder ("The story is taking shape"; "The producers are writing it up" on the casting finalize).
+_WAIT_LABEL = re.compile(r"^(Responding|The (house is in motion|producers are)|The feeds are rolling|Cameras are still rolling|The story is taking shape)")
 
 
 _TURN_START = [0]  # ORW-1554: index into STUB.requests where the turn under test began

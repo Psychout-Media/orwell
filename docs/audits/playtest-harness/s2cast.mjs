@@ -47,7 +47,7 @@ async function waitDone(t = 200000) {
       if (!el) return { len: 0, done: false, ph: true, n: e.length };
       const c = el.cloneNode(true); c.querySelectorAll('.thinking-content,.thinking,[class*=thinking],.msg-footer').forEach(n => n.remove());
       const txt = (c.innerText || '').trim();
-      return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph: /^(thinking|still|generating)/i.test(txt) || txt.length < 8, n: e.length };
+      return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph: !!el.querySelector('[data-held-writing]') || /^(thinking|still|generating)/i.test(txt) || txt.length < 8, n: e.length };
     });
     if (info.done && !info.ph) { await page.waitForTimeout(800); return info; }
     if (!info.ph && info.len > 40 && info.len === last) { if (++stable >= 6) return info; } else stable = 0;

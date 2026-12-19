@@ -2216,6 +2216,18 @@ function repaintStoredChyrons(metadata, anchor) {
 /**
  * Add a message to the chat history.
  */
+// ORW-1306 (PR 3): the element a bubble is built into. Normally a new one; when the history reconcile passes `metadata._intoEl` (a reply that was delivered whole and is
+// already on screen, see chatReconcile.softReloadHistory) the bubble is built into THAT element instead, so the reply keeps its node across the settle rebuild. It is
+// emptied first (every attribute and child goes), so what is built into it is exactly what a new element would hold. Taken once: later bubbles of the message are new.
+function _bubbleEl(metadata) {
+  const el = metadata && metadata._intoEl;
+  if (!el) return document.createElement('div');
+  metadata._intoEl = null;
+  for (const a of Array.from(el.attributes)) el.removeAttribute(a.name);
+  el.replaceChildren();
+  return el;
+}
+
 export function addMessage(role, content, modelName, metadata) {
   try {
     hideWelcomeScreen();
@@ -2270,7 +2282,7 @@ export function addMessage(role, content, modelName, metadata) {
           // #834: the FIRST visible bubble of the turn owns the role+timestamp header and is
           // NOT a continuation, even when earlier rounds were hidden tool-calls.
           const isFirstVisible = !renderedFirstVisible;
-          const wrap = document.createElement('div');
+          const wrap = _bubbleEl(metadata);   // ORW-1306
           wrap.className = 'msg msg-ai' + (isFirstVisible ? '' : ' msg-continuation');
           const roleEl = document.createElement('div');
           roleEl.className = 'role';
@@ -2465,7 +2477,7 @@ export function addMessage(role, content, modelName, metadata) {
     }
 
     // --- Standard single-bubble message ---
-    const wrap = document.createElement('div');
+    const wrap = _bubbleEl(metadata);   // ORW-1306
     wrap.className = 'msg ' + (role === 'user' ? 'msg-user' : 'msg-ai');
     if (metadata && metadata.kind === 'week-chapter') wrap.dataset.kind = 'week-chapter';  // ORW-275: styled as a card, no footer actions
     if (metadata && metadata.kind === 'day-recap') wrap.dataset.kind = 'day-recap';  // ORW-1165: the day's summary, styled as its own card, no footer actions
