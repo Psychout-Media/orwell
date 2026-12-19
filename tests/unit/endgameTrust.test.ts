@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { PLAYER } from "../../src/domain/ids";
+import { GAME_RESPECT } from "../../src/engine/juryConstants";
+import { resumeOfWins } from "../../src/engine/jury";
 import { ENDGAME, beatShare, endgamePush, endgameFakeLean, isEndgame } from "../../src/engine/endgameTrust";
 import { voteChoice, VOTE_TERM_NAMES, type SeasonCtx } from "../../src/engine/liveSeason";
 
@@ -126,5 +128,32 @@ describe("0193 in the live adapter", () => {
     const pairs = Array.from({ length: 30 }, (_, i) => [run(true, 40 + i), run(false, 40 + i)] as const); // the tilt is ~0.15 here (own-view reads), so 30 seasons keep a miss under 1%
     for (const [on, off] of pairs) expect(on).toBeLessThanOrEqual(off);
     expect(pairs.some(([on, off]) => on < off), "the endgame never tilted a reassurance").toBe(true);
+  });
+});
+
+describe("ORW-1709 - the NPC's own estimate reads the same resume as the jury (kept deals count)", () => {
+  type EstSeam = Seam & { beatShareOf(me: string, rival: string): number; deals: Seam["deals"] & { all: Array<{ status: string }> } };
+  it("a deal-maker with the same comp wins is judged harder to beat, and the jury's resume is the same number", () => {
+    const { g, a, b, c } = finalFour(31);
+    const e = g as unknown as EstSeam;
+    g.live.resume = { [a]: 1, [b]: 1, [c]: 1 };
+    const even = e.beatShareOf(a, b);
+    expect(e.beatShareOf(a, c)).toBeCloseTo(even, 10); // nothing between the rivals yet
+    for (const partner of [c, PLAYER, c]) e.deals.make([b, partner], "protect", "t", undefined, g.live.week);
+    for (const d of e.deals.all) d.status = "kept";
+    expect(e.beatShareOf(a, b)).toBeLessThan(even); // three kept deals are a move that worked: harder to beat than a rival with only wins
+    expect(resumeOfWins(1, 3)).toBe(2.5);
+    expect(resumeOfWins(1, 99)).toBe(1 + GAME_RESPECT.moveCredit * GAME_RESPECT.moveCap); // capped, like the jury's
+    expect(resumeOfWins(2, 0)).toBe(2);
+  });
+  it("a broken or open deal is no move that worked", () => {
+    const { g, a, b, c } = finalFour(32);
+    const e = g as unknown as EstSeam;
+    g.live.resume = { [a]: 1, [b]: 1, [c]: 1 };
+    const even = e.beatShareOf(a, b);
+    e.deals.make([b, c], "protect", "t", undefined, g.live.week);
+    e.deals.all[0]!.status = "broken";
+    e.deals.make([b, PLAYER], "protect", "t", undefined, g.live.week);
+    expect(e.beatShareOf(a, b)).toBeCloseTo(even, 10);
   });
 });

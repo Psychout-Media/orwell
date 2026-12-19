@@ -82,10 +82,10 @@ import type { Deal, DealKind } from "../domain/deal";
 import type { RelationshipDisposition } from "./relationshipConstants";
 import type { RelationshipModel } from "./relationships";
 import {
-  runFinale as buildFinaleScript, castJuryVote, juryLean, appealEffect, bestAppeal, gameRespectTerm, JURY_WEIGHTS,
+  runFinale as buildFinaleScript, castJuryVote, juryLean, appealEffect, bestAppeal, gameRespectTerm, resumeOfWins, JURY_WEIGHTS,
   FINALE_APPEALS, bitterJurorExtra, bitterByPersonality, mannerLeanOf, type EvictionManner, type FinaleAppeal, type FinaleScript, type JuryRel,
 } from "./jury";
-import { MANNER_THRESHOLDS, MANNER_GRADING, MEND_TRACE, JURY_ROUNDTABLE, GAME_RESPECT } from "./juryConstants";
+import { MANNER_THRESHOLDS, MANNER_GRADING, MEND_TRACE, JURY_ROUNDTABLE } from "./juryConstants";
 import { JURY_HOUSE } from "./juryHouseConstants";
 import { RELATIONSHIP_CONSTANTS } from "./relationshipConstants";
 import { maybeFireTwist, triggeredTwist } from "./reserveTwists";
@@ -3835,7 +3835,7 @@ function jurorProfileFor(ctx: SeasonCtx, juror: EntityId): ReturnType<typeof jur
 
 /** ORW-1694: a finalist's resume as the jury reads it: competition wins plus half a win per kept deal (capped). */
 export function resumeOf(s: LiveSeasonState, ctx: SeasonCtx, id: EntityId): number {
-  return (s.resume?.[id] ?? 0) + GAME_RESPECT.moveCredit * Math.min(GAME_RESPECT.moveCap, ctx.movesOf?.(id) ?? 0);
+  return resumeOfWins(s.resume?.[id] ?? 0, ctx.movesOf?.(id) ?? 0);
 }
 
 /** A juror's lean toward a finalist as its named parts (bond+manner+reliability, game respect, memory, grudge), the vote's own terms. Reads state only; no rng. */
