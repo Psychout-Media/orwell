@@ -150,6 +150,18 @@ def alliance_result(route, pitch_id, ids_before, alliances_after, spoken):
     return {"route": route, "pitch_staged": route == "pitch", "yes_spoken": bool(spoken), "in_list": bool(inl)}
 
 
+END_OF_RUN_CARDS = ("exit-interview", "spectator-choice")
+
+
+def card_is_stuck(screen_card, pending, player_out):
+    """ORW-109: is a decision card still open at the end of the run a STUCK one? The player voted out in the run opens their own exit-interview (then the spectator choice) as the last turn's answer: that card opens ON the final turn
+    and is the run's own end, not a card left open across player turns. Any other open card still fails."""
+    kind = pending.get("kind") if isinstance(pending, dict) else (pending or None)
+    if player_out and kind in END_OF_RUN_CARDS and not screen_card:
+        return False
+    return bool(screen_card) or bool(pending)
+
+
 def names(lst): return [x.get("name") for x in (lst or []) if isinstance(x, dict)]
 
 
@@ -276,7 +288,7 @@ def main():
             week = Week(page, a.fe)
             week.name_fn = lambda: ((eng.call("getGameState") or {}).get("player") or {}).get("name")
             if a.resume:
-                season_loop(); check("W6-no-stuck-card", page.evaluate(CARD) is None and not (eng.call("getGameState").get("pending")), "no decision card left on screen / pending"); b.close(); raise _Resume()
+                season_loop(); check("W6-no-stuck-card", not card_is_stuck(page.evaluate(CARD), eng.call("getGameState").get("pending"), False), "no decision card left on screen / pending (the player's own exit-interview opened by the last turn is the run's end)"); b.close(); raise _Resume()
             for i, line in enumerate(CAST_LINES):
                 t0 = time.time(); before = len(page.evaluate(BUB)); page.fill("#message", line); page.wait_for_timeout(300)
                 if page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": page.click(".send-btn")
@@ -330,7 +342,7 @@ def main():
                 ev_text = "\n".join(t["text"] for t in turns if t["label"].startswith("evict-"))
                 check("W5c-evictee-voiced", ev[0].split()[0] in ev_text, f"the engine's evictee ({ev[0]}) is named in the eviction-night replies")
             if a.season: season_loop()
-            check("W6-no-stuck-card", page.evaluate(CARD) is None and not (eng.call("getGameState").get("pending")), "no decision card left on screen / pending")
+            check("W6-no-stuck-card", not card_is_stuck(page.evaluate(CARD), eng.call("getGameState").get("pending"), player_out(eng.call("getGameState") or {})), "no decision card left on screen / pending (the player's own exit-interview opened by the last turn is the run's end)")
             b.close()
     except _Resume:
         pass
