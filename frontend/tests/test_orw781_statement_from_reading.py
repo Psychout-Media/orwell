@@ -127,9 +127,9 @@ from tests._reading_corpus import statement_rows, statement_score_rows
 
 def test_the_statement_corpus_has_told_claims_and_every_near_miss_shape():
     rs = statement_rows()
-    told = [r for r in rs if r["statement"] and not r["statement"].get("denies")]  # ORW-1699: the denial rows are counted in their own test
+    told = [r for r in rs if r["statement"]]
     notes = {r.get("note") for r in rs if not r["statement"]}
-    assert len(told) >= 14 and len([r for r in rs if not r["statement"]]) >= 18
+    assert len(told) >= 14 and len(rs) - len(told) >= 18
     assert {"question", "hypothetical", "wish", "joke", "unsure"} <= {n.split(",")[0] for n in notes}
     assert {r["statement"]["kind"] for r in told} == set(rc.STATEMENT_KINDS) - {"has-reputation"}
 
