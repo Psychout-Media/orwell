@@ -270,7 +270,8 @@ export function isSuperset(later: GameState, earlier: GameState, opts: { trustEv
   // fast path we verify id PRESENCE only (no per-fact `sameJson` — the JSON.stringify per element was the
   // O(knowledge) cost), which catches every drop/replacement; the append-only contract covers an in-place
   // body rewrite, re-verified by the periodic full re-scan. The default path keeps the full content check.
-  const laterFacts = new Map(later.knowledge.map((k) => [`${k.entity}:${k.fact.id}`, k.fact]));
+  const laterFacts = new Map<string, unknown>(); // ORW-1703: filled in a loop (the same keys and values as `new Map(later.knowledge.map(...))`, without a pair array per fact)
+  for (const k of later.knowledge) laterFacts.set(`${k.entity}:${k.fact.id}`, k.fact);
   for (const k of earlier.knowledge) {
     const l = laterFacts.get(`${k.entity}:${k.fact.id}`);
     if (l === undefined) return false;

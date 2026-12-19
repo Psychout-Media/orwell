@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { PLAYER, type EntityId } from "../../src/domain/ids";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
-import { weighDenial, beliefToDeny, DENIAL } from "../../src/engine/denial";
+import { weighDenial, beliefToDeny, denialsSuperset, DENIAL } from "../../src/engine/denial";
 
 /** ORW-1699 - the player can clear their name: a denial to a houseguest who holds a claim about them, weighed by trust, that can travel. Roles only: the holder, the source, an onlooker. */
 type Belief = { id: string; holder: string; kind: string; subject: string; object?: string; value: boolean; origin: string; source?: string; confidence: number; week: number; refuted?: boolean };
@@ -118,5 +118,73 @@ describe("ORW-1699 - the meeting answer (the existing deny door) changes a liste
       if (JSON.stringify(s.live.beliefs?.[listener] ?? []) !== before) moved++;
     }
     expect(moved).toBeGreaterThan(0);
+  });
+});
+
+describe("ORW-1705 - a denial is said once per holder and claim per week", () => {
+  it("five repeats move the holder once; every repeat costs a little trust and no certainty", async () => {
+    const h = await house(6);
+    const b = h.plant(h.holder, 0.9, h.source);
+    h.trust(h.holder, PLAYER, 0.95); h.trust(h.holder, h.source, 0.3); // warm enough that the scene's own cost does not tip it into backfiring
+    await h.deny(h.holder);
+    const once = b.confidence;
+    expect(once).toBeLessThan(0.9);
+    const trustAfterFirst = h.s.rel.edge(h.holder, PLAYER).trust;
+    for (let i = 0; i < 4; i++) await h.deny(h.holder);
+    expect(b.confidence).toBe(once);
+    expect(b.refuted).toBeFalsy();
+    expect(h.s.rel.edge(h.holder, PLAYER).trust).toBeLessThan(trustAfterFirst);
+    expect((h.s.live as { denials?: unknown[] }).denials).toHaveLength(1);
+  });
+  it("a new week is a new denial; and the saved record is never lost", async () => {
+    const h = await house(7);
+    const b = h.plant(h.holder, 0.9, h.source);
+    h.trust(h.holder, PLAYER, 0.8); h.trust(h.holder, h.source, 0.3); // warm enough that the scene's own cost does not tip it into backfiring
+    await h.deny(h.holder);
+    const c1 = b.confidence;
+    h.s.live.week += 1;
+    await h.deny(h.holder);
+    expect(b.confidence).toBeLessThan(c1);
+    const acts = (h.s.live as { denials?: { holder: string; claimId: string; week: number }[] }).denials!;
+    expect(acts).toHaveLength(2);
+    expect(denialsSuperset(acts, acts.slice(0, 1))).toBe(true);
+    expect(denialsSuperset(acts.slice(1), acts)).toBe(false);
+  });
+});
+
+describe("ORW-1706 - a real caught lie, or a real vote, cannot be denied away", () => {
+  it("a lied-to-me the engine wrote from a caught lie is seen through", async () => {
+    const h = await house(8);
+    (h.s as unknown as { payForCaughtLie(p: unknown): void }).payForCaughtLie({ holder: h.holder, liar: PLAYER, confidence: 0.9, origin: "witnessed" });
+    const b = h.s.live.beliefs![h.holder]!.find((x) => x.kind === "lied-to-me")!;
+    h.trust(h.holder, PLAYER, 0.8);
+    const t0 = h.s.rel.edge(h.holder, PLAYER).trust;
+    await h.deny(h.holder);
+    expect(b.confidence).toBeGreaterThanOrEqual(0.9);
+    expect(b.refuted).toBeFalsy();
+    expect(h.s.rel.edge(h.holder, PLAYER).trust).toBeLessThan(t0);
+  });
+  it("a voted-against-me is seen through when the player really cast that ballot, and weighed when not", async () => {
+    const run = async (cast: boolean) => {
+      const h = await house(9);
+      const b: Belief = { id: `${h.holder}|voted-against-me|${PLAYER}||1`, holder: h.holder, kind: "voted-against-me", subject: PLAYER, object: h.holder, value: true, origin: "told", source: h.source, confidence: 0.9, week: 1 };
+      ((h.s.live.beliefs ??= {})[h.holder] ??= []).push(b);
+      if (cast) ((h.s.live as { voteRecord?: unknown[] }).voteRecord ??= []).push({ week: 1, evictee: h.holder, voteOf: { [PLAYER]: h.holder } });
+      h.trust(h.holder, PLAYER, 0.8); h.trust(h.holder, h.source, 0.3);
+      await h.deny(h.holder);
+      return b.confidence;
+    };
+    expect(await run(true)).toBeGreaterThanOrEqual(0.9);
+    expect(await run(false)).toBeLessThan(0.9);
+  });
+  it("a true planted claim a holder lets go of is kept on the record as the player's lie", async () => {
+    const h = await house(10);
+    const b = h.plant(h.holder, 0.5, h.source);
+    (h.s.live as { claims?: { items: unknown[] } }).claims = { items: [{ id: "c1", speaker: h.source, listener: h.holder, kind: "targets-you", subject: PLAYER, isTrue: true, origin: "engine", week: 1, day: 1 }], next: 2 } as never;
+    b.id = `${h.holder}|targets-me|${PLAYER}|told:${h.source}|c1`;
+    h.trust(h.holder, PLAYER, 0.95); h.trust(h.holder, h.source, 0.2);
+    await h.deny(h.holder);
+    expect(b.confidence).toBeLessThan(0.5);
+    expect((h.s.live as { denials?: { lie?: true }[] }).denials![0]!.lie).toBe(true);
   });
 });

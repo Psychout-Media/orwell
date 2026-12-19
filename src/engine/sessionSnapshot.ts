@@ -15,6 +15,7 @@ import { claimLogSuperset } from "./spokenClaims";
 import { sourceAsksSuperset } from "./sourceAsk";
 import { toldLeadsSuperset } from "./toldLeads";
 import { cleanActsSuperset } from "./comingClean";
+import { denialsSuperset } from "./denial";
 import { grudgeBookSuperset } from "./grudges";
 import { bondStoreSuperset } from "./bondRecord";
 import { groupIdentitySuperset } from "./groupIdentity";
@@ -1068,6 +1069,9 @@ export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: Se
 
   // cleanActs (0203 / ORW-646): a confession or a loop-in, once made, is never lost.
   if (!cleanActsSuperset(later.live?.cleanActs, earlier.live?.cleanActs)) return "cleanActs";
+
+  // denials (ORW-1705): a denial the player made, once made, is never lost (it is what limits the next one).
+  if (!denialsSuperset(later.live?.denials, earlier.live?.denials)) return "denials";
 
   // houseTour (0206 / ORW-654): a room the player has stepped into is never forgotten (its one-time card has been given).
   if (!houseTourSuperset(later.live?.houseTour, earlier.live?.houseTour)) return "houseTour";
