@@ -9939,6 +9939,8 @@ class _HeldReply:
         self.logged = self.sent = self.paused = False
         self.tools: list = []
         self.announced = False  # ORW-1331 B1: `held` has gone out for this turn
+        self.t_first_prose = None  # ORW-1306: when the first piece of prose was taken into the hold (the moment the hold starts costing the player time)
+        self.held_ms = None  # ORW-1306: the honest added wait: first prose held -> the checked reply delivered, in ms (None when no prose was held)
         self.prejudger = None  # ORW-1249 C.2
 
     def _flush(self) -> list:
@@ -9950,16 +9952,22 @@ class _HeldReply:
             out.insert(0, f'data: {json.dumps({"type": "held_end", "redo": int(self.redo), "fallback": bool(self.fallback)})}\n\n')
         self.text = ""
         if out:
+            if self.sent:  # ORW-1306: a structural zero: the hold delivers once; a second delivery would put more prose under a reply already on screen
+                _note_counter(self.owner, "held-second-delivery")
             self.sent = True
             if self.t_delivered is None:
-                self.t_delivered = time.monotonic() - self.t0
+                now = time.monotonic()
+                self.t_delivered = now - self.t0
+                if self.t_first_prose is not None:
+                    self.held_ms = max(0, int(round((now - self.t_first_prose) * 1000)))
         return out
 
     def _log(self):
         if not self.logged:
             self.logged = True
-            logger.info("[held-reply] held=1 redo=%d fallback=%d first_token_s=%s delivered_s=%s user=%s", self.redo, int(self.fallback),
-                        self.ttft if self.ttft is not None else "-", round(self.t_delivered, 2) if self.t_delivered is not None else "-", self.owner)
+            logger.info("[held-reply] held=1 redo=%d fallback=%d first_token_s=%s delivered_s=%s held_ms=%s user=%s", self.redo, int(self.fallback),
+                        self.ttft if self.ttft is not None else "-", round(self.t_delivered, 2) if self.t_delivered is not None else "-",
+                        self.held_ms if self.held_ms is not None else "-", self.owner)
 
     async def _realign(self, d: dict) -> None:
         """The round-end overclaim belt (S2a) under hold: the same excision + engine-truth beat the route applies to a streamed body, applied to the held text. A body is only ever
@@ -10026,6 +10034,7 @@ class _HeldReply:
                 now = time.monotonic()
                 if not self.announced and d["delta"]:  # ORW-1331 B1: the hold has started
                     self.announced = True
+                    self.t_first_prose = now  # ORW-1306: the added wait is counted from here
                     self.t_beat = now
                     return [self._HELD_START]
                 if now - self.t_beat >= _PD_BEAT_S:
@@ -10182,6 +10191,8 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
             except Exception as _e:  # failsoft-ok: bookkeeping only; the next casting park / record_turn also clears the window
                 logger.debug("ORW-435: end_turn failed: %s", _e)
         if _ttfw_rec is not None:
+            if _held is not None:  # ORW-1306: the hold's added wait rides on the turn's timing line
+                _ttfw_rec.held_ms = _held.held_ms
             _ttfw.end_turn(_ttfw_rec, _ttfw_tok)
         if _ptt is not None:
             _ptt.set("")

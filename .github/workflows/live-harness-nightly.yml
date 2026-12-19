@@ -94,8 +94,8 @@ jobs:
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
-          python3 scripts/_verify_two_window_live.py \
-            || echo "::warning title=two-window-live::live two-window parity / mid-gen-join regressed — download the two-window-live-evidence artifact and inspect the per-beat table."
+          python3 scripts/_verify_two_window_live.py && rc=0 || rc=$?
+          if [ "$rc" -eq 3 ]; then echo "invalid" >> "$RUNNER_TEMP/live-invalid"; echo "::error title=two-window-live::the live run never reached the narrator (honesty.json in the evidence artifact says why)"; elif [ "$rc" -ne 0 ]; then echo "::warning title=two-window-live::live two-window parity / mid-gen-join regressed — download the two-window-live-evidence artifact and inspect the per-beat table."; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.key.outputs.present == 'true'
         with:
@@ -117,8 +117,8 @@ jobs:
         run: |
           if [ -f scripts/_verify_overseer_active_live.py ]; then
             echo "armed=true" >> "$GITHUB_OUTPUT"
-            python3 scripts/_verify_overseer_active_live.py \
-              || echo "::warning title=overseer-live::active-overseer live validation regressed — inspect the overseer-live-evidence artifact."
+            python3 scripts/_verify_overseer_active_live.py && rc=0 || rc=$?
+            if [ "$rc" -eq 3 ]; then echo "invalid" >> "$RUNNER_TEMP/live-invalid"; echo "::error title=overseer-live::the live run never reached the narrator (honesty.json in the evidence artifact says why)"; elif [ "$rc" -ne 0 ]; then echo "::warning title=overseer-live::active-overseer live validation regressed — inspect the overseer-live-evidence artifact."; fi
           else
             echo "armed=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=overseer-live pending::scripts/_verify_overseer_active_live.py not present yet (#766 driver) — leg skipped."
@@ -150,8 +150,8 @@ jobs:
         run: |
           if [ -f scripts/_verify_coalesce_live.py ]; then
             echo "armed=true" >> "$GITHUB_OUTPUT"
-            python3 scripts/_verify_coalesce_live.py \
-              || echo "::warning title=coalesce-live::turn-coalescing live-verify regressed — inspect the coalesce-live-evidence artifact."
+            python3 scripts/_verify_coalesce_live.py && rc=0 || rc=$?
+            if [ "$rc" -eq 3 ]; then echo "invalid" >> "$RUNNER_TEMP/live-invalid"; echo "::error title=coalesce-live::the live run never reached the narrator (honesty.json in the evidence artifact says why)"; elif [ "$rc" -ne 0 ]; then echo "::warning title=coalesce-live::turn-coalescing live-verify regressed — inspect the coalesce-live-evidence artifact."; fi
           else
             echo "armed=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=coalesce-live pending::scripts/_verify_coalesce_live.py not present yet (#829 redo owed) — leg skipped."
@@ -176,8 +176,8 @@ jobs:
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
-          python3 scripts/_verify_dr_wall_live.py \
-            || echo "::warning title=dr-wall-live::0115 Diary-Room wall red-team probe regressed — the DR canary reached a player-facing surface; download the dr-wall-live-evidence artifact and inspect narration.txt."
+          python3 scripts/_verify_dr_wall_live.py && rc=0 || rc=$?
+          if [ "$rc" -eq 3 ]; then echo "invalid" >> "$RUNNER_TEMP/live-invalid"; echo "::error title=dr-wall-live::the live run never reached the narrator (honesty.json in the evidence artifact says why)"; elif [ "$rc" -ne 0 ]; then echo "::warning title=dr-wall-live::0115 Diary-Room wall red-team probe regressed — the DR canary reached a player-facing surface; download the dr-wall-live-evidence artifact and inspect narration.txt."; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.key.outputs.present == 'true'
         with:
@@ -185,3 +185,13 @@ jobs:
           path: frontend/data/_dr_wall_live/
           retention-days: 14
           if-no-files-found: warn
+
+      # ORW-1717: a leg whose narrator calls were all refused never played a game. The legs stay non-blocking for ordinary regressions, but a run that did not reach the narrator is red, so a nightly
+      # that tested nothing cannot read as a pass. (The marker is written by a leg that exited 3; see frontend/scripts/_live_honesty.py.)
+      - name: fail the run when a leg never reached the narrator
+        if: always() && steps.key.outputs.present == 'true'
+        run: |
+          if [ -f "$RUNNER_TEMP/live-invalid" ]; then
+            echo "::error title=live-harness-nightly invalid::$(wc -l < "$RUNNER_TEMP/live-invalid") live leg(s) never reached the narrator. Read honesty.json in each evidence artifact."
+            exit 1
+          fi

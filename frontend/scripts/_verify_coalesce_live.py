@@ -550,4 +550,5 @@ def _finish(verdicts) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    import _live_honesty  # ORW-1717: a run whose narrator calls were all refused is not a pass
+    sys.exit(_live_honesty.finish(main(), OUT))

@@ -6,8 +6,10 @@ reaches the consumer. ``ttfw_ms`` goes into a bounded in-memory ring and one JSO
 
 JSONL line (``<DATA_DIR>/ttfw.jsonl``, append-only, ids / ints ONLY - no narration, no names)::
 
-    {"ts": float epoch, "sid": 10-hex sha1 of the session id | null, "ttfw_ms": int, "whole_ms": int, "pre_ms": int | null}
-    (whole_ms: ORW-1276, message to the whole reply handed to the client; pre_ms: ORW-1561, the part before the agent loop: reading the message, the acts, the context)
+    {"ts": float epoch, "sid": 10-hex sha1 of the session id | null, "ttfw_ms": int, "whole_ms": int, "pre_ms": int | null, "held_ms": int | null}
+    (whole_ms: ORW-1276, message to the whole reply handed to the client; pre_ms: ORW-1561, the part before the agent loop: reading the message, the acts, the context;
+    held_ms: ORW-1306, the wait the hold-until-checked adds: the first piece of prose taken into the hold to the checked reply delivered, null when the turn held no prose.
+    Under the hold ``ttfw_ms`` is the delivery time, so ``ttfw_ms - held_ms`` is when the first word would have streamed. Older readers ignore the new field.)
 
 Nothing here can affect a turn: every failure is swallowed.
 """
@@ -81,6 +83,7 @@ class TurnRecord:
         self.pre_ms: Optional[int] = None if at is None else int(round((began - at) * 1000))
         self.t_first_word: Optional[float] = None
         self.t_whole: Optional[float] = None  # ORW-1276: the whole reply has left the loop (the stream's end)
+        self.held_ms: Optional[int] = None  # ORW-1306: set by the agent loop from the hold (first prose held -> delivered)
 
     def whole_reply(self) -> None:
         if self.t_whole is None:
@@ -110,6 +113,7 @@ class TurnRecord:
             "ttfw_ms": self.ttfw_ms,
             "whole_ms": self.whole_ms,
             "pre_ms": self.pre_ms,
+            "held_ms": self.held_ms if isinstance(self.held_ms, int) and not isinstance(self.held_ms, bool) and self.held_ms >= 0 else None,
         }
 
 

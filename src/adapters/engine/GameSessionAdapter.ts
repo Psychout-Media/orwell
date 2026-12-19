@@ -421,7 +421,7 @@ import { formatClockLabel, formatClockBandLabel, restStatusFor, TIME_OF_DAY_LABE
 import { MINUTES_PER_MESSAGE, NAP, WALK_MINUTES_PER_ROOM } from "../../engine/sleepConstants";
 import { walkMinutes } from "../../engine/walkCost";
 import { APPROACH_GATE, APPROACH_COOLDOWN_STRETCHES } from "../../engine/decisionConstants";
-import { FINALE_APPEALS, keptDealCount, type FinaleAppeal } from "../../engine/jury";
+import { FINALE_APPEALS, keptDealCount, resumeOfWins, type FinaleAppeal } from "../../engine/jury";
 import { loadReserveTwists, planReserveTwists, RESERVE_POOL } from "../../engine/reserveTwists";
 import {
   generateCastDeepLayer, recohereHair, deepProfileToVaultContent, generateDeepProfile, deriveStoryThreads,
@@ -456,7 +456,7 @@ import { heardConfidence, isHeardNature, isMisheard, tellerReliability, type Hea
 import { planSpeech, speechActionOf, truthOf, type TruthFacts } from "../../engine/houseSpeech";
 import { sameMoment } from "../../engine/claimMoment";
 import { COMING_CLEAN, confessable, confessionTrustDrop, loopInTrustGain, catchRisk, confessChance, cleanActDone, otherVersionNear, buildComingCleanRetro } from "../../engine/comingClean";
-import { DENIAL, weighDenial, beliefToDeny, denialDone } from "../../engine/denial";
+import { DENIAL, weighDenial, beliefToDeny, denialDone, denialEvidence, denialLieCaught } from "../../engine/denial";
 import { CAUGHT_LIE, caughtLieTrustDrop, contradicts, overclaimedKeeps, refuteToldBelief, voteCountRulesOut, type PublicTally } from "../../engine/caughtLies";
 import { sameClaimKey, claimProblem, liesBy, claimsHeardBy, tellClaim, labelOfNature, type ClaimInput, type HeardClaim, type SpokenClaim, SPOKEN_CLAIM_KINDS, type SpokenClaimKind } from "../../engine/spokenClaims";
 import { answerFold, decideAsk, readAnswer, trueSourceOf, type AnswerRead } from "../../engine/sourceAsk";
@@ -8567,7 +8567,7 @@ export class GameSessionAdapter implements GameSession {
     const s = this.live!;
     const jurors = this.jurorsNow();
     const bond = (j: EntityId, f: EntityId): number => (this.perceivedBondsEnabled ? this.perceivedBond(me, j, f) : this.rel.bondStrength(j, f));
-    return beatShare(me, rival, jurors, bond, (id) => s.resume?.[id] ?? 0);
+    return beatShare(me, rival, jurors, bond, (id) => resumeOfWins(s.resume?.[id] ?? 0, keptDealCount(this.deals.all, id))); // ORW-1709: the jury's own résumé (kept deals count)
   }
   /** 0193: "can I beat you?" as a push on evicting / nominating `target` (+ = `decider` can't beat them). NPC deciders only: the player makes their own call. */
   private endgameFor(target: EntityId, decider: EntityId): number {
@@ -28323,7 +28323,8 @@ export class GameSessionAdapter implements GameSession {
       return { accepted: true };
     }
     const w = weighDenial({ trustInPlayer: this.rel.edge(to, PLAYER).trust, trustInSource: b.source !== undefined && b.source !== PLAYER ? this.rel.edge(to, b.source).trust : 0.5, conviction: b.confidence, claimTrue });
-    (live.denials ??= []).push({ holder: to, claimId: b.id, week: live.week, ...(claimTrue && w.outcome === "persuaded" ? { lie: true as const } : {}) });
+    const lie = claimTrue && w.outcome === "persuaded";
+    (live.denials ??= []).push({ holder: to, claimId: b.id, week: live.week, ...(lie ? { lie: true as const, kind: b.kind, ...(b.kind === "heard-rumor" && b.object !== undefined ? { object: b.object } : {}), seen: denialEvidence(beliefs[to], PLAYER, b.kind, b.object).pieces } : {}) });
     const before = b.confidence;
     if (w.outcome === "sees-through") {
       this.payForCaughtLie({ holder: to, liar: PLAYER, confidence: b.confidence, origin: "told" });
@@ -28346,6 +28347,24 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     return { accepted: true };
+  }
+
+  /**
+   * ORW-1707 - a denial lie, caught. A persuaded denial of a TRUE claim is kept on the record (`live.denials`, `lie`). When that holder later holds more evidence for it than they had (a witness, another houseguest's telling,
+   * a vault reveal that writes the claim) and still stands behind some of it, the lie is caught: the SAME cost any caught lie pays (`payForCaughtLie`, ORW-616), once. Engine-only and silent: nothing is returned or voiced,
+   * and the holder reacts only through the cost. Once per off-screen tick; no rng.
+   */
+  denialLiesTick(): void {
+    const live = this.live;
+    if (!live || live.playedGame !== true || !this.npcBeliefsEnabled || !live.denials?.length) return;
+    const living = this.livingIds();
+    for (const act of live.denials) {
+      if (act.lie !== true || act.caught === true || !living.includes(act.holder as EntityId)) continue;
+      const confidence = denialLieCaught(act, live.beliefs?.[act.holder as EntityId], PLAYER);
+      if (confidence === undefined) continue;
+      act.caught = true;
+      this.payForCaughtLie({ holder: act.holder as EntityId, liar: PLAYER, confidence, origin: "told" });
+    }
   }
 
   /**

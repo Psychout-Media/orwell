@@ -417,6 +417,100 @@
      "kind": "ask"
     }
    ]
+  },
+  {
+   "text": "\"So that is settled: the four of us, from here on. Agreed?\"",
+   "roles": [],
+   "history": [
+    {
+     "role": "user",
+     "content": "\"Role Alpha, Role Bravo, Role Charlie, I have been thinking about who I can really trust in this house.\""
+    },
+    {
+     "role": "assistant",
+     "content": "Role Alpha nods slowly. Role Bravo and Role Charlie lean in, listening."
+    },
+    {
+     "role": "user",
+     "content": "\"I want the four of us to look out for each other: no one puts another up, and we share what we hear.\""
+    },
+    {
+     "role": "assistant",
+     "content": "Role Alpha says firmly, \"I am in.\" Role Bravo and Role Charlie both agree."
+    }
+   ],
+   "acts": [
+    {
+     "kind": "pitch",
+     "socialKind": "form-alliance"
+    }
+   ]
+  },
+  {
+   "text": "\"Then it is official. We are an alliance, and I say we call ourselves the Lighthouse.\"",
+   "roles": [],
+   "history": [
+    {
+     "role": "user",
+     "content": "\"Role Delta, Role Echo, Role Foxtrot, we are the only ones who have not turned on anybody yet.\""
+    },
+    {
+     "role": "assistant",
+     "content": "Role Delta and Role Echo glance at each other and smile. Role Foxtrot says, \"Go on.\""
+    },
+    {
+     "role": "user",
+     "content": "\"If we stick together we run this house. Are you with me, all three?\""
+    },
+    {
+     "role": "assistant",
+     "content": "All three say yes, Role Foxtrot loudest of all."
+    }
+   ],
+   "acts": [
+    {
+     "kind": "pitch",
+     "socialKind": "form-alliance"
+    }
+   ]
+  },
+  {
+   "text": "\"Good. What time is dinner tonight?\"",
+   "roles": [],
+   "history": [
+    {
+     "role": "user",
+     "content": "\"Role Alpha, Role Bravo, Role Charlie, I want the four of us to stick together.\""
+    },
+    {
+     "role": "assistant",
+     "content": "Role Alpha says firmly, \"I am in.\" Role Bravo and Role Charlie both agree."
+    }
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"I am going to grab some water, back in a minute.\"",
+   "roles": [],
+   "history": [
+    {
+     "role": "user",
+     "content": "\"Role Delta, Role Echo, are we an alliance, the three of us?\""
+    },
+    {
+     "role": "assistant",
+     "content": "Role Delta and Role Echo both say yes."
+    }
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
   }
  ]
 }

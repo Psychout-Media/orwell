@@ -1,4 +1,4 @@
-import type { BeliefClaim, ClaimKind } from "./beliefStore";
+import { evidenceKey, type BeliefClaim, type ClaimKind } from "./beliefStore";
 import { clamp01 } from "../domain/num";
 
 /**
@@ -78,13 +78,48 @@ export function beliefToDeny(beliefs: readonly BeliefClaim[] | undefined, player
  * ORW-1705 / ORW-1706 (VAULT-CLASS, engine-only, persisted, append-only): one denial per (holder, claim) per week. `lie` marks a denial of a claim that was TRUE and still moved the holder: the player's own lie, kept on
  * the record so it can be caught. Absent until one is made.
  */
-export interface DenialAct { holder: string; claimId: string; week: number; lie?: true }
+export interface DenialAct {
+  holder: string; claimId: string; week: number; lie?: true;
+  /** ORW-1707: what a lie denied (the claim kind about the player, and who it named when it named one), and how much evidence the holder held for it then (`denialEvidence`). Engine-only, like the act. */
+  kind?: string; object?: string; seen?: number;
+  /** ORW-1707: the holder has since learned the truth and caught the lie (paid once). */
+  caught?: true;
+}
 export function denialDone(acts: readonly DenialAct[] | undefined, holder: string, claimId: string, week: number): boolean {
   return (acts ?? []).some((a) => a.holder === holder && a.claimId === claimId && a.week === week);
 }
-/** Non-degradation: every denial in `earlier` is still in `later` (a denial once made is never lost). */
+/** Non-degradation: every denial in `earlier` is still in `later` (a denial once made is never lost), a lie stays a lie, and a caught lie stays caught (it is paid for once). */
 export function denialsSuperset(later: readonly DenialAct[] | undefined, earlier: readonly DenialAct[] | undefined): boolean {
   if (!earlier || earlier.length === 0) return true;
-  const have = new Set((later ?? []).map((a) => `${a.holder}|${a.claimId}|${a.week}`));
-  return earlier.every((a) => have.has(`${a.holder}|${a.claimId}|${a.week}`));
+  const have = new Map((later ?? []).map((a) => [`${a.holder}|${a.claimId}|${a.week}`, a] as const));
+  return earlier.every((a) => {
+    const now = have.get(`${a.holder}|${a.claimId}|${a.week}`);
+    return now !== undefined && (!a.lie || now.lie === true) && (!a.caught || now.caught === true);
+  });
+}
+
+/**
+ * ORW-1707: how much evidence a holder has that the player did what a denied claim says: every distinct piece of it (`evidenceKey`: a repeat from one source counts once; a refuted
+ * one still counts as evidence ever held) and the surest confidence among the pieces the holder still stands behind. A rumour is matched on who it names.
+ */
+export function denialEvidence(beliefs: readonly BeliefClaim[] | undefined, player: string, kind: string, object?: string): { pieces: number; standing: number } {
+  const keys = new Set<string>();
+  let standing = 0;
+  for (const b of beliefs ?? []) {
+    if (b.subject !== player || !b.value || b.kind !== kind) continue;
+    if (kind === "heard-rumor" && (b.object ?? "") !== (object ?? "")) continue;
+    keys.add(evidenceKey(b)); // ORW-591: one source saying it again is one piece of evidence, a second source is another
+    if (!b.refuted) standing = Math.max(standing, b.confidence);
+  }
+  return { pieces: keys.size, standing };
+}
+
+/**
+ * ORW-1707: the confidence with which a holder has now caught a denial lie, or undefined. A lie is caught when the holder holds MORE evidence for what was denied than when they were told it was not so, and still
+ * stands behind some of it: a witness, a vault reveal, another houseguest's telling. The same source saying it again is not more evidence. A denial made before the count was kept (no `seen`) is never caught.
+ */
+export function denialLieCaught(act: DenialAct, beliefs: readonly BeliefClaim[] | undefined, player: string): number | undefined {
+  if (act.lie !== true || act.caught === true || act.kind === undefined || act.seen === undefined) return undefined;
+  const now = denialEvidence(beliefs, player, act.kind, act.object);
+  return now.pieces > act.seen && now.standing > 0 ? now.standing : undefined;
 }

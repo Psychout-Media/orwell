@@ -146,6 +146,14 @@ export function keptDealCount(deals: ReadonlyArray<{ status: string; parties: re
   return deals.filter((d) => d.status === "kept" && d.parties.includes(id)).length;
 }
 
+/**
+ * ORW-1709: the ONE résumé: competition wins plus half a win per KEPT deal (capped at `moveCap` deals). The jury reads it (`liveSeason.resumeOf`) and so does a houseguest's own estimate of who would beat whom
+ * at a final two (`beatShareOf`), so an NPC no longer misjudges a deal-maker's jury odds. Pure.
+ */
+export function resumeOfWins(wins: number, keptDeals: number): number {
+  return wins + GAME_RESPECT.moveCredit * Math.min(GAME_RESPECT.moveCap, Math.max(0, keptDeals));
+}
+
 export function gameRespectTerm(own: number, other: number, soften: number = GAME_RESPECT.soften): number {
   const total = own + other;
   if (total <= 0) return 0;
