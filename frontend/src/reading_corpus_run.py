@@ -170,7 +170,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
             if baseline:  # today's gates on the same message, for comparison
                 r = await reading_baseline.read(row["text"], call=call, names=GREEK, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, fence=_EXTRACTION_UNTRUSTED_FENCE, url=url, model=model, headers=headers)
             else:
-                r = await rc.read(row["text"], call=call, roster=roster, world_block=row.get("world") or "", rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
+                r = await rc.read(row["text"], call=call, roster=roster, world_block=row.get("world") or "", history=row.get("history"), rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
             if confirm == "live" and not baseline and r["outcome"] == "read":  # ORW-1300: the turn's own check (reading_turn._check_nameless_search), so a run measures what a turn does
                 from src import reading_turn
                 r = await reading_turn._check_nameless_search(row["text"], r, call=call, roster=roster, user=None, kw={"url": url, "model": model, "headers": headers})
