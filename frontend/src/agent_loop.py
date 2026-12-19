@@ -15815,6 +15815,8 @@ async def _stream_agent_loop_impl(
         backend_prefill_tps=backend_prefill_tps,
     )
     metrics["requested_model"] = requested_model
+    if _hold_prose and not _hold_arm and tool_events:
+        metrics["held_reply"] = True  # ORW-1718: the whole reply was held and delivered as ONE block: the save stores it as one round (consumed there, never stored)
     if _admin_engine_results:
         metrics["admin_engine_results"] = _admin_engine_results  # ORW-482: admin-only (stripped by public_metadata); the forced casting finalize's engine result
     if _casting_finalized_this_turn:
