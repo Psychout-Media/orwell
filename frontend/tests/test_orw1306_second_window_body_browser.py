@@ -52,19 +52,52 @@ const rec = () => {
 document.addEventListener('DOMContentLoaded', () => {
   new MutationObserver(rec).observe(document.getElementById('chat-history') || document.body, { subtree: true, childList: true, characterData: true });
 });
+// ORW-1725: the runs whose end-of-run signal this page has processed (a page opened within the finished run's buffer window replays that run onto a live holder).
+window.__rbDone = [];
+const hookWs = () => { const ws = window.OrwellWs; if (!ws || window.__rbHooked) return; window.__rbHooked = true;
+  ws.onFrame('chat', (f) => { if (f && f.d && f.d.done) window.__rbDone.push(f.d.runId); }); };
+window.addEventListener('orwell:ws-ready', hookWs);
+document.addEventListener('DOMContentLoaded', hookWs);
 """
 
 _IDLE_JS = ("() => { const cm = window.chatModule, sm = window.sessionModule; const cur = sm && sm.getCurrentSessionId && sm.getCurrentSessionId();"
             " return !(cm && cm.hasActiveStream && cm.hasActiveStream(cur)); }")
 
 # The settled reply: how many bubbles carry the tag, whether the one bubble is the node first painted, its saved id, body text, and its markup (for the parity
-# with a fresh load: the bubble's outerHTML, the expando is not an attribute so it does not show).
-_STATE_JS = """(tag) => { const s = window.__rb; const box = document.getElementById('chat-history');
+# with a fresh load). The markup is serialized with each element's attributes in name order (as the ORW-1720 test does): a window that learned the player's name
+# at the season start (`data-ow-names`) sets that attribute later than a fresh load does, which changes only the order. The expando is not an attribute.
+_STATE_BODY = """const s = window.__rb; const box = document.getElementById('chat-history');
+  const ser = (n) => {
+    if (n.nodeType === 3) return n.nodeValue;
+    if (n.nodeType !== 1) return '';
+    const attrs = Array.from(n.attributes).map(a => a.name + '="' + a.value + '"').sort().join(' ');
+    return '<' + n.localName + (attrs ? ' ' + attrs : '') + '>' + Array.from(n.childNodes).map(ser).join('') + '</' + n.localName + '>';
+  };
   const els = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(e => (e.textContent || '').includes(tag));
   const el = els[0];
-  return { n: els.length, same: els.length === 1 && el.__orwFirst === 1, after: s.after, gone: s.gone, pos0: s.pos0, pos: s.pos,
+  const st = { n: els.length, same: els.length === 1 && el.__orwFirst === 1, after: s.after, gone: s.gone, pos0: s.pos0, pos: s.pos,
            db: el ? (el.dataset.dbId || '') : '', body: el ? ((el.querySelector('.body') || el).textContent || '').trim() : '',
-           html: el ? el.outerHTML : '', footer: !!(el && el.querySelector('.msg-footer')) }; }"""
+           html: el ? ser(el) : '', footer: !!(el && el.querySelector('.msg-footer')) };"""
+
+# ORW-1725: the read waits for the page's real settle signals instead of a fixed wait (a page under load had not got there in 500 ms):
+#  - the chat channel is subscribed and, when its ack named a run, that run's end-of-run signal has been processed (a page opened within the finished run's
+#    buffer window replays the run onto a live holder; until its settle removes that holder the reply is on screen twice);
+#  - no live or streaming holder is left and no stream owns the session;
+#  - the whole reply's bubble is saved and finalized (id, footer) and the adaptive-ink pass has run on it (`data-apca-lc`; the kept bubbles always carry it).
+# The state is read in the same evaluation that sees the signals, so nothing can change in between.
+_READY_JS = """(tag) => {
+  const ws = window.OrwellWs, cm = window.chatModule, sm = window.sessionModule;
+  if (!ws || !ws.isChatSubscribed || !ws.isChatSubscribed()) return false;
+  const run = ws.lastRunId && ws.lastRunId();
+  if (run != null && !(window.__rbDone || []).includes(run)) return false;
+  const cur = sm && sm.getCurrentSessionId && sm.getCurrentSessionId();
+  if (cm && cm.hasActiveStream && cm.hasActiveStream(cur)) return false;
+  const hist = document.getElementById('chat-history'); if (!hist) return false;
+  if (hist.querySelector('.msg.msg-ai[data-live-holder], .msg.msg-ai[data-kept-live], .msg.streaming')) return false;
+  const whole = Array.from(hist.querySelectorAll('.msg.msg-ai')).find(x => (x.textContent || '').includes(tag + '-01'));
+  if (!whole || !whole.dataset.dbId || !whole.querySelector('.msg-footer') || !whole.hasAttribute('data-apca-lc')) return false;
+  """ + _STATE_BODY + """
+  return st; }"""
 
 
 def _norm(html):
@@ -103,14 +136,18 @@ def _script(tag, gate, rich=True):
     return entry
 
 
+def _ready(page, tag, timeout=60000):
+    st = page.wait_for_function(_READY_JS, arg=tag, timeout=timeout).json_value()
+    st["html"] = _norm(st["html"])
+    return st
+
+
 def _settle(page, tag):
     page.wait_for_function("(t) => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(x => (x.textContent || '').includes(t + '-01') && x.dataset.dbId"
                            " && x.querySelector('.msg-footer'))", arg=tag, timeout=60000)
     page.wait_for_function(_IDLE_JS, timeout=30000)
     page.wait_for_timeout(1500)  # any late reconcile (a state edge, the decision rail's refresh) lands inside this window and is caught by the probe
-    st = page.evaluate(_STATE_JS, tag)
-    st["html"] = _norm(st["html"])
-    return st
+    return _ready(page, tag)
 
 
 def _assert_kept(st, who, tag):
@@ -129,14 +166,9 @@ _USER_LINE_JS = ("(t) => Array.from(document.querySelectorAll('#chat-history .ms
 
 
 def _fresh(browser, fbase, canon, tag):
-    """A window opened after the turn: what a reload renders. The kept bubble must be byte-identical to it."""
+    """A window opened after the turn: what a reload renders, once it has settled. The kept bubble must be byte-identical to it."""
     page = _open(_ctx(browser), fbase, canon, tag)
-    page.wait_for_function("(t) => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(x => (x.textContent || '').includes(t + '-01') && x.querySelector('.msg-footer'))",
-                           arg=tag, timeout=30000)
-    page.wait_for_timeout(500)
-    st = page.evaluate(_STATE_JS, tag)
-    st["html"] = _norm(st["html"])
-    return st
+    return _ready(page, tag, timeout=30000)
 
 
 @pytest.mark.flaky(reruns=0)

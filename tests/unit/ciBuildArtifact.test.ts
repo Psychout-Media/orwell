@@ -258,7 +258,8 @@ describe("ci.yml wiring of the deploy artifact", () => {
   const yml = readFileSync(fileURLToPath(new URL("../../.github/workflows/ci.yml", import.meta.url)), "utf8");
   const job = (name: string, next: string) => yml.slice(yml.indexOf(`\n  ${name}:\n`), yml.indexOf(`\n  ${next}:\n`));
   const build = job("build-artifact", "attest-build-artifact");
-  const attest = job("attest-build-artifact", "backlog-whole");
+  const attest = job("attest-build-artifact", "publish-build-release");
+  const publish = job("publish-build-release", "backlog-whole");
 
   it("builds, proves the engine bundle reproducible, packs and checks on every run; uploads only on a push to main", () => {
     expect(build).not.toContain("needs.changes.outputs.full");   // not behind a path filter
@@ -278,6 +279,16 @@ describe("ci.yml wiring of the deploy artifact", () => {
     expect(attest).not.toMatch(/\n\s+run: /);
     expect(yml.match(/id-token: write/g)).toHaveLength(1);
     expect(yml).toMatch(/\npermissions:\n  contents: read\n/);
+  });
+
+  it("the release job (ORW-1700) is the one place with contents: write: main pushes only, no repository code, the checksum verified before it publishes", () => {
+    expect(publish).toContain("if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build-artifact.result == 'success'");
+    expect(publish).toMatch(/permissions:\n\s+contents: write\n/);
+    expect(yml.match(/contents: write/g)).toHaveLength(1);
+    expect(publish).not.toContain("actions/checkout");
+    expect(publish).toContain("sha256sum -c");
+    expect(publish).toContain("--prerelease");
+    expect(publish).toContain('gh release create "$tag"');
   });
 
   it("is not (yet) one of the jobs ci-gate waits for (ORW-1700 slice 4)", () => {
