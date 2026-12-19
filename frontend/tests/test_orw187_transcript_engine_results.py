@@ -132,7 +132,8 @@ def test_every_route_returning_message_metadata_strips_it(monkeypatch):
     r1 = ch_.get("/api/history/s1")
     assert r1.status_code == 200 and SECRET not in r1.text and "reply" in r1.text
     # ORW-1653: session_routes no longer registers /history/{sid}; history_routes is the only serializer.
-    assert not [r.path for r in app_s.routes if r.path.endswith("/history/{sid}")]
+    from src.route_paths import iter_effective_routes  # newer FastAPI nests an included router in app.routes
+    assert not [r.path for r in iter_effective_routes(app_s.routes) if (r.path or "").endswith("/history/{sid}")]
     c = ch_
     # a client-supplied engine_result is never stored (add_message)
     c.post("/api/session/s1/message", json={"role": "assistant", "content": "x", "metadata": {"tool_events": [{"tool": "t", "engine_result": SECRET}]}})
