@@ -166,6 +166,29 @@ def test_the_report_spend_line_is_brought_up_to_date_after_the_final_recount(tmp
     assert "- Spend: $0.2345 of a $0.5 cap" in t and "rest" in t
 
 
+def test_the_board_header_carries_the_final_spend_the_model_the_cap_and_the_rigs_daily_total(tmp_path):
+    """ORW-109: the posted comment names the build, the model, the per-run cap, this run's spend and the DAILY TOTAL on the rig (every run dir of either slot
+    staged that local day; other days are not counted)."""
+    def mk(name, usd):
+        d = tmp_path / name; d.mkdir(); (d / "spend.json").write_text(json.dumps({"usd_estimate": usd})); return d
+    mk("rehearsal-20261219-080000-1", 0.10); mk("slot2-rehearsal-20261219-090000-2", 0.25); mk("slot2-rehearsal-20261218-230000-3", 9.0)
+    run = mk("slot2-rehearsal-20261219-213000-4", 0.0412)
+    (run / "meta.json").write_text(json.dumps({"sha": "abc12345", "model": "deepseek-flash"}))
+    (run / "plane-comment.html").write_text("<p><strong>Live run (formal short tier): PASS</strong> - build <code>abc12345</code>, beats veto-ceremony, 5 turns, spend $0.01 of $0.75.</p>")
+    (run / "bar-report.md").write_text("# Live run (formal short tier) - PASS\n\n- Build: `abc12345`\n- Spend: $0.01 of a $0.75 cap; turns: 5 of 60\n")
+    (run / "bar-report.json").write_text(json.dumps({"verdict": "PASS"}))
+    for _ in range(2):   # idempotent: a second call adds no second header
+        assert _sh(f'. "{LIVE}/short_lib.sh"; short_daily_header "{run}" abc12345 0.75 "{tmp_path}" 20261219').returncode == 0
+    pc = (run / "plane-comment.html").read_text()
+    want = "build abc12345, model deepseek-flash, per-run spend cap $0.75, this run&#x27;s spend $0.0412, daily total on the rig $0.3912 (3 runs on 2026-12-19, machine local date)"
+    assert pc.count("daily total on the rig") == 1 and want in pc and "spend $0.0412 of $0.75" in pc
+    md = (run / "bar-report.md").read_text()
+    assert md.count("daily total on the rig $0.3912") == 1 and "- Spend: $0.0412 of a $0.75 cap" in md
+    h = json.loads((run / "bar-report.json").read_text())["header"]
+    assert h["daily_total_usd"] == 0.3912 and h["daily_runs"] == 3 and h["model"] == "deepseek-flash"
+    assert 'short_daily_header "$RUN" "$SHA" "$CAP"' in (LIVE / "run_short.sh").read_text()
+
+
 def test_a_capped_run_leaves_a_report_that_says_nothing_was_scored(tmp_path):
     (tmp_path / "spend.json").write_text(json.dumps({"usd_estimate": 0.51}))
     (tmp_path / "live_short.out").write_text("turn 3 played\n")
