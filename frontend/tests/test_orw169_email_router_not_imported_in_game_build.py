@@ -15,7 +15,8 @@ FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CODE = textwrap.dedent("""
     import json, sys
     import app
-    paths = {getattr(r, "path", "") for r in app.app.routes}
+    from src.route_paths import iter_effective_routes  # newer FastAPI nests an included router
+    paths = {getattr(r, "path", "") or "" for r in iter_effective_routes(app.app.routes)}
     print("RESULT" + json.dumps({
         "email_routes_imported": "routes.email_routes" in sys.modules,
         "email_path_mounted": any(p.startswith("/api/email") for p in paths),

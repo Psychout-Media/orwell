@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from src.auth_helpers import require_authenticated_request, require_user
 from src.tool_implementations import do_manage_notes
 from core.constants import DATA_DIR
+from src.route_paths import find_endpoint as find_route_endpoint
 
 
 COOKBOOK_READ_SCOPES = {"cookbook:read", "cookbook:launch"}
@@ -78,10 +79,7 @@ def _scope_owner(request: Request, allowed: set[str]) -> str:
 def _find_endpoint(router: APIRouter | None, method: str, path: str):
     if router is None:
         return None
-    for route in getattr(router, "routes", []):
-        if getattr(route, "path", "") == path and method in getattr(route, "methods", set()):
-            return route.endpoint
-    return None
+    return find_route_endpoint(getattr(router, "routes", []), method, path)
 
 
 def setup_codex_routes(
@@ -546,12 +544,8 @@ def setup_codex_routes(
         serve_endpoint = _find_endpoint(None, "POST", "/api/model/serve")
         # Fall back to importing from the cookbook router registered on app.
         if serve_endpoint is None:
-            from fastapi import FastAPI
-            app: FastAPI = request.app
-            for route in app.routes:
-                if getattr(route, "path", None) == "/api/model/serve" and "POST" in getattr(route, "methods", set()):
-                    serve_endpoint = route.endpoint
-                    break
+            # Effective (prefixed) paths on any FastAPI: newer ones nest an included router in app.routes.
+            serve_endpoint = find_route_endpoint(request.app.routes, "POST", "/api/model/serve")
         if serve_endpoint is None:
             raise HTTPException(503, "model serve endpoint unavailable")
         return await serve_endpoint(request, req)
@@ -624,12 +618,8 @@ def setup_codex_routes(
             params["platform"] = srv["platform"]
         cached_endpoint = _find_endpoint(None, "GET", "/api/model/cached")
         if cached_endpoint is None:
-            from fastapi import FastAPI
-            app: FastAPI = request.app
-            for route in app.routes:
-                if getattr(route, "path", None) == "/api/model/cached" and "GET" in getattr(route, "methods", set()):
-                    cached_endpoint = route.endpoint
-                    break
+            # Effective (prefixed) paths on any FastAPI: newer ones nest an included router in app.routes.
+            cached_endpoint = find_route_endpoint(request.app.routes, "GET", "/api/model/cached")
         if cached_endpoint is None:
             raise HTTPException(503, "model cached endpoint unavailable")
         # The endpoint reads host/model_dir/ssh_port/platform as kwargs.
@@ -702,12 +692,8 @@ def setup_codex_routes(
             raise HTTPException(400, f"Preset payload invalid: {exc}")
         serve_endpoint = _find_endpoint(None, "POST", "/api/model/serve")
         if serve_endpoint is None:
-            from fastapi import FastAPI
-            app: FastAPI = request.app
-            for route in app.routes:
-                if getattr(route, "path", None) == "/api/model/serve" and "POST" in getattr(route, "methods", set()):
-                    serve_endpoint = route.endpoint
-                    break
+            # Effective (prefixed) paths on any FastAPI: newer ones nest an included router in app.routes.
+            serve_endpoint = find_route_endpoint(request.app.routes, "POST", "/api/model/serve")
         if serve_endpoint is None:
             raise HTTPException(503, "model serve endpoint unavailable")
         return await serve_endpoint(request, req)
