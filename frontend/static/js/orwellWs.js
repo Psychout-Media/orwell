@@ -880,7 +880,9 @@
     var doc = window.document;
     var away = (doc && doc.visibilityState === "hidden") || (typeof navigator !== "undefined" && navigator.onLine === false);
     if (away) return false;
-    if (!_perTabId()) { if (fromTimer) _scheduleRecovery(); return false; }   // no chat id to hello with yet: never defer (a send that asked would wait on the poll); the next tick tries
+    // no chat id to hello with yet: never defer (a send that asked would wait on the poll); the next tick tries. ORW-1710: the timer was cleared above, so re-arm it whoever called (a wake or a
+    // send while the player is between chats used to stop background recovery until the next wake or send).
+    if (!_perTabId()) { _scheduleRecovery(); return false; }
     _recoverTries += 1;
     _recovering = true;
     _mode = "idle";
@@ -1041,7 +1043,9 @@
       // ORW-721: the socket has not even OPENED after 3 s. On a loaded server (a busy box, a CI runner under load) the upgrade is only slow: the old verdict ("proxy", permanent) left the
       // game build with no transport for the rest of the page load, so every send was refused and its line bounced back into the box. A first connect waits up to CONNECT_MAX_MS for the
       // open (an immediate refusal or close still reaches onclose at once); a send riding the wait keeps its line queued (isConnecting). Only a socket still not open after that is a blocked network.
-      if (!_everLive && _gameBuild() && _sock === sock && sock.readyState === 0 && !_recovering && _now() - _connectStartedAt < CONNECT_MAX_MS) { _announceSlow(); _helloTimer = setTimeout(onHelloTimeout, 250); return; }
+      // ORW-1710: a background recovery attempt waits out the open the same way (a server that is only slow to accept is recovered, not closed at 3 s for ever); _announceSlow() stays quiet for it.
+      // Still one attempt at a time: the next is scheduled only when this one falls back, so the 2/5/10/20 s backoff bounds the attempts.
+      if (!_everLive && _gameBuild() && _sock === sock && sock.readyState === 0 && _now() - _connectStartedAt < CONNECT_MAX_MS) { _announceSlow(); _helloTimer = setTimeout(onHelloTimeout, 250); return; }
       // ORW-308: a RECONNECT whose hello is unanswered is a flaky link, not a blocked proxy: close and let onclose schedule the retry.
       if (_everLive && _gameBuild()) { try { sock.close(); } catch (_) {} if (_sock === sock) _onSocketGone(sock); return; }
       try { sock.close(); } catch (_) {} _goFallback("proxy");
