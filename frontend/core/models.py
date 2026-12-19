@@ -43,7 +43,8 @@ def public_tool_events(events: Any) -> list:
 
 # ORW-482 - metadata keys only the ADMIN transcript export may read: the engine results of calls the front end made itself (the forced casting finalize). Dropped by `public_metadata` and never client-writable.
 # ORW-1718 - `held_round_texts`: a held reply's per-round split (the player was shown it as one block; the row's `round_texts` hold that block), kept for the transcript readers.
-ADMIN_ONLY_METADATA_KEYS = frozenset({"admin_engine_results", "held_round_texts"})
+# ORW-1720 - `held_from_round`: the round where a casting hand-off turn's hold armed (the rounds before it streamed live; `held_round_texts` is read against it).
+ADMIN_ONLY_METADATA_KEYS = frozenset({"admin_engine_results", "held_round_texts", "held_from_round"})
 
 
 def public_metadata(metadata: Any) -> Any:

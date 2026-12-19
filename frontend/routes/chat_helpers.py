@@ -14394,22 +14394,33 @@ def _reconcile_round_texts(md: dict, content: str, owner, msg_id=None) -> None:
         _failsoft_note("chat_helpers:_reconcile_round_texts:1", _fs_exc)
 
 
-def _held_rounds_as_delivered(md: dict, content: str) -> None:
+def _held_rounds_as_delivered(md: dict, content: str, start: int = 0) -> None:
     """ORW-1718: a held reply (ORW-1235) reached the player as ONE block, but a reload paints one bubble per non-empty round text, so a reply with prose in several
     tool rounds would change from one bubble to several at the end-of-run settle. Store it as delivered: the whole stored text in ONE round (the last round that held
     prose, so the tool beats keep their place before it), the others empty, the way the one check's rewrite stores its text. The per-round split is kept, same
     length (a tool event's round number indexes both), under `held_round_texts` for the transcript and admin readers; the player's history withholds it. Only a
-    turn with two or more prose rounds changes. Never raises."""
+    turn with two or more prose rounds changes. Never raises.
+
+    ORW-1720: `start` is the round where the hold armed (the casting hand-off turn, ORW-1351). The rounds before it streamed live, one bubble each, and stay exactly
+    as they are; only the held rounds from `start` on are collapsed, into the part of the stored text after the streamed rounds (the block the player was delivered).
+    With two or more held prose rounds only."""
     try:
         rounds = md.get("round_texts")
         if not (isinstance(rounds, list) and md.get("tool_events") and (content or "").strip()):
             return
-        prose = [i for i, t in enumerate(rounds) if isinstance(t, str) and (_game_narration(t) or "").strip()]
+        start = max(0, int(start or 0))
+        prose = [i for i, t in enumerate(rounds) if i >= start and isinstance(t, str) and (_game_narration(t) or "").strip()]
         if len(prose) < 2:
             return
+        block = content
+        if start:
+            whole, streamed = (content or "").strip(), _round_join_exact(rounds[:start])
+            if streamed and not whole.startswith(streamed):
+                return  # the stored text does not begin with the streamed rounds: no exact cut, so the rounds stay as saved
+            block = whole[len(streamed):].strip()
         md["held_round_texts"] = list(rounds)
-        out = ["" for _ in rounds]
-        out[prose[-1]] = content
+        out = [t if i < start else "" for i, t in enumerate(rounds)]
+        out[prose[-1]] = block
         md["round_texts"] = out
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:_held_rounds_as_delivered:1", _fs_exc)
@@ -14454,6 +14465,10 @@ def save_assistant_response(
     (casting) ⇒ a neutral wall-clock stamp."""
     md = dict(last_metrics) if last_metrics else {}
     _held_reply = bool(md.pop("held_reply", False))  # ORW-1718: the loop's note that this reply was delivered as one block; never stored
+    _held_from = md.get("held_from_round")  # ORW-1720: the round where a casting hand-off turn's hold armed (admin-only; the rounds before it streamed live)
+    if not (isinstance(_held_from, int) and not isinstance(_held_from, bool) and _held_from >= 0):
+        md.pop("held_from_round", None)
+        _held_from = 0
     if phase:
         md["phase"] = phase
     if game_moment:
@@ -14536,7 +14551,7 @@ def save_assistant_response(
     if game:
         _reconcile_round_texts(md, _content, owner, session_id)  # ORW-1259 (R5-3): the stored text and metadata.round_texts must agree
         if _held_reply:
-            _held_rounds_as_delivered(md, _content)  # ORW-1718: one block delivered, one bubble on every reload
+            _held_rounds_as_delivered(md, _content, _held_from)  # ORW-1718: one block delivered, one bubble on every reload (ORW-1720: from the round the hold armed)
     sess.add_message(ChatMessage("assistant", _content, metadata=md))
 
     if not incognito:
