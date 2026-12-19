@@ -10734,6 +10734,7 @@ async def _stream_agent_loop_impl(
     from src import claim_commit as _cc  # ORW-1156
     tool_events = _cc.CommitList(owner)   # Persist tool executions for history reload (ORW-1156: the list also tells the claim check what the engine committed)
     round_texts = []   # Cleaned text per round for history reload
+    _held_from_round = None  # ORW-1720: the casting hand-off turn: the index of the first round the hold took (None = the hold never armed mid-turn)
     # F-2/F-4: owed chyron — announcements of a beat the FE pre-resolved this turn reach the client whatever
     # the model says (blank, skipped, or contradicting). Consumed once; the client dispatches `orwell:announcements`.
     _turn_owed_announcements: list = []  # chyron persistence: stored with the turn so a reload repaints them
@@ -14532,6 +14533,7 @@ async def _stream_agent_loop_impl(
                                     _casting_finalized_this_turn = True
                                     if _hold_arm and not _hold_prose:
                                         _hold_prose = True
+                                        _held_from_round = len(round_texts)  # ORW-1720: this round streamed live; every round from the next one is held
                                         yield f'data: {json.dumps({"type": _HELD_EVT, "arm": 1})}\n\n'
                                     if _visible_chars_at_finalize is None:
                                         _visible_chars_at_finalize = len(full_response.strip())
@@ -15083,6 +15085,7 @@ async def _stream_agent_loop_impl(
                     _casting_finalized_this_turn = True
                     if _hold_arm and not _hold_prose:
                         _hold_prose = True
+                        _held_from_round = len(round_texts)  # ORW-1720: this round streamed live; every round from the next one is held
                         yield f'data: {json.dumps({"type": _HELD_EVT, "arm": 1})}\n\n'
                     if _visible_chars_at_finalize is None:
                         _visible_chars_at_finalize = len(full_response.strip())
@@ -15817,6 +15820,9 @@ async def _stream_agent_loop_impl(
     metrics["requested_model"] = requested_model
     if _hold_prose and not _hold_arm and tool_events:
         metrics["held_reply"] = True  # ORW-1718: the whole reply was held and delivered as ONE block: the save stores it as one round (consumed there, never stored)
+    elif _hold_prose and _hold_arm and tool_events and _held_from_round is not None:
+        metrics["held_reply"] = True  # ORW-1720: the casting hand-off turn: the rounds from `held_from_round` on were held and delivered as ONE block; the rounds before it streamed
+        metrics["held_from_round"] = _held_from_round  # admin-only (public_metadata drops it): the save collapses only the held rounds
     if _admin_engine_results:
         metrics["admin_engine_results"] = _admin_engine_results  # ORW-482: admin-only (stripped by public_metadata); the forced casting finalize's engine result
     if _casting_finalized_this_turn:
