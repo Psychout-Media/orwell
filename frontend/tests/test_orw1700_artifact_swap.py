@@ -1,0 +1,159 @@
+"""ORW-1700 — the real swap: a verified CI build artifact STANDS IN for the box's own build.
+
+CI publishes each main commit's artifact as a release asset (`build-<sha>`: the tarball and its .sha256). The updater fetches it with NO token
+(a release asset of the public repository needs none), verifies it, and after the reset checks the manifest against its own checkout. Only then
+the engine is installed from it (runtime dependencies only, the two verified bundles in dist/) and /play is staged from it: no esbuild, no vite,
+no dev chain on the box. ANY failure (no release, a bad checksum, a manifest that is not this checkout, the switch off) leaves the box's own build
+path exactly as it was: the functions return 1 / do nothing and the caller builds as before.
+
+The functions are taken verbatim from the real updater (see test_orw1700_artifact_shadow.py for the rig: a real git checkout, the real packer,
+a fake curl on PATH). Name-agnostic: roles only.
+"""
+import json
+import os
+import re
+import shutil
+
+import pytest
+
+from test_orw1700_artifact_shadow import Rig, UPDATE, TOKEN, _sha  # noqa: F401  (the shared rig)
+
+pytestmark = pytest.mark.skipif(any(shutil.which(t) is None for t in ("bash", "git", "tar")), reason="needs bash, git, tar")
+
+FP = "e" * 64
+
+
+@pytest.fixture
+def rig(tmp_path):
+    r = Rig(tmp_path)
+    # the box before the update: an OLD build in dist/ and no /play build staged yet
+    (r.app / "dist" / "main.js").write_text("old-engine();\n")
+    (r.app / "dist" / "embedWorker.js").write_text("old-worker();\n")
+    shutil.rmtree(r.app / "frontend" / "web" / "dist.next")
+    (r.bin / "npm").write_text("#!/bin/sh\necho \"npm $*\" >> \"$CURL_LOG.npm\"\n")
+    (r.bin / "npm").chmod(0o755)
+    r.serve_release()
+    return r
+
+
+def _serve_release(self, tgz=None, sha_text=None, sha_status=None):
+    tgz = self.tgz if tgz is None else tgz
+    (self.api / "reltgz.body").write_bytes(tgz)
+    (self.api / "relsha.body").write_text(sha_text if sha_text is not None else f"{_sha(tgz)}  {self.tgz_name}\n")
+    if sha_status:
+        (self.api / "relsha.code").write_text(sha_status)
+
+
+Rig.serve_release = _serve_release
+
+# stubs for what the real script defines outside the region the rig loads
+_STUBS = ('DIST_STAMP=.orwell-build-sha; ENGINE_DIRTY=0; DIST_DIRTY=0; stamp_dist() { git -C "$APP_DIR" rev-parse HEAD > "${APP_DIR}/dist/${DIST_STAMP}"; }; '
+          'play_source_fp() { printf "%s\\n" "src-fp"; }; ')
+
+
+def _use(rig, plan="chain", env=None):
+    frag = (f"{_STUBS} build_artifact_check || true; "
+            f"if build_artifact_install_engine {plan}; then echo ENGINE=artifact; else echo ENGINE=box; fi; "
+            f"if build_artifact_stage_play {FP}; then echo PLAY=artifact; else echo PLAY=box; fi; "
+            f"echo \"DIRTY=$ENGINE_DIRTY/$DIST_DIRTY\"; ")
+    return rig.run(env=env, between=frag)
+
+
+def _npm(rig):
+    p = rig.curl_log.parent / "curl.log.npm"
+    return p.read_text() if p.exists() else ""
+
+
+def test_a_verified_artifact_stands_in_for_the_engine_and_play_builds(rig):
+    line, out = _use(rig, "chain")
+    assert line == "==> build artifact: used (verified; engine from the artifact, /play from the artifact)", out
+    assert "ENGINE=artifact" in out and "PLAY=artifact" in out
+    assert (rig.app / "dist" / "main.js").read_text() == "engine();\n"            # the artifact's bundle, not the old one
+    assert (rig.app / "dist" / "embedWorker.js").read_text() == "worker();\n"
+    assert (rig.app / "dist" / ".orwell-build-sha").read_text().strip() == rig.sha
+    staged = rig.app / "frontend" / "web" / "dist.next"
+    assert (staged / "index.html").is_file() and (staged / "assets" / "app.js").read_text() == "play();\n"
+    assert (staged / ".orwell-web-inputs").read_text().strip() == FP and (staged / ".orwell-web-inputs.src").read_text().strip() == "src-fp"
+    assert _npm(rig) == ""                                                         # no npm at all: the tree was already the runtime tree
+    assert (rig.state / "build-artifact-verified").read_text().strip() == rig.sha
+    assert "DIRTY=0/1" in out                                                      # dist is marked dirty (a later failure restores it); node_modules is not touched
+
+
+def test_a_full_install_takes_only_the_runtime_dependencies(rig):
+    line, out = _use(rig, "full")
+    assert "ENGINE=artifact" in out and "DIRTY=1/1" in out, out
+    assert _npm(rig).strip() == "npm ci --omit=dev"                               # no dev chain, no `npm run build`
+
+
+def test_the_release_is_fetched_with_no_token_at_all(rig):
+    _use(rig)
+    calls = [json.loads(ln) for ln in rig.argv_log().splitlines()]
+    rel = [a for a in calls if any("/releases/download/build-" in x for x in a)]
+    assert len(rel) == 2                                                           # the tarball and its checksum file
+    for argv in rel:
+        assert "-K" not in argv and TOKEN not in " ".join(argv) and "Authorization" not in " ".join(argv)
+    assert not any("/actions/" in x for a in calls for x in a)                     # a found release needs no Actions API call
+    assert "auth" not in (rig.curl_log.parent / "curl.log.auth").read_text()
+
+
+def test_a_bad_hash_falls_back_to_the_box_build(rig):
+    rig.serve_release(sha_text="0" * 64 + f"  {rig.tgz_name}\n")
+    line, out = _use(rig)
+    assert line == "==> build artifact: not used (the tarball does not match its checksum file)", out
+    assert "ENGINE=box" in out and "PLAY=box" in out
+    assert (rig.app / "dist" / "main.js").read_text() == "old-engine();\n"        # nothing of the artifact reached the tree
+    assert not (rig.app / "frontend" / "web" / "dist.next").exists()
+    assert _npm(rig) == "" and "DIRTY=0/0" in out
+
+
+def test_a_tarball_altered_after_its_checksum_was_made_falls_back(rig):
+    evil = rig.repack(manifest={})                                                 # a different tarball, the checksum file kept as published
+    (rig.api / "reltgz.body").write_bytes(evil)
+    line, out = _use(rig)
+    assert line == "==> build artifact: not used (the tarball does not match its checksum file)", out
+    assert "ENGINE=box" in out and (rig.app / "dist" / "main.js").read_text() == "old-engine();\n"
+
+
+def test_a_manifest_that_is_not_this_checkout_falls_back(rig):
+    other = rig.repack(manifest={"tree": "f" * 40})
+    rig.serve_release(tgz=other)
+    line, out = _use(rig)
+    assert line == "==> build artifact: not used (the manifest tree is not this checkout)", out
+    assert "ENGINE=box" in out and "PLAY=box" in out and (rig.app / "dist" / "main.js").read_text() == "old-engine();\n"
+
+
+def test_a_release_with_no_checksum_file_falls_back_without_an_alert(rig):
+    rig.serve_release(sha_status="404")
+    line, out = _use(rig)
+    assert line.startswith("==> build artifact: not used (the release has no checksum file"), out
+    assert "ALERT" not in out and "ENGINE=box" in out
+
+
+def test_a_failed_runtime_install_leaves_the_build_to_the_box(rig):
+    (rig.bin / "npm").write_text("#!/bin/sh\nexit 1\n")
+    line, out = _use(rig, "full")
+    assert "ENGINE=box" in out and (rig.app / "dist" / "main.js").read_text() == "old-engine();\n"
+
+
+def test_the_switch_off_keeps_the_shadow_check_only(rig):
+    line, out = _use(rig, env={"ORWELL_UPDATE_ARTIFACT": "0"})
+    assert "ENGINE=box" in out and "PLAY=box" in out, out
+    assert line.startswith("==> build artifact: verified"), line                 # the shadow comparison, as before
+    assert (rig.app / "dist" / "main.js").read_text() == "old-engine();\n"
+
+
+def test_no_release_for_the_commit_goes_on_to_the_actions_artifact(rig):
+    (rig.api / "reltgz.body").unlink()
+    (rig.api / "relsha.body").unlink()
+    # the Actions artifact (the rig serves one) still verifies, and still STANDS IN: the swap does not depend on how it was fetched
+    line, out = _use(rig)
+    assert line == "==> build artifact: used (verified; engine from the artifact, /play from the artifact)", out
+
+
+def test_the_updater_tries_the_artifact_first_and_keeps_the_build_path_as_the_fallback():
+    text = UPDATE.read_text()
+    use = text.index('build_artifact_install_engine "${ENGINE_PLAN%%:*}"')
+    recipe = text.index("# >>> install-recipe", use)
+    assert use < recipe < text.index("npm run build", recipe) < text.index("# <<< install-recipe", recipe)
+    assert text.index("\nelse\n# >>> install-recipe", use) < recipe                # the box's build is the else branch, byte for byte
+    assert re.search(r'build_artifact_stage_play "\$fp"', text) and text.index('build_artifact_stage_play "$fp"') < text.index('echo "==> building /play (frontend/web)')
