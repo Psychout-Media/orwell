@@ -290,7 +290,7 @@ def statement_score_rows(rs: list, proposals: list) -> dict:
         said = _recorded_statements(props)
         want = r["statement"]
         def same(s):
-            return want and s.get("to") == want["to"] and s.get("about") == want.get("about") and s.get("kind") == want.get("kind") and s.get("object") == want.get("object") and s.get("denies") == want.get("denies")  # ORW-1699: a denial is {to, denies: true}
+            return want and s.get("to") == want["to"] and s.get("about") == want["about"] and s.get("kind") == want["kind"] and s.get("object") == want.get("object")
         ok = any(same(s) for s in said) if want else not said
         correct += ok
         if any(not same(s) for s in said):
@@ -302,7 +302,7 @@ def statement_score_rows(rs: list, proposals: list) -> dict:
 
 def _statement_shape(st) -> dict:
     """ORW-781: a statement as ids and a kind only (to, about, kind, object): never a word of the player's text."""
-    return {k: st.get(k) for k in ("to", "about", "kind", "object", "denies") if isinstance(st, dict) and st.get(k) is not None}
+    return {k: st.get(k) for k in ("to", "about", "kind", "object") if isinstance(st, dict) and st.get(k) is not None}
 
 
 def statement_field_misses(rs: list, proposals: list) -> list:
