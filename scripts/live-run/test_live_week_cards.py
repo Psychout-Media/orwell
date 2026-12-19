@@ -64,3 +64,14 @@ def test_fidelity_read_ceiling_and_reference_rules():
     assert term == {"Alpha": ["one fact", "two fact", "a hunch"]}
     full = {"Alpha": ["one fact"]}
     assert sum(1 for i in term["Alpha"] if i not in set(full.get("Alpha", []))) == 2
+
+
+def test_the_players_own_exit_interview_opened_on_the_last_turn_is_not_a_stuck_card():  # ORW-109 (the W6 fail of the ORW-1735 live run)
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location("live_week", pathlib.Path(__file__).parent / "live_week.py")
+    lw = importlib.util.module_from_spec(spec); spec.loader.exec_module(lw)
+    assert not lw.card_is_stuck(None, {"kind": "exit-interview"}, True)
+    assert lw.card_is_stuck(None, {"kind": "exit-interview"}, False)          # not evicted: still stuck
+    assert lw.card_is_stuck(None, {"kind": "ceremony-step"}, True)            # another card kind: still stuck
+    assert lw.card_is_stuck({"x": 1}, {"kind": "exit-interview"}, True)       # a card still on screen: stuck
+    assert not lw.card_is_stuck(None, None, False)
