@@ -227,7 +227,7 @@ pydantic-settings==2.16.3
     #   -r requirements.txt
     #   chromadb-client
     #   mcp
-pyee==13.0.1
+pyee==16.1.0
     # via playwright
 pygments==2.21.0
     # via
