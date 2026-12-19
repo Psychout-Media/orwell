@@ -24,7 +24,9 @@ Dev auto-deploys main, so a new `origin/main` sha is a dev update. `RIG_SLOT=2 s
 report on the board and cards every FAIL the same day. `--once` does a single poll (for a cron line). Each run is capped (`RIG_SPEND_CAP`, default $0.50,
 estimated high from the model-call archive by `spend_guard.py`); a capped run prints `LIVE-SHORT CAPPED` (exit 4).
 
-**Load guard (ORW-879).** A poll is deferred while the 1-minute load average is over the core count (`LOAD_CAP` overrides the cap): `run_short.sh` is not called, so the sha is not marked done and the next poll tries it again. Each deferral is printed and appended to `watch-deferred<suffix>.log`, never to the verdict log. Test: `scripts/live-run/test_dev_watch_load.py`.
+**Load guard (ORW-879).** A poll is deferred while the 1-minute load average is over 12 (`LOAD_CAP` overrides the cap; it used to be the core count): `run_short.sh` is not called, so the sha is not marked done and the next poll tries it again. Each deferral is printed and appended to `watch-deferred<suffix>.log`, never to the verdict log. Test: `scripts/live-run/test_dev_watch_load.py`.
+
+**Run budget (ORW-109).** Main takes about 25 merges a day, so the watcher never runs once per merge: at most `MAX_RUNS_PER_DAY` runs (default 4) per LOCAL calendar day (the machine's own date) and at least `MIN_GAP_MINUTES` (default 180) between run starts. Each run tests the newest main tip, so the shas merged in between are skipped and covered by the tip that contains them. Every started run is one line in `watch-runs<suffix>.log` (`<local date> <epoch> <verdict>`); a budget skip is printed as `SKIPPED-BUDGET` and appended to `watch-deferred<suffix>.log`. A busy slot or an already-run sha does not use the budget. A cron line calls `--once` hourly; the budget, not the cron period, sets the cadence (the rig user's line: `7 * * * * cd <checkout> && RIG_SLOT=2 RIG_SPEND_CAP=0.75 PLAYWRIGHT_BROWSERS_PATH=<browsers> scripts/live-run/dev_watch.sh --once`).
 
 The report opens with the header the vault note "Live Run Pass Bar" asks for: build sha and the engine's `/health` flags, the time in UTC and Arizona, the
 model, the spend against the cap, the check table mapped to the bar's T-numbers, and what the short tier does not cover. An older build is run with a ref
@@ -48,6 +50,7 @@ The written bar is `docs/live-run-pass-bar.md` (12 checks). One command, the rea
   stall rule S1 (an event due and nothing committed for more than 3 turns, 1 after an explicit ask: the ORW-10 shape) and the livelock rule L1.
 - `--max-spend` / `--max-turns` are enforced in the harness before every model-costing send: at the cap the run stops cleanly, scores what was played and reports `CAPPED` (exit 4). The out-of-process `spend_guard.py` stays as the backstop.
 - It writes `bar-report.md`, `bar-report.json` and `plane-comment.html` into the run dir (no transcript, cast names scrubbed, no secrets); the agent on watch posts the comment on the board.
+- After the final spend recount `run_short.sh` adds the board header (`short_daily_header`): build sha, model, the per-run cap, this run's final spend and the DAILY TOTAL spent on the rig (every run directory of either slot staged on the machine's local date).
 - Offline stub mode, never spends and needs no rig: `python3 scripts/live-run/live_short.py --dry-run` runs the comparator over a clean and a broken transcript and exits 0 only while its positive control (the planted stall and phantom veto claim are detected) holds. Operator-triggered; there is no CI job for the live run.
 
 ## Full-week tier over HTTP: `live_full.py` (ORW-109, operator-triggered only)

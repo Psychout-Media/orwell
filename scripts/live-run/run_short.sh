@@ -51,6 +51,7 @@ wait "$DRIVER"; RC=$?
 kill "$SPEND" 2>/dev/null
 python3 "$KIT/spend_guard.py" "$LLMIO" "$CAP" "$RUN" --once >/dev/null 2>&1   # a final spend.json for the report
 short_patch_spend "$RUN"; [ -f "$RUN/SPEND-CAP-HIT" ] && short_partial_report "$RUN" "$SHA" "$CAP"
+short_daily_header "$RUN" "$SHA" "$CAP"   # ORW-109: the board header (final spend, model, cap, the rig's daily total)
 "$KIT/stop.sh" >/dev/null 2>&1
 # a COULD-NOT-RUN revision stays untested, so --if-new tries it again; a CAPPED run (the guard TERMs the driver: RC 143) DID run and spend its cap, so it is recorded or every poll would re-spend the cap on the same build
 if [ -f "$RUN/SPEND-CAP-HIT" ]; then echo "$SHA" > "$STATE/last-sha$RIG_SUFFIX"; else case $RC in 0|1|4) echo "$SHA" > "$STATE/last-sha$RIG_SUFFIX";; esac; fi
