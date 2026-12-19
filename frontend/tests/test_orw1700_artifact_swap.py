@@ -157,3 +157,67 @@ def test_the_updater_tries_the_artifact_first_and_keeps_the_build_path_as_the_fa
     assert use < recipe < text.index("npm run build", recipe) < text.index("# <<< install-recipe", recipe)
     assert text.index("\nelse\n# >>> install-recipe", use) < recipe                # the box's build is the else branch, byte for byte
     assert re.search(r'build_artifact_stage_play "\$fp"', text) and text.index('build_artifact_stage_play "$fp"') < text.index('echo "==> building /play (frontend/web)')
+
+
+# ── ORW-1700: the update is requested seconds after the merge; the asset appears minutes later ─────────────────────────────────────────────────
+def _late(rig, after, *, jobs=("running", None), pub=None, wait="30"):
+    """The release asset 404s for the first `after` requests. The run is found; its build job is in the given state."""
+    (rig.api / "reltgz.after").write_text(str(after))
+    (rig.api / "runs.body").write_text(json.dumps({"workflow_runs": [
+        {"id": 555, "run_number": 9, "head_sha": rig.sha, "head_branch": "main", "event": "push", "path": ".github/workflows/ci.yml@refs/heads/main"}]}))
+    status, concl = jobs
+    js = [{"id": 2, "name": "build-artifact", "status": "in_progress" if status == "running" else "completed", "conclusion": concl, "run_attempt": 1}]
+    if pub:
+        js.append({"id": 3, "name": "publish-build-release", "status": pub, "conclusion": None, "run_attempt": 1})
+    (rig.api / "jobs.body").write_text(json.dumps({"jobs": js}))
+    return {"ORWELL_ARTIFACT_POLL_SECONDS": "1", "ORWELL_ARTIFACT_WAIT_SECONDS": wait}
+
+
+def test_the_updater_waits_for_the_asset_while_its_build_is_still_running(rig):
+    env = _late(rig, after=2)
+    line, out = _use(rig, env=env)
+    assert line == "==> build artifact: used (verified; engine from the artifact, /play from the artifact)", out
+    assert "==> waiting for the CI build of" in out and out.count("==> waiting for the CI build") == 1
+    assert "ENGINE=artifact" in out and (rig.app / "dist" / "main.js").read_text() == "engine();\n"
+
+
+def test_the_wait_is_bounded_and_the_box_builds_when_the_asset_never_comes(rig):
+    env = _late(rig, after=99, wait="2")
+    (rig.api / "list.body").write_text(json.dumps({"total_count": 0, "artifacts": []}))   # and no Actions artifact either
+    line, out = _use(rig, env=env)
+    assert line.startswith("==> build artifact: not used (no artifact"), out
+    assert "ENGINE=box" in out and (rig.app / "dist" / "main.js").read_text() == "old-engine();\n"
+    assert int((rig.api / "reltgz.count").read_text()) <= 4                        # 1 + at most 2 polls (+ the last try), not an endless loop
+
+
+def test_no_wait_when_the_build_job_failed(rig):
+    env = _late(rig, after=99, jobs=("done", "failure"))
+    (rig.api / "list.body").write_text(json.dumps({"total_count": 0, "artifacts": []}))
+    line, out = _use(rig, env=env)
+    assert "==> waiting for the CI build" not in out and ENGINE_BOX(out)
+    assert int((rig.api / "reltgz.count").read_text()) == 1
+
+
+def test_no_wait_when_the_commit_has_no_ci_run(rig):
+    env = _late(rig, after=99)
+    (rig.api / "runs.body").write_text(json.dumps({"workflow_runs": []}))
+    (rig.api / "list.body").write_text(json.dumps({"total_count": 0, "artifacts": []}))
+    line, out = _use(rig, env=env)
+    assert "==> waiting for the CI build" not in out and ENGINE_BOX(out)
+
+
+def test_no_wait_when_the_publish_job_has_finished_without_an_asset(rig):
+    env = _late(rig, after=99, jobs=("done", "success"), pub="completed")
+    (rig.api / "list.body").write_text(json.dumps({"total_count": 0, "artifacts": []}))
+    line, out = _use(rig, env=env)
+    assert "==> waiting for the CI build" not in out and ENGINE_BOX(out)
+
+
+def test_it_keeps_waiting_while_the_build_is_done_but_the_publish_job_is_not(rig):
+    env = _late(rig, after=1, jobs=("done", "success"), pub="in_progress")
+    line, out = _use(rig, env=env)
+    assert "ENGINE=artifact" in out and "==> waiting for the CI build" in out
+
+
+def ENGINE_BOX(out):
+    return "ENGINE=box" in out

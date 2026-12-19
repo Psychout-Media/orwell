@@ -447,7 +447,7 @@ cast-activity age. The turn-hold file may carry `retry_ms=<ms>` (500 to 5000) so
 tarball holds plain files only, that the manifest names this commit and its tree and engine inputs, and every file's sha256. Only then it stands in for the box's own build: the
 engine gets a clean runtime-only `npm ci --omit=dev` (none when the tree is already that) and the two bundles in `dist/`, and /play is staged from the artifact; no esbuild, vite
 or dev dependencies on the box. Any failure (no release yet, a bad checksum, a manifest that is not this checkout) logs one `==> build artifact: not used (...)` line and the box
-builds exactly as before. Switches in `data/.env`: `ORWELL_UPDATE_ARTIFACT=0` keeps it a shadow check (fetch, verify, compare, build on the box anyway); `ORWELL_UPDATE_ARTIFACT_SHADOW=0`
+builds exactly as before. A commit whose release is not there YET is waited for while its CI build or publish job is still running (an update is requested seconds after the merge; the asset appears minutes later): every `ORWELL_ARTIFACT_POLL_SECONDS` (20) for at most `ORWELL_ARTIFACT_WAIT_SECONDS` (900); no CI run, a failed build job, or a finished publish job ends the wait at once. Switches in `data/.env`: `ORWELL_UPDATE_ARTIFACT=0` keeps it a shadow check (fetch, verify, compare, build on the box anyway); `ORWELL_UPDATE_ARTIFACT_SHADOW=0`
 turns the whole fetch off; `ORWELL_ARTIFACT_TIMEOUT` (default 180 s per download); `ORWELL_ARTIFACT_STATE_DIR` (default `/var/lib/orwell`, where the last verified commit is
 recorded: an artifact that FAILS verification raises an alert only on a box that has verified one before). `ORWELL_UPDATE_LOWPRIO=0` (ORW-1475) runs the update's heavy steps at normal priority.
 
