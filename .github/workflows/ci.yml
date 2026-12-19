@@ -345,6 +345,9 @@ jobs:
           # `npm run test:heavy:jury`, `:gradient`, `:jury-reweight`, `:gradient-reweight`, `:uat-reweight` (and `npm run test:heavy`).
           - leg: uat-rest
             scripts: "uat-5seed uat-decisions"
+          # ORW-1703: the cheaper integrity checkpoint against the pre-ORW-1703 one on every checkpoint of four played seasons (about 4.5 minutes of play, so its own leg).
+          - leg: checkpoint-identity
+            scripts: "checkpoint-identity"
           # ORW-551 slice 4: the 12-season house-mix guard (replaces the 2-seed unit guard). About two minutes of play in one process.
           - leg: house-mix
             scripts: "house-mix"

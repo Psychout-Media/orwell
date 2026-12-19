@@ -817,11 +817,12 @@ export class Orchestrator {
     // rare case of an OLD hidden content newly surfacing verbatim in a re-rendered view is bounded
     // identically to the superset guard the owner sanctioned. The 0001 sentinel canary + the structural
     // Vault Wall remain the precise guards; this is the orchestrator's defense-in-depth.
-    const allHidden = candidate.events.filter((e) => e.hidden).map((e) => e.content);
-    const baselineHiddenCount = opts.trustEventPrefix === true
-      ? baseline.events.reduce((n, e) => n + (e.hidden ? 1 : 0), 0)
-      : 0;
-    const hidden = baselineHiddenCount > 0 ? allHidden.slice(baselineHiddenCount) : allHidden;
+    // ORW-1703: the same list as `candidate hidden contents .slice(baseline hidden count)` (the whole list on a full check), in two plain passes with no intermediate arrays (the filter/map
+    // copies of every hidden line were ~1 ms a commit late in a season).
+    let skipHidden = 0;
+    if (opts.trustEventPrefix === true) for (const e of baseline.events) if (e.hidden) skipHidden++;
+    const hidden: string[] = [];
+    for (const e of candidate.events) if (e.hidden) { if (skipHidden > 0) skipHidden--; else hidden.push(e.content); }
     if (hidden.length > 0) {
       const view = playerSweep(sandbox);
       const playerFacts = (candidate.knowledge?.knowledge?.[PLAYER] ?? [])
