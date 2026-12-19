@@ -17,6 +17,13 @@ const API_BASE = window.location.origin;
 let sessions = [];
 let currentSessionId = null;
 let _sessionNavToken = 0;
+// ORW-1723: counts the chat switches the start-up convergence must respect: every selectSession EXCEPT the loadSessions()
+// ladder's own pick (that one is the start-up landing, not the player choosing). A routine that would move this window onto
+// the game chat (orwellOnboarding route()'s convergence, the ladder itself) notes it when it starts and stands down if it
+// moved meanwhile, so a slow start-up read never pulls a player who already switched chats back. A New Chat is not
+// counted: a stray one armed late by onboarding must still be converged away from (ORW-352).
+let _sessionSwitchCount = 0;
+export function getSessionSwitchCount() { return _sessionSwitchCount; }
 let _skipAutoSelect = false;
 
 // #11 snappy UX: toggle the thin indeterminate top progress bar on the chat pane
@@ -1299,6 +1306,10 @@ function _animateSessionRowsRemoving(ids, selector) {
 }
 
 export async function loadSessions() {
+  // ORW-1723: the ladder below awaits several reads before it picks a chat; a player who switches chats meanwhile keeps
+  // their pick (the same guard as orwellOnboarding route()'s convergence).
+  const _switchesAtStart = _sessionSwitchCount;
+  const _playerSwitched = () => _sessionSwitchCount !== _switchesAtStart;
   try {
     // Delete incognito sessions left over from a previous page load
     await _cleanupIncognitoSessions();
@@ -1408,11 +1419,11 @@ export async function loadSessions() {
     const _isFirstLoad = !sessionStorage.getItem('ody-session-active');
     if (_isFirstLoad) {
       sessionStorage.setItem('ody-session-active', '1');
-      if (!targetId) {
+      if (!targetId && !_playerSwitched()) {
         try {
           const dcRes = await fetch(`${API_BASE}/api/default-chat`);
           const dc = await dcRes.json();
-          if (dc.endpoint_url && dc.model) {
+          if (dc.endpoint_url && dc.model && !_playerSwitched()) {
             // Check if there's already an empty session with this model we can reuse
             const emptyDefault = activeSessions.find(s =>
               s.model === dc.model && s.message_count === 0
@@ -1433,8 +1444,10 @@ export async function loadSessions() {
       }
     }
 
-    if (targetId && targetId !== currentSessionId) {
-      await selectSession(targetId, { keepSidebar: true });
+    if (_playerSwitched()) {
+      // ORW-1723: the player switched chats while this ladder was reading — leave them where they went.
+    } else if (targetId && targetId !== currentSessionId) {
+      await selectSession(targetId, { keepSidebar: true, startupLadder: true });
     } else if (targetId && targetId === currentSessionId) {
       // Same session — just refresh the header name in case it was auto-generated
       const s = sessions.find(x => x.id === targetId);
@@ -1443,7 +1456,7 @@ export async function loadSessions() {
     }
 
     // No session selected — still enable input so slash commands (e.g. /setup) work
-    if (!targetId && !hasPendingChat) {
+    if (!targetId && !hasPendingChat && !_playerSwitched()) {
       const msgInput = document.getElementById('message');
       if (msgInput) {
         msgInput.disabled = false;
@@ -1525,7 +1538,7 @@ export function snapshotBehindDom(history, domDbIds) {
   return (domDbIds || []).some(id => id && !have.has(String(id)));
 }
 
-export async function selectSession(id, { keepSidebar = false } = {}) {
+export async function selectSession(id, { keepSidebar = false, startupLadder = false } = {}) {
   if (isLiveReselect(id, currentSessionId, window.chatModule)) {
     const _el = document.querySelector(`.list-item[data-session-id="${id}"]`);
     if (_el) _el.classList.add('active-session');
@@ -1542,6 +1555,7 @@ export async function selectSession(id, { keepSidebar = false } = {}) {
   let navToken;
   try {
     navToken = ++_sessionNavToken;
+    if (!startupLadder) _sessionSwitchCount++;  // ORW-1723
     const prevSessionId = currentSessionId;
     // Re-archive peeked session when navigating away
     _checkPeekCleanup(id);
@@ -3260,6 +3274,7 @@ const sessionModule = {
   hasPendingChat,
   getPendingChat,
   getCurrentSessionId,
+  getSessionSwitchCount,   // ORW-1723: read-only
   getSessions,
   sessionMayNeedRename,
   getCurrentModel,

@@ -407,7 +407,11 @@
   function onWsStateEdge(frame) {
     var d = frame && frame.d;
     if (!d || d.reason !== 'message-added') return;
-    var id = canonicalSession() || currentSession();
+    var cur = currentSession(), canon = canonicalSession();
+    // ORW-1723: this edge reloads history; it must never switch chats. A player who moved to another chat keeps it (the
+    // game chat reloads its history when they go back); only a window on no chat yet converges onto the game chat.
+    if (canon && cur && cur !== canon) return;
+    var id = canon || cur;
     if (id) scheduleReconcile(id);
   }
   function hookWsState() {
