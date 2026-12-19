@@ -9922,12 +9922,12 @@ def one_check_active(game_mode) -> bool:
 class _HeldReply:
     """ORW-1235: holds a game turn's prose deltas (and applies the loop's draft discards, the round break and the round-end overclaim correction to the held text) and delivers the
     checked reply as ONE delta just before the turn's metrics (or [DONE] if a turn has none), never earlier. Every other event passes through in order; while text is held a keepalive goes out every few seconds so the socket
-    and the client's idle timer stay warm (the client's waiting spinner stays up until the first delta). A game turn never delivers an empty reply: if the held text is empty at the end, the
+    and the client's idle timer stay warm (the client's waiting state - the spinner, then the "writing" place-holder from `held` - stays up until the first delta). A game turn never delivers an empty reply: if the held text is empty at the end, the
     plain line from the engine's facts goes out instead (except a narrator outage, which the route handles as aired-nothing). One `[held-reply]` log line per turn."""
     _FLUSH_BEFORE = ("metrics",)  # the ONE release point: the turn's metrics follow every check and belt that can alter the reply ("truncated" / "rounds_exhausted" come before the overclaim belt)
 
     # ORW-1331 B1: two additive wire events for a client that shows the wait honestly (/play): `held` once, when the first piece of prose is taken into the hold, and
-    # `held_end` just before the one delivered delta, with the turn's rewrites and whether the engine's plain line stood in. The classic page ignores both (unknown types).
+    # `held_end` just before the one delivered delta, with the turn's rewrites and whether the engine's plain line stood in. The classic page shows its "writing" place-holder between them (ORW-1306, heldWriting.js).
     _HELD_START = 'data: {"type": "held"}\n\n'
 
     def __init__(self, owner, armed: bool = True):

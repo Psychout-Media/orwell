@@ -222,11 +222,13 @@ const _WAIT_COPY = {
     init: 'The producers are rolling',
     waiting: 'The producers are talking it over',
     still: 'The producers are still deliberating',
+    writing: 'The producers are writing it up',   // ORW-1306: a held reply between `held` and its delivery (heldWriting.js)
   },
   started: {
     init: 'The feeds are rolling',
     waiting: 'The house is in motion',
     still: 'Cameras are still rolling',
+    writing: 'The story is taking shape',          // ORW-1306: a held reply between `held` and its delivery (heldWriting.js)
   },
 };
 
@@ -251,7 +253,7 @@ if (typeof window !== 'undefined') {
 }
 
 /**
- * The phase-aware wait/status copy for a generic waiting `stage` ('init' | 'waiting' | 'still').
+ * The phase-aware wait/status copy for a generic waiting `stage` ('init' | 'waiting' | 'still' | 'writing').
  * `started` is optional — pass it explicitly (e.g. from a caller that already has fresher state)
  * or omit it to read the cached signal above. Returns null for an unknown stage so callers keep
  * their own literal fallback (mirrors `orwellBeat`'s null-on-miss contract).

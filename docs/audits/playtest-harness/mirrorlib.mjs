@@ -156,7 +156,9 @@ export async function waitSettled(page, t = 180000) {
       // mirroring the real reply) never matched → a host-speed-dependent false red (issue #1560). So a
       // spinner/beat placeholder is `ph`, and the `sse-eof` shortcut below is gated on `!ph` — settle is
       // recorded only once the last .msg-ai holds real, non-placeholder reply text.
-      const ph = /^(thinking|still|generating)/i.test(txt) || /[\u2581-\u2588]/.test(txt) || txt.length < 8;
+      // ORW-1306: so is the "writing" place-holder of a held game reply ([data-held-writing], heldWriting.js): static text, no block chars, long enough to look
+      // like a reply, so without this it read as `stable` while the reply was still held (A "settled" seconds early and the HUD parity lag looked like B's).
+      const ph = !!el.querySelector('[data-held-writing]') || /^(thinking|still|generating)/i.test(txt) || /[\u2581-\u2588]/.test(txt) || txt.length < 8;
       return { len: txt.length, done: !!el.querySelector('.msg-footer'), ph, sseDone, errShown };
     });
     if (info.errShown && info.sseDone) return 'error-or-no-model';
