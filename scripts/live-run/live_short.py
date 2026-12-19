@@ -13,7 +13,7 @@ cast names are hard-coded: whatever the cast is, the checks read it from the eng
 from __future__ import annotations
 
 import os
-import argparse, json, re, sys, time, urllib.error, urllib.request
+import argparse, json, re, signal, sys, time, urllib.error, urllib.request
 
 CAST_LINES = [
     "Hi! My name is Rowan. I read rooms before I speak, and I want to win by being liked and quietly useful.",
@@ -89,15 +89,80 @@ def slot_default(run_dir, key, fallback):
     return os.environ.get(key) or fallback
 
 
+# ORW-1742: an OVERALL wall-clock limit. A live run whose season never started (house entry held, the engine overlay
+# reading started=false) used to sit 28 minutes in the driver loops until something outside killed it, with no report.
+# At the limit the run ends COULD-NOT-RUN and the report names the state it was stuck in. --wall-limit-mins, else the
+# LIVE_SHORT_WALL_MINS environment value, else 40.
+DEFAULT_WALL_MINS = 40.0
+
+
+class WallClockExceeded(Exception):
+    """Raised (from the SIGALRM handler) when the run passes its overall wall-clock limit."""
+
+
+def wall_limit_mins(cli=None, env=None):
+    """The run's overall limit in minutes: the flag, else LIVE_SHORT_WALL_MINS, else the default. A value that is not a positive number falls back to the default."""
+    env = os.environ if env is None else env
+    for raw in (cli, env.get("LIVE_SHORT_WALL_MINS")):
+        if raw in (None, ""):
+            continue
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            return v
+    return DEFAULT_WALL_MINS
+
+
+def arm_wall_clock(minutes):
+    """Arm the limit: SIGALRM raises WallClockExceeded in the main thread (it interrupts a Playwright wait or an engine call)."""
+    def _over(*_):
+        raise WallClockExceeded(f"wall-clock limit of {minutes:g} min reached")
+    signal.signal(signal.SIGALRM, _over)
+    signal.setitimer(signal.ITIMER_REAL, max(0.001, float(minutes) * 60))
+
+
+def disarm_wall_clock():
+    signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def _get_json(url, timeout=10):
+    try:
+        return json.load(urllib.request.urlopen(url, timeout=timeout))
+    except Exception as e:  # noqa: BLE001 - a probe of a stuck run reports what it could not read
+        return {"unreadable": type(e).__name__}
+
+
+def stuck_state(eng, fe):
+    """The state a stuck run was in, for the COULD-NOT-RUN line: the engine's phase and clock, the front end's started overlay
+    (the house-entry hold reads started=false there) and its cast progress. Counts and flags only."""
+    out = {}
+    try:
+        st = eng.call("getGameState", timeout=10) or {}
+        out["engine"] = {"phase": st.get("phase"), "started": st.get("started"), "clock": st.get("clockLabel")}
+    except Exception as e:  # noqa: BLE001
+        out["engine"] = {"unreadable": type(e).__name__}
+    fs = _get_json(fe.rstrip("/") + "/api/orwell/state")
+    out["fe"] = {"started": fs.get("started"), "phase": fs.get("phase")} if "unreadable" not in fs else fs
+    out["cast_progress"] = _get_json(fe.rstrip("/") + "/api/orwell/cast-progress")
+    return out
+
+
+def stuck_line(state):
+    """One readable line from `stuck_state` (json, cut to 600 characters)."""
+    return json.dumps(state, sort_keys=True, default=str)[:600]
+
+
 class Engine:
     def __init__(self, base, token):
         self.jumps = 0  # runner-made clock moves (night sleeps, tick-to-due, entrance advances) since the last turn was recorded
         self.base, self.h = base, {"content-type": "application/json", "authorization": f"Bearer {token}"}
 
-    def call(self, name, args=None):
+    def call(self, name, args=None, timeout=90):
         r = urllib.request.Request(self.base + "/player/call", data=json.dumps({"name": name, "args": args or {}}).encode(), headers=self.h, method="POST")
         try:
-            return json.load(urllib.request.urlopen(r, timeout=90)).get("result")
+            return json.load(urllib.request.urlopen(r, timeout=timeout)).get("result")
         except urllib.error.HTTPError as e:  # name the engine call and its answer, so a COULD-NOT-RUN report says what refused
             body = e.read().decode("utf-8", "replace")[:300]
             raise RuntimeError(f"engine {name} {args or {}} -> HTTP {e.code}: {body}") from None
@@ -321,6 +386,7 @@ def main():
     ap.add_argument("--beat-turns", type=int, default=4, help="chat turns per veto-ceremony / finale beat (1..6)")
     ap.add_argument("--dry-run", action="store_true", help="ORW-109: offline stub mode: run the comparator over built-in clean and broken transcripts and write the report; no browser, no engine, no model, no spend (what CI-safe runs use)")
     ap.add_argument("--rescore", action="store_true", help="re-score the saved report.json turns with the current pass bar (no game is played)")
+    ap.add_argument("--wall-limit-mins", default=None, help="ORW-1742: the run's OVERALL wall-clock limit; at it the run ends COULD-NOT-RUN naming the stuck state (default LIVE_SHORT_WALL_MINS, else 40)")
     a = ap.parse_args()
     if a.eviction and a.crossover: ap.error("--eviction and --crossover both drive the engine to eviction night; pick one")
     if a.dry_run:
@@ -375,7 +441,9 @@ def main():
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
 
+    wall_mins = wall_limit_mins(a.wall_limit_mins)
     try:
+        arm_wall_clock(wall_mins)
         with sync_playwright() as p:
             b = p.chromium.launch(args=["--disable-dev-shm-usage", "--disable-gpu", "--headless=old"])
             page = b.new_context(viewport={"width": 1440, "height": 900}).new_page()
@@ -415,12 +483,19 @@ def main():
             if a.finale:
                 beats_played.append("finale"); beats.run_finale(eng, play, check, chat, a.beat_turns)
             b.close()
+    except WallClockExceeded as e:  # ORW-1742: never a hang: name the state the run was stuck in
+        disarm_wall_clock()
+        err = f"{e}; stuck at {stuck_line(stuck_state(eng, a.fe))}"
+        print("could not run:", err); write(a.run_dir, turns, checks, err); _bar(a, turns, checks, budget, beats_played, err[:300], False); sys.exit(2)
     except live_compare.BudgetExceeded as e:  # ORW-109: the cap is a clean stop, not a crash: score what was played, report CAPPED with the spend so far
+        disarm_wall_clock()
         score(turns, checks, check, a.turn_limit_secs); live_compare.apply_comparison(turns, check)
         write(a.run_dir, turns, checks, None); _bar(a, turns, checks, budget, beats_played, None, True)
         print(f"CAPPED: {e}"); sys.exit(4)
     except Exception as e:  # noqa: BLE001
+        disarm_wall_clock()
         print("could not run:", repr(e)[:300]); write(a.run_dir, turns, checks, str(e)); _bar(a, turns, checks, budget, beats_played, str(e)[:300], False); sys.exit(2)
+    disarm_wall_clock()
 
     score(turns, checks, check, a.turn_limit_secs)
     live_compare.apply_comparison(turns, check)   # ORW-109: engine truth vs the narration, the stall rule, the livelock rule
