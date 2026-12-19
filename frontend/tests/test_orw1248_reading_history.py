@@ -56,3 +56,14 @@ def test_the_reading_call_sees_the_earlier_messages_then_the_last_reply():
     body = [m["content"] for m in msgs[1:-1]]
     assert body == ["I want the four of us to stick together.", "They agree firmly."]
     assert "So, agreed?" in msgs[-1]["content"]
+
+
+def test_the_context_only_rule_rides_with_the_history_and_a_block_with_none_is_byte_identical():
+    rc = importlib.import_module("src.reading_call")
+    kw = dict(roster={"npc:1": "Role A"}, rooms=["kitchen"])
+    plain = rc.build_messages("hello", **kw)
+    assert plain == rc.build_messages("hello", history=None, **kw) == rc.build_messages("hello", history=[], **kw)
+    assert "earlier messages" not in plain[0]["content"].lower()  # no history, no rule: the prompt is what it was before ORW-1248
+    with_h = rc.build_messages("hello", history=[{"role": "user", "content": "before"}], **kw)
+    assert "only from the player's message" in with_h[0]["content"]
+    assert [m["content"] for m in with_h[1:-1]] == ["before"]
