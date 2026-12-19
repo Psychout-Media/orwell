@@ -120,6 +120,9 @@
   // Unlike `_chatTailActive` (set when the subscribe is merely SENT, and the re-attach guard) it is NOT set pre-ack, so a drop between "subscribe sent" and "ack" is not misread as a vanished run.
   // Cleared by the run's `done`, a `hasRun:false` ack, and the drop itself (after being remembered in `_runInFlightAtDrop`).
   var _liveRunKnown = false;
+  // ORW-1727: the chat channel is replaying a run that had already FINISHED when it subscribed (its ack: hasRun, not running). Its reply is saved, so the history
+  // paint shows it; the render layer must not paint it a second time on a live holder. Cleared by every new subscribe and every new run.
+  var _finishedReplay = false;
   // CodeRabbit fix (2026-07-17): a monotonic generation stamped on each `_onRunStarted` re-attach's
   // OWN `_subscribeChat(0)` call. `_chatTailActive` is a single shared boolean — a STALE reattach A's
   // `hasRun:false` ack can resolve AFTER a genuinely new run B has superseded it (B's own re-attach,
@@ -336,6 +339,9 @@
   function _onAck(frame) {
     var cid = frame.cid;
     var d = frame.d || {};
+    // ORW-1727: a chat subscribe's ack says whether it replays a run that had already ended (hasRun, not running). Read from the frame itself: the channel
+    // replays whatever the LATEST answered subscribe attached to, whether or not this page still waits on that request.
+    if (frame.ch === "chat" && typeof d.hasRun === "boolean") _finishedReplay = d.hasRun === true && d.running === false;
     // ORW-941: a turn ack carries the engine's current beatSeq (background write-backs move it with no edge to the page); note it (monotonic) so the next up-frame's token is fresh.
     if (cid && _pending[cid] && _pending[cid].t !== "hello" && typeof d.beatSeq === "number") _noteBeat(d.beatSeq);
     // Handshake ack (hello/bind): carries canonicalId/live/beatSeq (§2.3).
@@ -547,6 +553,7 @@
     var from = (typeof fromSeq === "number") ? fromSeq : (_highestChatSeq + 1);
     if (from < 0) from = 0;
     _chatTailActive = true;   // after a subscribe we ARE tailing this run (until its `done`)
+    _finishedReplay = false;
     return _request("subscribe", "chat", { fromSeq: from }, "subscribe");
   }
 
@@ -586,6 +593,7 @@
       // the WS analog of the SSE observer's resumeStream(id)-per-run (sessionSync.js). Fall through.
     }
     if (runId != null) _lastRunId = runId; // provisional; the subscribe ack confirms/overwrites it
+    _finishedReplay = false;              // ORW-1727: a new run is live, never a finished replay
     _highestChatSeq = -1;          // a NEW run's buffer restarts at seq 0 — replay it from the top
     _chatSubscribed = false;
     // Tell the render layer a genuinely-NEW run is beginning (reconcile-by-id already applied above, so
@@ -1317,6 +1325,7 @@
     canonicalId: function () { return _canonicalId; },
     lastBeatSeq: function () { return _beatSeq; },
     highestChatSeq: function () { return _highestChatSeq; },
+    isFinishedReplay: function () { return _finishedReplay; },   // ORW-1727: is the chat channel replaying a run that had already ended?
     lastRunId: function () { return _lastRunId; },   // #1087 reconcile-by-id (diagnostics/tests)
     // test seam: feed a frame straight through the router (no live socket).
     _handleFrame: _handleFrame,
