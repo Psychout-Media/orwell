@@ -110,7 +110,9 @@ record is deleted when a run starts and written only at its commit point). It is
 - when the disk no longer matches the record, for example after someone ran `npm` or `pip` by hand on
   the box, or edited a file inside `node_modules` or the venv (every file's path, size and modification
   time is part of the record; Python bytecode caches are not);
-- once after `orwell-update.sh` itself changes (its own text is part of the record);
+- once after the way `orwell-update.sh` installs changes: its install recipe (the lines between its
+  `>>> install-recipe` / `<<< install-recipe` markers) is part of the record, so any other edit of the
+  updater does not reinstall (ORW-1597);
 - when the record, `dist/`, `node_modules` or `frontend/.venv` is not owned by root, or is writable by
   anyone else (the ownership pass then fixes the tree, and the next update can skip again).
 

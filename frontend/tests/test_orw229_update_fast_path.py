@@ -423,7 +423,8 @@ def test_a_no_restart_run_for_update_plus_reset_skips_and_records_the_same_way(f
 
 def test_a_change_to_the_updater_itself_forces_one_full_reinstall(fbox):
     _recorded(fbox)
-    fbox.script.write_text(fbox.script.read_text() + "\n# a changed install step\n")   # what a new updater version is
+    # ORW-1597: an install step changed (a comment-only or unrelated edit no longer counts; test_orw1597_install_recipe_fp.py)
+    fbox.script.write_text(fbox.script.read_text().replace("lowprio npm run build\n", "lowprio npm run build --if-present\n", 1))
     fbox.put(fe="3")
     r, calls = _update(fbox)
     assert r.returncode == 0, _combined(r)
