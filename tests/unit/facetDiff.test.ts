@@ -118,6 +118,39 @@ describe("facetDiff — the demoted INK_RE guard, kept alive as an alarmed monit
     expect(String(warn.mock.calls[0][0])).toContain("ALARM");
   });
 
+  // ORW-1742: genesis dealt a NO-ink slot the job "tattoo artist"; every biography named the parlor, the guard
+  // dropped each one, the card kept genesis's draft and the house-entry gate held the season closed for good.
+  it("the ink TRADE named in a biography is not ink on the houseguest: the biography stands on a no-ink skeleton", () => {
+    const prior = cleanFacet();
+    for (const bio of [
+      "Runs a landmark tattoo parlor on the Gulf Coast and reads every client's tells.",
+      "A tattoo artist and shop owner who books clients months out.",
+      "Twenty years of tattooing truckers taught her patience; she apprenticed as a tattooist at nineteen.",
+      "Owns two tattoo shops and still works the tattoo chair every Saturday.",
+    ]) {
+      const res = applyClosedFacetGuard(prior, cleanFacet(), bio);
+      expect(res.dropBiography, bio).toBe(false);
+      expect(res.conflicts, bio).toEqual([]);
+    }
+  });
+
+  it("the trade mask never hides a real mark: a tattoo artist covered in ink is still ink", () => {
+    const prior = cleanFacet();
+    for (const bio of [
+      "A tattoo artist with a full sleeve of tattoos.",
+      "Runs a tattoo parlor and is heavily tattooed from neck to wrist.",
+      "Tattoo shop owner; her own ink covers both forearms.",
+    ]) {
+      expect(applyClosedFacetGuard(prior, cleanFacet(), bio).dropBiography, bio).toBe(true);
+    }
+  });
+
+  it("the canary stays quiet on a biography that only names the ink trade", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    monitorLegacyInkGuard("npc:13", cleanFacet(), cleanFacet(), "Runs a landmark tattoo parlor on the Gulf Coast.");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("ALARMS on a biography that still carries ink post-guard on a no-ink skeleton", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     monitorLegacyInkGuard("npc:9", cleanFacet(), cleanFacet(), "still mentions a full sleeve of tattoos");

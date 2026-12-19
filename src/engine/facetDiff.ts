@@ -36,10 +36,27 @@ export const RENDERED_FACET_FIELDS = [
 export const INK_RE =
   /\btattoo|\bink(?:ed)?\b|\bblackwork\b|\bbody art\b|\b(?:full|half)[- ]sleeves?(?!\s+(?:tee|t-?shirt|shirt|top|blouse|sweater|kurta)s?\b)/i;
 
+/** ORW-1742: the ink TRADE named in a biography is not a mark on the houseguest's body. A cast slot dealt
+ * no visible ink can still hold the job "tattoo artist" (the vocation corpus and the genesis writer both
+ * deal it), and every biography of that houseguest names the parlor. Scanning those words as ink dropped
+ * every biography the writer produced, the card kept genesis's draft, and the house-entry gate (all 15
+ * cards written) held the season closed for good. These phrases are masked out of the BIOGRAPHY before the
+ * ink check (never out of the facet fields); "covered in tattoos" or "a sleeve of ink" still counts. Kept
+ * IDENTICAL to the FE mirror `_INK_TRADE_RE` in `frontend/src/orwell_cast_authoring.py`. */
+export const INK_TRADE_RE =
+  /\btattoo(?:ing)?\s+(?:artist|artistry|parlou?r|shop|studio|apprentice(?:ship)?|business|chair|clients?|customers?|machines?|guns?|needles?|industry|conventions?|trade|career)s?\b|\btattooists?\b|\btattooing\b/gi;
+
+/** The biography text the ink check reads: the trade phrases above masked out. */
+export function biographyForInkCheck(bio: string): string {
+  return bio.replace(INK_TRADE_RE, " ");
+}
+
 export interface ClosedFacetDimension {
   /** Vault-free canonical name (surfaced in `conflicts` — never the authored value). */
   readonly name: string;
   readonly pattern: RegExp;
+  /** ORW-1742: how the biography is read for this dimension (default: as written). */
+  readonly biographyText?: (bio: string) => string;
   /** `physicalCharacteristics` keys this dimension's pattern is checked (and reverted) across. */
   readonly fields: readonly string[];
 }
@@ -48,7 +65,7 @@ export interface ClosedFacetDimension {
  * row here, never a new bespoke guard. Only "visible-ink" is enforced today (mirrors the FE's
  * `_CLOSED_FACET_DIMENSIONS`); the shape scales to region/vocation-family/etc. without new call sites. */
 export const CLOSED_FACET_DIMENSIONS: readonly ClosedFacetDimension[] = [
-  { name: "visible-ink", pattern: INK_RE, fields: RENDERED_FACET_FIELDS },
+  { name: "visible-ink", pattern: INK_RE, fields: RENDERED_FACET_FIELDS, biographyText: biographyForInkCheck },
 ];
 
 /** Any facet-block shape whose values this validator can pattern-match — deliberately loose (not pinned
@@ -120,7 +137,7 @@ export function applyClosedFacetGuard<T extends object>(
         }
       }
     }
-    if (authoredBiography !== undefined && dim.pattern.test(authoredBiography)) {
+    if (authoredBiography !== undefined && dim.pattern.test((dim.biographyText ?? ((b: string) => b))(authoredBiography))) {
       introduced = true;
       dropBiography = true;
     }
@@ -148,7 +165,7 @@ export function monitorLegacyInkGuard<T extends object>(
   const stillInk =
     (postGuardPhysical !== undefined
       && RENDERED_FACET_FIELDS.some((f) => INK_RE.test(fieldText(postGuardPhysical as FacetRecordLike, f))))
-    || (postGuardBiography !== undefined && INK_RE.test(postGuardBiography));
+    || (postGuardBiography !== undefined && INK_RE.test(biographyForInkCheck(postGuardBiography)));
   if (stillInk) {
     // eslint-disable-next-line no-console
     console.warn(
