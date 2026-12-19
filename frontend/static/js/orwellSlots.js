@@ -133,13 +133,21 @@
   // Per-user key, fail-closed (R5/#1416): derived FRESH per call via window.orwellUserKey — the old
   // module-load `_user` cache read dataset.user before the boot script's auth confirm could set it,
   // so it also fixes a latent stale-empty-namespace bug. null ⇒ the slot offset is not persisted.
+  // ORW-1712: the key is versioned (v2). ORW-1680 changed what a saved offset means (from the slot's own anchor, not from the window's stacked place), so an offset saved
+  // before it would be misread and the window would jump on its first load after the update. Pre-fix offsets (the unversioned key) are dropped, not misread.
+  const OFFSET_PREFIX = "orwell-slot-offset:v2:";
+  const LEGACY_OFFSET_PREFIX = "orwell-slot-offset:";
   function offsetKey(key) {
-    return (window.orwellUserKey && window.orwellUserKey("orwell-slot-offset:" + key)) || null;
+    return (window.orwellUserKey && window.orwellUserKey(OFFSET_PREFIX + key)) || null;
   }
 
   function loadOffset(key) {
     const k = offsetKey(key);
     if (!k) return null;
+    try {
+      const legacy = window.orwellUserKey(LEGACY_OFFSET_PREFIX + key);
+      if (legacy && legacy !== k) localStorage.removeItem(legacy);   // ORW-1712: a pre-fix offset is dropped once
+    } catch (_) {}
     try {
       const o = JSON.parse(localStorage.getItem(k) || "null");
       if (o && Number.isFinite(o.dx) && Number.isFinite(o.dy)) return o;
