@@ -511,6 +511,25 @@
      "kind": "talk"
     }
    ]
+  },
+  {
+   "text": "\"I am going to grab some water, back in a minute.\"",
+   "roles": [],
+   "history": [
+    {
+     "role": "user",
+     "content": "\"Role Delta, Role Echo, are we an alliance, the three of us?\""
+    },
+    {
+     "role": "assistant",
+     "content": "Role Delta and Role Echo both say yes."
+    }
+   ],
+   "acts": [
+    {
+     "kind": "move"
+    }
+   ]
   }
  ]
 }
