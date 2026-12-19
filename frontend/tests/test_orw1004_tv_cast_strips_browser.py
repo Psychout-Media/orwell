@@ -32,29 +32,56 @@ _OUTSIDE = """([box, items]) => { const b = document.querySelector(box).getBound
     return r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1; }).length; }"""
 
 
-@pytest.mark.parametrize("vw,vh,dsf", CASES)
-def test_both_cast_strips_show_every_face(fe, vw, vh, dsf):
+# ORW-1722: a face (with its name) counts as shown only when it is whole inside EVERY box that clips it: each ancestor that scrolls or hides its overflow,
+# and the screen. Comparing a face with its own row missed the TV case where the row sat below the bottom of the notice zone's scroll area.
+_CUT = """(items) => { const W = window.innerWidth, H = window.innerHeight, cut = [];
+  for (const e of document.querySelectorAll(items)) { const r = e.getBoundingClientRect();
+    const boxes = [['screen', 0, 0, W, H]];
+    for (let a = e.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a); if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      const b = a.getBoundingClientRect(); const L = b.left + a.clientLeft, T = b.top + a.clientTop;
+      boxes.push([a.id || a.className, L, T, L + a.clientWidth, T + a.clientHeight]); }
+    const by = boxes.find(([, L, T, R, B]) => r.left < L - 1 || r.top < T - 1 || r.right > R + 1 || r.bottom > B + 1);
+    if (by) cut.push((e.textContent || '').trim().slice(0, 12) + ' cut by ' + by[0]); }
+  return cut; }"""
+
+
+# the premiere welcome card is up in both cases (it stays until the player closes it); they differ in who is still to meet
+@pytest.mark.parametrize("one_met", [False, True], ids=["everyone-met", "one-met"])
+# ORW-1722: and at 175% (1920x1080 / 1.75 = 1097x617 css px), a page wider than the phone breakpoint but well under 700px tall
+@pytest.mark.parametrize("vw,vh,dsf", CASES + [(1097, 617, 1.75)])
+def test_both_cast_strips_show_every_face(fe, vw, vh, dsf, one_met):
     sync_api = pytest.importorskip("playwright.sync_api")
     with sync_api.sync_playwright() as p:
         browser = p.chromium.launch()
         try:
             page = browser.new_context(viewport={"width": vw, "height": vh}, device_scale_factor=dsf).new_page()
+            met = ["npc:1"] if one_met else [h["id"] for h in _HOUSE]
             _stub(page, "/api/orwell/state", {"started": True, "phase": "premiere", "moment": "premiere", "week": 1, "asleep": [], "player": _ME,
-                                              "house": _HOUSE, "premiere": {"met": [h["id"] for h in _HOUSE], "remaining": []}})
+                                              "house": _HOUSE, "premiere": {"met": met, "remaining": [h["id"] for h in _HOUSE if h["id"] not in met]}})
             _stub(page, "/api/orwell/status", {"started": True, "phase": "premiere", "week": 1, "nominees": []})
             _stub(page, "/api/orwell/whereabouts", {"whereabouts": {"room": "living-room", "present": _HOUSE}})
             _stub(page, "/api/orwell/roster", {"roster": [_ME] + _HOUSE})
             page.goto(fe, wait_until="domcontentloaded")
+            ready = ("document.querySelectorAll('#os-prem-strip .os-tile').length === 16"
+                     " && document.querySelectorAll('#orwell-room-strip .ors-chip').length === 15"
+                     " && !!document.getElementById('orwell-premiere-tutorial')")
             for _ in range(200):  # evaluate, not wait_for_function: the app's CSP refuses the latter's string eval
-                if page.evaluate("document.querySelectorAll('#os-prem-strip .os-tile').length === 16"
-                                 " && document.querySelectorAll('#orwell-room-strip .ors-chip').length === 15"):
+                if page.evaluate(ready):
                     break
                 page.wait_for_timeout(150)
             else:
                 raise AssertionError("the two strips never filled")
             page.add_style_tag(content="*{animation:none!important;transition:none!important}")
+            page.wait_for_timeout(300)
             for box, items in (("#os-prem-strip", "#os-prem-strip .os-tile"), ("#orwell-room-strip .ors-row", "#orwell-room-strip .ors-chip")):
                 assert page.evaluate(_OUTSIDE, [box, items]) == 0, f"{vw}x{vh}@{dsf}: faces past the edge of {box}"
+            if page.evaluate("document.getElementById('gadget-rail').getBoundingClientRect().left >= innerWidth"):
+                page.evaluate("document.getElementById('gadget-rail-open').click()")   # a narrower page keeps the side panel in a drawer: open it
+                page.wait_for_timeout(400)
+            for items in ("#os-prem-strip .os-tile", "#orwell-room-strip .ors-chip"):   # a whole chip: the face and the name under it
+                cut = page.evaluate(_CUT, items)
+                assert not cut, f"{vw}x{vh}@{dsf} one_met={one_met}, welcome card open: faces cut by a scroll area or the screen: {cut}"
             # the strips sit inside their panels, and the panel adds no sideways scroll
             assert page.evaluate(_OUTSIDE, ["#gadget-rail", "#os-prem-strip .os-tile"]) == 0
             assert page.evaluate("(() => { const b = document.getElementById('gadget-rail-body'); return b.scrollWidth - b.clientWidth; })()") <= 0

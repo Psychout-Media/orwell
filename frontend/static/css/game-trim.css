@@ -113,6 +113,14 @@ body[data-game-build] #export-doc-btn { display: none !important; }
 body[data-game-build].ow-casting-headshot-open .chat-container.welcome-active .chat-input-bar {
   margin-bottom: 12px;
 }
+/* ORW-1722: the same docking while the premiere welcome card is up over an empty chat. The chat is not empty to the eye then (the card
+   and the who-is-here strip fill the zone above the composer), and on a 720px-tall page (a TV at 150%) the 22vh lift took the room the
+   strip needs, so its faces sat cut below the bottom of the zone's scroll area. Phone width has no lift to drop. */
+@media (min-width: 769px) {
+  body[data-game-build] .chat-container.welcome-active:has(#orwell-notice-zone > #orwell-premiere-tutorial) .chat-input-bar {
+    margin-bottom: 12px;
+  }
+}
 body[data-game-build].ow-onboarding #welcome-screen .welcome-tip,
 body[data-game-build].ow-onboarding #welcome-screen .welcome-sub,
 body[data-game-build].ow-onboarding-bridge #welcome-screen .welcome-tip,
