@@ -21,7 +21,7 @@ def _branch(src, start_marker, end_marker):
 
 def test_a_keep_queued_helper_requeues_then_marks_failed_never_the_composer():
     s = _src()
-    m = re.search(r"const _keepQueuedSend = \(\) => \{(.*?)\n      \};", s, re.S)
+    m = re.search(r"const _keepQueuedSend = \(socketDown\) => \{(.*?)\n      \};", s, re.S)
     assert m, "no _keepQueuedSend helper"
     body = m.group(1)
     assert "_queuedClientMsgId" in body            # only a flushed outbox send
@@ -32,14 +32,14 @@ def test_a_keep_queued_helper_requeues_then_marks_failed_never_the_composer():
 
 def test_the_ws_catch_refusal_keeps_a_queued_line_out_of_the_composer():
     s = _src()
-    br = _branch(s, "const _keptQueued = _keepQueuedSend();", "try { await softReloadHistory(streamSessionId); } catch (_) {}")
+    br = _branch(s, "const _keptQueued = _keepQueuedSend(", "try { await softReloadHistory(streamSessionId); } catch (_) {}")
     assert "if (!_keptQueued) { try { _outboxReleaseInflightSend" in br
     assert re.search(r"if \(!_keptQueued\) \{\s*try \{\s*const msgEl = document\.getElementById\('message'\);\s*if \(msgEl\) msgEl\.value", br)
 
 
 def test_the_socket_only_refusal_keeps_a_queued_line_and_its_bubble():
     s = _src()
-    br = _branch(s, "const _keptQueuedWs = _keepQueuedSend();", "This network blocks the live connection")
+    br = _branch(s, "const _keptQueuedWs = _keepQueuedSend(", "This network blocks the live connection")
     assert br.index("if (_keptQueuedWs) return;") < br.index("_userMsgEl.remove()")
     assert br.index("if (_keptQueuedWs) return;") < br.index("msgEl.value = _finalMsgWithInject")
     assert "if (!_keptQueuedWs) { try { _outboxReleaseInflightSend" in br

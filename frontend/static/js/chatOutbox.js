@@ -482,8 +482,13 @@ export function _setOutboxDeps(deps) {
   /** #891 P0-2: re-queue a send that died at the network layer (or dead-ended) back into the durable
    *  outbox — front of the queue (it is the OLDEST turn), `needsDedupe` armed (the POST may still have
    *  reached the server), bubble kept with an honest queued tag. Idempotent per clientMsgId; capped at
-   *  _OUTBOX_MAX_RETRIES so a non-network failure misclassified once can't retry silently forever. */
-  function _requeueOutboxItem(clientMsgId, text, bubbleEl, sessionId) {
+   *  _OUTBOX_MAX_RETRIES so a non-network failure misclassified once can't retry silently forever.
+   *  ORW-1711: `opts.uncounted` re-queues WITHOUT spending a retry: the send was refused only because the live socket is down while the page
+   *  is still recovering it in the background (OrwellWs.isRecovering), so nothing left the device. The item is then HELD for the socket
+   *  (`waitSocket`, see _outboxHeldForSocket): it is not dispatched again until `orwell:ws-active` (or until the page stops recovering), so
+   *  the line never turns 'Not delivered' after a long outage, and the background recovery's own 2/5/10/20 s backoff alone paces the
+   *  connect attempts (no outbox re-dispatch loop, no reconnect storm). */
+  function _requeueOutboxItem(clientMsgId, text, bubbleEl, sessionId, opts) {
     if (!clientMsgId || typeof text !== 'string' || !text) return false;
     const ai = chatState._outboxAwaitingConfirm.findIndex((it) => it && it.clientMsgId === clientMsgId);
     let item = ai >= 0 ? chatState._outboxAwaitingConfirm.splice(ai, 1)[0] : null;
@@ -502,7 +507,9 @@ export function _setOutboxDeps(deps) {
         ts: Date.now(), retries: 0, bubbleEl: null,
       };
     }
-    item.retries = (item.retries || 0) + 1;
+    const _uncounted = !!(opts && opts.uncounted);
+    if (!_uncounted) item.retries = (item.retries || 0) + 1;
+    item.waitSocket = _uncounted; // ORW-1711: page-local (never persisted): a reload starts its own connect
     if (item.retries > _OUTBOX_MAX_RETRIES) {
       _persistOutbox(); // out of retries — hand the turn back to the normal error surface
       return false;
@@ -523,6 +530,15 @@ export function _setOutboxDeps(deps) {
     _persistOutbox();
     _armOutboxRetry();
     return true;
+  }
+
+  /** ORW-1711: an item refused only because the live socket was down waits for the socket while the page is still recovering it in the
+   *  background; once the socket is live (or the page stops recovering it) the item is eligible again through the normal flush. */
+  function _outboxHeldForSocket(it) {
+    if (!it || !it.waitSocket) return false;
+    const ws = (typeof window !== 'undefined') ? window.OrwellWs : null;
+    if (!ws || (ws.isActive && ws.isActive())) return false;
+    return !!(ws.isRecovering && ws.isRecovering());
   }
 
   /** #891: classify a send failure as NETWORK-layer (device offline / fetch never reached the server).
@@ -963,7 +979,10 @@ export function _setOutboxDeps(deps) {
       // exactly as the inline pre-session send it stands in for would have. A still-`needsDedupe`
       // item (its verification fetch failed above) is never eligible.
       const _cur = (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId()) || null;
-      const _idx = chatState._sendOutbox.findIndex((it) =>
+      // ORW-1711: a lane whose line is held for the socket (refused while the page recovers it) waits as a whole, so no later line overtakes it;
+      // `orwell:ws-active` drains it. The backoff stays armed (a held tick dispatches nothing, so it cannot loop).
+      const _laneHeld = chatState._sendOutbox.some((it) => it && (!it.sessionId || it.sessionId === _cur) && _outboxHeldForSocket(it));
+      const _idx = _laneHeld ? -1 : chatState._sendOutbox.findIndex((it) =>
         it && !it.needsDedupe && (!it.sessionId || it.sessionId === _cur));
       if (_idx === -1) { chatState._flushingOutbox = false; _armOutboxRetry(); return; }
       let item = _idx === 0 ? chatState._sendOutbox.shift() : chatState._sendOutbox.splice(_idx, 1)[0];

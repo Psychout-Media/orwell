@@ -1629,10 +1629,13 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // ORW-44 S2 (Ryne: "drop it" - WebSocket only): the game build has NO SSE send path. Make sure the socket is up first (waits out an in-flight reconnect, forces one upgrade attempt for a
       // pre-game / per-tab-pending fallback); if it cannot be, the turn is refused below with a clear message instead of silently POSTing /api/chat_stream.
       // ORW-1587: a flushed outbox send that is refused before it left the device goes back into the durable queue (retry cap, then 'Not delivered' + Retry), never into the composer.
-      const _keepQueuedSend = () => {
+      // ORW-1711: `socketDown` = refused only because the live socket is not up (nothing left the device). While the page is still recovering the socket in the background, that refusal does
+      // not spend one of the line's retries: it stays queued and goes out once on `orwell:ws-active` (the flush's at-most-once check still applies). Any other refusal counts as before.
+      const _keepQueuedSend = (socketDown) => {
         if (!_queuedClientMsgId) return false;
         try {
-          if (!_requeueOutboxItem(_clientMsgId, msg, _userMsgEl, streamSessionId)) _markSendFailedById(_clientMsgId, msg, _userMsgEl, streamSessionId);
+          const _uncounted = !!(socketDown && window.OrwellWs && window.OrwellWs.isRecovering && window.OrwellWs.isRecovering());
+          if (!_requeueOutboxItem(_clientMsgId, msg, _userMsgEl, streamSessionId, { uncounted: _uncounted })) _markSendFailedById(_clientMsgId, msg, _userMsgEl, streamSessionId);
           return true;
         } catch (_) { return false; }
       };
@@ -1724,7 +1727,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
           }
 
           // ── ORW-1587: a QUEUED line (a flushed outbox send) refused at once (the socket was not up yet after a reload) is not the player's composer text: keep it queued (capped, dedupe-armed), never bounce it into the message box. ──
-          const _keptQueued = _keepQueuedSend();
+          const _keptQueued = _keepQueuedSend(!!(err && err.code === "ws-unavailable"));
           // ── Pre-stream refusal (stale-beat / forbidden / not-bound) — release the in-flight record so a later reload can't resurrect a turn the player already saw fail. Auto-retry is the only hold — once it's a client-visible refusal, drop the durable copy. ──
           if (!_keptQueued) { try { _outboxReleaseInflightSend(_clientMsgId); } catch (_) {} }
           _wsResetRound();
@@ -1750,7 +1753,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       if (_wsOnlySend) {
         // ORW-44 S2: the live connection is down and could not be brought up. Refuse the send cleanly: nothing was sent, so give the text back, drop the optimistic bubble and say why.
         // ORW-1587: a queued line stays queued (its bubble kept); only a composer send gives its text back.
-        const _keptQueuedWs = _keepQueuedSend();
+        const _keptQueuedWs = _keepQueuedSend(true);
         if (!_keptQueuedWs) { try { _outboxReleaseInflightSend(_clientMsgId); } catch (_) {} }
         if (clearResponseTimeout) clearResponseTimeout();
         try { if (spinner) spinner.destroy(); } catch (_) {}
