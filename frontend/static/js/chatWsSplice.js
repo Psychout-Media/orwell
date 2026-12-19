@@ -206,6 +206,13 @@ export function _wsPinRound(round) {
 }
 
 export function _wsEnsureRound() {
+  // ORW-1727: a run that had already ended when this window subscribed (a window opened or reloaded within the run's buffer window) is saved, and the history
+  // paint shows its reply. An observer holder for its replay painted that reply a second time until the run's settle; if the next turn started first, the copy
+  // sat above the next reply until ITS settle removed it, and that reply moved up. Such a replay gets no observer holder: its end-of-run settle reconciles from
+  // history. The sender's own round is never touched.
+  try {
+    if (!(_wsRound && _wsRound.clientMsgId) && window.OrwellWs && window.OrwellWs.isFinishedReplay && window.OrwellWs.isFinishedReplay()) return null;
+  } catch (_) { /* no socket module: as before */ }
   if (_wsRound && _wsRound.holder && _wsRound.holder.isConnected) return _wsRound;
   const box = document.getElementById('chat-history');
   if (!box) return null;
