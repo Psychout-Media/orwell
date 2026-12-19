@@ -35,7 +35,10 @@ VOICED_TARGET = 0.95
 #: ORW-1269 (TC-0.10): the contract's targets for the measures that have a number today (decision record 0023, "How we will know it is accurate").
 REDO_MAX_RATE = 0.05          # replies written twice: under 5% of turns
 MIDTALK_TARGET = 1.0          # mid-talk departures voiced with a visible exit and a reason: 100%
-TTFW_MAX_MS = 7000            # ORW-1252: time from message to first word, no worse than the pre-contract median (about 7 seconds), read as the season's p50
+#: ORW-1252, retargeted ORW-1306 (owner record on the card, 2026-12-19): time from message to first word, read as the season's p50. Under hold-until-checked the first word the
+#: player sees IS the checked reply's one delivery (the loop stamps ``ttfw_ms`` on the first prose delta that leaves the hold), so the bound is the owners' accepted 10 to 15 s for a
+#: held, checked reply (ruling 2026-12-01), not the pre-hold ~7 s streaming median.
+TTFW_MAX_MS = 15000
 
 
 #: ORW-1299 (TC-3.11): the removal gate, per extractor: the reading leaves under this share of read turns for it to commit.
@@ -184,6 +187,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     stamps = [e["ts"] for e in rows if strict_count(e.get("ts")) is not None]
     win = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60) if (ttfw_path and stamps) else {}
     whole = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60, field="whole_ms") if (ttfw_path and stamps) else {}  # ORW-1276
+    held = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60, field="held_ms") if (ttfw_path and stamps) else {}  # ORW-1306: only rows that carry held_ms
     counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
     return {"turns": n, "unreadableRows": unreadable,
             "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
@@ -207,6 +211,10 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "moveSharesByDay": move_days,
             "ttfwSeasonP50Ms": win.get("p50"), "ttfwSeasonP95Ms": win.get("p95"), "ttfwSeasonN": win.get("n", 0),
             "wholeReplySeasonP50Ms": whole.get("p50"), "wholeReplySeasonP90Ms": whole.get("p90"), "wholeReplySeasonN": whole.get("n", 0),
+            # ORW-1306: the wait the hold-until-checked adds (first prose held -> checked reply delivered); null when no row carries it
+            "heldAddedP50Ms": held.get("p50"), "heldAddedP90Ms": held.get("p90"), "heldAddedN": held.get("n", 0),
+            # ORW-1306: structural zeros under the hold: a reply replaced on screen (a forwarded realign) and a second delivery of a held reply; both 0 in a normal run
+            "screenReplaceRealign": _sum("screen-replace:realign"), "heldSecondDelivery": _sum("held-second-delivery"),
             "oneCheckCountedByRule": dict(sorted(counted_by.items())), "oneCheckFoundByRule": dict(sorted(found_by.items())),
             "oneCheckTurnsWithResults": turns_counted, "oneCheckPauseTurns": _sum("one-check-pause"),
             "oneCheckSamples": samples}
@@ -384,14 +392,17 @@ def _stitch_gate_line(r: dict) -> str:
     exact = (rt / n) if isinstance(n, int) and not isinstance(n, bool) and n > 0 and isinstance(rt, int) and not isinstance(rt, bool) else rr  # the gate reads the unrounded share: 5 in 101 is 4.95%, under 5%
     measured = isinstance(exact, (int, float)) and not isinstance(exact, bool)
     ok_redo = measured and exact < REDO_MAX_RATE
-    return ", stitch gate (ORW-1306): sentences cut %d (target 0), replies written twice %s (target under %d%%): %s" % (
-        cut, _pct(rr), round(REDO_MAX_RATE * 100), "NOT MEASURED" if not measured else "MET" if ok_cut and ok_redo else "NOT MET")
+    return ", stitch gate (ORW-1306): sentences cut %d (target 0), replies written twice %s (target under %d%%): %s; screen replaces %d, second deliveries %d (both 0 under the hold)" % (
+        cut, _pct(rr), round(REDO_MAX_RATE * 100), "NOT MEASURED" if not measured else "MET" if ok_cut and ok_redo else "NOT MET",
+        r.get("screenReplaceRealign") or 0, r.get("heldSecondDelivery") or 0)
 
 
 def format_line(user: str, season: str, r: dict) -> str:
     """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
     whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
+    whole += (" (hold added p50 %dms p90 %dms, %d turns)" % (r["heldAddedP50Ms"], r["heldAddedP90Ms"], r.get("heldAddedN") or 0)  # ORW-1306
+              if r.get("heldAddedP50Ms") is not None else " (hold added n/a)")
     return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r) + _judge_line(r)
 
 
