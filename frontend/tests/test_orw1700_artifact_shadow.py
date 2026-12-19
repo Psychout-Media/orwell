@@ -46,7 +46,10 @@ out = args[args.index("-o") + 1] if "-o" in args else None
 fmt = (args[args.index("-w") + 1] if "-w" in args else "").replace("\\n", "\n")   # curl expands \n in -w
 url = [a for a in args if a.startswith("http")][-1]
 d = os.environ["FAKE_API"]
-route = "zip" if url.endswith("/zip") else "list" if "/actions/artifacts?" in url else "run" if "/actions/runs/" in url else "other"
+route = ("zip" if url.endswith("/zip") else "list" if "/actions/artifacts?" in url else "jobs" if "/jobs?" in url
+         else "run" if "/actions/runs/" in url else "other")
+if route == "run" and os.path.exists(os.path.join(d, "run.%s.body" % url.rsplit("/", 1)[1])):
+    route = "run.%s" % url.rsplit("/", 1)[1]   # a run body of its own for this run id
 if os.path.exists(os.path.join(d, route + ".timeout")):
     sys.exit(28)
 code = open(os.path.join(d, route + ".code")).read().strip() if os.path.exists(os.path.join(d, route + ".code")) else "200"
@@ -135,15 +138,32 @@ class Rig:
         self.list_json(digest=digest if digest is not None else "sha256:" + _sha(blob))
 
     def list_json(self, digest, name=None, artifacts=None):
-        arts = artifacts if artifacts is not None else [{"id": 77, "name": name or f"orwell-build-{self.sha}", "expired": False,
-                                                       "created_at": "2026-12-18T00:00:00Z", "digest": digest, "workflow_run": {"id": 555}}]
+        arts = artifacts if artifacts is not None else [self.artifact(77, 555, digest, name=name)]
         (self.api / "list.body").write_text(json.dumps({"total_count": len(arts), "artifacts": arts}))
 
-    def run_json(self, **over):
-        run = {"id": 555, "head_sha": self.sha, "head_branch": "main", "event": "push", "path": ".github/workflows/ci.yml",
+    def artifact(self, aid, run, digest, *, name=None, created="2026-12-18T00:00:00Z", **wr):
+        """One entry of the artifacts listing, shaped as GitHub returns it (workflow_run carries the run's sha, branch and repos)."""
+        w = {"id": run, "head_sha": self.sha, "head_branch": "main", "repository_id": 4242, "head_repository_id": 4242}
+        w.update(wr)
+        return {"id": aid, "name": name or f"orwell-build-{self.sha}", "expired": False, "created_at": created, "digest": digest,
+                "workflow_run": w}
+
+    def digest(self):
+        return "sha256:" + _sha((self.api / "zip.body").read_bytes())
+
+    def run_json(self, run_id=None, **over):
+        run = {"id": run_id or 555, "head_sha": self.sha, "head_branch": "main", "event": "push", "path": ".github/workflows/ci.yml",
                "status": "completed", "conclusion": "success"}
         run.update(over)
-        (self.api / "run.body").write_text(json.dumps(run))
+        (self.api / (f"run.{run_id}.body" if run_id else "run.body")).write_text(json.dumps(run))
+        if not run_id:
+            self.jobs_json()
+
+    def jobs_json(self, status="completed", conclusion="success", missing=False):
+        jobs = [{"id": 1, "name": "ci-gate", "status": "completed", "conclusion": "success", "run_attempt": 1}]
+        if not missing:
+            jobs.append({"id": 2, "name": "build-artifact", "status": status, "conclusion": conclusion, "run_attempt": 1})
+        (self.api / "jobs.body").write_text(json.dumps({"total_count": len(jobs), "jobs": jobs}))
 
     def repack(self, *, manifest=None, members=None, drop=()):
         """A tarball like the real one, with the manifest / members changed (and the checksum file kept consistent)."""
@@ -237,11 +257,6 @@ def _expect_not_used(rig, reason, *, alert=False, **kw):
 @pytest.mark.parametrize("case,reason", [
     ("bad-digest", "the download does not match the artifact digest"),
     ("no-digest", "the artifact has no sha256 digest"),
-    ("run-sha", "the CI run has head_sha the wrong value"),
-    ("run-branch", "the CI run has head_branch 'feature'"),
-    ("run-event", "the CI run has event 'pull_request'"),
-    ("run-workflow", "the artifact was not built by .github/workflows/ci.yml"),
-    ("run-failed", "the CI run has conclusion 'failure'"),
     ("checksum-file", "the tarball does not match its checksum file"),
     ("extra-in-zip", "the download holds other files than the tarball and its checksum"),
     ("symlink", "the tarball holds a link, device or FIFO"),
@@ -260,9 +275,6 @@ def test_an_artifact_that_fails_verification_is_not_used_and_the_box_build_stand
         rig.serve(digest="sha256:" + "0" * 64)
     elif case == "no-digest":
         rig.serve(digest="")
-    elif case.startswith("run-"):
-        rig.run_json(**{"run-sha": {"head_sha": "b" * 40}, "run-branch": {"head_branch": "feature"}, "run-event": {"event": "pull_request"},
-                        "run-workflow": {"path": ".github/workflows/other.yml"}, "run-failed": {"conclusion": "failure"}}[case])
     elif case == "checksum-file":
         rig.serve(sha_file="0" * 64 + "  x\n")
     elif case == "extra-in-zip":
@@ -308,7 +320,20 @@ def test_an_artifact_that_fails_verification_is_not_used_and_the_box_build_stand
     ("expired", "no artifact for this commit"),
     ("timeout", "the download timed out"),
     ("list-error", "cannot list the artifacts: HTTP 500 (curl rc 0)"),
-    ("pending", "its CI run has not finished"),
+    ("pending", "its build-artifact job has not finished"),
+    ("job-failed", "its build-artifact job did not succeed (failure)"),
+    ("job-missing", "its CI run has no build-artifact job"),
+    ("jobs-error", "cannot read its CI jobs: HTTP 500 (curl rc 0)"),
+    # a run that is not a push of ci.yml on main at the target is not ours: skipped, never a verification failure (these alerted before)
+    ("run-sha", "its CI run has head_sha the wrong value"),
+    ("run-branch", "its CI run has head_branch 'feature'"),
+    ("run-event", "its CI run has event 'pull_request'"),
+    ("run-workflow", "it was not built by .github/workflows/ci.yml"),
+    ("run-error", "cannot read its CI run: HTTP 500 (curl rc 0)"),
+    # artifacts of this name from other runs (a pull request, a fork, another commit) are not candidates at all
+    ("only-pr-run", "no artifact for this commit"),
+    ("only-fork", "no artifact for this commit"),
+    ("only-other-sha", "no artifact for this commit"),
     ("off", "the shadow check is off"),
 ])
 def test_an_artifact_that_cannot_be_had_is_not_used_and_never_alerts(rig, case, reason):
@@ -320,13 +345,30 @@ def test_an_artifact_that_cannot_be_had_is_not_used_and_never_alerts(rig, case, 
     elif case == "no-artifact":
         rig.list_json(digest="", artifacts=[])
     elif case == "expired":
-        rig.list_json(digest="", artifacts=[{"id": 1, "name": f"orwell-build-{rig.sha}", "expired": True, "workflow_run": {"id": 555}}])
+        rig.list_json(digest="", artifacts=[{**rig.artifact(1, 555, rig.digest()), "expired": True}])
     elif case == "timeout":
         (rig.api / "zip.timeout").write_text("")
     elif case == "list-error":
         (rig.api / "list.code").write_text("500")
     elif case == "pending":
-        rig.run_json(status="in_progress", conclusion=None)
+        rig.jobs_json(status="in_progress", conclusion=None)
+    elif case == "job-failed":
+        rig.jobs_json(conclusion="failure")
+    elif case == "job-missing":
+        rig.jobs_json(missing=True)
+    elif case == "jobs-error":
+        (rig.api / "jobs.code").write_text("500")
+    elif case == "run-error":
+        (rig.api / "run.code").write_text("500")
+    elif case.startswith("run-"):
+        rig.run_json(**{"run-sha": {"head_sha": "b" * 40}, "run-branch": {"head_branch": "feature"}, "run-event": {"event": "pull_request"},
+                        "run-workflow": {"path": ".github/workflows/other.yml"}}[case])
+    elif case == "only-pr-run":
+        rig.list_json(digest="", artifacts=[rig.artifact(78, 999, rig.digest(), head_branch="feature")])
+    elif case == "only-fork":
+        rig.list_json(digest="", artifacts=[rig.artifact(78, 999, rig.digest(), head_repository_id=9999)])
+    elif case == "only-other-sha":
+        rig.list_json(digest="", artifacts=[rig.artifact(78, 999, rig.digest(), head_sha="b" * 40)])
     elif case == "off":
         env = {"ORWELL_UPDATE_ARTIFACT_SHADOW": "0"}
     line, out = rig.run(env=env)
@@ -365,3 +407,66 @@ def test_the_updater_wires_the_shadow_check_around_the_build():
     assert ' build_artifact_fetch "$(git' in text and "|| true\nfi" in text[fetch:fetch + 200]
     # the download's temp dir is removed on every exit path
     assert 'if [[ -n "${ART_TMP:-}" ]]; then rm -rf "$ART_TMP"; fi' in _fn(text, "on_update_exit")
+
+
+# ── the two false alerts a review found in #4629, as regression cases ──────────────────────────────────────────
+
+def _verified_before(rig):
+    rig.state.mkdir(exist_ok=True)
+    (rig.state / "build-artifact-verified").write_text("x\n")
+
+
+def test_a_newer_same_name_artifact_from_another_run_does_not_hide_the_real_one(rig):
+    """The review's probe: the real artifact 77 (run 555) and a newer same-name 78 from a pull_request run (999). Before the fix 78 was
+    picked, rejected by the run check, 77 never tried, and a box that verified before raised a false ALERT."""
+    _verified_before(rig)
+    real = rig.artifact(77, 555, rig.digest())
+    spoof = {"id": 78, "name": real["name"], "expired": False, "created_at": "2026-12-18T01:00:00Z", "digest": "sha256:" + "1" * 64,
+             "workflow_run": {"id": 999}}
+    rig.list_json(digest=None, artifacts=[real, spoof])
+    rig.run_json(run_id=999, event="pull_request", head_sha="f" * 40)
+    line, out = rig.run()
+    assert line == "==> build artifact: verified and byte-identical", out
+    assert "ALERT" not in out and not rig.hook()
+    assert "/actions/artifacts/77/zip" in rig.argv_log() and "/actions/artifacts/78/" not in rig.argv_log()
+    assert "/actions/runs/999" not in rig.argv_log()
+
+
+@pytest.mark.parametrize("spoof", ["pull-request", "fork", "same-repo-dispatch"])
+def test_spoofs_of_the_name_are_skipped_and_the_real_artifact_is_verified(rig, spoof):
+    """Newer artifacts named orwell-build-<target> from: a pull_request run of a branch; a fork's pull request from its own main (same sha,
+    head_branch main, another head repository); and a same-repo run on main that is not a push of ci.yml."""
+    _verified_before(rig)
+    real = rig.artifact(77, 555, rig.digest())
+    late = "2026-12-18T02:00:00Z"
+    evil = {"pull-request": rig.artifact(78, 999, "sha256:" + "1" * 64, created=late, head_branch="feature"),
+            "fork": rig.artifact(78, 999, "sha256:" + "1" * 64, created=late, head_repository_id=9999),
+            "same-repo-dispatch": rig.artifact(78, 999, "sha256:" + "1" * 64, created=late)}[spoof]
+    rig.list_json(digest=None, artifacts=[evil, real])
+    rig.run_json(run_id=999, event="workflow_dispatch")
+    line, out = rig.run()
+    assert line == "==> build artifact: verified and byte-identical", out
+    assert "ALERT" not in out and not rig.hook()
+    assert "/actions/artifacts/78/" not in rig.argv_log()
+    # only the same-repo run on main at the target is even looked at, and the run check skips it
+    assert ("/actions/runs/999" in rig.argv_log()) == (spoof == "same-repo-dispatch")
+
+
+def test_a_run_that_failed_outside_ci_gate_still_verifies_its_artifact(rig):
+    """The review's second probe: a legitimate push run on main whose run-level conclusion is failure (a job outside ci-gate.needs failed,
+    e.g. the non-blocking a11y matrix) while its build-artifact job succeeded. Before the fix: not used + a false ALERT."""
+    _verified_before(rig)
+    rig.run_json(conclusion="failure")
+    line, out = rig.run()
+    assert line == "==> build artifact: verified and byte-identical", out
+    assert "ALERT" not in out and not rig.hook()
+
+
+def test_a_failed_build_artifact_job_is_not_used_without_an_alert(rig):
+    _verified_before(rig)
+    rig.run_json(conclusion="failure")
+    rig.jobs_json(conclusion="failure")
+    line, out = rig.run()
+    assert line == "==> build artifact: not used (its build-artifact job did not succeed (failure))", out
+    assert "ALERT" not in out and not rig.hook()
+    assert "/zip" not in rig.argv_log()   # nothing downloaded
