@@ -9,7 +9,7 @@ from src.agent_tools import GAME_TOOL_KEEP, NARRATOR_READING_OWNED_TOOLS
 OWNER = "role-owner"
 #: every kind of card the engine opens (the framing key's 4th member); each is a beat class the gate is tested for
 CARD_KINDS = ("comp-round", "nominate", "veto-use", "veto-replacement", "eviction-vote", "goodbye-message", "finale-question", "deal-offer")
-KEPT_ON_A_CARD_TURN = {"submitDecision", "runCompetition"}
+KEPT_ON_A_CARD_TURN = {"submitDecision", "runCompetition", "recordInteraction"}
 
 
 @pytest.fixture(autouse=True)
@@ -34,7 +34,7 @@ def test_a_card_turn_drops_the_reading_owned_tools_and_keeps_every_other(kind):
     rt.start_turn(OWNER)                                   # a card opens: nothing was read for this turn
     out = al._narrator_game_allowed(frozenset(GAME_TOOL_KEEP), OWNER)
     dropped = set(GAME_TOOL_KEEP) - set(out)
-    assert {"moveTo", "makeDeal", "recordInteraction"} <= dropped                # more than the advance strip: the 20-odd reading-owned tools
+    assert {"moveTo", "makeDeal"} <= dropped and "recordInteraction" not in dropped                # more than the advance strip: the 20-odd reading-owned tools
     assert dropped <= (NARRATOR_READING_OWNED_TOOLS - KEPT_ON_A_CARD_TURN)
     assert KEPT_ON_A_CARD_TURN & set(GAME_TOOL_KEEP) <= set(out)
     assert set(GAME_TOOL_KEEP) - NARRATOR_READING_OWNED_TOOLS <= set(out)   # reads and the rest never leave
