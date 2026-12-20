@@ -747,14 +747,15 @@ def draw_voiced(text):
     return bool(re.search(r"(?i)veto", text or "") and re.search(r"(?i)draw|chip|pull|playing for", text or ""))
 
 
-RECAP_CLOSER_RE = re.compile(r"\b(?:grew|grow|growing|got|get) closer\b|\bcloser to\b|\bbond(?:ed|ing)? with\b", re.I)
+# Second person only, same sentence: "closer to the door", "got closer to the truth" and a houseguest bonding with another are neutral prose, not told relationship movement.
+RECAP_CLOSER_RE = re.compile(r"\byou\b[^.!?]*?\b(?:(?:grew|grow|growing|become|became|becoming) closer\b|bond(?:ed|ing)? with\b)", re.I)
 
 
 def recap_findings(rec):
     """ORW-1559: the day recap states only what the player could see, so it never tells the player how a relationship moved. The 'Closer' section ('You grew closer to ...') was
     hidden relationship movement told as fact. Returns the recap lines (highlights / surfaced / yourDay) that carry such a phrase; no names or text are kept by the caller."""
     if not isinstance(rec, dict): return []
-    lines = [x if isinstance(x, str) else str((x or {}).get("text") or (x or {}).get("line") or x) for k in ("highlights", "surfaced", "yourDay") for x in (rec.get(k) or [])]
+    lines = [x if isinstance(x, str) else str((x.get("text") or x.get("line") or "") if isinstance(x, dict) else x or "") for k in ("highlights", "surfaced", "yourDay") for x in (rec.get(k) or [])]
     return [ln for ln in lines if RECAP_CLOSER_RE.search(ln)]
 
 
