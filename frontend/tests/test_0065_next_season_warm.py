@@ -112,7 +112,7 @@ def test_warm_next_season_write_sink_routes_to_pre_seed_next_season_profile():
     # the live record_cast_profile (which mid-season would author the running house — the wrong cast).
     sink = auth.write
     out = _loop().run_until_complete(sink({"houseguestId": "npc:1", "biography": "authored. two sentences."}))
-    assert out.get("warmed") is True
+    assert out.get("accepted") is True  # ORW-1756: the sink yields the write-back outcome the authoring loop reads
     assert len(eng.profile_calls) == 1
     assert eng.profile_calls[0]["houseguestId"] == "npc:1"
 
@@ -270,3 +270,15 @@ def test_new_season_js_fires_phase2_image_warm_at_confirm():
 def test_phase2_image_warm_is_not_fired_before_confirm():
     # The image warm must NOT be POSTed at finale day — only at the explicit next-season confirm.
     assert "/api/orwell/warm-portraits" not in _FINALE_JS
+
+
+def test_next_season_sink_surfaces_engine_refusal_reason():
+    class _Refusing:
+        async def pre_seed_next_season(self, seed=None, profile=None, user=None):
+            if profile is None:
+                return _WARM_RES
+            return {"warmed": False, "refused": "no-active-season"}
+    eng, auth = _Refusing(), _FakeAuthoring()
+    _loop().run_until_complete(P.warm_next_season("u1", engine=eng, authoring=auth))
+    out = _loop().run_until_complete(auth.write({"houseguestId": "npc:1"}))
+    assert out == {"accepted": False, "reason": "no-active-season"}

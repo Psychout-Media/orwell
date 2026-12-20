@@ -778,7 +778,14 @@ async def warm_next_season(user: Optional[str] = None, *, engine=None, authoring
     # `pre_seed_next_season(profile=…)` so it lands on the HOLDING store (NOT the live `record_cast_profile`
     # path, which mid-season would author the running house).
     async def _write_next_season(profile: dict) -> dict:
-        return await engine.pre_seed_next_season(profile=profile, user=user)
+        res = await engine.pre_seed_next_season(profile=profile, user=user)
+        # The engine wraps the write-back outcome: `{warmed, seed, house, ..., authored: {accepted, reason?}}`.
+        # The authoring loop reads the write-back result shape (`accepted` / `reason`) at the TOP level, so
+        # hand it the `authored` outcome — else every accepted write reads as "not accepted" (ORW-1756).
+        if isinstance(res, dict) and isinstance(res.get("authored"), dict):
+            return res["authored"]
+        why = (res.get("refused") if isinstance(res, dict) else None) or "no-authored-result"
+        return {"accepted": False, "reason": str(why)}
 
     authoring.kickoff_authoring(cast, user, then=_on_done, on_authored=_on_authored,
                                 write=_write_next_season, seed=seed)
