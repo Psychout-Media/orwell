@@ -404,10 +404,12 @@ def _content_free(n: int, announced: bool = True) -> str:
     return "this sentence states what the game does not support; leave it out."
 
 
+_UNANNOUNCED_WORDS = {"hoh": "who the Head of Household is", "nominees": "who the nominees are", "veto_decision": "what the veto holder decided",
+                      "evicted": "who was evicted", "competition_result": "who won the competition"}
 _ANNOUNCED_KEYS = ("hoh", "nominees", "veto_decision", "evicted", "competition_result")
 
 
-def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: int, subject: str = "") -> str:
+def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: int, subject: str = "", key: str = "") -> str:
     """ONE plain line built only from the whitelisted keys of `fact_kind` in `engine_fact` (the frame's own projection). A class with no keys (knowledge, player-voice, out-of-character)
     gets a content-free line; so does a result class whose value is not there (not announced)."""
     f = public_fact(fact_kind, engine_fact)
@@ -435,6 +437,8 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         if subject and subject in (f.get("hoh_room_open") or []):
             return f"{subject}'s HOH room is open to the house right now: it is not shut, locked or empty."
         return "show every arrival and departure the THIS TURN block lists, once, before anything else happens."
+    if not f and fact_kind == "outcome" and key in _UNANNOUNCED_WORDS:  # ORW-1737: say WHICH result is not announced, so the rewrite has something to act on
+        return f"this sentence states {_UNANNOUNCED_WORDS[key]}, which has not been announced; leave it out."
     if not f:
         return _content_free(n, announced=fact_kind != "outcome")
     if fact_kind == "presence" and "present" in f:
@@ -490,7 +494,7 @@ def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, atte
     if r.fact_kind in ("canon", "persona") and h.subject in established:
         subj = h.subject
     return Finding(r.name, r.fact_kind, h.span, h.sentence_no, h.sentence, fact, tuple(str(x) for x in h.source) + (beat,),
-                   build_correction(r.fact_kind, fact, h.sentence_no, subj), mode, int(attempt))
+                   build_correction(r.fact_kind, fact, h.sentence_no, subj, h.key), mode, int(attempt))
 
 
 async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckResult:
