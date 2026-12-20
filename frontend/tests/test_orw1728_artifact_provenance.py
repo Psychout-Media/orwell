@@ -135,9 +135,15 @@ def test_an_attestation_served_by_link_only_is_no_judgement_and_no_alert(rig):
     """Review 12-20: an attestation whose bundle is not inline (bundle null, a bundle_url instead) cannot be read here: no judgement, no false alert."""
     (rig.api / "attest.body").write_text(json.dumps({"attestations": [{"repository_id": 4242, "bundle": None, "bundle_url": "https://example.invalid/b"}]}))
     _not_used(rig, "prov-attestation-unreadable", alert=False)
+    # self-review 12-20: an entry it cannot read may be the one that holds, so beside a failed one it is still no judgement (the artifact is not
+    # used either way); any unknown shape is unread; a malformed INLINE bundle is read and failed.
     other = attestation(rig, rig.tgz, commit="2" * 40)
-    (rig.api / "attest.body").write_text(json.dumps({"attestations": [other, {"bundle": "junk"}]}))
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [other, {"bundle": None, "bundle_url": "https://example.invalid/b"}]}))
     _not_used(rig, "prov-attestation-unreadable", alert=False)
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [{"repository_id": 4242}]}))
+    _not_used(rig, "prov-attestation-unreadable", alert=False)
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [{"bundle": {"dsseEnvelope": {"payload": "%%%"}}}]}))
+    _not_used(rig, "prov-subject-mismatch", alert=True)
 
 
 def test_the_repository_is_compared_without_case(rig):
@@ -146,13 +152,20 @@ def test_the_repository_is_compared_without_case(rig):
     good = attestation(rig, rig.tgz)
     st = json.loads(base64.b64decode(good["bundle"]["dsseEnvelope"]["payload"]))
     wf = st["predicate"]["buildDefinition"]["externalParameters"]["workflow"]
+    repo_url = wf["repository"].encode()
     wf["repository"] = wf["repository"].upper().replace("HTTPS://GITHUB.COM", "https://github.com")
     good["bundle"]["dsseEnvelope"]["payload"] = base64.b64encode(json.dumps(st).encode()).decode()
     der = base64.b64decode(good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"])
-    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der.upper()).decode()
+    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der.replace(repo_url, repo_url.upper().replace(b"HTTPS://GITHUB.COM", b"https://github.com"))).decode()
     (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
     line, out = _use(rig)
     assert line == USED, out
+    # only the repository part ignores case: a certificate for another ref spelling is not this workflow
+    for other_ref in (b"refs/heads/MAIN", b"refs/heads/main2"):   # another spelling or another branch is not this workflow
+        der2 = der.replace(b"refs/heads/main", other_ref).replace(repo_url, repo_url.upper().replace(b"HTTPS://GITHUB.COM", b"https://github.com"))
+        good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der2).decode()
+        (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
+        _not_used(rig, "prov-cert-mismatch", alert=True)
 
 
 def test_the_alert_goes_out_only_on_a_box_that_verified_before(rig):
