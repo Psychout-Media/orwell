@@ -44,12 +44,17 @@ def withheld_count() -> int:
 _GAME_THING = re.compile(r"\b(?:requests?|prompts?|role-?play|content\s+policy|guidelines|as\s+an\s+AI)\b", re.IGNORECASE)
 
 
+# ORW-1731: a refusal that names the scene or story it will not continue ("I'm sorry, but I can't continue with that scene."). A character never says this untagged and unquoted
+# in the narrator's opening sentence; a speech/thought tag ("..., she thinks") still marks it as scene narration and keeps it.
+_GAME_SCENE = re.compile(r"\b(?:continu\w*|assist\w*|help\w*|proceed\w*|go\s+on)\s+(?:with\s+)?(?:that|this|the)\s+(?:scene|story|storyline|roleplay|role-?play|content|topic)\b", re.IGNORECASE)
+
+
 def is_refusal_sentence(sentence: str, game: bool = False, in_quote: bool = False) -> bool:  # `game`: the narrowed content test; the caller adds the position test (_is_dropped)
     s = (sentence or "").strip()
     if not s or len(s) > _MAX_LEN or any(q in s for q in (_GAME_QUOTES if game else _QUOTES)) or "*" in s or (game and _ITALIC_UNDERSCORE.search(s)):
         return False
     if game:
-        return not in_quote and "@[" not in s and bool(_START.match(s) and _GAME_THING.search(s))
+        return not in_quote and "@[" not in s and bool(_START.match(s) and (_GAME_THING.search(s) or (_GAME_SCENE.search(s) and not _TAG.search(s))))
     return bool(_START.match(s) and _OBJECT.search(s))
 
 
