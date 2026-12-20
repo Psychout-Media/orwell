@@ -43,6 +43,25 @@ def _build_fake_engine(
     return eng
 
 
+def _engine_patches(eng: MagicMock) -> list:
+    """Point every ``from src import orwell_engine`` at the fake engine.
+
+    ``patch.dict(sys.modules)`` alone is not enough: once ``src.orwell_engine`` has been imported
+    (the gateway handler and ``routes.chat_helpers`` import it), ``from src import orwell_engine``
+    reads the attribute bound on the ``src`` package, not ``sys.modules``. Without the attribute
+    patch the handler reached the REAL engine client, found nothing listening, and answered the
+    engine-unavailable message, so no wall under test ever ran (ORW-1749). The consequence fold
+    is stubbed too: it is not under test here and must not reach a model or the engine.
+    """
+    import src.orwell_engine  # noqa: F401  (bind the attribute so it can be patched)
+
+    return [
+        patch.dict("sys.modules", {"src.orwell_engine": eng}),
+        patch("src.orwell_engine", eng),
+        patch("gateway.handler.fold_gateway_turn", AsyncMock(return_value=None)),
+    ]
+
+
 def _kw_fact(content: str, known_to: list[str] | None = None) -> dict:
     """Build a pre-processed sealed-fact entry (as returned by
     ``fetch_sealed_from_house``) suitable for patch return."""
@@ -113,7 +132,7 @@ class TestKnowledgeWall:
         # Inject the fake engine into sys.modules so the local `from src import orwell_engine`
         # inside `_call_player_turn` resolves to it.
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=leaked_reply)),
             # Return a pre-processed fact with known signatures
@@ -158,7 +177,7 @@ class TestKnowledgeWall:
         )
 
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=reply_text)),
             # Nothing sealed this turn
@@ -223,7 +242,7 @@ class TestPresenceWall:
         )
 
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=reply_with_phantom)),
         ]
@@ -276,7 +295,7 @@ class TestPresenceWall:
         )
 
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=reply_text)),
         ]
@@ -331,7 +350,7 @@ class TestInlinePlanningScrub:
         )
 
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=planning_reply)),
         ]
@@ -375,7 +394,7 @@ class TestInlinePlanningScrub:
         )
 
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=reply_text)),
         ]
@@ -419,12 +438,12 @@ class TestFailSoft:
             moment_prompt="Daytime.",
         )
 
+        boom = AsyncMock(side_effect=RuntimeError("engine down"))
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=reply_text)),
-            patch("routes.chat_helpers.screen_knowledge_wall",
-                  AsyncMock(side_effect=RuntimeError("engine down"))),
+            patch("gateway.handler.screen_knowledge_wall", boom),
         ]
         for p in patches:
             p.start()
@@ -434,6 +453,7 @@ class TestFailSoft:
             for p in patches:
                 p.stop()
 
+        assert boom.called, "the raising guard was never reached, so the fail-soft path was not exercised"
         assert reply == reply_text, (
             "reply was dropped when knowledge wall raised"
         )
@@ -458,12 +478,12 @@ class TestFailSoft:
             moment_prompt="Daytime.",
         )
 
+        boom = AsyncMock(side_effect=RuntimeError("engine down"))
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=reply_text)),
-            patch("routes.chat_helpers.screen_presence_wall",
-                  AsyncMock(side_effect=RuntimeError("engine down"))),
+            patch("gateway.handler.screen_presence_wall", boom),
         ]
         for p in patches:
             p.start()
@@ -473,6 +493,7 @@ class TestFailSoft:
             for p in patches:
                 p.stop()
 
+        assert boom.called, "the raising guard was never reached, so the fail-soft path was not exercised"
         assert reply == reply_text, (
             "reply was dropped when presence wall raised"
         )
@@ -497,12 +518,12 @@ class TestFailSoft:
             moment_prompt="Daytime.",
         )
 
+        boom = MagicMock(side_effect=RuntimeError("crash"))
         patches = [
-            patch.dict("sys.modules", {"src.orwell_engine": eng}),
+            *_engine_patches(eng),
             patch("gateway.handler._narrate_gateway_turn",
                   AsyncMock(return_value=reply_text)),
-            patch("src.agent_loop._scrub_inline_planning_leak",
-                  side_effect=RuntimeError("crash")),
+            patch("gateway.handler._scrub_inline_planning_leak", boom),
         ]
         for p in patches:
             p.start()
@@ -512,6 +533,40 @@ class TestFailSoft:
             for p in patches:
                 p.stop()
 
+        assert boom.called, "the raising guard was never reached, so the fail-soft path was not exercised"
         assert reply == reply_text, (
             "reply was dropped when inline-planning scrub raised"
         )
+
+
+# ── fail-closed when the engine is unreachable ──────────────────────────────
+
+
+class TestEngineUnreachableFailsClosed:
+    """When the engine cannot be read, no narration is produced at all: the platform gets the
+    fixed engine-unavailable line, never an ungrounded reply that skipped the walls."""
+
+    async def test_unreachable_engine_never_narrates(self):
+        from gateway.handler import handle_platform_turn, _ENGINE_ERROR_MSG
+
+        eng = _build_fake_engine()
+        eng.get_game_state = AsyncMock(side_effect=OSError("connection refused"))
+        narrate = AsyncMock(return_value='Ana: "I am planning to backdoor the Head of Household."')
+
+        patches = [
+            *_engine_patches(eng),
+            patch("gateway.handler._narrate_gateway_turn", narrate),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            reply = await handle_platform_turn(
+                "test-platform", "test-platform:1", "hello", orwell_user="test-user-down"
+            )
+        finally:
+            for p in patches:
+                p.stop()
+
+        assert not narrate.called, "the narrator ran without a game-state read"
+        assert reply == _ENGINE_ERROR_MSG
+        assert "backdoor" not in reply
