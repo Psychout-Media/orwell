@@ -110,3 +110,26 @@ describe("ORW-886 - a played finale announces the jury vote reveal and the crown
     expect(announcementHeadline(fact!, (id) => id)).toBe(`By a vote of 1 to 1, ${b} wins the season after the last juror evicted broke the tie.`);
   });
 });
+
+describe("ORW-1768 - each reveal beat carries the running count of the ballots already read", () => {
+  it("the count follows the revealed ballots only, grows by one per beat, and differs beat to beat", { timeout: 120_000 }, () => {
+    for (const seed of [1, 886]) {
+      const reveals = playSeason(seed).calls.filter((c) => c.event?.beat === "finale-reveal");
+      expect(reveals.length).toBeGreaterThanOrEqual(4);
+      const seen = new Set<string>();
+      reveals.forEach((c, i) => {
+        const f = c.finale!;
+        const count = f.count!;
+        expect(count.ballotsRead).toBe(i + 1);
+        expect(f.reveals).toHaveLength(i + 1);
+        expect(count.toWin).toBe(Math.floor(count.jurySize / 2) + 1);
+        expect(count.perFinalist.map((t) => t.finalist.id)).toEqual(f.finalists.map((x) => x.id));
+        for (const t of count.perFinalist) expect(t.ballots).toBe(f.reveals.filter((r) => r.votedFor.id === t.finalist.id).length);
+        expect(count.perFinalist.reduce((n, t) => n + t.ballots, 0)).toBe(i + 1);
+        for (const t of count.perFinalist) expect(t.ballots).toBeLessThan(count.toWin); // a played beat is never the clinching one
+        seen.add(JSON.stringify(count));
+      });
+      expect(seen.size).toBe(reveals.length);
+    }
+  });
+});

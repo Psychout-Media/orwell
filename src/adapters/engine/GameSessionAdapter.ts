@@ -27077,13 +27077,19 @@ export class GameSessionAdapter implements GameSession {
         asking.bearing = bearingWord(grudge);
       }
     }
+    const reveals = finaleRevealOrder(f, this.traitorsFuryEnabled).slice(0, f.revealIx).map((juror) => ({
+      juror: ref(juror), votedFor: ref(f.votes![juror]!),
+    }));
     return {
       stage: f.stage,
       finalists: f.finalists.map(ref),
       asking,
-      reveals: finaleRevealOrder(f, this.traitorsFuryEnabled).slice(0, f.revealIx).map((juror) => ({
-        juror: ref(juror), votedFor: ref(f.votes![juror]!),
-      })),
+      reveals,
+      // ORW-1768: each reveal beat hands the narrator the running count too (only the ballots already read), so consecutive beats differ in the count, not just the one new ballot.
+      ...(f.stage === "reveal" ? { count: {
+        perFinalist: f.finalists.map((id) => ({ finalist: ref(id), ballots: reveals.filter((r) => r.votedFor.id === id).length })),
+        ballotsRead: reveals.length, jurySize: f.jury.length, toWin: Math.floor(f.jury.length / 2) + 1,
+      } } : {}),
       // The crowned winner is a PUBLIC fact only once the season is over — null while staging so the
       // pre-reveal winner never crosses (mirrors gameStatus/seasonRecap/AdvanceView post-finish).
       winner: this.live?.finished ? this.named(this.live.winner) : null,
