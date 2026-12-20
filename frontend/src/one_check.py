@@ -28,7 +28,7 @@ _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
 # What the player may know, per fact class: the ONLY engine_fact keys a correction or the plain line may use. Votes not yet public, alliances and deals the player is not in, agendas, private
 # reasons and who knows a secret are not here and never will be. Knowledge, player-voice and out-of-character corrections are content-free (no keys).
 WHITELIST: "dict[str, tuple[str, ...]]" = {
-    "presence": ("present",), "asleep": ("asleep_here",), "part-of-day": ("part_of_day",), "clock": ("part_of_day",), "bed": ("beds",), "count": ("present_count",),
+    "presence": ("present", "out_of_earshot"), "asleep": ("asleep_here",), "part-of-day": ("part_of_day",), "clock": ("part_of_day",), "bed": ("beds",), "count": ("present_count",),
     "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result", "no_promise"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
     "speech-clock": ("part_of_day",),  # ORW-1530: a houseguest's spoken time
@@ -326,6 +326,9 @@ def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> 
     here = _names(wh.get("present")) if "present" in wh else None
     if here is not None:
         out["present"], out["present_count"] = here, len(here)
+        far = [str(p["name"]).strip() for p in (wh.get("present") or []) if isinstance(p, dict) and p.get("outOfEarshot") is True and str(p.get("name") or "").strip()]
+        if far:  # ORW-1737: in the room, but at the far end of a big room: seen, never heard (the presence wall flags their SPEECH)
+            out["out_of_earshot"] = far
     asleep = _names(s.get("asleep")) if "asleep" in s else None
     if asleep:
         out["asleep_here"] = asleep
@@ -437,6 +440,10 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         return "show every arrival and departure the THIS TURN block lists, once, before anything else happens."
     if not f:
         return _content_free(n, announced=fact_kind != "outcome")
+    if fact_kind == "presence" and subject and subject in (f.get("out_of_earshot") or []):  # ORW-1737: the wall flagged their words, not their place
+        near = [x for x in (f.get("present") or []) if x not in f["out_of_earshot"]]
+        return (f"{subject} is at the far end of the room, out of earshot of the player: what they say cannot be heard, so leave their words out"
+                + (f" (the people here who can be heard are {_join(near)})." if near else "."))
     if fact_kind == "presence" and "present" in f:
         who = f"{subject} is not here. " if subject else ""
         if not f["present"]:
