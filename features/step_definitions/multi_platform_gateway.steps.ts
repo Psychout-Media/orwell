@@ -123,6 +123,9 @@ async def _noop(*a, **k):
 async def _ident(user, text):
     return text
 
+async def _empty(*a, **k):
+    return []  # ORW-1750: the knowledge wall's manifest reads (the one check reads them too); unanswered, the check fails closed
+
 def drive(identity, text, narration, calls):
     """One gateway turn through the real handler; every engine read and the narrator call are recorded in \`calls\`."""
     async def state(user=None, **kw):
@@ -132,6 +135,9 @@ def drive(identity, text, narration, calls):
     async def narrate(system_prompt, user_message, user):
         calls.append(("narrate", user)); return narration
     with mock.patch.object(orwell_engine, "get_game_state", state), \
+         mock.patch.object(orwell_engine, "get_game_state_polled", state), \
+         mock.patch.object(orwell_engine, "sealed_from_house", _empty), \
+         mock.patch.object(orwell_engine, "knowledge_scope_manifest", _empty), \
          mock.patch.object(orwell_engine, "get_moment_prompt", moment), \
          mock.patch.object(h, "_narrate_gateway_turn", narrate), \
          mock.patch.object(h, "fold_gateway_turn", _noop), \
@@ -303,6 +309,9 @@ async def moment(moment=None, user=None, **kw):
 async def narrate(system_prompt, user_message, user):
     calls.append(("narrate", user)); return "The room waits on you. 1. use the veto 2. keep the nominations."
 with mock.patch.object(orwell_engine, "get_game_state", state), \\
+     mock.patch.object(orwell_engine, "get_game_state_polled", state), \\
+     mock.patch.object(orwell_engine, "sealed_from_house", _empty), \\
+     mock.patch.object(orwell_engine, "knowledge_scope_manifest", _empty), \\
      mock.patch.object(orwell_engine, "get_moment_prompt", moment), \\
      mock.patch.object(orwell_engine, "submit_decision", submit_decision), \\
      mock.patch.object(orwell_engine, "advance_game", advance_game), \\
