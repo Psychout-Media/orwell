@@ -212,12 +212,16 @@ class Engine:
             self.call("noteMessage", {"messageId": f"{tag}-{n}"}); n += 1
 
     def entrances(self):
+        """Finish the premiere's staged entrances and the toast. ORW-1739: since ORW-1524 a played premiere runs on production timing: an advance never brings the next
+        arrival or the champagne circle early, it answers `held` until the game clock makes it due. So a held advance lets five game minutes pass (one message tick)
+        instead of asking again at the same minute (80 asks at one minute left the stage at 'entrances' and failed T12 on a product that was fine)."""
         self.jumps += 1
-        for _ in range(80):
+        for n in range(240):
             ent = (self.call("premiereIntros") or {}).get("entrance") or {}
             if not ent or ent.get("stage") == "done": return
-            a = self.call("advanceGame")
+            a = self.call("advanceGame") or {}
             if a.get("pending"): return
+            if a.get("held"): self.call("noteMessage", {"messageId": f"entrances-{n}"})
 
     def play_pendings_until(self, phase, tag, max_steps=40, stall_steps=None):
         """Drive the closed-set loop with the simplest legal answers until `phase` is reached (never past it).
@@ -259,6 +263,12 @@ class Engine:
                 for k in range(3): self.call("noteMessage", {"messageId": f"{tag}-{i}-due-x{k}"})
             elif h or not a.get("event"): self.sleep_through_night(f"{tag}-{i}")
         return False
+
+
+def premiere_toast_check(ent):
+    """T12 (Ryne, ORW-368): every houseguest gave their champagne toast before the premiere ended: the entrance stage is over and no toast is left. `toastRemaining`
+    exists only while the stage is 'toast', so a stage still at 'entrances' (the circle never called) shows it as None: the stage is the fact that failed."""
+    return ent.get("stage") in (None, "done") and not ent.get("toastRemaining"), f"entrance stage {ent.get('stage')!r}, toasts remaining {ent.get('toastRemaining')!r}"
 
 
 def is_schedule_hold(h):
@@ -477,7 +487,7 @@ def main():
             check("D1-day-one-not-skipped", "Day 1" in facts_clock, f"after the premiere the clock reads {facts_clock!r} (must still be Day 1: the night is the player's)")
             ent = (eng.call("premiereIntros") or {}).get("entrance") or {}
             # T12 (Ryne, ORW-368): every houseguest gives their champagne toast before the premiere ends; a short run that passes through the premiere checks it.
-            check("T12-every-toast", ent.get("stage") in (None, "done") and not ent.get("toastRemaining"), f"entrance stage {ent.get('stage')!r}, toasts remaining {ent.get('toastRemaining')!r}")
+            check("T12-every-toast", *premiere_toast_check(ent))
             check("A1-all-arrived", ent.get("insideCount") == ent.get("total") and (ent.get("total") or 0) >= 2, f"entrance {ent.get('insideCount')} of {ent.get('total')} inside at the end of the premiere")
             global CAST
             CAST = list(ent.get("arrivedNames") or [])
