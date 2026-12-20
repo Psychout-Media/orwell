@@ -287,6 +287,34 @@ def test_a_run_not_yet_listed_right_after_the_merge_does_not_end_the_wait(rig): 
     assert "ENGINE=artifact" in out and "==> waiting for the CI build" in out
 
 
+def test_the_ci_state_is_not_read_while_the_free_asset_url_may_still_answer(rig):   # ORW-1700: each state read is two of the 60 anonymous calls an hour
+    env = _late(rig, after=2)
+    env["ORWELL_ARTIFACT_FIRST_STATE_READ"] = "30"
+    line, out = _use(rig, env=env)
+    assert line.startswith("==> build artifact: used"), out
+    assert not (rig.api / "jobs.n").exists() and not (rig.api / "runs.n").exists()
+    assert "GitHub API calls this update: ci-gate 0, wait 0," in out, out
+
+
+def test_a_spent_api_limit_does_not_end_the_wait_the_free_url_keeps_being_polled(rig):   # the 20-of-36 shape: "cannot list the artifacts: HTTP 403 rate limit exhausted"
+    env = _late(rig, after=6)
+    for n in range(1, 9):
+        (rig.api / f"runs.{n}.code").write_text("403")
+        (rig.api / f"runs.{n}.body").write_text(json.dumps({"message": "API rate limit exceeded for this address"}))
+    env.update({"ORWELL_ARTIFACT_STATE_RECHECK": "1", "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "1"})   # a 1 s grace would have ended the wait
+    line, out = _use(rig, env=env)
+    assert line == "==> build artifact: used (verified; engine from the artifact, /play from the artifact)", out
+    assert "ENGINE=artifact" in out
+
+
+def test_the_update_log_counts_the_api_calls_by_phase(rig):
+    env = _late(rig, after=3)
+    env["ORWELL_ARTIFACT_STATE_RECHECK"] = "60"   # one state read (runs + jobs) = two wait calls
+    line, out = _use(rig, env=env)
+    assert line.startswith("==> build artifact: used"), out
+    assert "GitHub API calls this update: ci-gate 0, wait 2, provenance 2, fallback 0" in out, out
+
+
 def test_the_state_is_not_read_on_every_poll(rig):   # two anonymous calls every 20 s would spend the 60 an hour limit in ten minutes
     env = _late(rig, after=5)
     env["ORWELL_ARTIFACT_STATE_RECHECK"] = "60"

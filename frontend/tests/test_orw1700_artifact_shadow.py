@@ -209,14 +209,14 @@ class Rig:
     # ── one update's worth of the shadow check ──────────────────────────────────────────────────────────
     def run(self, env=None, between=""):
         text = UPDATE.read_text()
-        lib = "\n".join([_fn(text, "lowprio"), _fn(text, "ci_gate_api"), _fn(text, "ci_gate_repo"),
+        lib = "\n".join([_fn(text, "lowprio"), _fn(text, "_api_note"), _fn(text, "_api_calls_summary"), _fn(text, "ci_gate_api"), _fn(text, "ci_gate_repo"),
                          _region(text, "# ── ORW-229 — fast updates:", "# Put the tree back on $1")])
         (self.root / "lib.sh").write_text(lib + "\n")
         web = self.app / "frontend" / "web"
         full = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.root), "LANG": "C.UTF-8", "CURL_LOG": str(self.curl_log),
                 "FAKE_API": str(self.api), "ORWELL_CI_API": "https://api.example.invalid", "ORWELL_CI_REPO": "owner/repo",
                 "GIT_TOKEN": TOKEN, "ORWELL_ARTIFACT_STATE_DIR": str(self.state), "ORWELL_UPDATE_LOWPRIO": "0",
-                "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "0",   # a test that never serves the CI state must not sit out the real 60 s grace
+                "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "0", "ORWELL_ARTIFACT_FIRST_STATE_READ": "0",   # a test that never serves the CI state must not sit out the real 60 s grace
                 "GIT_CONFIG_GLOBAL": "/dev/null"}
         full.update(env or {})
         script = (f"set -euo pipefail; APP_DIR='{self.app}'; PLAY_DIR='{web}'; PLAY_DIST='{web}/dist'; PLAY_NEXT='{web}/dist.next'; "
