@@ -10294,6 +10294,7 @@ async def _stream_agent_loop_impl(
     _is_teacher_run: bool = False,
     _ledger_turn_tokens: Optional[list] = None,  # ORW-435: the public wrapper's list; the turn's sync-ledger window token is appended so the wrapper's `finally` can always close it
     _hold_arm: bool = False,  # ORW-1351: a casting turn's hold is armed by the loop itself once the finalize lands
+    season_reply_digests=None,  # ORW-1765: digests of EVERY narrator reply saved this season (chat_routes), for the exact-repeat rule; the prompt's own history is trimmed
     _hold_prose: bool = False,  # ORW-1235: the public wrapper holds this turn's prose until it is checked (nothing reaches the player early), so a failed draft is replaced whole
 ) -> AsyncGenerator[str, None]:
     """Streaming agent loop generator.
@@ -11007,7 +11008,7 @@ async def _stream_agent_loop_impl(
                 _failsoft_note("agent_loop:ooc-edge-strip", _fs_exc)
         evts: list = []
         task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=tool_events, alt_state=_pre_bed_state,
-                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts) if _oc_owns_pd else None, tail=_oc_tail, player_msg=_pv_msg, prior=_oc_prior))
+                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts) if _oc_owns_pd else None, tail=_oc_tail, player_msg=_pv_msg, prior=_oc_prior, digests=season_reply_digests))
         try:
             while not (await asyncio.wait({task}, timeout=_PD_BEAT_S))[0]:
                 yield _PD_KEEPALIVE

@@ -773,6 +773,18 @@ class _HouseHoldGaveUp(Exception):
     """Raised after the terminal frames when the hold outlasted the wait, so the producer ends without running the turn."""
 
 
+def season_reply_digests_of(sess, game_active: bool):
+    """ORW-1765: digests of every narrator reply saved this season (the prompt's history is trimmed; the stored rows are not). None off a game turn or when the rows can't be read."""
+    if not game_active:
+        return None
+    try:
+        from src.one_check_turn import season_reply_digests
+        return season_reply_digests(sess.get_context_messages(current_season_only=True))
+    except Exception as e:  # failsoft-ok: no history, no repeat finding
+        logger.debug("ORW-1765: season reply digests unavailable: %s", e)
+        return None
+
+
 def season_player_words(sess, game_active: bool) -> Optional[str]:
     """ORW-1214: on a game turn, every word the player typed this season, the casting interview included (the narrator's window
     drops it), for the ORW-476 gender heal. None off a game turn or when the history can't be read (the heal then does nothing)."""
@@ -1968,6 +1980,7 @@ def setup_chat_routes(
                         workspace=workspace or None,
                         plan_mode=plan_mode,
                         approved_plan=approved_plan or None,
+                        season_reply_digests=season_reply_digests_of(sess, ctx.game_active),  # ORW-1765
                         season_player_words=season_player_words(sess, ctx.game_active),  # ORW-1214
                     ):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
