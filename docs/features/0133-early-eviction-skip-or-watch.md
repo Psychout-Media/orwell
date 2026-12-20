@@ -43,6 +43,7 @@ changing how NPCs are evicted or how the season is simulated.
   projection of the already-recorded ceremony beats, so nothing is narrated that is not recorded. The narrator voices it in a few lines; it never adds a result.
 - **Skip = the same fast-forward, run to the finale in one commit.** It returns the list of skipped weeks'
   digests (so a recap is one read away) and lands at the finale reveal.
+- **Both modes stop at the finale (ORW-1759).** Watch runs the weeks one at a time and, like skip, halts once the season sits at the finale: the finale is a ceremony, never fast-forwarded past a present player, so a watcher's finale plays one beat per advance (statements, questions, vote, reveals, crowning) like any other. No wording elsewhere in this spec or the `.feature` says watch runs through the finale; nothing else changed.
 - **Determinism (calibration-neutral).** The player has no decisions in either mode, so the NPC-only path draws
   **exactly the RNG it draws today**. No new rng, no new seeded state: `watch`, `skip` and the pre-feature
   behavior produce the same evictions, finalists, jury and **winner** for a seed (pinned by a test).
