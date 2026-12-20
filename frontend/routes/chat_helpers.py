@@ -5208,7 +5208,7 @@ def check_voice_repeats(user, narration: str) -> None:
         _failsoft_note("chat_helpers:check_voice_repeats:1", _fs_exc)
 
 
-async def record_post_turn_desync_check(user, narration: str, this_turn_progressed: bool = True, pre_guard_narration: str = "") -> None:
+async def record_post_turn_desync_check(user, narration: str, this_turn_progressed: bool = True, pre_guard_narration: str = "", session_id=None) -> None:
     """Post-turn layer of the desync spine: capture the AFTER signature, diff it against the
     BEFORE signature stored at the start of this turn, and when the narration asserted an outcome
     the engine never committed, stash a re-ground directive for the next turn. Fail-open — never
@@ -5243,7 +5243,7 @@ async def record_post_turn_desync_check(user, narration: str, this_turn_progress
             logger.warning("[orwell] committed ceremony beat %r was not voiced in the narration - re-grounding next turn for user=%s", _cnote["label"], user)
         check_exits_voiced(user, narration)  # ORW-1160: a departure the engine handed over that the reply did not voice
         check_offers_voiced(user, narration)  # ORW-963: an open pitch or offer not voiced within a few replies (a count only)
-        _block_use.count_turn(user, narration, _note_counter)  # ORW-1330 (TC-7.6): each served data block's items and how many the shown reply used (counts only)
+        _block_use.count_turn(user, narration, _note_counter, session_id=session_id)  # ORW-1330 (TC-7.6): each served data block's items and how many the shown reply used (counts only)
         after = await _capture_beat_signature(user)
         before = _LAST_BEAT_SIG.get(_dkey)
         if not before or not after:
@@ -12096,7 +12096,7 @@ async def apply_game_framing(
             except Exception as _fs_exc:
                 _failsoft_note("chat_helpers:apply_game_framing:2", _fs_exc)
                 pass
-            _block_use.note_served(user, gm_prompt, reset=True)  # ORW-1330: this turn's served blocks start with the moment prompt (WHAT YOU'VE LEARNED)
+            _block_use.note_served(user, gm_prompt, reset=True, session_id=session_id)  # ORW-1330: this turn's served blocks start with the moment prompt (WHAT YOU'VE LEARNED)
             _stash_producer_name(user, mp)  # #1626: the season's producer byline for the client
             _stash_hard_constraints(session_id, mp)  # #1735 (A4) / #1752: this turn's terminal HARD-CONSTRAINTS block, keyed by session
             try:  # ORW-1285 (world first S7, TC-2.8): this turn's world block, the one list of who is where, goes to the narrator as the last message
@@ -12111,7 +12111,7 @@ async def apply_game_framing(
             # feeds-down message. Stay in character with a generic, non-fabricating frame.
             logger.warning("[orwell] moment-prompt fetch failed (game live) for user=%s: %s", _gkey, e)
             gm_prompt = FALLBACK_GM_PROMPT
-            _block_use.note_served(user, None, reset=True)  # ORW-1330: nothing served from a failed moment prompt
+            _block_use.note_served(user, None, reset=True, session_id=session_id)  # ORW-1330: nothing served from a failed moment prompt
             _LAST_FRAMED_HARD_CONSTRAINTS.pop(session_id or "default", None)  # #1735/#1752: never replay a stale pin
             try:  # ORW-1285: nor a stale world block
                 from src import world_first_turn as _wft_s7x
@@ -13814,7 +13814,7 @@ async def build_chat_context(
     if _brief_kw:
         if _brief_text:
             messages = messages + [{"role": "system", "content": _brief_text}]
-            _block_use.note_served(user, _brief_text)  # ORW-1330: the brief's kept blocks, served this turn (counts only)
+            _block_use.note_served(user, _brief_text, session_id=session_id)  # ORW-1330: the brief's kept blocks, served this turn (counts only)
     if _hard_constraints:
         messages = messages + [{"role": "system", "content": _hard_constraints}]
     # ORW-1285 (world first S7, TC-2.8): this turn's world block, built by the engine from the frozen snapshot, is the LAST message: the one list of who is here, arriving, leaving, asleep and in view.

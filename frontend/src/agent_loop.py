@@ -15319,7 +15319,7 @@ async def _stream_agent_loop_impl(
             _desync_tool_names = {ev.get("tool") for ev in (tool_events or [])
                                   if isinstance(ev, dict) and ev.get("tool")}
             _desync_progressed = bool(_desync_tool_names & _PROGRESSION_TOOLS)
-            await record_post_turn_desync_check(owner, _turn_narration_full, _desync_progressed, pre_guard_narration=("\n".join(_guard_cuts.take_turn_cuts(owner)))[:(0 if _oc_on else None)])  # S3: with the check, "was it voiced" reads the shown text only, never sentences a rule cut from the draft  # ORW-1208: "was it voiced" reads what the model wrote, not only what the guards left
+            await record_post_turn_desync_check(owner, _turn_narration_full, _desync_progressed, session_id=session_id, pre_guard_narration=("\n".join(_guard_cuts.take_turn_cuts(owner)))[:(0 if _oc_on else None)])  # S3: with the check, "was it voiced" reads the shown text only, never sentences a rule cut from the draft  # ORW-1208: "was it voiced" reads what the model wrote, not only what the guards left
         except Exception as _desync_err:
             logger.warning(f"[orwell] post-turn desync check failed: {_desync_err}")
 
