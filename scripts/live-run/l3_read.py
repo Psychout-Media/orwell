@@ -28,6 +28,7 @@ MIN_READ_TURNS = 100          # a 1% gate reads nothing under about 100 read tur
 PRESENCE_WALL_MAX = 0.05      # ORW-1288 (a): check-caught unauthorised presence under 5% of turns
 REDO_MAX = 0.05               # ORW-1306 / ORW-1249: replies written twice under 5%
 HELD_MAX = 0.02               # ORW-1021: held per turn under the 2% alert
+NEWFACTS_MIN = 0.95           # ORW-1274
 VOICED_MIN = 0.95             # ORW-1273 / ORW-1286
 TTFW_P50_MAX_MS = 7000        # ORW-1246/1249/1251: first word about 7 s
 BRIDGE_P50_MAX_MS = 8000      # ORW-910: the 8 s bar on the player's wait
@@ -145,6 +146,7 @@ def ledger_gates(r: dict, rows: list) -> list[dict]:
     g.append(_gate("ORW-1270", "shown replies that contradicted a closed fact", r["contradictionsShown"] == 0 if isinstance(r["contradictionsShown"], int) else None, str(r["contradictionsShown"]), "0"))
     g.append(_gate("ORW-1272", "out-of-sync turns", r["desyncTurns"] == 0, str(r["desyncTurns"]), "0"))
     g.append(_gate("ORW-1279", "out-of-sync turns from who-is-in-the-room", r["desyncTurns"] == 0, str(r["desyncTurns"]), "0 (the ledger does not split by cause)"))
+    g.append(newfacts_gate(r))
     vr = r["voicedRate"]
     g.append(_gate("ORW-1273", "in-room engine events voiced the same turn", vr >= VOICED_MIN if isinstance(vr, (int, float)) else None, "%s of %d events" % (vr, r["voicedEventsHanded"]), ">= 95%"))
     g.append(_gate("ORW-1275", "check-caused rewrites", r["redoRate"] is not None and r["redoRate"] < REDO_MAX, _pct(r["redoRate"]), "< 5% of turns"))
@@ -491,6 +493,16 @@ def temperature_gates(path: str | None) -> list[dict]:
     return out
 
 
+def newfacts_gate(r: dict) -> dict:
+    """ORW-1274 (TC-0.15 criterion 3): the share of the new facts the shown replies introduced that the turn recorded, from the accuracy report (the recorder's classification, newfacts.jsonl);
+    "not measured" until a classifier run has covered the season's replies."""
+    sh = r.get("newFactsShare")
+    if not isinstance(sh, (int, float)) or isinstance(sh, bool):
+        return _gate("ORW-1274", "new facts the story introduced that the turn recorded", None, "not measured (no classified replies: run the new-facts classifier)", ">= 95%")
+    return _gate("ORW-1274", "new facts the story introduced that the turn recorded", sh >= NEWFACTS_MIN,
+                 "%d of %d (%s) over %d replies" % (r.get("newFactsRecorded", 0), r.get("newFactsIntroduced", 0), _pct(sh), r.get("newFactsReplies", 0)), ">= 95%")
+
+
 def tc015_gates(rows: list) -> list[dict]:
     """TC-0.15: each class's share of its recorded facts kept, against the cards' >= 95%. Only the classes the front end counts are measured, by the same counters the post-playtest readout
     uses (``canon-recorded`` / ``canon-refused`` for room details, ``scene-record:*`` for social scenes); a class nothing counts says so (n/a), never a pass."""
@@ -499,7 +511,7 @@ def tc015_gates(rows: list) -> list[dict]:
     ok, no = _counter_total(rows, "canon-recorded"), _counter_total(rows, "canon-refused")
     sm, sa, sr = _counter_total(rows, "scene-record:model"), _counter_total(rows, "scene-record:asked"), _counter_total(rows, "scene-record:recorded")
     nothing = "not counted: no ledger counter exists for this class yet"
-    return [_gate("ORW-1250", "TC-0.15 facts recorded (all classes)", None, nothing + " (the readout says the share of facts the story introduced is not listed anywhere, ORW-1274)", ">= 95%"),
+    return [_gate("ORW-1250", "TC-0.15 facts recorded (all classes)", None, nothing + " (the share of facts the story introduced that were recorded is the ORW-1274 gate)", ">= 95%"),
             share("ORW-1311", "TC-0.15 class b: room details recorded", ok, ok + no, "(tried records that were kept)"),
             _gate("ORW-1312", "TC-0.15 class c: life statements recorded", None, nothing, ">= 95%"),
             _gate("ORW-1313", "TC-0.15 class d: invitations and assurances recorded", None, nothing, ">= 95%"),

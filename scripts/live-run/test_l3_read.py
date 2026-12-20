@@ -404,3 +404,12 @@ def test_season_log_gates_count_plan_commits_photo_checks_look_rewrites_and_imag
 def test_season_log_gates_without_a_log_say_so(tmp_path):
     g = l3.season_log_gates(None, str(tmp_path))
     assert [x["status"] for x in g] == ["n/a"] * 4
+
+
+def test_the_new_facts_share_is_read_against_95_and_unclassified_says_so():  # ORW-1274
+    ok = l3.newfacts_gate({"newFactsShare": 0.96, "newFactsRecorded": 48, "newFactsIntroduced": 50, "newFactsReplies": 20})
+    assert ok["status"] == "pass" and ok["value"] == "48 of 50 (96.0%) over 20 replies" and ok["bar"] == ">= 95%"
+    low = l3.newfacts_gate({"newFactsShare": 0.67, "newFactsRecorded": 105, "newFactsIntroduced": 157, "newFactsReplies": 40})
+    assert low["status"] == "FAIL"
+    for r in ({"newFactsShare": "not measured"}, {}, {"newFactsShare": None}, {"newFactsShare": True}):
+        assert l3.newfacts_gate(r)["status"] == "n/a"
