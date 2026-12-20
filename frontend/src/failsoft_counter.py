@@ -54,6 +54,30 @@ def counts_path() -> str:
     return os.environ.get("ORWELL_FAILSOFT_FILE") or os.path.join(DATA_DIR, "failsoft.json")
 
 
+def ensure_file() -> bool:
+    """At app start: create the counts file with no sites when it is missing, so a missing file on a running box means the front end cannot write
+    there, never "nothing failed yet". An existing file is left as it is (a standby front end starting beside the live one must not wipe the live
+    counts). Logs one line, so the journal shows this logger is heard. Returns whether the file exists afterwards. Never raises."""
+    try:
+        path = counts_path()
+        if not os.path.exists(path):
+            if not os.path.isdir(os.path.dirname(path)):
+                logger.warning("[failsoft] no folder for the counts file %s; swallowed failures are logged only", os.path.basename(path))
+                return False
+            tmp = f"{path}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"since": int(_started), "sites": {}}, fh)
+            if not os.path.exists(path):
+                os.replace(tmp, path)
+            else:
+                os.remove(tmp)
+        logger.info("[failsoft] counting swallowed failures in %s", os.path.basename(path))
+        return True
+    except Exception as exc:  # noqa: BLE001 - failsoft-ok: start-up must never fail on the counts file; the line says it could not be written
+        logger.warning("[failsoft] counts file not writable (%s); swallowed failures are logged only", type(exc).__name__)
+        return False
+
+
 def _write(now: float, *, force: bool) -> None:
     """The counts to disk (site ids, numbers and exception class names only). Never raises."""
     try:

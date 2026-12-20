@@ -1201,6 +1201,11 @@ async def _startup_event():
         logger.info(_wf_line())
     except Exception:  # failsoft-ok: a log line must never block startup
         pass
+    try:  # ORW-1026: the swallowed-failure counts file exists from start, so the doctor's "no file" means the app cannot write it
+        from src.failsoft_counter import ensure_file as _failsoft_ensure_file
+        _failsoft_ensure_file()
+    except Exception:  # failsoft-ok: ensure_file never raises; the import guard keeps start-up alive regardless
+        pass
     try:  # ORW-1461: log the code that holds the event loop when any stall passes 250 ms
         from src import loop_lag_guard as _llg
         _llg.start()
