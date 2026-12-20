@@ -105,6 +105,7 @@ def test_a_card_on_eviction_night_is_answered_through_the_weeks_own_card_turn(mo
 
     import sys, types
     fake = types.ModuleType("live_week"); fake.Week = _W; fake.CARD = "() => card"
+    fake.first_name_evicted = lambda n, e: False; fake.END_OF_RUN_CARDS = ("exit-interview", "spectator-choice"); fake.card_is_stuck = lambda c, p, out: bool(c) or bool(p)
     monkeypatch.setitem(sys.modules, "live_week", fake)
     checks = []
     eng = _Eng(["eviction"])
