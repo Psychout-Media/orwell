@@ -150,10 +150,11 @@ def test_each_quote_is_matched_on_its_own_and_a_short_one_whole():
     OPEN BETWEEN (its first quote) and ALREADY USED, never a CANON detail that only contains a quote."""
     from src import block_use as bu
     used = 'Openings used: "she lifts her chin", "the room goes"'
-    assert bu.items_used([used], "And then the room goes quiet.", block="used") == 1
+    assert bu.items_used([used], "The room goes quiet.", block="used") == 1
+    assert bu.items_used([used], "And then the room goes quiet.", block="used") == 0
     assert bu.items_used([used], "She lifts the room with one look.", block="used") == 0
-    promise = 'you said (promise): "I\'m in" [broken: "changed my mind about the whole thing"]'
-    assert bu.items_used([promise], "You said I'm in, and she remembers.", block="open") == 1
+    promise = 'you said (promise): "count me in" [broken: "changed my mind about the whole thing"]'
+    assert bu.items_used([promise], "You said count me in, and she remembers.", block="open") == 1
     assert bu.items_used([promise], "You changed your mind about the whole thing.", block="open") == 0
     sign = 'the sign over the door reads "No Pets"'
     assert bu.items_used([sign], "The sign over the door still hangs crooked.", block="canon") == 1
@@ -194,3 +195,17 @@ def test_two_windows_on_one_game_keep_their_own_served_blocks():
     got_b = bu.count_turn("role-user", "Nothing about the mirror.", lambda *a: seen.append(a), session_id="window-b")
     assert got_a == {"canon": {"sent": 1, "used": 1}} and got_b == {"canon": {"sent": 1, "used": 0}}
 
+
+
+def test_short_shapes_slots_possessives_and_learned_frames():
+    """Self-review of #4765: a one-word quote never counts; a short opener counts only at a sentence edge; a name slot stands for any name; her/his are
+    "their"; a learned item's provenance frame is not a use."""
+    from src import block_use as bu
+    assert bu.items_used(['you said: "yes"'], "Yes, she says, and walks off.", block="open") == 0
+    assert bu.items_used(['Openings used: "it is"'], "Somehow it is late already.", block="used") == 0
+    assert bu.items_used(['Openings used: "it is"'], "It is late already.", block="used") == 1
+    assert bu.items_used(['Openings used: "<name> lifts their"'], "Role Alpha lifts her glass.", block="used") == 1
+    assert bu.items_used(['Worn gestures: "lifts their glass"'], "She lifts her glass again.", block="used") == 1
+    learned = 'Role Alpha: "the floater never votes with the house" (how it sounded: like a warning)'
+    assert bu.items_used([learned], "It sounded like a warning to you.", block="learned") == 0
+    assert bu.items_used([learned], "The floater never votes with the house, you remember.", block="learned") == 1

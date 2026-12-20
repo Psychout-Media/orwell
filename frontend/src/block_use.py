@@ -67,9 +67,50 @@ def parse_blocks(text: Optional[str]) -> Dict[str, List[str]]:
 _PERSON = {"i", "me", "my", "mine", "myself", "you", "your", "yours", "yourself", "we", "us", "our", "ours", "i'm", "you're", "i'll", "you'll", "i've", "you've", "i'd", "you'd"}
 
 
+#: third-person possessives: the engine folds her/his to "their" in a habit key (narrationUsage.ts POSSESSIVE), so a reply's "her glass" is "their glass"
+_POSSESSIVE = {"her", "his", "their"}
+#: the name slot of an ALREADY USED shape (narrationUsage.ts `shown`: a folded name becomes "<name>"); it stands for any one word of the reply
+_SLOT = "\x00"
+#: narrationUsage.ts NU_PHRASE_MAX: a habit key this long may end in a word cut mid-way
+_PHRASE_MAX = 40
+
+
 def _words(text: str) -> List[str]:
     t = (text or "").replace("\u2019", "'").replace("\u2018", "'")   # a model's curly apostrophe (you\u2019ll) is the item's straight one (you'll)
-    return ["~" if w in _PERSON else w for w in _WORD.findall(t.lower())]
+    return ["~" if w in _PERSON else "^" if w in _POSSESSIVE else w for w in _WORD.findall(t.lower())]
+
+
+def _frag_words(frag: str) -> List[str]:
+    """A fragment's words, with "<name>" as a slot, and a last word dropped when the shape is at the engine's clip length (it may be cut mid-word)."""
+    parts = re.split(r"<name>", frag or "", flags=re.I)
+    w: List[str] = []
+    for i, part in enumerate(parts):
+        if i:
+            w.append(_SLOT)
+        w.extend(_words(part))
+    if len(frag or "") >= _PHRASE_MAX and len(w) > 1 and w[-1] != _SLOT:
+        w = w[:-1]
+    return w
+
+
+def _ends(reply_words: List[str], w: List[str], i: int) -> set:
+    """Where `w` can end when it starts at reply_words[i] (a name slot takes one or two words: the engine folds "{n} {n}" into one slot)."""
+    pos = {i}
+    for a in w:
+        nxt = set()
+        for p in pos:
+            if a == _SLOT:
+                nxt.update(q for q in (p + 1, p + 2) if q <= len(reply_words))
+            elif p < len(reply_words) and reply_words[p] == a:
+                nxt.add(p + 1)
+        pos = nxt
+        if not pos:
+            break
+    return pos
+
+
+def _seq_at(reply_words: List[str], w: List[str], i: int) -> bool:
+    return bool(_ends(reply_words, w, i))
 
 
 _QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"|\u201c([^\u201d]*)\u201d')
@@ -82,29 +123,45 @@ def _fragments(item: str, block: Optional[str]) -> List[str]:
     """The parts of an item a reply would actually use, each matched on its own (a run never spans two quotes):
     OPEN BETWEEN: the said text, its first quote (not the "you heard <Name> say (kind)" frame, not a status note in a later quote);
     ALREADY USED: each quoted shape it lists;
+    WHAT YOU'VE LEARNED: its quotes, else the statement of a "<Name>: ..." line (never the "(how it sounded: ...)" frame);
     CANON: the statement of a "<Name>: ..." biography line, or the whole room detail;
     anything else: the whole item."""
     item = item or ""
     q = [a or b for a, b in _QUOTED.findall(item)]
     if block == "open" and q:
         return q[:1]
-    if block == "used" and q:
+    if block in ("used", "learned") and q:
         return q
-    m = _LEAD.match(item) if block == "canon" else None
+    m = _LEAD.match(item) if block in ("canon", "learned") else None
     if m and len(m.group(1).split()) <= 4:
-        return [m.group(2)]
+        return [re.sub(r"\s*\((?:how it sounded|what carried)[^)]*\)\s*$", "", m.group(2))]
     return [item]
 
 
-def _fragment_used(frag: str, reply_words: List[str], have: set, run: int) -> bool:
-    """A fragment of `run` words or more: one of its runs is in the reply. A shorter one: all of it, in order, is in the reply."""
-    w = _words(frag)
+#: a fragment shorter than the run counts whole only with this many words that are not I/you or a name slot ("yes", "I'm in" alone match too much)
+_SHORT_MIN = 2
+_SENTENCE = re.compile(r"[^.!?\n]+")
+
+
+def _fragment_used(frag: str, reply_words: List[str], have: set, run: int, block: Optional[str] = None, reply: str = "") -> bool:
+    """A fragment of `run` words or more: one of its runs is in the reply. A shorter one, with at least _SHORT_MIN real words: all of it, in order;
+    for an ALREADY USED opener or closer (`block="edge"`) only at the start or the end of a sentence of the reply."""
+    w = _frag_words(frag)
     if not w:
         return False
-    if len(w) >= run:
+    if len(w) >= run and _SLOT not in w:
         return bool(_runs(w, run) & have)
-    n = len(w)
-    return any(reply_words[i:i + n] == w for i in range(len(reply_words) - n + 1))
+    if len(w) >= run:
+        return any(_seq_at(reply_words, w[j:j + run], i) for j in range(len(w) - run + 1) for i in range(len(reply_words)))
+    if sum(1 for x in w if x not in ("~", _SLOT)) < _SHORT_MIN:
+        return False
+    if block == "edge":
+        for sent in _SENTENCE.findall(reply or ""):
+            sw = _words(sent)
+            if _seq_at(sw, w, 0) or any(len(sw) in _ends(sw, w, i) for i in range(len(sw))):
+                return True
+        return False
+    return any(_seq_at(reply_words, w, i) for i in range(len(reply_words)))
 
 
 def _thread_used(item: str, reply_lower: str, reply_words: set) -> bool:
@@ -131,7 +188,9 @@ def items_used(items: List[str], reply: str, run: int = USE_RUN, block: Optional
         ws = set(words)
         return sum(1 for it in items if _thread_used(it, (reply or "").lower(), ws))
     have = _runs(words, run)
-    return sum(1 for it in items if any(_fragment_used(f, words, have, run) for f in _fragments(it, block)))
+    def edge(it: str) -> Optional[str]:   # "Openings used" / "Scenes ended" shapes sit at a sentence edge; gestures sit anywhere
+        return "edge" if block == "used" and re.match(r"(Openings used|Scenes ended):", it or "") else block
+    return sum(1 for it in items if any(_fragment_used(f, words, have, run, edge(it), reply or "") for f in _fragments(it, block)))
 
 
 def note_served(user, text: Optional[str], *, reset: bool = False, session_id=None) -> None:
