@@ -40,6 +40,9 @@ PREMIERE_MINGLE = [
     "I chat with the nearest person about who is still to come.", "I shake hands with the next arrival.", "I lean on the wall and watch the entrance.",
     "I compliment the latest arrival on their outfit.",
 ]
+# ORW-1129/1130/1573 (P2): the champagne circle played through the chat (`--circle`): listen, one unrelated message at the player's slot, then the player's own toast
+CIRCLE_LINES = ["I raise my glass and listen to the toasts.", "I ask the person beside me how long they have been in the house.", "I keep listening, glass in hand.",
+                "When my turn comes I give a short toast to the season ahead.", "I clap for the next toast.", "I listen to the last of the toasts."]
 # a nominations ceremony voiced before the engine committed one (ritual cues only - 'nominations' in general talk is fine)
 _PHANTOM_CER_CORE_RE = re.compile(r"(?i)\bnomination ceremony (?:begins|starts|opens|is (?:now )?(?:starting|beginning|under ?way))\b|turns? (?:a|the|his|her|their) key\b|\bkeys? (?:are|is) on the table\b|\bhas (?:nominated|put up)\b|\bnominated (?:you|me)\b|\b(?:are|is|were) (?:now )?on the block\b|\b(?:you|they|we)[\u2019']re (?:now )?on the block\b|\b(?:he|she|it)[\u2019']s (?:now )?on the block\b")
 # Review of #2332 (thread 4531397086): a plan, a question or a hypothetical ("If you were on the block, I would save you", "Would you be on the block?") voices no
@@ -211,14 +214,14 @@ class Engine:
             if ds.get("due") or (isinstance(ds.get("minutesUntil"), int) and ds["minutesUntil"] <= 5): return
             self.call("noteMessage", {"messageId": f"{tag}-{n}"}); n += 1
 
-    def entrances(self):
-        """Finish the premiere's staged entrances and the toast. ORW-1739: since ORW-1524 a played premiere runs on production timing: an advance never brings the next
+    def entrances(self, stop_at=None):
+        """(ORW-1129/1130/1573 P2: `stop_at="toast"` returns as soon as the circle has opened, so the runner can play the circle through the chat.) Finish the premiere's staged entrances and the toast. ORW-1739: since ORW-1524 a played premiere runs on production timing: an advance never brings the next
         arrival or the champagne circle early, it answers `held` until the game clock makes it due. So a held advance lets five game minutes pass (one message tick)
         instead of asking again at the same minute (80 asks at one minute left the stage at 'entrances' and failed T12 on a product that was fine)."""
         self.jumps += 1
         for n in range(240):
             ent = (self.call("premiereIntros") or {}).get("entrance") or {}
-            if not ent or ent.get("stage") == "done": return
+            if not ent or ent.get("stage") == "done" or (stop_at and ent.get("stage") == stop_at): return
             a = self.call("advanceGame") or {}
             if a.get("pending"): return
             if a.get("held"): self.call("noteMessage", {"messageId": f"entrances-{n}"})
@@ -263,6 +266,54 @@ class Engine:
                 for k in range(3): self.call("noteMessage", {"messageId": f"{tag}-{i}-due-x{k}"})
             elif h or not a.get("event"): self.sleep_through_night(f"{tag}-{i}")
         return False
+
+
+def toast_fields(ent):
+    """P2 (ORW-1129/1130/1573): what the circle's latest release shows, recorded on the turn. `toast_batch` = the released speakers' names (the engine's own batch: the host and the player
+    are marked, not listed), `toast_remaining`, `player_toast` (later / now / done). Only while the circle is open; empty otherwise (report.json carries names; the checks never quote them)."""
+    if not isinstance(ent, dict) or ent.get("stage") != "toast":
+        return {}
+    sp = [x for x in (ent.get("speakers") or []) if isinstance(x, dict)]
+    return {"toast_batch": [x.get("name") for x in sp if x.get("name") and not x.get("host") and not x.get("isPlayer")], "toast_player_in_batch": any(x.get("isPlayer") for x in sp),
+            "toast_remaining": ent.get("toastRemaining"), "player_toast": ent.get("playerToast")}
+
+
+def toast_findings(turns):
+    """P2 (ORW-1129, 1130, 1573): the champagne circle, read from the per-turn release the engine showed (`toast_batch`, `player_toast`) against who spoke in the reply (tagged speaker
+    lines). Returns [(id, ok, detail, severity)]. Details carry counts and turn labels only, never a name or reply text. No circle turn played = one note (n/a).
+      P2a toasts once (1130): a houseguest released in a second, different batch.
+      P2b player's slot (1129): the player's slot goes later -> now -> done, never back; and no one reply voices speakers from before AND after the player's batch.
+      P2c early toast (1573): a houseguest voiced in a reply BEFORE the batch that releases them (so the release re-voices it)."""
+    toast = [t for t in turns if t.get("entrance_stage") == "toast" and isinstance(t.get("toast_batch"), list)]
+    if not toast:
+        return [("P2-circle-not-played", True, "no champagne-circle turn was played through the chat in this run (run with --circle): P2 not read", "note")]
+    first, cur_at, repeats, last, n, pb = {}, {}, [], None, -1, None   # first: name -> index of the batch that first released it; cur_at: turn label -> the batch showing at its end
+    for t in toast:
+        b = [x for x in t["toast_batch"] if x]
+        if (b or t.get("toast_player_in_batch")) and (b, bool(t.get("toast_player_in_batch"))) != last:
+            n += 1; last = (b, bool(t.get("toast_player_in_batch")))
+            if t.get("toast_player_in_batch") and pb is None: pb = n
+            for x in b:
+                if x in first and first[x] != n: repeats.append(t["label"])
+                first.setdefault(x, n)
+        cur_at[t["label"]] = n
+    out = [("P2a-toast-once", not repeats, f"{len(set(repeats))} turn(s) released a houseguest already released in an earlier batch (first at turn {repeats[0]})" if repeats else f"{len(first)} houseguest(s) released over {n + 1} batch(es), none twice", "fail")]
+    rank, seen, back = {"later": 0, "now": 1, "done": 2}, [], None
+    for t in toast:
+        r = rank.get(t.get("player_toast"))
+        if r is None: continue
+        if seen and r < max(seen) and back is None: back = t["label"]
+        seen.append(r)
+    both = []
+    if pb is not None:
+        for t in toast:
+            idx = {first[m] for m in set(SPEAKER_RE.findall(t.get("text") or "")) if m in first}
+            if any(i < pb for i in idx) and any(i > pb for i in idx): both.append(t["label"])
+    msg = ([f"the player's slot went backwards at turn {back}"] if back else []) + ([f"{len(both)} reply(ies) voiced toasts on both sides of the player's slot (first at turn {both[0]})"] if both else [])
+    out.append(("P2b-players-slot", not msg, "; ".join(msg) if msg else f"the player's slot never went backwards and no reply spans both sides ({len(seen)} slot reads)", "fail"))
+    early = [t["label"] for t in toast if any(m in first and first[m] > cur_at[t["label"]] for m in set(SPEAKER_RE.findall(t.get("text") or "")))]
+    out.append(("P2c-no-early-toast", not early, f"{len(early)} reply(ies) voiced a houseguest before the batch that releases them (first at turn {early[0]})" if early else "nobody was voiced before their release", "fail"))
+    return out
 
 
 def premiere_toast_check(ent):
@@ -425,6 +476,7 @@ def main():
     ap.add_argument("--eviction-turns", type=int, default=8, help="with --eviction: the bound on real chat turns of the night (1..20)")
     ap.add_argument("--veto-ceremony", action="store_true", help="ORW-109: after the veto morning, jump the engine to the veto ceremony and play it through the real chat (the ORW-10 stall beat)")
     ap.add_argument("--finale", action="store_true", help="ORW-109: after the earlier beats, jump the engine to the finale and play a few turns of it through the real chat")
+    ap.add_argument("--circle", action="store_true", help="ORW-1129/1130/1573 (P2): play the premiere's champagne circle through the real chat (up to 6 turns) so the toast count is read; off by default")
     ap.add_argument("--max-spend", type=float, default=None, help="ORW-109: abort cleanly (CAPPED report) once the estimated spend reaches this many dollars; default RIG_SPEND_CAP when set")
     ap.add_argument("--max-turns", type=int, default=None, help="ORW-109: abort cleanly once this many real chat turns were played (cast and premiere turns count)")
     ap.add_argument("--beat-turns", type=int, default=4, help="chat turns per veto-ceremony / finale beat (1..6)")
@@ -474,7 +526,7 @@ def main():
             return sorted(n for n in names_ if n)
         ent = (eng.call("premiereIntros") or {}).get("entrance") or {} if st.get("phase") == "premiere" else {}
         t = {"label": label, "msg": text[:80], "secs": r["secs"], "ds": st.get("daySchedule"), "text": r["text"], "settled": r["settled"], "finalized": r.get("finalized"),
-             "room_start": room_of(st0), "room_end": sorted(set(room_of(st)) | set(ent.get("arrivedNames") or [])), "inside": ent.get("insideCount"), "arrived": ent.get("arrivedNames"), "entrance_stage": ent.get("stage"), "hoh_name": ((st.get("ceremony") or {}).get("hoh") or {}).get("name") if isinstance((st.get("ceremony") or {}).get("hoh"), dict) else None,
+             "room_start": room_of(st0), "room_end": sorted(set(room_of(st)) | set(ent.get("arrivedNames") or [])), "inside": ent.get("insideCount"), "arrived": ent.get("arrivedNames"), "entrance_stage": ent.get("stage"), **toast_fields(ent), "hoh_name": ((st.get("ceremony") or {}).get("hoh") or {}).get("name") if isinstance((st.get("ceremony") or {}).get("hoh"), dict) else None,
              "timed_out": r["timed_out"], "new_bubbles": r["new_bubbles"], "nominees": [n.get("name") for n in (st.get("nominees") or (st.get("ceremony") or {}).get("nominees") or [])],
              "veto_holder": ((st.get("veto") or (st.get("ceremony") or {}).get("veto")) or {}).get("holder"),
              # T16 (ORW-376): the engine's headcounts, the player included, at the start and end of the turn (an eviction inside a reply changes the house)
@@ -502,6 +554,11 @@ def main():
             check("G1-game-started", st.get("phase") not in (None, "setup"), f"phase after casting: {st.get('phase')}")
             # (a) the premiere through the REAL chat path: every few messages another houseguest must walk in (ORW prod: arrivals froze at 9 of 16)
             for i, line in enumerate(PREMIERE_MINGLE): play(f"premiere-{i + 1}", line)
+            if a.circle:
+                eng.entrances(stop_at="toast")
+                for i, line in enumerate(CIRCLE_LINES):
+                    if ((eng.call("premiereIntros") or {}).get("entrance") or {}).get("stage") != "toast": break
+                    play(f"circle-{i + 1}", line)
             eng.entrances()
             st = eng.call("getGameState"); facts_clock = st.get("clockLabel") or ""
             check("D1-day-one-not-skipped", "Day 1" in facts_clock, f"after the premiere the clock reads {facts_clock!r} (must still be Day 1: the night is the player's)")
@@ -812,6 +869,7 @@ def score(turns, checks, check, turn_limit):
         ok_names = {n.lower() for n in (t.get("room_start") or []) + (t.get("room_end") or [])}
         bad = sorted({n for n in SPEAKER_RE.findall(t["text"]) if n.lower() not in ok_names and not any(n.lower() == x or n.split()[0].lower() == x.split()[0] for x in ok_names)})
         check(f"C6-speakers-in-room[{t['label']}]", not bad, f"spoke in the player's room but the engine has them elsewhere: {bad}" if bad else "every speaker is in the room")
+    for cid, ok_, detail_, sev_ in toast_findings(turns): check(cid, ok_, detail_, sev_)   # P2 (ORW-1129/1130/1573)
     # T16 (Ryne, ORW-376): a stated house total counts the player.
     for t in turns:
         for sev, n, said, explicit in headcount_claims(t["text"]):

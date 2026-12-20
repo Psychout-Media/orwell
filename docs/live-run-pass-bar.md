@@ -65,3 +65,11 @@ Written from a triage of the high-priority narrator, chat and reading cards. **N
 | ORW-109 | the schedule after every dev update, and a full-week run of record | ORW-1673 | open |
 
 Cards left out because the Coordinator or the board already answers them: ORW-1295 and ORW-1306 (blocked on ORW-1310 and on Ryne's OK).
+
+## Named checks that are coded (active)
+
+Each row is a check a run now reads from its own recorded turns, with the cards it answers. Details quote counts and turn labels only, never a name or reply text. Anything not listed here is still only an owed read (above) or a reserved id.
+
+| Id | Cards | The check | Read from |
+|----|-------|-----------|-----------|
+| P2 (P2a, P2b, P2c) | ORW-1129, ORW-1130, ORW-1573 | In the champagne circle played through the chat (`live_short.py --circle`, up to 6 turns): P2a no houseguest is released in a second, different batch; P2b the player's slot only goes later, now, done and no reply voices toasts on both sides of the player's slot; P2c no houseguest is voiced in a reply before the batch that releases them. A run that does not play the circle reads one note, "P2 not read" | per turn `toast_batch`, `player_toast`, the reply's speaker lines |
