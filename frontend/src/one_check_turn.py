@@ -175,15 +175,9 @@ def session_reply_digests(sess) -> "frozenset[str]":
     from), so a reload (fresh row objects), a delete or a regenerate (the rows are the truth) and an edit (new content) all stay right with no second store. Never raises."""
     try:
         from src.one_check_rules.repeat_reply import reply_digest
-        from core.models import current_season_rows
-        rows = current_season_rows(getattr(sess, "history", None))
-        boundary = next((i for i, m in enumerate(rows) if (m.metadata or {}).get("phase") == "game"), -1)
         out = set()
-        for i, m in enumerate(rows):
+        for m in sess.context_rows(exclude_phases={"casting"}, exclude_pre_game=True, current_season_only=True):  # the narrator's own selection, by construction
             if m.role != "assistant" or not isinstance(m.content, str):
-                continue
-            md = m.metadata or {}
-            if md.get("source") == "slash" or md.get("phase") == "casting" or (boundary >= 0 and i < boundary and md.get("phase") != "game"):
                 continue
             memo = getattr(m, "_reply_digest", None)
             if memo is None or memo[0] != m.content:
@@ -195,7 +189,8 @@ def session_reply_digests(sess) -> "frozenset[str]":
             if memo[1] is not None:
                 out.add(memo[1])
         return frozenset(out)
-    except Exception:  # failsoft-ok: no history, no repeat finding
+    except Exception as e:  # failsoft-ok: no history, no repeat finding
+        logger.debug("ORW-1765: session reply digests unavailable: %s", e)
         return frozenset()
 
 

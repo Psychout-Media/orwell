@@ -248,6 +248,15 @@ class Session:
         extractors, the background-job continuation, the session-to-session ask) gets the current season only; a
         caller that needs every stored row (a fork copies the chat by position) passes ``current_season_only=False``.
         """
+        return [m.to_dict() for m in self.context_rows(exclude_phases, exclude_pre_game, current_season_only)]
+
+    def context_rows(
+        self, exclude_phases: Optional[set] = None,
+        exclude_pre_game: bool = False,
+        current_season_only: bool = True,
+    ) -> List["ChatMessage"]:
+        """The rows `get_context_messages` hands the model (same selection, ChatMessage objects, nothing copied or serialised). ORW-1765: the one place the narrator's scope is decided, so a reader
+        that wants the rows themselves (the reply-digest memo) can never drift from the prompt's own selection."""
         phases = exclude_phases or set()
         history = self.history
         if current_season_only:
@@ -261,7 +270,7 @@ class Session:
                 if (msg.metadata or {}).get("phase") == "game":
                     boundary = i
                     break
-        result: List[Dict[str, Any]] = []
+        result: List["ChatMessage"] = []
         for i, msg in enumerate(history):
             md = msg.metadata or {}
             if md.get("source") == "slash":
@@ -272,7 +281,7 @@ class Session:
             # as live ("game"); drop everything else (stamped-casting AND unstamped pre-game).
             if exclude_pre_game and boundary >= 0 and i < boundary and md.get("phase") != "game":
                 continue
-            result.append(msg.to_dict())
+            result.append(msg)
         return result
 
     def get(self, key: str, default=None):
