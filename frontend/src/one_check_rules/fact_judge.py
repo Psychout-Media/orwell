@@ -170,7 +170,14 @@ def fact_sheet(snap: dict, *, before: Optional[dict] = None, live: Optional[dict
         vl += " · not used"
     lines.append(vl)
     lines.append("OUT OF THE HOUSE: " + (", ".join(f"{n} ({st})" for n, st in out_) or "nobody yet"))
-    lines.append("IN THE HOUSE: " + (", ".join(inside) or "unknown"))
+    lines.append(f"IN THE HOUSE ({len(inside)}): " + ", ".join(inside) if inside else "IN THE HOUSE: unknown")  # ORW-1737: the head count the narrator is given
+    comp = cer.get("competition") if isinstance(cer.get("competition"), dict) else {}
+    c_in, c_out = _names(comp.get("stillIn")), _names(comp.get("out"))
+    if c_in or c_out:  # ORW-1737: a staged competition's drops are the engine's own beats; the narrator is told them, so a narrated drop is not 'a result not announced'
+        lines.append("COMPETITION UNDER WAY: still in: " + (", ".join(c_in) or "nobody") + "; out so far: " + (", ".join(c_out) or "nobody"))
+    pod = s.get("timeOfDay")
+    if isinstance(pod, str) and pod.strip():
+        lines.append("PART OF THE DAY: " + pod.strip())
     player = s.get("player") if isinstance(s.get("player"), dict) else {}
     if _name(player):
         lines.append(f"THE PLAYER: {_name(player)}, {player.get('status') or 'active'}")
