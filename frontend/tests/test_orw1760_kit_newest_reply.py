@@ -109,5 +109,18 @@ def test_a_short_own_reply_goes_with_its_turn_and_a_rerendered_neighbour_keeps_t
     c = _turn("t-3", b["text"] + "\nThe living room fills up for the vote." + PAD)
     got = ls.own_replies([a, b, c])
     assert "2:15" not in got[2]["text"]
-    pre = ["x", "a", "L", "b", "L", "card"]
-    assert [x["txt"] for x in ls.bubbles_since(pre, [{"txt": t, "done": True} for t in ["a", "L", "b2", "L", "r"]])] == ["r"]
+    short = _turn("t-2b", "It is 2:15am, lights out.")
+    d = _turn("t-3b", short["text"] + "\nThe living room fills up for the vote." + PAD)
+    got = ls.own_replies([a, short, d])
+    assert "2:15" not in got[2]["text"], "a short reply captured alone is stripped from the start of the next turn"
+    # a recurring line among the new bubbles never swallows the reply (old bubbles captured too are stripped by content instead)
+    got = ls.bubbles_since(["x", "a", "L", "card"], [{"txt": t, "done": True} for t in ["a2", "L", "r", "L"]])
+    assert [x["txt"] for x in got] == ["r", "L"]
+
+
+def test_a_card_on_a_new_view_with_nothing_new_is_not_scored_on_the_scrollback():
+    first = "The nominees are on the block and the whole house is watching them." + PAD
+    second = "The veto meeting is called and the house files into the living room." + PAD
+    card = _turn("cer-card", first + "\n" + second, new_bubbles=27)
+    got = ls.own_replies([_turn("t-1", first), _turn("t-2", second), card])
+    assert got[2]["text"] == ""
