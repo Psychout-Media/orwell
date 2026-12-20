@@ -989,6 +989,8 @@ def cast_progress(user: Optional[str] = None, *, portraits=None) -> dict:
         out["facesRetrying"] = len(portraits.face_retry_pending(user))
     except Exception:  # failsoft-ok: observability
         pass
+    if photos_off:
+        out["photosOff"] = True  # ORW-1770: the status feed must not claim photos were taken
     out["readiness"] = _readiness(user, st, phase, authored, faces, total, written, photos_owed=not photos_off)
     return out
 

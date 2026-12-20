@@ -29,6 +29,9 @@ def test_photos_stage_is_skipped_when_images_are_off(cast, monkeypatch):
     assert out["faces"] == 0 and out["total"] == 3
     assert out["phase"] == "ready"
     assert "photos" not in out["readiness"]["pending"]
+    from src import stage_events
+    ev = stage_events.cast_stage(out)
+    assert ev["state"] == "done" and "n" not in ev
 
 
 def test_photos_stage_stays_owed_when_images_are_on(cast, monkeypatch):
