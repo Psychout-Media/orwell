@@ -47,6 +47,9 @@ SHM = "/dev/shm"
 SHM_MIN_FREE = 2 << 30        # leave the temp files on disk unless memory-backed /dev/shm has 2 GB free
 BROWSER_WORKERS = 3          # CI's fe-browser-tests: three stacks per leg (ORW-414); more starve each other
 UI_PREFIXES = ("frontend/static/", "frontend/templates/")
+# Loop-lag measures: they time what the app holds the event loop, and at -n 8 on a loaded box the GIL alone tips them over (12-20: a false red while
+# CI, at -n 4 on its own runner, stayed green). They leave the parallel lane and run alone right after it, so the pre-push red stays a real one.
+LOAD_SENSITIVE = ("tests/test_orw1493_predisplay_off_the_loop.py",)
 HARNESS = {"scripts/live-run/": "../scripts/live-run", "scripts/rehearsal-kit/": "../scripts/rehearsal-kit", "frontend/gateway/": "gateway/tests"}
 
 
@@ -147,7 +150,8 @@ def plan(changed: list[str], workers: int, all_browser: bool = False, lane=None)
     py = sys.executable or "python3"   # the interpreter that runs this script (the FE venv), never a bare python3 off PATH
     if fe_lane:
         steps.append([py, "-m", "pytest", "tests/", "-m", "not browser", "-n", str(workers), "-q", "-p", "no:cacheprovider", "--timeout=120", "-rfE",
-                      "--durations=25"])
+                      "--durations=25", *("--ignore=" + t for t in LOAD_SENSITIVE)])
+        steps.append([py, "-m", "pytest", *LOAD_SENSITIVE, "-m", "not browser", "-q", "-p", "no:cacheprovider", "--timeout=120", "-rfE"])
     if picked:
         steps.append([py, "-m", "pytest", *("tests/" + n for n in sorted(picked)), "-n", str(BROWSER_WORKERS), "--dist", "loadgroup", "-q", "-p",
                       "no:cacheprovider", "--reruns", "1", "--timeout=300", "-rfE"])
