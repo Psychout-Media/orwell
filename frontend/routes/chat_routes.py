@@ -779,7 +779,7 @@ def season_reply_digests_of(sess, game_active: bool):
         return None
     try:
         from src.one_check_turn import season_reply_digests
-        return season_reply_digests(sess.get_context_messages(current_season_only=True))
+        return season_reply_digests(sess.get_context_messages(exclude_phases={"casting"}, exclude_pre_game=True, current_season_only=True))  # the narrator's own scope: no casting turn, no slash chatter
     except Exception as e:  # failsoft-ok: no history, no repeat finding
         logger.debug("ORW-1765: season reply digests unavailable: %s", e)
         return None

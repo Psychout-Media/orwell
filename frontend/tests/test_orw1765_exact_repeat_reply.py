@@ -171,3 +171,19 @@ def test_the_digests_come_from_the_stored_rows_so_a_reload_has_them():
     from src.one_check_rules.repeat_reply import reply_digest
     assert before == after and reply_digest(REPLY) in before and len(before) == 31
     assert season_reply_digests_of(Session(id="s1765", name="n", endpoint_url="http://x", model="m", history=rows), False) is None
+
+
+def test_the_route_hands_the_season_digests_to_the_loop_and_reads_the_narrators_scope():
+    """The chat route is the only caller that supplies the digests; a dropped kwarg would leave every driver test green. Casting and slash rows are not narrator replies."""
+    import inspect
+    from core.models import ChatMessage, Session
+    from routes import chat_routes
+    from routes.chat_routes import season_reply_digests_of
+    from src.one_check_rules.repeat_reply import reply_digest
+    assert "season_reply_digests=season_reply_digests_of(sess, ctx.game_active)" in inspect.getsource(chat_routes)
+    hist = [ChatMessage(role="assistant", content=REPLY, metadata={"phase": "casting"}),
+            ChatMessage(role="user", content="go", metadata={"phase": "game"}),
+            ChatMessage(role="assistant", content=FRESH, metadata={"phase": "game"}),
+            ChatMessage(role="assistant", content=REPLY + " Extra.", metadata={"source": "slash"})]
+    d = season_reply_digests_of(Session(id="s1765r", name="n", endpoint_url="http://x", model="m", history=hist), True)
+    assert d == frozenset({reply_digest(FRESH)})
