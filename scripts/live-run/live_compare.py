@@ -152,10 +152,13 @@ FINALE_PHASES = ("finale", "final-eviction")
 
 def clock_committed(t):
     """ORW-1753: the finale is ONE beat per advance (statements, questions, votes), none of which changes the phase or opens a pending decision, so the clock is its commit.
-    True when a finale turn moved the engine clock (clock_pre_send -> clock, both read around the message itself, after any runner walk, so harness_jump never counts) by more
+    True when the engine's finale fingerprint moved (ORW-1755), or a finale turn moved the engine clock (clock_pre_send -> clock, both read around the message itself, after any runner walk, so harness_jump never counts) by more
     than a message tick. Only in the finale: elsewhere a 5-minute message tick must never excuse an event that is due and not firing (the ORW-10 shape)."""
     if t.get("phase") not in FINALE_PHASES and t.get("phase_before") not in FINALE_PHASES:
         return False
+    pre, post = t.get("finale_sig_pre"), t.get("finale_sig")
+    if pre is not None and post is not None and pre != post:
+        return True   # ORW-1755: the engine's own finale progress (stage, votes revealed, who is asking) moved: a reveal beat moves only the 5-minute tick, so the clock alone cannot see it
     a, b = abs_hours(t.get("clock_pre_send")), abs_hours(t.get("clock"))
     return a is not None and b is not None and b - a > FINALE_STEP_HOURS
 

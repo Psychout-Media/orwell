@@ -175,3 +175,25 @@ def test_run_finale_stops_at_the_cap_and_says_the_season_did_not_finish():
     assert len(lines) == 12
     detail = dict((i, d) for i, _, d in checks)["F2-finale-engine-consistent"]
     assert "cap of 12" in detail and "NOT finished" in detail
+
+
+# --- ORW-1755: the finale's own progress is the commit signal, so a run of 5-minute vote-reveal beats is not a stall ------------------------------------
+def _rev(i, n):
+    t = _fin(i, f"9:{i:02d}pm, Day 9", f"9:{i + 5:02d}pm, Day 9")
+    t.update(finale_sig_pre=["reveal", n, None, False], finale_sig=["reveal", n + 1, None, False])
+    return t
+
+
+def test_reveal_beats_that_move_only_the_message_tick_are_not_a_stall_when_the_finale_progress_moves():
+    assert _lc.detect_stall([_rev(i, i) for i in range(10, 16)]) == []
+
+
+def test_reveal_beats_with_an_unmoved_finale_signal_and_a_tick_clock_are_still_a_stall():
+    turns = [dict(_rev(i, 3), finale_sig=["reveal", 3, None, False]) for i in range(10, 15)]
+    assert [f["id"] for f in _lc.detect_stall(turns)] == ["S1-stall[finale-13]"]
+
+
+def test_the_signal_is_a_fingerprint_with_no_name_in_it():
+    import live_short as _ls
+    sig = _ls.finale_sig({"stage": "questions", "reveals": [1, 2], "asking": {"name": "Aa Bb"}, "winner": None})
+    assert sig[:2] == ["questions", 2] and "Aa" not in str(sig) and _ls.finale_sig(None) is None

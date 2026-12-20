@@ -13,7 +13,7 @@ cast names are hard-coded: whatever the cast is, the checks read it from the eng
 from __future__ import annotations
 
 import os
-import argparse, json, re, signal, sys, time, urllib.error, urllib.request
+import argparse, hashlib, json, re, signal, sys, time, urllib.error, urllib.request
 
 CAST_LINES = [
     "Hi! My name is Rowan. I read rooms before I speak, and I want to win by being liked and quietly useful.",
@@ -460,8 +460,10 @@ def main():
         budget.check()   # ORW-109: BEFORE the model-costing send: at the cap the run stops cleanly (BudgetExceeded -> a CAPPED report)
         budget.note_turn()
         st0 = eng.call("getGameState")
+        fin0 = finale_read(eng, st0)
         r = chat.send(text)
         st = eng.call("getGameState")
+        fin = finale_read(eng, st)
         def room_of(s_):
             # who the player can SEE or HEAR: the room itself plus the rooms in their sightline (a voice from the open kitchen is not a phantom), and anyone already through the premiere door
             w = (s_.get("whereabouts") or {})
@@ -480,7 +482,7 @@ def main():
         t.update({"cast": [h.get("name") for h in house if h.get("name")], "evicted": [h.get("name") for h in house if h.get("status") not in (None, "active") and h.get("name")],
                   "player": (st.get("player") or {}).get("name") if isinstance(st.get("player"), dict) else None, "engine_pending": bool(st.get("pending")),
                   "finalists": [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]})
-        t.update(engine_reads(eng, st0, st))
+        t.update(engine_reads(eng, st0, st, fin0, fin))
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
 
@@ -624,14 +626,33 @@ def clock_hour(label):
     return (int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0) + int(m.group(2)) / 60) if m else None
 
 
-def engine_reads(eng, st0, st):
+def finale_sig(view):
+    """ORW-1755: a Vault-free fingerprint of the finale's progress from the engine's own `finaleView` read: the stage, how many jury votes are revealed, and who is asking
+    (a short hash, never a name, so the report carries none). Every reveal beat moves it; a turn that committed nothing does not. None when there is no finale view."""
+    if not isinstance(view, dict):
+        return None
+    asking = (view.get("asking") or {}).get("name") if isinstance(view.get("asking"), dict) else None
+    return [view.get("stage"), len(view.get("reveals") or []), hashlib.sha1(asking.encode()).hexdigest()[:6] if asking else None, bool(view.get("winner"))]
+
+
+def finale_read(eng, st):
+    """The finale fingerprint read around a send, only while the engine is in the finale (a plain engine read, no model call); None elsewhere or on a failed read."""
+    if st.get("phase") not in ("finale", "final-eviction"):
+        return None
+    try:
+        return finale_sig(eng.call("finaleView"))
+    except Exception:  # noqa: BLE001 - the signal is an extra; the clock rule still stands without it
+        return None
+
+
+def engine_reads(eng, st0, st, fin0=None, fin=None):
     """The engine facts a chat turn is scored on, read just before the send (`st0`) and just after it (`st`). ORW-1745: the clock and the finale state both come from
     these two reads, taken AFTER any runner walk, so K1 judges only what moved inside the message. Takes (and resets) the runner's own moves since the last turn."""
     jumps = eng.jumps; eng.jumps = 0
     return {"phase": st.get("phase"), "clock": st.get("clockLabel"), "phase_before": st0.get("phase"), "part_before": (st0.get("daySchedule") or {}).get("finalHohPart"),
             "finished": st.get("finished"), "winner": st.get("winner"), "finished_before": bool(st0.get("finished") or st0.get("winner")),
             "harness_jump": jumps,
-            "clock_pre_send": st0.get("clockLabel")}  # ORW-503: the clock just before THIS message, so the runner's own moves are excused only up to here
+            "clock_pre_send": st0.get("clockLabel"), "finale_sig_pre": fin0, "finale_sig": fin}  # ORW-503: the clock just before THIS message, so the runner's own moves are excused only up to here
 
 
 FINALE_EVENT_HOURS = 2.0   # PO ruling 2026-11-01: the finale takes about two in-game hours in total (eventSpanHours("eviction"), spread over its steps, the closing step settles the rest)
