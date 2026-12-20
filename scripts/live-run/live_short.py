@@ -277,12 +277,28 @@ def is_schedule_hold(h):
     return isinstance(h, dict) and h.get("reason") == "schedule" and h.get("next") not in (None, "bedtime") and isinstance(h.get("minutesUntil"), int) and h["minutesUntil"] > 0
 
 
+def bubbles_since(pre, now):
+    """ORW-1744: the reply bubbles of a turn, from the bubble texts on screen before the send (`pre`) and the bubbles on screen now. Counting ("more bubbles than
+    before") is wrong when the screen is re-rendered: a reply stored under a NEW game week opens that week's chapter and the chat shows only that week
+    (orwellChapters.js rowsFor), so the list SHRINKS (a live finale turn showed 2 bubbles where 40 were, was never seen to arrive and was scored a 240 s timeout
+    although the reply was on screen in ~6 s). Same view (the earlier bubbles still lead the list, or only re-rendered in place): what follows them. A window
+    that dropped older bubbles: what follows the last bubble seen before. A view that no longer shows any of it (a new chapter): everything on it is new."""
+    now = list(now or [])
+    if not pre: return now
+    txt = [x["txt"] for x in now]
+    if txt[:len(pre)] == list(pre): return now[len(pre):]
+    last = next((i for i in range(len(txt) - 1, -1, -1) if txt[i] == pre[-1]), None)
+    if last is not None: return now[last + 1:]
+    if txt and txt[0] == pre[0]: return now[len(pre):]   # the same view with an earlier bubble rewritten in place
+    return now
+
+
 class Chat:
     def __init__(self, page, base):
         self.page, self.base = page, base
 
     def send(self, text, limit=240):
-        t0 = time.time(); before = len(self.page.evaluate(BUB))
+        t0 = time.time(); pre = [x["txt"] for x in self.page.evaluate(BUB)]
         self.page.fill("#message", text); self.page.wait_for_timeout(300)
         if self.page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": self.page.click(".send-btn")
         else: self.page.keyboard.press("Enter")
@@ -291,15 +307,15 @@ class Chat:
             self.page.wait_for_timeout(2000)
             bs = self.page.evaluate(BUB); sig = json.dumps([x["txt"] for x in bs])
             busy = self.page.evaluate(BUSY_JS)
-            arrived = len(bs) > before  # a reply that has not started yet (the casting finalize builds the whole season first) is not "settled"
+            arrived = bool(bubbles_since(pre, bs))  # a reply that has not started yet (the casting finalize builds the whole season first) is not "settled"
             stable = stable + 1 if (sig == prev and not busy and arrived) else 0
             prev = sig
             if stable >= 3: break
-        bs = self.page.evaluate(BUB); new = bs[before:] if len(bs) >= before else bs
+        new = bubbles_since(pre, self.page.evaluate(BUB))
         # The footer (copy / retry actions) is added when the bubble is finalized; give a late one a few more seconds before calling the bubble unfinalized.
         for _ in range(8):
             if not new or new[-1]["done"]: break
-            self.page.wait_for_timeout(2000); bs = self.page.evaluate(BUB); new = bs[before:] if len(bs) >= before else bs
+            self.page.wait_for_timeout(2000); new = bubbles_since(pre, self.page.evaluate(BUB))
         text = "\n".join(x["txt"] for x in new)
         return {"secs": round(time.time() - t0), "new_bubbles": len(new), "text": text, "settled": bool(new) and bool(text.strip()) and not self.page.evaluate(BUSY_JS),
                 "finalized": bool(new) and new[-1]["done"], "timed_out": time.time() - t0 >= limit}
