@@ -463,7 +463,8 @@ def main():
         fin0 = finale_read(eng, st0)
         r = chat.send(text)
         st = eng.call("getGameState")
-        fin = finale_read(eng, st)
+        fin_view = finale_view_read(eng, st)
+        fin = finale_sig(fin_view) if fin_view is not None else None
         def room_of(s_):
             # who the player can SEE or HEAR: the room itself plus the rooms in their sightline (a voice from the open kitchen is not a phantom), and anyone already through the premiere door
             w = (s_.get("whereabouts") or {})
@@ -483,6 +484,8 @@ def main():
                   "player": (st.get("player") or {}).get("name") if isinstance(st.get("player"), dict) else None, "engine_pending": bool(st.get("pending")),
                   "finalists": [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]})
         t.update(engine_reads(eng, st0, st, fin0, fin))
+        t["spectator"] = spectator_mode(st)  # ORW-1759: a voted-out player who watches or skips is not a finale participant
+        t["winner"] = t.get("winner") or finale_winner(fin_view)
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
 
@@ -635,6 +638,37 @@ def finale_sig(view):
     return [view.get("stage"), len(view.get("reveals") or []), hashlib.sha1(asking.encode()).hexdigest()[:6] if asking else None, bool(view.get("winner"))]
 
 
+def finale_winner(view):
+    """ORW-1759: the winner from the engine's own `finaleView` (getGameState carries no winner field, so a report's `winner` was always None). A name or a dict with one; None when not crowned."""
+    w = view.get("winner") if isinstance(view, dict) else None
+    return (w.get("name") if isinstance(w, dict) else w) or None
+
+
+def finale_view_read(eng, st):
+    """The raw finale view, read only while the engine is in the finale (a plain engine read); None elsewhere or on a failed read."""
+    if st.get("phase") not in ("finale", "final-eviction"):
+        return None
+    try:
+        return eng.call("finaleView")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def spectator_mode(st):
+    """ORW-1759: 'watch' | 'skip' when the player has been voted out and is only spectating (0133), else None. Read from the engine's player projection."""
+    p = st.get("player") if isinstance(st, dict) else None
+    m = p.get("spectator") if isinstance(p, dict) else None
+    return m if m in ("watch", "skip") else None
+
+
+def spectator_finale_turns(turns):
+    """The turns on which a spectating player was at the finale (phase finale / final-eviction / complete, before or after the message)."""
+    return [t for t in turns if t.get("spectator") and ({t.get("phase"), t.get("phase_before")} & {"finale", "final-eviction", "complete"} or t.get("finale_sig"))]
+
+
+SPECTATOR_FINALE_NOTE = "finale not played as a participant; not countable toward the three-clean-runs rule"
+
+
 def finale_read(eng, st):
     """The finale fingerprint read around a send, only while the engine is in the finale (a plain engine read, no model call); None elsewhere or on a failed read."""
     if st.get("phase") not in ("finale", "final-eviction"):
@@ -665,6 +699,9 @@ def finale_resolved_in(t):
 
 
 def score(turns, checks, check, turn_limit):
+    sp = spectator_finale_turns(turns)
+    if sp:
+        check("F0-player-is-spectator", True, f"the player was a spectator ({sp[0]['spectator']}) when the finale was played: {SPECTATOR_FINALE_NOTE}", "note")
     for t in turns:
         lab = t["label"]
         is_card = lab.endswith("-card")  # a decision-card click (live_week) is not a chat turn: no bubble and no scene is REQUIRED of it, but anything it did narrate is still scored (machinery, clocks)
@@ -848,7 +885,8 @@ def _header(run_dir, turns):
     now = datetime.datetime.now(datetime.timezone.utc); az = now - datetime.timedelta(hours=7)
     flags = health.get("flags") or {}
     on = sorted(k for k, v in flags.items() if v is True) if isinstance(flags, dict) else []
-    return [f"- Build: `{meta.get('sha', '?')}` ({meta.get('ref', 'main')}); flags on: {', '.join(on) or 'n/a'}",
+    spec = [f"- **{SPECTATOR_FINALE_NOTE}** (the player was a spectator at the finale)"] if spectator_finale_turns(turns) else []
+    return spec + [f"- Build: `{meta.get('sha', '?')}` ({meta.get('ref', 'main')}); flags on: {', '.join(on) or 'n/a'}",
             f"- When: {now:%Y-%m-%d %H:%M} UTC / {az:%H:%M} Arizona; tier: short; model: {meta.get('model', '?')}",
             f"- Spend: ${spend.get('usd_estimate', '?')} of a ${meta.get('cap', '?')} cap", ""]
 
