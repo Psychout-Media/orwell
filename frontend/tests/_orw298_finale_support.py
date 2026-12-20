@@ -210,10 +210,12 @@ def walk_to_the_end(page, stack, trace, max_iters=120):
 
 
 def check_the_reveal(trace, st):
-    """One public ballot per advance, and the winner only after the last: across the typed 'next' steps of the reveal stage, the ballot count only ever grows by exactly one."""
+    """One public ballot per advance until the crowning, and no winner before it: across the typed 'next' steps of the reveal stage, the ballot count grows by exactly one, except the advance that crowns (ORW-1766: the winner is recorded at the clinching vote and the remaining ballots are the closing tally, shown at once)."""
     steps = [t for t in trace if t[0] == "next" and t[1] == "reveal"]
     assert steps, f"no reveal-stage step was walked: {trace}"
-    for _, _, seen, now, _won in steps:
+    for _, _, seen, now, won in steps:
+        if won and now is not None and now >= seen:  # the crowning advance: the clinching ballot and the closing tally arrive with the winner
+            continue
         assert now is not None and 0 <= now - seen <= 1, f"a single advance revealed {None if now is None else now - seen} ballots (not one): {steps}"
     assert max(t[3] or 0 for t in steps) >= 2, f"the reveal never showed more than one ballot, one per advance: {steps}"
     assert (st.get("winner") or st.get("season", {}) ) is not None
