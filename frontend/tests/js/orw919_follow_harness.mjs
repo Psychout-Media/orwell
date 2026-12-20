@@ -67,6 +67,18 @@ f = createFollow(); f.noteSet(2400); f.noteGesture?.(10000);
 f.onScroll({ scrollTop: 2400, scrollHeight: 3000, clientHeight: 600 }, 10300);
 f.onScroll({ scrollTop: 0, scrollHeight: 3000, clientHeight: 600 }, 10750);
 out.aBottomScrollLeavesTheGestureFresh = !f.shouldFollow();
+// ORW-1734: a key press on a very slow page: the scroll it causes renders 1800 ms after it (past GESTURE_LATE_MS), after an event at the bottom; the key's scroll still counts as the player's
+f = createFollow(); f.noteSet(2400); f.noteGesture?.(10000, true);
+f.onScroll({ scrollTop: 2400, scrollHeight: 3000, clientHeight: 600 }, 10300);
+f.onScroll({ scrollTop: 0, scrollHeight: 3000, clientHeight: 600 }, 11800);
+out.aVerySlowKeyScrollUnpins = !f.shouldFollow();
+// a clamp with no key stays the browser's at the same lateness, and a key gesture is bounded by its cap
+f = createFollow(); f.noteSet(2400);
+f.onScroll({ scrollTop: 0, scrollHeight: 3000, clientHeight: 600 }, 11800);
+out.aLateClampWithNoKeyStaysPinned = f.shouldFollow();
+f = createFollow(); f.noteSet(2400); f.noteGesture?.(10000, true);
+f.onScroll({ scrollTop: 0, scrollHeight: 3000, clientHeight: 600 }, 10000 + (mod.KEY_GESTURE_CAP_MS ?? 8000) + 1);
+out.aKeyGestureIsBoundedByItsCap = f.shouldFollow();
 // a scroll up we never set (lastSetTop null): unpins with a gesture, not without
 f = createFollow(); f.onScroll({ scrollTop: 0, scrollHeight: 3000, clientHeight: 600 }, 1000);
 out.unknownScrollNoGestureStaysPinned = f.shouldFollow();

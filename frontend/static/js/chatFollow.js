@@ -15,6 +15,9 @@
 export const PIN_SLACK_PX = 48;
 export const GESTURE_WINDOW_MS = 500;
 export const GESTURE_LATE_MS = 1500;
+// ORW-1734: a scroll KEY's scroll can render far later than GESTURE_LATE_MS on a very slow device (1788 ms seen under 6x CPU throttle). So a key press keeps its gesture open until the first scroll event
+// away from the bottom that follows it (the scroll it caused), bounded by this long cap rather than by a longer fixed window; with no key, GESTURE_LATE_MS still applies.
+export const KEY_GESTURE_CAP_MS = 8000;
 
 const _now = () => (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
 
@@ -24,12 +27,13 @@ export function createFollow() {
   let lastGestureAt = null;   // when the player last gave scroll input (null: never)
   let pointerHeld = false;    // a pointer is pressed on the box (its scrollbar thumb, a drag)
   let gestureFresh = false;   // no scroll event has been handled since the last gesture
+  let gestureIsKey = false;   // the last gesture was a scroll key (its scroll event is rendered, not immediate)
   const gap = (box) => box.scrollHeight - box.clientHeight - box.scrollTop;
   const playerIsScrolling = (now) => {
     if (pointerHeld) return true;
     if (lastGestureAt === null) return false;
     const age = now - lastGestureAt;
-    return age <= GESTURE_WINDOW_MS || (gestureFresh && age <= GESTURE_LATE_MS);
+    return age <= GESTURE_WINDOW_MS || (gestureFresh && age <= (gestureIsKey ? KEY_GESTURE_CAP_MS : GESTURE_LATE_MS));
   };
   return {
     /** A scroll event on the history box (ours, the player's, or the browser's clamp). */
@@ -46,9 +50,9 @@ export function createFollow() {
     /** We moved the box ourselves. */
     noteSet(top) { lastSetTop = top; },
     /** The player gave scroll input (a wheel, a touch, a scroll key). */
-    noteGesture(now = _now()) { lastGestureAt = now; gestureFresh = true; },
+    noteGesture(now = _now(), isKey = false) { lastGestureAt = now; gestureFresh = true; gestureIsKey = !!isKey; },
     /** A pointer was pressed on the box (true) or released anywhere (false). Releasing still leaves the usual gesture window for the last scroll events of a drag. */
-    notePointer(down, now = _now()) { pointerHeld = !!down; lastGestureAt = now; gestureFresh = true; },
+    notePointer(down, now = _now()) { pointerHeld = !!down; lastGestureAt = now; gestureFresh = true; gestureIsKey = false; },
     /** Follow the newest content now? */
     shouldFollow() { return pinned; },
     /** A fresh start (a new session, history loaded, the player sent a message): follow again. */
