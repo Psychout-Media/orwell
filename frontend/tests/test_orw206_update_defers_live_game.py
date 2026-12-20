@@ -98,10 +98,9 @@ def test_root_owned_conf_is_read_before_data_env_only_when_safe(tmp_path):
 def test_fifo_in_place_of_data_env_does_not_hang_the_updater(tmp_path):
     fifo = tmp_path / ".env"
     os.mkfifo(fifo)
-    t0 = time.time()
     out = bash(f"update_defer_setting ORWELL_UPDATE_IDLE_MINUTES 15 1 120 '{fifo}'",
                {"ORWELL_UPDATE_ROOT_CONF": str(tmp_path / "none.conf")})
-    assert out == "15" and time.time() - t0 < 5      # a FIFO is not a regular file: skipped, never read
+    assert out == "15"      # a FIFO is not a regular file: skipped, never read; a hang would trip bash()'s own subprocess timeout
 
 
 @needs_bash
@@ -126,6 +125,11 @@ def test_root_conf_in_a_writable_directory_is_rejected(tmp_path):
 
 
 # ── the real signal: newest player message in the FE DB ──────────────────────
+def _bracket(age_s, got, t_before, t_after):
+    """The idle seconds read back must be the row's age plus only the time that really passed between writing the row and the read (timestamps are whole seconds), so a loaded machine cannot push it out of a fixed band."""
+    return age_s - 1 <= got <= age_s + (t_after - t_before) + 1
+
+
 def _db(tmp_path, rows):
     db = tmp_path / "app.db"
     con = sqlite3.connect(db)
@@ -141,9 +145,10 @@ def _db(tmp_path, rows):
 @needs_bash
 @not_root
 def test_idle_seconds_uses_newest_player_message_only(tmp_path):   # ORW-233: python3 reads it; no sqlite3 CLI needed
+    t0 = time.time()
     db = _db(tmp_path, [("user", 3000), ("user", 120), ("assistant", 5)])
     got = int(bash(f"live_game_idle_seconds '{db}'"))
-    assert 118 <= got <= 130          # the assistant row (5s) must not count as a player message
+    assert _bracket(120, got, t0, time.time()), got          # the assistant row (5s) must not count as a player message
 
 
 @needs_bash
