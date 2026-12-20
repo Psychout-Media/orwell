@@ -313,6 +313,49 @@ def toast_findings(turns):
     out.append(("P2b-players-slot", not msg, "; ".join(msg) if msg else f"the player's slot never went backwards and no reply spans both sides ({len(seen)} slot reads)", "fail"))
     early = [t["label"] for t in toast if any(m in first and first[m] > cur_at[t["label"]] for m in set(SPEAKER_RE.findall(t.get("text") or "")))]
     out.append(("P2c-no-early-toast", not early, f"{len(early)} reply(ies) voiced a houseguest before the batch that releases them (first at turn {early[0]})" if early else "nobody was voiced before their release", "fail"))
+# C6b (ORW-249, ORW-1558): C6 reads only the tagged speaker lines. The untagged prose is read here: a person the engine does NOT have in the player's room (or no one in the cast at all) who is
+# written as acting or speaking in the scene. A sentence that places them elsewhere or reports what they said or did ("told me", "upstairs", "about") is not a presence claim.
+ACT_VERBS = ("says|said|smiles|smiled|nods|nodded|laughs|laughed|grins|grinned|shrugs|shrugged|leans|leaned|turns|turned|looks|looked|walks|walked|sits|sat|stands|stood|steps|stepped|joins|joined|enters|entered|"
+             "grabs|grabbed|asks|asked|replies|replied|whispers|whispered|sighs|sighed|crosses|crossed|pulls|pulled|waves|waved|opens|opened|stares|stared|watches|watched|glances|glanced|raises|raised|folds|folded|"
+             "rubs|rubbed|picks|picked|pours|poured|hugs|hugged|frowns|frowned|nudges|nudged|chuckles|chuckled|mutters|muttered|offers|offered|hands|handed|pats|patted")
+_ACT_AFTER = r"(?:\s+(?:just|then|slowly|quietly|softly|also|only|suddenly|finally|quickly|next))?\s+(?:" + ACT_VERBS + r")\b"
+ABSENCE_CUE_RE = re.compile(r"(?i)\b(?:told|tells|telling|heard|hear|hears|mentioned|mentions|about|if|whether|where|upstairs|downstairs|elsewhere|left|gone|away|not here|absent|asleep|sleeping|somewhere|later|earlier|yesterday|rumou?r|wonder|wondering|remember|remembers|thinks|thought|said that|says that|probably|maybe|might|would|could|will)\b")
+_NOT_NAMES = {"big brother", "head of", "diary room", "power of", "the house", "living room", "hoh room", "have not", "production", "night", "morning", "afternoon", "evening", "day one"}
+
+
+def _sentences(text):
+    return [x for x in re.split(r"(?<=[.!?])\s+|\n+", text or "") if x.strip()]
+
+
+def absent_prose_findings(turns):
+    """C6b (ORW-249; ORW-1558): [(id, ok, detail, severity)] over every turn that carries engine room data. Untagged narration (tagged speaker lines are C6's) naming a cast member the engine does not
+    have in the player's room (start or end of the turn, sightline included) as acting or speaking is a finding; so is a full name that is nobody in the cast (an invented houseguest) doing the same.
+    A sentence with an absence cue (told, about, upstairs, left, asleep, a hypothetical) is not a presence claim. Details carry counts and turn labels only. One note says how many turns were read
+    against the 50 the card asks for."""
+    out, read = [], 0
+    for t in turns:
+        if t.get("phase") in ("setup",) or t.get("room_end") is None or t.get("rooms_known") is False or ("rooms_known" not in t and not t.get("room_end")): continue
+        cast = [c for c in (t.get("cast") or []) if c]; me = t.get("player") or ""
+        if not cast: continue   # an older report carries no cast: nothing to tell an absent houseguest or an invented one from
+        read += 1
+        room = {n.lower() for n in (t.get("room_start") or []) + (t.get("room_end") or [])}
+        firsts = [c.split()[0].lower() for c in cast]
+        body = "\n".join(ln for ln in (t.get("text") or "").split("\n") if not SPEAKER_RE.match(ln))
+        def in_room(n): return n.lower() in room or any(n.lower() == r or n.split()[0].lower() == r.split()[0] for r in room)
+        absent, invented = set(), set()
+        for sent in _sentences(body):
+            if ABSENCE_CUE_RE.search(sent): continue
+            for c in cast:
+                if c == me or in_room(c): continue
+                names = [c] + ([c.split()[0]] if firsts.count(c.split()[0].lower()) == 1 else [])
+                if any(re.search(r"(?<![A-Za-z'])" + re.escape(n) + _ACT_AFTER, sent) or re.search(r"(?<![A-Za-z'])" + re.escape(n) + r"\W+(?:" + ACT_VERBS + r")\b", sent) or re.search(r"[\u201d\"]\s*,?\s*" + re.escape(n) + r"\s+(?:" + ACT_VERBS + r")\b", sent) for n in names): absent.add(c)
+            for m in re.finditer(r"(?<![A-Za-z'])([A-Z][a-z'-]+ [A-Z][a-z'-]+)" + _ACT_AFTER, sent):
+                nm = m.group(1)
+                if nm.lower() in _NOT_NAMES or any(nm.lower().startswith(x) for x in _NOT_NAMES) or any(nm == c or nm == me or nm.split()[0] == (me.split() or [""])[0] for c in cast): continue
+                invented.add(nm)
+        out.append((f"C6b-absent-people-in-prose[{t['label']}]", not absent, f"{len(absent)} houseguest(s) the engine has outside the player's room are written acting or speaking in untagged narration" if absent else "no absent houseguest is written into the scene", "fail"))
+        if invented: out.append((f"C6b-invented-houseguest[{t['label']}]", False, f"{len(invented)} full name(s) that are nobody in the cast are written acting or speaking in untagged narration", "fail"))
+    out.append(("C6b-turns-read", True, f"{read} played turn(s) carried engine room data and were read; the card asks for 50" + ("" if read >= 50 else " (not a full proof)"), "note"))
     return out
 
 
@@ -912,6 +955,7 @@ def score(turns, checks, check, turn_limit):
         bad = sorted({n for n in SPEAKER_RE.findall(t["text"]) if n.lower() not in ok_names and not any(n.lower() == x or n.split()[0].lower() == x.split()[0] for x in ok_names)})
         check(f"C6-speakers-in-room[{t['label']}]", not bad, f"spoke in the player's room but the engine has them elsewhere: {bad}" if bad else "every speaker is in the room")
     for cid, ok_, detail_, sev_ in toast_findings(turns): check(cid, ok_, detail_, sev_)   # P2 (ORW-1129/1130/1573)
+    for cid, ok_, detail_, sev_ in absent_prose_findings(turns): check(cid, ok_, detail_, sev_)   # C6b (ORW-249, ORW-1558)
     # T16 (Ryne, ORW-376): a stated house total counts the player.
     for t in turns:
         for sev, n, said, explicit in headcount_claims(t["text"]):
