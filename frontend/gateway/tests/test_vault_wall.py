@@ -35,6 +35,9 @@ def _build_fake_engine(
     eng = MagicMock()
     eng.EngineToolError = type("EngineToolError", (Exception,), {"no_game": False})
     eng.get_game_state = AsyncMock(return_value=state or {})
+    # ORW-1750: the gateway turn now runs the one check, which reads the board through the polled read;
+    # without it the check cannot read the state and the turn (correctly) fails closed to the pause line.
+    eng.get_game_state_polled = AsyncMock(return_value=state or {})
     eng.get_moment_prompt = AsyncMock(
         return_value={"systemPrompt": moment_prompt or ""}
     )
