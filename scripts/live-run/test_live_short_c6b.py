@@ -49,3 +49,9 @@ def test_a_turn_with_no_room_data_or_no_cast_is_not_read():
     t = turn("Charlie Role walks in."); t["rooms_known"] = False
     u = turn("Charlie Role walks in."); u["cast"] = []
     assert not bad([t, u]) and "0 played turn(s)" in ls.absent_prose_findings([t, u])[-1][2]
+
+
+def test_a_possessive_is_not_the_name_acting():
+    assert not bad([turn("Alpha Role's hands fold in her lap. Bravo Role’s hands tremble.")])   # a real cast member's possessive is not an invented houseguest
+    assert not bad([turn("Delta Role's hands fold in her lap.")])   # absent but only possessed, not acting
+    assert [x[0] for x in bad([turn("Zeta Nobody walks over. Zeta Nobody's hands shake.")])] == ["C6b-invented-houseguest[t1]"]   # a non-cast full name acting is still invented

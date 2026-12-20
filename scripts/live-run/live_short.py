@@ -349,8 +349,8 @@ def absent_prose_findings(turns):
                 if c == me or in_room(c): continue
                 names = [c] + ([c.split()[0]] if firsts.count(c.split()[0].lower()) == 1 else [])
                 if any(re.search(r"(?<![A-Za-z'])" + re.escape(n) + _ACT_AFTER, sent) or re.search(r"(?<![A-Za-z'])" + re.escape(n) + r"\W+(?:" + ACT_VERBS + r")\b", sent) or re.search(r"[\u201d\"]\s*,?\s*" + re.escape(n) + r"\s+(?:" + ACT_VERBS + r")\b", sent) for n in names): absent.add(c)
-            for m in re.finditer(r"(?<![A-Za-z'])([A-Z][a-z'-]+ [A-Z][a-z'-]+)" + _ACT_AFTER, sent):
-                nm = m.group(1)
+            for m in re.finditer(r"(?<![A-Za-z'\u2019])([A-Z][a-z-]+ [A-Z][a-z-]+)" + _ACT_AFTER, sent):   # no apostrophe in the class: a possessive ("<Name>'s hands") is not the name acting
+                nm = re.sub(r"(?:['\u2019]s?)$", "", m.group(1))
                 if nm.lower() in _NOT_NAMES or any(nm.lower().startswith(x) for x in _NOT_NAMES) or any(nm == c or nm == me or nm.split()[0] == (me.split() or [""])[0] for c in cast): continue
                 invented.add(nm)
         out.append((f"C6b-absent-people-in-prose[{t['label']}]", not absent, f"{len(absent)} houseguest(s) the engine has outside the player's room are written acting or speaking in untagged narration" if absent else "no absent houseguest is written into the scene", "fail"))
