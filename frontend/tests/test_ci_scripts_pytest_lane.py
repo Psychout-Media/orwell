@@ -67,3 +67,42 @@ def test_the_scripts_test_folders_run_together_have_no_duplicate_basenames():
     names = Counter(p.name for d in _test_dirs() for p in (REPO / d).glob("test_*.py"))
     dupes = sorted(n for n, c in names.items() if c > 1)
     assert not dupes, f"duplicate test basenames across scripts/ test folders: {dupes} - rename one or run the folders in separate invocations"
+
+
+# ORW-1749: the same rule for test folders inside frontend/ but outside frontend/tests (pyproject testpaths is "tests" only, so the main fe-unit run never collects them).
+# frontend/gateway/tests (the 0072 gateway's Vault-wall tests) ran nowhere and had gone red unseen.
+_FE = REPO / "frontend"
+_FE_SKIP = {".venv", "venv", "node_modules", "__pycache__", "tests"}
+
+
+def _frontend_extra_test_dirs() -> list[str]:
+    """Every folder under frontend/ (not frontend/tests, not a virtualenv) that holds a test_*.py file, relative to frontend/."""
+    out = set()
+    for p in _FE.rglob("test_*.py"):
+        rel = p.relative_to(_FE)
+        if rel.parts[0] in _FE_SKIP or any(part in (".venv", "venv", "node_modules", "__pycache__") for part in rel.parts):
+            continue
+        out.add(rel.parent.as_posix())
+    return sorted(out)
+
+
+def test_the_scan_finds_the_gateway_test_folder():
+    dirs = _frontend_extra_test_dirs()
+    assert "gateway/tests" in dirs, f"scan found {dirs}: the frontend/ extra test-folder scan is broken"
+
+
+def test_a_change_in_every_frontend_extra_test_folder_runs_the_frontend_lane():
+    flt = _frontend_filter()
+    for d in _frontend_extra_test_dirs():
+        for f in sorted((_FE / d).glob("test_*.py")):
+            rel = f.relative_to(REPO).as_posix()
+            assert flt.search(rel), f"{rel} changes would not run fe-unit (ci/path-lanes.sh)"
+
+
+def test_fe_unit_runs_every_frontend_extra_test_folder_apart_from_frontend_tests():
+    runs = [r for r in _pytest_runs(_job("fe-unit")) if r.startswith("cd frontend &&")]
+    for d in _frontend_extra_test_dirs():
+        hits = [r for r in runs if re.search(rf"(?:^|\s){re.escape(d)}/?(?:\s|$)", r)]
+        assert hits, f"no fe-unit pytest step (run from frontend/) runs {d}: its test_*.py files would merge with no CI proof (ORW-1749)"
+        for r in hits:
+            assert not re.search(r"(?:^|\s)tests/?(?:\s|$)", r), f"frontend/{d} is collected in the same pytest run as frontend/tests: duplicate test basenames break one rootdir ({r})"

@@ -600,6 +600,12 @@ jobs:
       - name: pytest — scripts/ harness tests (live-run, rehearsal-kit)
         if: matrix.shard == 1
         run: cd frontend && python3 -m pytest ../scripts/live-run ../scripts/rehearsal-kit -p no:cacheprovider --reruns 1 -q -rs --timeout=120
+      # ORW-1749: the multi-platform gateway's Vault-wall tests (feature 0072). frontend/pyproject testpaths is "tests" only, so nothing ran them and they had gone red
+      # unseen (their fake engine never took effect). Run from frontend/ so pyproject's asyncio_mode applies; a SEPARATE invocation from frontend/tests, on shard 1 only.
+      # frontend/tests/test_ci_scripts_pytest_lane.py fails when a frontend/ folder outside frontend/tests with test_*.py files is missing here.
+      - name: pytest — frontend/gateway tests (Vault wall, 0072)
+        if: matrix.shard == 1
+        run: cd frontend && python3 -m pytest gateway/tests -p no:cacheprovider --reruns 1 -q -rs --timeout=120
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fe-coverage-data-${{ matrix.shard }}
