@@ -73,7 +73,7 @@ def test_a_reply_that_speaks_for_the_player_is_rewritten_before_it_is_shown(monk
 
 def test_a_rewrite_that_speaks_for_the_player_again_is_never_shown(monkeypatch):
     shown, cont, _ = _run(monkeypatch, [_OPEN, _SPOKEN_FOR[0]], f"You agree to vote out {_B}. {_A} nods.")
-    assert "You agree" not in shown and len(cont) == 1
+    assert "You agree" not in shown and len(cont) == 2  # ORW-1737: one more rewrite before the plain line (TC-4.2 amended); the second is rejected the same way
 
 
 def test_a_clean_reply_is_shown_as_written_with_no_rewrite(monkeypatch):

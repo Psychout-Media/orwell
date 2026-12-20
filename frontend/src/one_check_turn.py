@@ -13,6 +13,7 @@ from src import one_check
 logger = logging.getLogger(__name__)
 
 REWRITE_TIMEOUT_S = 12.0  # the rewrite call's hard timeout (the slowest prose round in the season logs took 12.6 s)
+SECOND_REWRITE_BUDGET_S = 30.0  # ORW-1737: the second rewrite starts only while the check and the first rewrite together have used less than this (a rewrite is ~3 s, a check ~1 s)
 MAX_FINDINGS = 12  # at most this many findings enter the rewrite note; the rest are counted
 
 
@@ -183,17 +184,33 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
     except Exception:  # failsoft-ok: a diagnostic line never changes the reply
         pass
     why = "exception"  # ORW-1737: why a rewrite was not taken, counts and rule names only (never any text)
+    cur_draft, cur_found = draft, found
     try:
-        raw = await asyncio.wait_for(rewrite(one_check.rewrite_messages(messages, draft, found, limit=MAX_FINDINGS)), REWRITE_TIMEOUT_S)
-        raw = (raw or "").strip()
         from src.tool_parsing import tool_call_opener_index
-        why = "empty" if not raw else "tool-call"
-        if raw and tool_call_opener_index(raw) < 0:  # a rewrite that tries to call a tool is no rewrite
+        for attempt_no in (1, 2):  # ORW-1737 (TC-4.2 amended 2026-12-20): a rejected rewrite gets ONE more rewrite, of the first rewrite, before the plain line
+            budget = REWRITE_TIMEOUT_S
+            if attempt_no == 2:
+                left = SECOND_REWRITE_BUDGET_S - (time.monotonic() - t0)
+                if left <= 0:  # out of the turn's time: the plain line goes out as it did before
+                    why += ":no-time-for-second"
+                    break
+                budget = min(REWRITE_TIMEOUT_S, left)
+            raw = await asyncio.wait_for(rewrite(one_check.rewrite_messages(messages, cur_draft, cur_found, limit=MAX_FINDINGS)), budget)
+            raw = (raw or "").strip()
+            why = "empty" if not raw else "tool-call"
+            if not raw or tool_call_opener_index(raw) >= 0:  # a rewrite that tries to call a tool is no rewrite
+                break
             again = await one_check.run_check(ctx, raw, attempt=1)  # same context: no second state read
             if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again):
                 good, good_check = raw, again
-            else:
-                why = "recheck-error" if one_check.fail_closed_error(again) else "recheck-findings:" + (",".join(dict.fromkeys(f.rule for f in again.findings)) or "-")
+                break
+            if one_check.fail_closed_error(again):
+                why = "recheck-error"
+                break
+            why = "recheck-findings:" + (",".join(dict.fromkeys(f.rule for f in again.findings)) or "-")
+            if not again.findings:
+                break
+            cur_draft, cur_found = raw, again.findings[:MAX_FINDINGS]  # the second rewrite corrects the FIRST rewrite by the re-check's own findings
     except asyncio.CancelledError:
         raise
     except Exception:  # failsoft-ok: a failed rewrite is the plain line, never the draft
