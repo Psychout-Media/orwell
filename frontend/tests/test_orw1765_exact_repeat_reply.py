@@ -187,3 +187,42 @@ def test_the_route_hands_the_season_digests_to_the_loop_and_reads_the_narrators_
             ChatMessage(role="assistant", content=REPLY + " Extra.", metadata={"source": "slash"})]
     d = season_reply_digests_of(Session(id="s1765r", name="n", endpoint_url="http://x", model="m", history=hist), True)
     assert d == frozenset({reply_digest(FRESH)})
+
+
+# ---- the digest read is cheap on a long save and follows the rows --------------------------------------------------------------------
+def _sess(*replies, sid="s1765c"):
+    from core.models import ChatMessage, Session
+    return Session(id=sid, name="n", endpoint_url="http://x", model="m", history=[ChatMessage(role=r["role"], content=r["content"], metadata={"phase": "game"}) for r in _hist(*replies)])
+
+
+def test_a_deleted_or_regenerated_reply_leaves_the_set_and_a_new_one_joins_it():
+    from core.models import ChatMessage
+    from routes.chat_routes import season_reply_digests_of
+    from src.one_check_rules.repeat_reply import reply_digest
+    sess = _sess(REPLY, FRESH, *_others(5))
+    assert {reply_digest(REPLY), reply_digest(FRESH)} <= season_reply_digests_of(sess, True)
+    del sess.history[:2]  # the first exchange is deleted (a truncate / regenerate drops the superseded take)
+    after = season_reply_digests_of(sess, True)
+    assert reply_digest(REPLY) not in after and reply_digest(FRESH) in after
+    sess.history.append(ChatMessage(role="assistant", content=REPLY, metadata={"phase": "game"}))
+    assert reply_digest(REPLY) in season_reply_digests_of(sess, True)
+
+
+def test_an_edited_reply_is_digested_from_its_new_content_not_a_remembered_one():
+    from routes.chat_routes import season_reply_digests_of
+    from src.one_check_rules.repeat_reply import reply_digest
+    sess = _sess(REPLY, FRESH)
+    season_reply_digests_of(sess, True)
+    sess.history[1].content = REPLY + " Another beat lands in the quiet kitchen."
+    now = season_reply_digests_of(sess, True)
+    assert reply_digest(REPLY) not in now and reply_digest(REPLY + " Another beat lands in the quiet kitchen.") in now
+
+
+def test_a_late_season_save_reads_in_a_few_milliseconds_once_remembered():
+    import time
+    from routes.chat_routes import season_reply_digests_of
+    sess = _sess(*[f"Reply number {i} fills the kitchen with the sound of rain on the glass and the kettle going quiet." * 5 for i in range(2200)], sid="s1765big")
+    first = season_reply_digests_of(sess, True)
+    t = time.perf_counter()
+    again = season_reply_digests_of(sess, True)
+    assert again == first and len(first) == 2200 and time.perf_counter() - t < 0.5  # generous bound (a loaded runner); the measured figure is on the PR
