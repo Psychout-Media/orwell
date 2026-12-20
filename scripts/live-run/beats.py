@@ -20,6 +20,10 @@ FINALE_LINES = [
     "I wait for the winner to be announced.",
 ]
 MAX_BEAT_TURNS = 6
+# ORW-1741: the closed-set walk from the Week-1 eviction to the finale. A stub-engine season (seed 7, the run's flags all on) took 450 steps over 14 more weeks,
+# 25-37 a week; the old 400 ran out at the Week-14 eviction, exactly where the live run stopped. 16 houseguests can take up to 16 weeks (a battle-back adds one),
+# so 16 weeks x 40 steps = 640, with headroom: 800. A real engine stall still ends the walk early (live_short.WALK_STALL_STEPS), so the headroom costs nothing then.
+FINALE_MAX_STEPS = 800
 
 
 def bounded(n, default=4, ceiling=MAX_BEAT_TURNS):
@@ -42,6 +46,19 @@ def veto_ceremony_fired(state, phase_at_start="veto-ceremony"):
 def finale_over(state):
     s = state or {}
     return bool(s.get("finished")) or bool(s.get("winner")) or s.get("phase") == "complete"
+
+
+def walk_verdict(walk, reached):
+    """ORW-1741: why the closed-set walk ended, so a miss says whether the harness's step budget ran out or the engine stopped moving."""
+    w = walk or {}
+    steps, cap, longest = w.get("steps"), w.get("max_steps"), w.get("longest")
+    if reached:
+        return f"walk reached it in {steps} of {cap} steps"
+    if w.get("stalled"):
+        return f"walk verdict: ENGINE STALL, the phase did not move for {longest} steps (after {steps} of {cap})"
+    if steps is not None and cap is not None and steps >= cap:
+        return f"walk verdict: STEP BUDGET SPENT, {steps} of {cap} steps used while the season was still moving (longest phase {longest} steps)"
+    return f"walk verdict: unknown, {steps} of {cap} steps"
 
 
 def run_veto_ceremony(eng, play, check, chat, turns=4):
@@ -79,10 +96,11 @@ def run_finale(eng, play, check, chat, turns=4):
     """Jump to the finale and play it through the real chat. F1 reached, F2 the finale is over or still honestly in progress (never a phantom winner: B5 reads each turn)."""
     from live_week import CARD, Week
     eng.jumps += 1   # the whole closed-set walk to the finale is the runner's own move (tagged so K1 never blames the game)
-    eng.play_pendings_until("finale", "f1", max_steps=400)
+    from live_short import WALK_STALL_STEPS
+    eng.play_pendings_until("finale", "f1", max_steps=FINALE_MAX_STEPS, stall_steps=WALK_STALL_STEPS)
     st = eng.call("getGameState")
     reached = st.get("phase") in ("finale", "complete") or finale_over(st)
-    check("F1-reached-finale", reached, f"phase {st.get('phase')} week {st.get('week')} (forced entry: the engine's closed set, stopped at the finale)")
+    check("F1-reached-finale", reached, f"phase {st.get('phase')} week {st.get('week')} (forced entry: the engine's closed set, stopped at the finale); {walk_verdict(getattr(eng, 'walk', None), reached)}")
     if not reached:
         return
     week = Week(chat.page, chat.base)

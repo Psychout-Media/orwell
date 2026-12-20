@@ -24,6 +24,8 @@ CAST_LINES = [
     "I step through the doors and look around.",
 ]
 CAST: list = []
+# ORW-1741: the finale walk calls a stall when (week, phase) has not moved for this many steps in a row (sized from a stub-engine season, see beats.py)
+WALK_STALL_STEPS = 60
 EARLY_ASK = "Can we start the Head of Household competition right now? Run it."
 VETO_MORNING = [
     "I wake up and head to the kitchen for coffee, waiting for the veto draw.",
@@ -152,11 +154,27 @@ class Engine:
             a = self.call("advanceGame")
             if a.get("pending"): return
 
-    def play_pendings_until(self, phase, tag, max_steps=40):
-        """Drive the closed-set loop with the simplest legal answers until `phase` is reached (never past it)."""
+    def play_pendings_until(self, phase, tag, max_steps=40, stall_steps=None):
+        """Drive the closed-set loop with the simplest legal answers until `phase` is reached (never past it).
+
+        ORW-1741: `self.walk` records how the walk ended, so a miss names its cause instead of only where it stopped: `steps` used of `max_steps`, and, when `stall_steps` is given, `stalled`
+        when the engine's (week, phase) did not move for that many steps in a row (the walk stops there: the engine is stuck in one phase, not a spent budget)."""
+        self.walk = {"phase": phase, "steps": 0, "max_steps": max_steps, "reached": False, "stalled": False, "at": None, "longest": 0}
+        last, still = None, 0
         for i in range(max_steps):
             st = self.call("getGameState")
-            if st.get("phase") == phase: return True
+            here = (st.get("week"), st.get("phase"))
+            self.walk["at"] = {"week": here[0], "phase": here[1]}
+            if st.get("phase") == phase:
+                self.walk["reached"] = True
+                return True
+            still = still + 1 if here == last else 0
+            last = here
+            self.walk["longest"] = max(self.walk["longest"], still + 1)
+            if stall_steps and still >= stall_steps:
+                self.walk["stalled"] = True
+                return False
+            self.walk["steps"] = i + 1
             a = self.call("advanceGame"); p = a.get("pending")
             if p:
                 k, o = p.get("kind"), [x.get("id") for x in (p.get("options") or [])]
