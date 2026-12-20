@@ -65,3 +65,13 @@ Written from a triage of the high-priority narrator, chat and reading cards. **N
 | ORW-109 | the schedule after every dev update, and a full-week run of record | ORW-1673 | open |
 
 Cards left out because the Coordinator or the board already answers them: ORW-1295 and ORW-1306 (blocked on ORW-1310 and on Ryne's OK).
+
+## Named checks that are coded (active)
+
+Each row is a check a run now reads from its own recorded turns, with the cards it answers. Details quote counts and turn labels only, never a name or reply text. Anything not listed here is still only an owed read (above) or a reserved id.
+
+| Id | Cards | The check | Read from |
+|----|-------|-----------|-----------|
+| H1 (H1a, H1b) | ORW-1582 | On every turn that plays a competition the engine drew: H1a (warn) the reply does not tell a different format's apparatus and none of the drawn format's (posts narrated, a quiz run); H1b (fail) a player the engine already had out is not kept standing. A run with no competition turn reads one note, "H1 not read". Today's short tier plays no competition through the chat, so it reads the note until a beat plays one | per turn `comp_format`, `comp_you_out_start`, the reply |
+
+Still reserved under ORW-737: the HOH-ask half of H1 (after the player asks the HOH plainly for safety and for veto use, no spoken decision differs from the engine's nominations and veto use). No run asks the HOH, and a spoken decision needs the transcript judge, so it needs a played ask turn that records the HOH's decision line's engine state first.

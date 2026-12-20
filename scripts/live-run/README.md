@@ -147,6 +147,7 @@ A run PASSES when every FAIL check holds. WARN checks are listed in the report a
 | C4 | No ceremony is voiced (key turn, nominations read) before the engine ran it | FAIL |
 | C5 | Nominees named in the narration are the engine's nominees | FAIL |
 | C6 | Everyone who speaks in the player's room is in that room per the engine | FAIL |
+| H1a / H1b | A played competition (ORW-1582): the reply does not tell a different format's apparatus and none of the drawn one's (H1a, WARN); a player the engine already had out is not kept standing (H1b, FAIL). One note when no competition turn was played | WARN / FAIL |
 | A1 | Every houseguest is inside by the end of the premiere | FAIL |
 | A2 | Arrivals keep progressing (no long flat stretch of the inside count) | FAIL |
 | D1 | Day one is not skipped: after the premiere the clock still reads Day 1 | FAIL |
