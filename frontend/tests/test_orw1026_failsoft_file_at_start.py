@@ -78,3 +78,40 @@ def test_app_start_creates_the_file():
     src = open(os.path.join(_ROOT, "frontend", "app.py"), encoding="utf-8").read()
     start = re.search(r"^async def _startup_event\(\):.*?(?=^async def |^def )", src, re.S | re.M).group(0)
     assert "ensure_file" in start
+
+
+def test_a_live_front_end_that_writes_first_keeps_its_counts(counts, monkeypatch):
+    """Review 12-20: the standby's start must not overwrite counts the live front end wrote between the existence check and the create."""
+    import tempfile as _tf
+    real = _tf.mkstemp
+
+    def racing_mkstemp(*a, **kw):
+        counts.write_text(json.dumps({"since": 1, "sites": {"s:1": {"count": 2, "last_class": "KeyError"}}}))   # the live app writes now
+        return real(*a, **kw)
+    monkeypatch.setattr(fc.tempfile, "mkstemp", racing_mkstemp)
+    assert fc.ensure_file() is True
+    assert json.loads(counts.read_text())["sites"]["s:1"]["count"] == 2
+    assert [p.name for p in counts.parent.iterdir()] == ["failsoft.json"], "no temp file is left behind"
+
+
+def test_start_and_writes_use_their_own_temp_files(counts):
+    fc.ensure_file()
+    fc.note("agent_loop:a_site:2", ValueError("x"))
+    fc.note("agent_loop:a_site:2", ValueError("x"))
+    assert [p.name for p in counts.parent.iterdir()] == ["failsoft.json"]
+    assert 'f"{path}.{os.getpid()}.tmp"' not in open(fc.__file__, encoding="utf-8").read(), "a pid-only temp name is shared by every thread"
+
+
+def test_the_doctor_reads_the_front_end_data_dir_from_the_service_env(tmp_path, monkeypatch):
+    """Review 12-20: a box whose data/.env sets ORWELL_DATA_DIR_FE writes the counts there; the doctor must look there, not call it a write problem."""
+    data = tmp_path / "fe-data"
+    data.mkdir()
+    (data / "failsoft.json").write_text(json.dumps({"since": 1, "sites": {}}))
+    env_file = tmp_path / ".env"
+    env_file.write_text('ORWELL_DATA_DIR_FE="%s"\n' % data)
+    monkeypatch.delenv("ORWELL_FAILSOFT_FILE", raising=False)
+    monkeypatch.delenv("ORWELL_DATA_DIR_FE", raising=False)
+    out = _doctor_check({"ENV_FILE": str(env_file)})
+    assert "swallowed failures: none since" in out, out
+    out = _doctor_check({"ENV_FILE": str(tmp_path / "absent.env")})
+    assert "no counts file" in out, out

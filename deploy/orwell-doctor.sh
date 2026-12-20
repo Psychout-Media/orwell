@@ -290,7 +290,18 @@ PY
 
 # ORW-1026: failures the front end swallowed to keep a turn alive, from the counts file it writes (site ids, numbers, exception class names).
 swallowed_failures_check() {
-  local f="${ORWELL_FAILSOFT_FILE:-${APP_DIR}/frontend/data/failsoft.json}" line
+  # The path the front end writes, in its order (frontend/src/failsoft_counter.py counts_path, frontend/src/constants.py DATA_DIR): ORWELL_FAILSOFT_FILE,
+  # else <ORWELL_DATA_DIR_FE>/failsoft.json, else its own data dir. The service reads data/.env, so a value there counts when this shell lacks it.
+  local f line dfe
+  _fs_env() {
+    local v="${!1:-}"
+    [[ -n "$v" || -z "${ENV_FILE:-}" ]] || v="$(sed -n "s/^$1=[[:space:]]*//p" "$ENV_FILE" 2>/dev/null | tail -n1 || true)"
+    v="${v%"${v##*[![:space:]]}"}"; v="${v#[\"\']}"; v="${v%[\"\']}"
+    printf '%s' "$v"
+  }
+  f="$(_fs_env ORWELL_FAILSOFT_FILE)"
+  if [[ -z "$f" ]]; then dfe="$(_fs_env ORWELL_DATA_DIR_FE)"; [[ -z "$dfe" ]] || f="${dfe%/}/failsoft.json"; fi
+  f="${f:-${APP_DIR}/frontend/data/failsoft.json}"
   [[ -r "$f" ]] || { info "swallowed failures: no counts file (${f##*/}); the front end writes it at start, so on a running box it cannot write there"; return 0; }
   line="$(python3 - "$f" 2>/dev/null <<'PY'
 import json, sys, time
