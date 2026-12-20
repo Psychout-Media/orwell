@@ -289,7 +289,7 @@ def _voiced_probe(monkeypatch, owner, rounds, rewrite=None, on=True):
         return real(o, *a, **k)
     monkeypatch.setattr(al, "_screen_reply_chunk", spy)
 
-    async def desync(user, narration, progressed=True, pre_guard_narration=""):
+    async def desync(user, narration, progressed=True, pre_guard_narration="", **_kw):
         got.append(pre_guard_narration)
     monkeypatch.setattr(importlib.import_module(DESYNC), "record_post_turn_desync_check", desync)
     _on(monkeypatch, on)

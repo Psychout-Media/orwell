@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import importlib.util
 import pathlib
+import re
 
 from src import block_use as bu
 from src import orwell_sync_ledger as led
@@ -119,6 +120,49 @@ def test_the_block_ids_and_headers_match_the_engine_and_the_report():
 
 def test_framing_and_context_feed_the_counter():
     s = (ROOT / "frontend" / "routes" / "chat_helpers.py").read_text(encoding="utf-8")
-    assert "_block_use.note_served(user, gm_prompt, reset=True)" in s
-    assert "_block_use.note_served(user, _brief_text)" in s
-    assert "_block_use.count_turn(user, narration, _note_counter)" in s
+    # keyed by the chat session too (review 12-20: two windows on one game must not score each other's served blocks)
+    assert "_block_use.note_served(user, gm_prompt, reset=True, session_id=session_id)" in s
+    assert "_block_use.note_served(user, _brief_text, session_id=session_id)" in s
+    assert "_block_use.count_turn(user, narration, _note_counter, session_id=session_id)" in s
+    loop = (ROOT / "frontend" / "src" / "agent_loop.py").read_text(encoding="utf-8")
+    assert re.search(r"record_post_turn_desync_check\(owner,[^\n]*session_id=session_id", loop)
+
+
+# ── after-merge review 12-20 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def test_a_curly_apostrophe_in_the_reply_matches_the_item_straight_one():
+    from src import block_use as bu
+    assert bu.items_used(['you said (promise): "I\'ll keep your name out of it"'], "You’ll keep my name out of it, the houseguest says.") == 1
+
+
+def test_the_engine_frame_of_an_item_is_not_a_use():
+    """A reply that only names the speaker ("you heard <Name> ...") shares the frame, not the claim."""
+    from src import block_use as bu
+    item = 'you heard Role Alpha say (claim): "the floater never votes with the house"'
+    assert bu.items_used([item], "You heard Role Alpha laugh from the kitchen.") == 0
+    assert bu.items_used([item], "Everyone knows the floater never votes with the house.") == 1
+    bio = "Role Alpha: grew up over a bakery in the old town"
+    assert bu.items_used([bio], "Role Alpha: grew up somewhere else entirely, she says.") == 0
+    assert bu.items_used([bio], "She grew up over a bakery, and it shows.") == 1
+
+
+def test_an_open_thread_is_used_when_the_reply_names_the_counterpart_and_the_tie():
+    from src import block_use as bu
+    deal = "a deal with Role Alpha: running out"
+    owed = "a promise you owe Role Beta: still open"
+    assert bu.items_used([deal], "Alpha reminds you the arrangement ends this week.", block="threads") == 1
+    assert bu.items_used([deal], "Alpha laughs in the kitchen.", block="threads") == 0
+    assert bu.items_used([owed], "Beta asks whether you meant what you promised.", block="threads") == 1
+    assert bu.items_used([deal, owed], "Nobody talks about anything.", block="threads") == 0
+
+
+def test_two_windows_on_one_game_keep_their_own_served_blocks():
+    from src import block_use as bu
+    brief_a = "4. CANON\n- the red mug on the counter is chipped at the rim\n"
+    brief_b = "4. CANON\n- the hallway mirror has a crack along one edge\n"
+    bu.note_served("role-user", brief_a, reset=True, session_id="window-a")
+    bu.note_served("role-user", brief_b, reset=True, session_id="window-b")
+    seen = []
+    got_a = bu.count_turn("role-user", "The red mug on the counter is chipped at the rim again.", lambda *a: seen.append(a), session_id="window-a")
+    got_b = bu.count_turn("role-user", "Nothing about the mirror.", lambda *a: seen.append(a), session_id="window-b")
+    assert got_a == {"canon": {"sent": 1, "used": 1}} and got_b == {"canon": {"sent": 1, "used": 0}}
+

@@ -156,6 +156,19 @@ def prior_replies(messages) -> "tuple[str, ...]":
         return ()
 
 
+def season_reply_digests(rows) -> "frozenset[str]":
+    """ORW-1765: the digests of EVERY narrator reply in the season's saved rows (`sess.get_context_messages(current_season_only=True)` dicts), not the prompt's trimmed window: a model that
+    cycles a few reply shapes brings one back many replies later. Digests only (a 40-char floor, as the rule), no text kept. Derived from the stored rows each turn, so a restart or a reload
+    needs no second store. Never raises."""
+    try:
+        from src.one_check_rules.repeat_reply import reply_digest
+        out = {reply_digest(m.get("content")) for m in (rows or ()) if isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("content"), str)}
+        out.discard(None)
+        return frozenset(out)
+    except Exception:  # failsoft-ok: no history, no repeat finding
+        return frozenset()
+
+
 async def check_turn(owner: Any, draft: str, **kw) -> Verdict:
     """`_check_turn`, then ORW-1313: the turn's held draft assurances are settled on the verdict (written on a pass, dropped otherwise; dropped when the check itself fails)."""
     from src import shown_promise_gate as _spg
@@ -168,7 +181,7 @@ async def check_turn(owner: Any, draft: str, **kw) -> Verdict:
     return v
 
 
-async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="", player_msg="", prior=None) -> Verdict:
+async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="", player_msg="", prior=None, digests=None) -> Verdict:
     """The verdict for the whole held `draft`. `rewrite(messages) -> text` is the caller's model call (no tools, temperature 0, non-streaming; "" when it failed or asked for a tool); it is
     bounded here by REWRITE_TIMEOUT_S. The caller's `rewrite` also runs the text through the still-deleting per-chunk rules. `commit(relevant)` (ORW-1156, decision L2) is awaited BEFORE the
     check when the draft claims a bed or a room: the engine runs the player's own request, and the state is read after it (the claim facts are never findings). A Stop (cancellation) is never swallowed. pause = the game state could not be read (decision O3) or no plain line can be composed: the caller gives the
@@ -181,6 +194,7 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
         c = one_check.CheckContext(owner, "game", reader=reader, tools_called=tools_called)
         c.alt_state, c.skip_facts = alt_state, tuple(skip_facts or ())
         c.prior_replies = tuple(prior) if prior is not None else prior_replies(messages)  # ORW-1765: the narrator's last replies in this conversation (the caller passes the ones from before this turn's own rounds), for the exact-repeat rule
+        c.prior_digests = frozenset(digests) if digests else frozenset()  # ORW-1765: digests of every narrator reply this season (the prompt's history is trimmed; the saved rows are not)
         c.player_msg = str(player_msg or "")  # ORW-1249 S11: the player's own message, for the player-voice rule
         return c
     ctx = new_ctx()
