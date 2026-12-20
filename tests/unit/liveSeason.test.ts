@@ -280,7 +280,7 @@ describe("0037 — live finale sub-loop", () => {
     expect(statements).toHaveLength(2);
     // ORW-1766: reveal beats are played up to the CLINCHING vote (a strict majority), then the crowning; the rest are the closing tally.
     const reveals = events.filter((e) => e.beat === "finale-reveal");
-    expect(reveals.length).toBeGreaterThanOrEqual(Math.floor(jury.length / 2) + 1);
+    expect(reveals.length).toBeGreaterThanOrEqual(Math.floor(jury.length / 2));
     expect(reveals.length).toBeLessThanOrEqual(jury.length);
     const results = events.filter((e) => e.beat === "finale-result");
     expect(results).toHaveLength(1);

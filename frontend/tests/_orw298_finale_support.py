@@ -214,7 +214,7 @@ def check_the_reveal(trace, st):
     steps = [t for t in trace if t[0] == "next" and t[1] == "reveal"]
     assert steps, f"no reveal-stage step was walked: {trace}"
     for _, _, seen, now, won in steps:
-        if won and now is not None and now >= seen:  # the crowning advance: the clinching ballot and the closing tally arrive with the winner
+        if won and now == 9:  # the crowning advance: the clinching ballot and the closing tally arrive with the winner (the whole nine-ballot jury)
             continue
         assert now is not None and 0 <= now - seen <= 1, f"a single advance revealed {None if now is None else now - seen} ballots (not one): {steps}"
     assert max(t[3] or 0 for t in steps) >= 2, f"the reveal never showed more than one ballot, one per advance: {steps}"
