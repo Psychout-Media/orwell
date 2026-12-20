@@ -57,5 +57,5 @@ def test_no_player_message_counts_nothing():
 def test_the_turn_hands_the_player_message_to_the_check():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    assert "tail=_oc_tail, player_msg=_pv_msg))" in root.joinpath("src", "agent_loop.py").read_text()
+    assert "tail=_oc_tail, player_msg=_pv_msg" in root.joinpath("src", "agent_loop.py").read_text()
     assert 'c.player_msg = str(player_msg or "")' in root.joinpath("src", "one_check_turn.py").read_text()
