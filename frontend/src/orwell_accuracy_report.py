@@ -114,10 +114,10 @@ def newfacts_path(ttfw_path: str | None) -> str | None:
 
 
 def newfacts_summary(path: str | None, since_s: float, until_s: float, max_lines: int = 20000) -> dict:
-    """ORW-1274: the new-facts share over the classified replies stamped inside [since_s, until_s] (epoch seconds): ``{introduced, recorded, replies, share, sample}``.
+    """ORW-1274: the new-facts share over the classified replies stamped inside [since_s, until_s] (epoch seconds): ``{introduced, recorded, replies, share, sample, byKind}`` (``byKind``: the same three numbers per kind).
     ``share`` is None until a reply is classified ("not measured"). ``sample`` is up to NEWFACTS_SAMPLE_N replies spread evenly across the window, with the shown text and the turn's
     records, for a human to check the classification against. A malformed line, or a fact of another kind, is skipped. Never raises."""
-    out: dict = {"introduced": 0, "recorded": 0, "replies": 0, "share": None, "sample": []}
+    out: dict = {"introduced": 0, "recorded": 0, "replies": 0, "share": None, "sample": [], "byKind": {k: {"introduced": 0, "recorded": 0, "share": None} for k in NEWFACTS_KINDS}}
     if not path:
         return out
     try:
@@ -138,10 +138,17 @@ def newfacts_summary(path: str | None, since_s: float, until_s: float, max_lines
         out["replies"] += 1
         out["introduced"] += len(facts)
         out["recorded"] += sum(1 for f in facts if f["recorded"])
+        for f in facts:  # ORW-1312/1313: each TC-0.15 class's own share (room-detail b, biography c, commitment d)
+            k = out["byKind"][f["kind"]]
+            k["introduced"] += 1
+            k["recorded"] += 1 if f["recorded"] else 0
         kept.append({"ts": ts, "m": str(e.get("m") or "")[:80], "facts": facts, "reply": str(e.get("reply") or "")[:1200],
                      "records": [str(r)[:240] for r in (e.get("records") if isinstance(e.get("records"), list) else [])[:12]]})
     if out["introduced"]:
         out["share"] = round(out["recorded"] / out["introduced"], 3)
+    for k in out["byKind"].values():
+        if k["introduced"]:
+            k["share"] = round(k["recorded"] / k["introduced"], 3)
     if kept:
         step = max(1, len(kept) // NEWFACTS_SAMPLE_N)
         out["sample"] = kept[::step][:NEWFACTS_SAMPLE_N]
@@ -264,7 +271,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             # ORW-1274 (TC-0.15): "not measured" until the offline classifier has read this season's replies
             "newFactsShare": nf["share"] if nf["share"] is not None else "not measured", "newFactsGoal": NEWFACTS_TARGET, "newFactsIntroduced": nf["introduced"],
             "newFactsRecorded": nf["recorded"], "newFactsReplies": nf["replies"], "newFactsUnderGoal": bool(nf["share"] is not None and nf["share"] < NEWFACTS_TARGET),
-            "newFactsSample": nf["sample"], "unreadableRows": unreadable,
+            "newFactsSample": nf["sample"], "newFactsByKind": nf["byKind"], "unreadableRows": unreadable,
             "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
             "cutLedgerByRule": ledger_cuts, "roundTextMismatches": mismatches,
             "removalSitesCounted": counted, "removalSitesKnown": known,

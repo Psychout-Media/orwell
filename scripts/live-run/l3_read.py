@@ -503,7 +503,7 @@ def newfacts_gate(r: dict) -> dict:
                  "%d of %d (%s) over %d replies" % (r.get("newFactsRecorded", 0), r.get("newFactsIntroduced", 0), _pct(sh), r.get("newFactsReplies", 0)), ">= 95%")
 
 
-def tc015_gates(rows: list) -> list[dict]:
+def tc015_gates(rows: list, r: dict | None = None) -> list[dict]:
     """TC-0.15: each class's share of its recorded facts kept, against the cards' >= 95%. Only the classes the front end counts are measured, by the same counters the post-playtest readout
     uses (``canon-recorded`` / ``canon-refused`` for room details, ``scene-record:*`` for social scenes); a class nothing counts says so (n/a), never a pass."""
     def share(card: str, name: str, kept: int, tried: int, note: str) -> dict:
@@ -513,9 +513,20 @@ def tc015_gates(rows: list) -> list[dict]:
     nothing = "not counted: no ledger counter exists for this class yet"
     return [_gate("ORW-1250", "TC-0.15 facts recorded (all classes)", None, nothing + " (the share of facts the story introduced that were recorded is the ORW-1274 gate)", ">= 95%"),
             share("ORW-1311", "TC-0.15 class b: room details recorded", ok, ok + no, "(tried records that were kept)"),
-            _gate("ORW-1312", "TC-0.15 class c: life statements recorded", None, nothing, ">= 95%"),
-            _gate("ORW-1313", "TC-0.15 class d: invitations and assurances recorded", None, nothing, ">= 95%"),
+            _kind_share("ORW-1312", "TC-0.15 class c: life statements recorded", r, "biography"),
+            _kind_share("ORW-1313", "TC-0.15 class d: invitations and assurances recorded", r, "commitment"),
             share("ORW-1314", "TC-0.15 class e: social scenes recorded", sm + sr, sm + sa, "(recorded by the storyteller or the backstop, over those plus the backstop's asks)")]
+
+
+def _kind_share(card: str, name: str, r: dict | None, kind: str) -> dict:
+    """ORW-1312/1313: a class's share from the new-facts classification (the accuracy report's newFactsByKind): the facts of that kind the shown replies introduced that the turn
+    recorded. "not measured" until a classifier run covers the season; never a pass on no facts."""
+    by = (r or {}).get("newFactsByKind")
+    k = by.get(kind) if isinstance(by, dict) else None
+    if not isinstance(k, dict) or not isinstance(k.get("introduced"), int) or isinstance(k.get("introduced"), bool) or k["introduced"] <= 0:
+        return _gate(card, name, None, "not measured (no classified %s facts: run the new-facts classifier)" % kind, ">= 95%")
+    n, kept = int(k["introduced"]), int(k.get("recorded") or 0)
+    return _gate(card, name, kept / n >= TC015_MIN, "%d of %d (%s) (%s facts the story introduced that the turn recorded)" % (kept, n, _pct(kept / n), kind), ">= 95%")
 
 
 PLAN_COMMIT_RX = re.compile(r"\[orwell\] plan-commit outcome=(\S+) .*? scene=(True|False) moves=(\d+)")
@@ -724,7 +735,7 @@ def build(args: argparse.Namespace) -> tuple[dict, int]:
     gates = (ledger_gates(r, rows) + llm_io_gates(args.llm_io) + what_fired_gates(args.what_fired) + wait_gates(rows, ttfw) + token_ledger_gates(args.fe_data, args.llm_io)
              + log_gates(args.fe_log, r, rows) + season_log_gates(args.fe_log, args.fe_data) + told_claim_gate(rows))
     cg, sample = commit_gate(rows, args.commit_review or os.path.join(args.out, COMMIT_REVIEW_FILE))
-    gates += cg + temperature_gates(args.llm_io) + tc015_gates(rows)
+    gates += cg + temperature_gates(args.llm_io) + tc015_gates(rows, r)
     measured = {g["card"] for g in gates if g["status"] not in ("n/a", "PENDING")}
     cards = parse_cards(args.cards)
     hand = [{"card": c, "text": t} for c, t in cards if c not in measured and c not in HAND_ALSO]
