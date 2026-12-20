@@ -507,6 +507,21 @@
   // subscribe's own ack sets `_chatSubscribed=true`), a second gamechanged could re-enter while
   // `_chatSubscribed` is still false and fire a SECOND full-history chat subscribe on the same id —
   // exactly the double-replay this fix prevents.
+  var _rebindIdTimer = null;
+  // ORW-1773: a rebind that found no chat id owes a bind once one exists - poll for it (bounded), then bind to it, so the tab never
+  // stays on a stale binding waiting for a send or a game change that may not come.
+  function _rebindWhenIdLands() {
+    if (_rebindIdTimer) return;
+    var waited = 0;
+    var tick = function () {
+      _rebindIdTimer = null;
+      if (_mode !== "ws") return;
+      if (_perTabId()) { if (needsSessionRebind()) { try { rebind().catch(function () {}); } catch (_) {} } return; }
+      waited += PERTAB_POLL_MS;
+      if (waited < PERTAB_WAIT_MAX_MS) _rebindIdTimer = setTimeout(tick, PERTAB_POLL_MS);
+    };
+    _rebindIdTimer = setTimeout(tick, PERTAB_POLL_MS);
+  }
   var _rebinding = null;
   function rebind() {
     if (_mode !== "ws") return Promise.reject(new Error("ws-not-active"));
@@ -514,7 +529,11 @@
     var prevCanonical = _canonicalId;
     var prevChatSubscribed = _chatSubscribed;
     var _bindPerTab = _perTabId();
-    _boundPerTabId = _bindPerTab || null;   // ORW-1203
+    // ORW-1773: the window has no chat id right now (a first send re-materializing the session, a session switch in flight).
+    // A bind with no `perTabId` is refused `bad-request` by the server and leaves the binding cleared, so send nothing and keep
+    // the current binding: `syncSessionBinding` / `needsSessionRebind` re-bind as soon as an id exists.
+    if (!_bindPerTab) { _rebindWhenIdLands(); return Promise.resolve(null); }
+    _boundPerTabId = _bindPerTab;   // ORW-1203
     var op = _request("bind", null, { perTabId: _bindPerTab }, "hello").then(function (ack) {
       // The socket dropped during the bind (onclose flipped us to negotiating) — the reconnect
       // path re-arms every channel from its own onopen; don't subscribe a dead sock.
@@ -694,7 +713,11 @@
     var inflight = _rebinding ? _rebinding.then(function () {}, function () {}) : Promise.resolve();
     var work = inflight.then(function () {
       if (!needsSessionRebind()) return false;
-      return rebind().then(function () { return true; });
+      return rebind().then(function (ack) {
+        // ORW-1773: the chat id vanished between the check and the bind (rebind sent nothing): the turn must not go up as if re-bound.
+        if (ack === null) { var e = new Error("ws-not-open"); e.code = "ws-not-open"; e.reason = "no-chat-id"; throw e; }
+        return true;
+      });
     });
     return new Promise(function (resolve, reject) {
       var t = setTimeout(function () {
