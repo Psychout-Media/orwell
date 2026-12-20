@@ -1076,8 +1076,8 @@ jobs:
   # commit on main gets one); on a pull request it builds, packs and checks (so a PR proves the artifact still builds), but
   # only a push to main uploads it, and the attest job below signs its provenance. ci/check_build_artifact.py refuses a
   # tarball with anything but the listed build outputs. The engine bundle is built twice and must be byte-identical (the
-  # box verifies the artifact's checksums, so a non-reproducible build would show as a mismatch). Not in ci-gate's needs yet
-  # (ORW-1700 slice 4).
+  # box verifies the artifact's checksums, so a non-reproducible build would show as a mismatch). In ci-gate's needs (ORW-1700
+  # slice 4): a PR whose artifact does not build, pack and check cannot merge.
   build-artifact:
     needs: changes
     if: needs.changes.outputs.reuse != 'true'
@@ -1247,6 +1247,7 @@ jobs:
       - fe-web
       - season-mix-shard
       - season-mix
+      - build-artifact
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -1272,6 +1273,7 @@ jobs:
             fe-web=${{ needs.fe-web.result }}
             season-mix-shard=${{ needs.season-mix-shard.result }}
             season-mix=${{ needs.season-mix.result }}
+            build-artifact=${{ needs.build-artifact.result }}
           FULL: ${{ needs.changes.outputs.full }}
           ENGINE: ${{ needs.changes.outputs.engine }}
           HEAVY: ${{ needs.changes.outputs.heavy }}
