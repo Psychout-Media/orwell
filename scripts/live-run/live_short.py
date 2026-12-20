@@ -313,6 +313,9 @@ def toast_findings(turns):
     out.append(("P2b-players-slot", not msg, "; ".join(msg) if msg else f"the player's slot never went backwards and no reply spans both sides ({len(seen)} slot reads)", "fail"))
     early = [t["label"] for t in toast if any(m in first and first[m] > cur_at[t["label"]] for m in set(SPEAKER_RE.findall(t.get("text") or "")))]
     out.append(("P2c-no-early-toast", not early, f"{len(early)} reply(ies) voiced a houseguest before the batch that releases them (first at turn {early[0]})" if early else "nobody was voiced before their release", "fail"))
+    return out
+
+
 # C6b (ORW-249, ORW-1558): C6 reads only the tagged speaker lines. The untagged prose is read here: a person the engine does NOT have in the player's room (or no one in the cast at all) who is
 # written as acting or speaking in the scene. A sentence that places them elsewhere or reports what they said or did ("told me", "upstairs", "about") is not a presence claim.
 ACT_VERBS = ("says|said|smiles|smiled|nods|nodded|laughs|laughed|grins|grinned|shrugs|shrugged|leans|leaned|turns|turned|looks|looked|walks|walked|sits|sat|stands|stood|steps|stepped|joins|joined|enters|entered|"
