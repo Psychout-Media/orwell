@@ -827,8 +827,11 @@ def finale_sig(view):
 
 def is_reveal_beat(t):
     """ORW-1766: a staged finale reveal beat (the engine's own `finaleView` stage is `reveal`, recorded as finale_sig[0]) is legitimately a short read-out of one jury vote: recognised by the stage field, never by length."""
-    sig = t.get("finale_sig")
-    return isinstance(sig, (list, tuple)) and bool(sig) and sig[0] == "reveal"
+    sig, pre = t.get("finale_sig"), t.get("finale_sig_pre")
+    if not (isinstance(sig, (list, tuple)) and len(sig) > 1 and sig[0] == "reveal"): return False
+    # The stage alone is not enough: the view keeps stage `reveal` after the crown, so a short reply on a later turn (no vote read out) would pass. The beat must have read out a vote this turn.
+    before = pre[1] if isinstance(pre, (list, tuple)) and len(pre) > 1 and isinstance(pre[1], int) else 0
+    return isinstance(sig[1], int) and sig[1] > before
 
 
 def reveal_tally(view):
