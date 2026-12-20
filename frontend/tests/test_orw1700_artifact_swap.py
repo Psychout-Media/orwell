@@ -292,5 +292,15 @@ def test_an_unknown_state_is_given_a_bounded_grace_then_the_box_builds(rig):
     assert ENGINE_BOX(out) and int((rig.api / "reltgz.count").read_text()) <= 6
 
 
+def test_it_keeps_waiting_while_the_attestation_runs_and_the_publish_job_is_not_listed_yet(rig):   # ORW-1728: publish now waits for the attestation job, so the asset comes later
+    env = _late(rig, after=3, jobs=("done", "success"), pub=None)
+    jobs = json.loads((rig.api / "jobs.body").read_text())["jobs"]
+    jobs.append({"id": 4, "name": "attest-build-artifact", "status": "in_progress", "conclusion": None, "run_attempt": 1})
+    (rig.api / "jobs.body").write_text(json.dumps({"jobs": jobs}))
+    env["ORWELL_ARTIFACT_STATE_RECHECK"] = "1"
+    line, out = _use(rig, env=env)
+    assert "ENGINE=artifact" in out and "==> waiting for the CI build" in out
+
+
 def ENGINE_BOX(out):
     return "ENGINE=box" in out
