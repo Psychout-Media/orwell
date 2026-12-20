@@ -203,7 +203,9 @@ export function buildBeatAnnouncements(ev: BeatEvent, s: LiveSeasonState): BeatA
         const runnerUp = f.jury.length - forWinner;
         count = { juryVotes: { winner: forWinner, runnerUp }, ...(forWinner === runnerUp ? { tieBroken: true } : {}) };
       }
-      return [{ kind: "season-winner", week, subjects: [winner], ...(count ? { detail: count } : {}) }];
+      // ORW-1766: the crowning came at the clinching vote; the remaining ballots are announced with it, in reveal order, so the chyron still carries every vote the panel shows.
+      const closing = (f?.closingJurors ?? []).flatMap((j) => (f?.votes?.[j] ? [{ kind: "jury-vote" as const, week, subjects: [f.votes[j]!], detail: { by: j } }] : []));
+      return [...closing, { kind: "season-winner", week, subjects: [winner], ...(count ? { detail: count } : {}) }];
     }
     default:
       // Every other beat (comp-elimination, day-break, veto-draw, battle-back,

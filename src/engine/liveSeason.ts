@@ -389,6 +389,8 @@ export interface FinaleProgress {
   votes?: Record<EntityId, EntityId>;
   /** Cursor into `script.revealOrder` (reveal stage). */
   revealIx: number;
+  /** ORW-1766: the jurors whose ballots were read as the closing tally (the clinching ballot first), because the crowning was recorded at that vote (absent when every ballot was played as a beat). */
+  closingJurors?: EntityId[];
 }
 
 /** Which stage of the live eviction sub-loop (0047) we are advancing. */
@@ -3990,9 +3992,13 @@ function advanceFinale(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource
         const juror = revealOrder[f.revealIx]!;
         const voted = f.votes![juror]!;
         f.revealIx += 1;
-        return { beat: "finale-reveal", content: `${juror} votes for ${voted}`, participants: [juror, voted] };
+        // ORW-1766: the crowning is recorded at the CLINCHING vote (a strict majority of the jury for one finalist), like a host calling it. The remaining ballots are a formality: they are shown at once as the closing tally (the view carries every reveal once the season is over), not played as more beats. The winner is the same one the full count gives (a strict majority cannot be overtaken), so no outcome and no seeded roll moves.
+        const clinched = revealOrder.slice(0, f.revealIx).filter((j) => f.votes![j] === voted).length * 2 > f.jury.length;
+        if (!clinched) return { beat: "finale-reveal", content: `${juror} votes for ${voted}`, participants: [juror, voted] };
+        f.closingJurors = revealOrder.slice(f.revealIx - 1); // the clinching ballot and the formality ballots after it, in reveal order: announced with the crowning, never played as beats
+        f.revealIx = revealOrder.length;
       }
-      // All votes revealed: tally (last-evicted-juror tie-break, reused) and crown the winner.
+      // The count is decided (clinched, or every vote read): tally (last-evicted-juror tie-break, reused) and crown the winner.
       const winner = tallyJury(f.jury, f.finalists, (j) => f.votes![j]!, s.evictionOrder);
       s.finalTwo = f.finalists; s.jury = f.jury; s.winner = winner; s.finished = true; s.beat = "complete";
       // 0133 — a pre-jury-evicted PLAYER takes part in the finale night with an interview (posture + words). It is
