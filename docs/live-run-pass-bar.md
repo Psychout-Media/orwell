@@ -29,3 +29,39 @@ Verdicts: PASS (zero FAIL checks, not capped), FAIL, CAPPED, COULD NOT RUN. Not 
 Full-week tier (`scripts/live-run/live_full.py`, operator-triggered): the same bar over the HTTP API, one game week as a talking player. Per-turn checks T1-T7, T9, T11, T13, T16, the stall rule S1, the livelock rule L1 and the
 untold-result rule R1 (an engine-committed result the narration does not tell within 2 turns) are scored against the engine's own state; findings are grouped as contradictions, stand-in text, missing
 results, wall leaks, unanswered messages and stalls. Not judged there: T8, T10, T12, T14, T15, T17-T20 and two windows (listed in every report).
+
+## Owed reads: what a run must show for each card waiting in In Review/CI (2026-12-20)
+
+Written from a triage of the high-priority narrator, chat and reading cards. **Nothing here is wired and none of it changes a verdict**: each row says what a run must show before its card can close, where to read it, and what 2026-12-20's short-tier runs did and did not show. The main gap is common to most rows: a short run is 50-60 turns and about 30 read turns, while the `l3_read.py` percentage gates need 100 read turns (30 timed turns for the wait gates), and the run folder kept no timing file or call archive (the kit now copies both, ORW-1737 / #4727). One long-tier run (100+ turns, the files kept) reads most of them.
+
+| Card | Read | From | 2026-12-20 |
+|------|------|------|-----------|
+| ORW-1651 claim a bed | "I take the bed in the <named bedroom>" commits that bed; a near-miss ("I slept badly") commits none | a scripted turn + `[reading] outcome=read kinds=[claim-bed]` | no claim-bed turn in any run |
+| ORW-1588 doze to breakfast | reply is 200+ characters, no stand-in text, clock is morning, room is the room named | a scripted turn ("I doze until breakfast") | no such turn |
+| ORW-1561, 910 reply wait | median at most 8.6 s (toast turns 21 s); player wait median at most 8 s | `l3_read.py` `wait_gates` on `ttfw.jsonl`, 30+ timed turns (the kit's own seconds include the driver settle wait, so they are not usable) | no timing file in any run |
+| ORW-1553 reading skipped | every turn logs `outcome=read`; a forced-fallback "I go to the kitchen" still moves the player | fe.log, one forced turn | reads present (about 30 a run), the forced turn not played |
+| ORW-1649 single read | no second model round after the reading call (`act-first ms=0`) | fe.log and the call archive | log half holds; before/after time not comparable |
+| ORW-1584 short wait | after "I wait until tomorrow's call" the clock is not past the next due event; HUD room equals the narrated room | two scripted wait turns | kit plays no wait turn |
+| ORW-1560 bedroom walk | after "I follow them down the hallway" the engine room is the room asked for | a scripted premiere turn | not played |
+| ORW-1491 prompt growth | last tenth of narrator input tokens over the first tenth is at most 1.25 over 100+ turns | `l3_read.py` (`TOKEN_CURVE_MAX_GROWTH`) | FAILING: 1.5x or more in 12 of 16 runs |
+| ORW-1366 no unlogged text loss | `frontend/scripts/reply_replay.py` reports 0 unexplained | the season's saved narrator records | not run |
+| ORW-1288 presence by engine only | share of checked replies with a presence-wall finding under 5%, 0 shown | `[one-check]` lines (`PRESENCE_WALL_MAX`) | 5.3% of 718 checks; 18 of 38 ended on the plain line |
+| ORW-1279, 1246, 1286, 1247 same-room truth and voicing | 0 room-desync turns, 0 contradictions shown, in-room events voiced at least 95% | accuracy report + `l3_read.py` on 100+ turns | `[world-first] drift kind=room` 4 a run; the rest not read |
+| ORW-1243 unprompted entrances and exits | at most about 1 wandering change per game hour; nobody leaves before answering | a presence-per-turn column in `turns.jsonl` (not built) | not readable |
+| ORW-1239 faithfulness judge | counts of findings by rule and of re-ground steers, plus a hand read of wrong re-grounds | `[one-check]` and `_faith_queue_reground` lines | fires (4-10 of 50 checks a run); wrongness unread |
+| ORW-1235 held reply | each `[held-reply] ... fallback=1` turn still has an addressed houseguest speaking, 200+ characters | fe.log | 51 of 784 held-reply lines had fallback=1; not read |
+| ORW-1170 group scenes | committed share over 20 group turns with 4+ present | `plan-commit` lines | commits 13, empty 337, skipped 72, mostly casting turns; no group sample |
+| ORW-1131, 1132, 1010 champagne circle and bed rush | one toast and 2+ reactions per reply; host close and bedroom call; claimed beds equal claims narrated | the crossover tier (`live_short.py --crossover`) | the short tier skips the circle; T12 not run |
+| ORW-1127 faces | final cast 15 of 15 correct (met); first pass at least 12 of 15 | `look check failed` lines | median 10 of 15 first time; 0 uncorrected |
+| ORW-1051 second season in a chat | the first call's message count is small and no earlier player name appears in 40 replies | a kit beat that restarts the season in the same chat | no such run |
+| ORW-1028 no headless quote | 0 untagged quote lines after at least one `dropped a phantom placement` line (else the check reads n/a) | transcript + fe.log | 0 phantom-drop lines |
+| ORW-1021 held per turn | under 2% over 50+ turns of the real flow | `l3_read.py` | needs a played day |
+| ORW-774 player never put in another room | 0 `briefing-conflict:player-room`; room before/after a "go to X" equals the room named | fe.log + a scripted turn | 0 conflict lines in 17 runs (was 131 of 135); the named browser test still missing |
+| ORW-555 cache hit | narrator turn-path cache hit at least 90% | `l3_read.py --llm-io` on the call archive | no archive in run folders |
+| ORW-1317 one recorder per reply | one recorder call per shown reply; 0 calls from the three old extractors | the call archive | the replay-disagreement metric (TC-0.18) is not built |
+| ORW-1219 premiere prompt | no "whole cast already in the house" while arrivals remain, no UTC date block | the call archive, turn 1 and 3 | no archive |
+| ORW-510 repetition | the season line at 60+ turns, per 1,000 sentences, against the same-metric before figures | the `[narration-repetition] season line` | no like-for-like before number found |
+| ORW-1490 casting repair | repair report found / repaired / left, with no narrated fact changed | the repair tick on a played season | counts-only kit line not built |
+| ORW-109 | the schedule after every dev update, and a full-week run of record | ORW-1673 | open |
+
+Cards left out because the Coordinator or the board already answers them: ORW-1295 and ORW-1306 (blocked on ORW-1310 and on Ryne's OK).
