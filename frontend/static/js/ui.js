@@ -399,7 +399,7 @@ function _bindFollow(box) {
         if (!SCROLL_KEYS.has(e.key)) return;
         const t = e.target;
         if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;   // typing in the composer is not scrolling the chat
-        gesture();
+        _follow.noteGesture(undefined, true);   // ORW-1734: a key's scroll renders later than a wheel's; keep the gesture open for it
       }, { passive: true });
     }
   } catch (_) {}

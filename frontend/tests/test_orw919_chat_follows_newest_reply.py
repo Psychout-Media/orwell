@@ -24,6 +24,7 @@ def test_follow_survives_a_big_block_and_only_the_player_unpins():
                    "gestureAtWindowEdgeUnpins": True, "staleGestureDoesNotUnpin": True,
                    "lateFirstScrollAfterAGestureUnpins": True, "tooLateFirstScrollDoesNotUnpin": True,
                    "aBottomScrollLeavesTheGestureFresh": True,   # ORW-1730
+                   "aVerySlowKeyScrollUnpins": True, "aLateClampWithNoKeyStaysPinned": True, "aKeyGestureIsBoundedByItsCap": True,   # ORW-1734
                    "unknownScrollNoGestureStaysPinned": True, "unknownScrollWithGestureUnpins": True,
                    "heldScrollbarDragUnpins": True, "releasedPointerDoesNotUnpin": True}, out
 
