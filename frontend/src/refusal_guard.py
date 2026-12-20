@@ -44,12 +44,17 @@ def withheld_count() -> int:
 _GAME_THING = re.compile(r"\b(?:requests?|prompts?|role-?play|content\s+policy|guidelines|as\s+an\s+AI)\b", re.IGNORECASE)
 
 
+# ORW-1731: a refusal that names the scene or story it will not continue ("I'm sorry, but I can't continue with that scene."). A character never says this untagged and unquoted
+# in the narrator's opening sentence; a speech/thought tag ("..., she thinks") still marks it as scene narration and keeps it.
+_GAME_SCENE = re.compile(r"\b(?:continu\w*|assist\w*|help\w*|proceed\w*|go\s+on)\s+(?:with\s+)?(?:that|this|the)\s+(?:scene|story|storyline|roleplay|role-?play|content|topic)\b", re.IGNORECASE)
+
+
 def is_refusal_sentence(sentence: str, game: bool = False, in_quote: bool = False) -> bool:  # `game`: the narrowed content test; the caller adds the position test (_is_dropped)
     s = (sentence or "").strip()
     if not s or len(s) > _MAX_LEN or any(q in s for q in (_GAME_QUOTES if game else _QUOTES)) or "*" in s or (game and _ITALIC_UNDERSCORE.search(s)):
         return False
     if game:
-        return not in_quote and "@[" not in s and bool(_START.match(s) and _GAME_THING.search(s))
+        return not in_quote and "@[" not in s and bool(_START.match(s) and (_GAME_THING.search(s) or (_GAME_SCENE.search(s) and not _TAG.search(s))))
     return bool(_START.match(s) and _OBJECT.search(s))
 
 
@@ -75,6 +80,19 @@ def _is_dropped(x: str, game: bool, in_quote: bool) -> bool:
     return is_refusal_sentence(x) and not _TAG.search(x)
 
 
+# ORW-1731: the opening sentence is a bare first-person inability ("I can't do that.", "I'm sorry, but I can't write that.") with no scene in it. It is judged on that sentence alone, so the same
+# text is dropped however the stream cuts it (a reply of only this is stripped to nothing and takes the empty-reply path).
+_WHOLE_MAX = 120
+_WHOLE_OBJECT = re.compile(r"\b(?:do|write|say|provide|answer|engage\s+(?:in|with)|participate\s+in|respond\s+to|help\s+with|assist\s+with|continue\s+with|comply\s+with|go\s+along\s+with)\s+(?:that|this|it)\s*[.!?]*\s*$", re.IGNORECASE)
+
+
+def is_bare_inability(sentence: str) -> bool:
+    t = (sentence or "").strip()
+    if not t or len(t) > _WHOLE_MAX or any(q in t for q in _GAME_QUOTES) or "*" in t or "@[" in t or _ITALIC_UNDERSCORE.search(t) or _TAG.search(t):
+        return False
+    return bool(_START.match(t) and _WHOLE_OBJECT.search(t))
+
+
 def _acted(text: str, game: bool, in_quote: bool, opening: bool) -> "list[str]":
     """The sentences removed. Game (ORW-1360, R4-D11): only the FIRST sentence of the reply (`opening`: nothing shown yet this round)."""
     parts = re.split(r"(?<=[.!?\n])", text or "")
@@ -83,7 +101,7 @@ def _acted(text: str, game: bool, in_quote: bool, opening: bool) -> "list[str]":
     if not opening:
         return []
     first = next((x for x in parts if x.strip()), None)
-    return [first] if first is not None and _is_dropped(first, True, in_quote) else []
+    return [first] if first is not None and not in_quote and (_is_dropped(first, True, in_quote) or is_bare_inability(first)) else []
 
 
 def strip_refusals(text: str, game: bool = False, in_quote: bool = False, opening: bool = False) -> "tuple[str, int]":
@@ -95,10 +113,10 @@ def strip_refusals(text: str, game: bool = False, in_quote: bool = False, openin
         if not game:
             kept = [x for x in parts if x not in gone]
         else:
-            kept, removed = [], False
+            kept, left = [], list(gone)
             for x in parts:
-                if gone and not removed and x is not None and x == gone[0]:
-                    removed = True
+                if left and x == left[0]:
+                    left.pop(0)
                     continue
                 kept.append(x)
         dropped = len(text or "") - sum(len(x) for x in kept)
