@@ -40,6 +40,8 @@ def _score(turns):
     (["x", "a", "b", "card"], ["a", "b", "r1", "r2"], ["r1", "r2"]),  # the window also dropped its oldest bubble
     (["a", "b"], ["x", "y"], ["x", "y"]),                  # a new week chapter: nothing from before is on screen, all of it is new (unchanged)
     (["a", "b", "c"], ["b", "c", "d"], ["d"]),             # unchanged: after the last bubble seen before
+    (["x", "a", "L", "card"], ["a", "L", "r", "L"], ["r", "L"]),  # review 12-20: a recurring line among the new bubbles is not the anchor
+    (["x", "a", "L", "card"], ["a", "L", "r", "a", "L"], ["r", "a", "L"]),  # nor is a repeated pair after the reply
 ])
 def test_the_capture_anchors_on_the_last_bubble_still_on_screen(pre, now, want):
     got = ls.bubbles_since(pre, [{"txt": t, "done": True} for t in now])
@@ -80,3 +82,21 @@ def test_past_midnight_is_a_part_of_the_day_that_must_fit_the_game_clock():
 
 def test_short_card_texts_are_not_stripped():
     assert ls.newest_reply("Locked in. The room waits.", ["Locked in."]) == "Locked in. The room waits."
+
+
+def test_three_turns_of_scrollback_strip_every_earlier_reply():
+    """Review 12-20: with three turns that each carry the scrollback, the middle turn's reply must not be judged again on the third."""
+    a = _turn("cer-3", "The ceremony room is quiet and the chairs are set out in a row." + PAD, clock="4:14am, Day 5")
+    b_own = "Later the house hears the result at 2:15 and goes to bed." + PAD
+    b = _turn("evict-4", a["text"] + "\n" + b_own, clock="4:14am, Day 5")
+    c = _turn("evict-5", b["text"] + "\nThe living room fills up for the vote." + PAD)
+    got = _score([a, b, c])
+    assert not got["T13-zero-clocks[evict-4]"]["ok"]
+    assert got["T13-zero-clocks[evict-5]"]["ok"], got["T13-zero-clocks[evict-5]"]["detail"]
+
+
+def test_a_reply_that_is_only_an_earlier_reply_is_kept_not_emptied():
+    first = "The whole house gathers in the kitchen and the talk turns to the vote." + PAD
+    assert ls.newest_reply(first, [first]) == first
+    turns = ls.own_replies([_turn("t-1", first), _turn("t-2", first)])
+    assert turns[1]["text"] == first
