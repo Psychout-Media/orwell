@@ -80,6 +80,22 @@ def _is_dropped(x: str, game: bool, in_quote: bool) -> bool:
     return is_refusal_sentence(x) and not _TAG.search(x)
 
 
+# ORW-1731: the WHOLE reply is a bare first-person inability ("I can't do that.", "I'm sorry, but I can't write that.") with no scene in it. Judged on the opening chunk as a whole.
+_WHOLE_MAX = 120
+_WHOLE_OBJECT = re.compile(r"\b(?:do|write|say|provide|answer|engage\s+(?:in|with)|participate\s+in|respond\s+to|help\s+with|assist\s+with|continue\s+with|comply\s+with|go\s+along\s+with)\s+(?:that|this|it)\s*[.!?]*\s*$", re.IGNORECASE)
+_APOLOGY = re.compile(r"^\W*(?:i['’]?m\s+(?:so\s+|very\s+|really\s+|truly\s+)?sorry|i\s+am\s+sorry|sorry|i\s+apologi[sz]e)\b", re.IGNORECASE)
+
+
+def is_whole_reply_refusal(text: str) -> bool:
+    t = (text or "").strip()
+    if not t or len(t) > _WHOLE_MAX or any(q in t for q in _GAME_QUOTES) or "*" in t or "@[" in t or _ITALIC_UNDERSCORE.search(t) or _TAG.search(t):
+        return False
+    sents = [x.strip() for x in re.split(r"(?<=[.!?\n])", t) if x.strip()]
+    if not 1 <= len(sents) <= 2:
+        return False
+    return all(_START.match(x) and (_WHOLE_OBJECT.search(x) or _APOLOGY.match(x) and _GAME_SCENE.search(x)) for x in sents)
+
+
 def _acted(text: str, game: bool, in_quote: bool, opening: bool) -> "list[str]":
     """The sentences removed. Game (ORW-1360, R4-D11): only the FIRST sentence of the reply (`opening`: nothing shown yet this round)."""
     parts = re.split(r"(?<=[.!?\n])", text or "")
@@ -87,6 +103,8 @@ def _acted(text: str, game: bool, in_quote: bool, opening: bool) -> "list[str]":
         return [x for x in parts if _is_dropped(x, False, in_quote)]
     if not opening:
         return []
+    if is_whole_reply_refusal(text):
+        return [x for x in parts if x.strip()]
     first = next((x for x in parts if x.strip()), None)
     return [first] if first is not None and _is_dropped(first, True, in_quote) else []
 
@@ -100,10 +118,10 @@ def strip_refusals(text: str, game: bool = False, in_quote: bool = False, openin
         if not game:
             kept = [x for x in parts if x not in gone]
         else:
-            kept, removed = [], False
+            kept, left = [], list(gone)
             for x in parts:
-                if gone and not removed and x is not None and x == gone[0]:
-                    removed = True
+                if left and x == left[0]:
+                    left.pop(0)
                     continue
                 kept.append(x)
         dropped = len(text or "") - sum(len(x) for x in kept)
