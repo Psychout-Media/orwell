@@ -254,7 +254,8 @@ class Engine:
                 d = {"kind": k}
                 if k in ("comp-round", "comp-intent"): d["intent"] = "compete"
                 elif k == "nominations": d["choice"] = o[:2]
-                elif k in ("veto-decision", "secret-veto"): d["use"] = False
+                elif k == "secret-veto": d["use"] = True   # ORW-1673 (kit player): the card only opens when the player is on the block; a real player plays the safety
+                elif k == "veto-decision": d.update(veto_answer(p))
                 elif k == "replacement": d["replacement"] = o[0]
                 else: d["vote"] = o[0] if o else "a"
                 self.call("submitDecision", d); continue
@@ -266,6 +267,14 @@ class Engine:
                 for k in range(3): self.call("noteMessage", {"messageId": f"{tag}-{i}-due-x{k}"})
             elif h or not a.get("event"): self.sleep_through_night(f"{tag}-{i}")
         return False
+
+
+def veto_answer(p):
+    """ORW-1673 (kit player): a veto holder who is on the block saves themselves (the engine's own NPC rule); anyone else leaves the nominations alone.
+    The walk used to answer `use: False` every time, so the player never pulled themselves off the block and drifted out before the finale."""
+    by = (p.get("by") or {}).get("id")
+    ids = [x.get("id") for x in (p.get("options") or [])]
+    return {"use": True, "save": by} if by and by in ids else {"use": False}
 
 
 def toast_fields(ent):
