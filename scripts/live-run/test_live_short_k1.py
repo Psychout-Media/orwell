@@ -45,3 +45,38 @@ def test_a_recap_line_that_tells_relationship_movement_is_found():  # ORW-1559: 
     assert ls.recap_findings({"highlights": [{"text": "bonded with the room"}], "yourDay": []}) == [{"text": "bonded with the room"}.get("text")]
     assert ls.recap_findings({"highlights": ["The eviction was held."], "yourDay": ["You walked to the kitchen."]}) == []
     assert ls.recap_findings(None) == [] and ls.recap_findings({}) == []
+
+# ORW-1759: a voted-out player who watches is a spectator at the finale; that run is not a finale test.
+def _score_all(turns):
+    checks = []
+    def check(cid, ok, detail, severity="fail"): checks.append({"id": cid, "ok": bool(ok), "severity": severity, "detail": detail})
+    ls.score(turns, checks, check, 120)
+    return checks
+
+
+def test_spectator_mode_reads_the_player_projection():
+    assert ls.spectator_mode({"player": {"spectator": "watch"}}) == "watch"
+    assert ls.spectator_mode({"player": {"spectator": "skip"}}) == "skip"
+    assert ls.spectator_mode({"player": {}}) is None
+    assert ls.spectator_mode({}) is None
+
+
+def test_winner_comes_from_the_finale_view():
+    assert ls.finale_winner({"winner": {"name": "A"}}) == "A"
+    assert ls.finale_winner({"winner": "B"}) == "B"
+    assert ls.finale_winner({"stage": "statements"}) is None
+    assert ls.finale_winner(None) is None
+
+
+def test_a_spectator_at_the_finale_gets_the_non_counting_note_and_keeps_the_verdict_on_its_checks():
+    t = dict(_t("fin-1", "9:00pm, Day 40", "I watch", phase="finale"), spectator="watch")
+    checks = _score_all([t])
+    f0 = [c for c in checks if c["id"] == "F0-player-is-spectator"]
+    assert len(f0) == 1 and f0[0]["ok"] and f0[0]["severity"] == "note"
+    assert "not countable toward the three-clean-runs rule" in f0[0]["detail"]
+    assert ls.spectator_finale_turns([t]) == [t]
+
+
+def test_a_participant_or_a_spectator_before_the_finale_gets_no_note():
+    assert not [c for c in _score_all([_t("fin-1", "9:00pm, Day 40", "x", phase="finale")]) if c["id"].startswith("F0")]
+    assert not [c for c in _score_all([dict(_t("w1", "9:00pm, Day 10", "x"), spectator="watch")]) if c["id"].startswith("F0")]

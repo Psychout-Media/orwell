@@ -22099,7 +22099,7 @@ export class GameSessionAdapter implements GameSession {
 
   /**
    * 0133 — run the player-less beats for a spectating (early-evicted) player: `watch` stops once a whole week has
-   * completed (its digest recorded), `skip` stops at the finale. BOUNDED (never spins), and halts on anything that
+   * completed (its digest recorded), and BOTH modes stop at the finale (ORW-1759). BOUNDED (never spins), and halts on anything that
    * needs the player (a pending) or ends the season. Returns the view of the LAST event produced.
    */
   private spectatorFastForward(): AdvanceView {
@@ -22112,7 +22112,9 @@ export class GameSessionAdapter implements GameSession {
       const ev = this.advanceOneBeat();
       if (ev) { last = ev; idle = 0; } else if (++idle > 8) break; // a run of silent steps that moves nothing
       if (live.pending || live.finished) break;
-      if (mode === "skip" ? (live.beat === "finale" || !!live.finale) : (live.weekDigests?.length ?? 0) > digestsBefore) break;
+      // ORW-1759: BOTH modes stop at the finale (a ceremony is never fast-forwarded past a present player); watch also stops after a completed week. One shared condition so the modes cannot drift.
+      if (live.beat === "finale" || !!live.finale) break;
+      if (mode === "watch" && (live.weekDigests?.length ?? 0) > digestsBefore) break;
     }
     return this.advanceView(last);
   }
