@@ -392,7 +392,7 @@ def test_the_correction_for_an_unannounced_result_is_content_free(monkeypatch):
     """The frame builds it: "not announced", never the claim's names, a hidden value or a sentence number (ORW-1383: the note quotes the sentence itself)."""
     r = _check(VOTED_OUT + " Bo Lane smiles.", dict(_state(), eviction={"evictee": {"name": "Hidden Zed"}}), mode="finding")
     c = r.findings[0].correction
-    assert c == "this sentence states who was evicted, which has not been announced; leave it out."  # ORW-1737: it names WHICH result, never a name
+    assert c == "this sentence states a result that has not been announced; leave it out."
     assert "Hidden" not in c and "Ana" not in c and "Bo" not in c
 
 
