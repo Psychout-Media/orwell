@@ -1181,8 +1181,12 @@ elif mode == "runid":
         sys.exit(1)
     print(max(runs, key=lambda r: (r.get("run_number") or 0, r.get("id") or 0)).get("id") or "")
 elif mode == "wait":
-    # Is the release asset still to come? Yes (exit 0) while the build job is not finished or has succeeded and the publish job has not finished.
-    jobs = json.load(sys.stdin).get("jobs") or []
+    # Is the release asset still to come? Yes (exit 0; 2 = unreadable, unknown) while the build job is not finished or has succeeded and the publish job has not finished.
+    try:
+        jobs = json.load(sys.stdin).get("jobs") or []
+        jobs = [j for j in jobs if isinstance(j, dict)]
+    except Exception:
+        sys.exit(2)   # unreadable or an unexpected shape: unknown, never "finished"
     def last(n):
         c = [j for j in jobs if j.get("name") == n]
         return max(c, key=lambda j: (j.get("run_attempt") or 0, j.get("id") or 0)) if c else None
@@ -1381,14 +1385,13 @@ _art_download_public() {   # $1 url · $2 output file
 # not listed yet: it is created seconds after the merge, and the anonymous API limit is 60 an hour). The wait goes on while it is 0, and for a bounded grace while it is 2 (an unknown answer used to end
 # the wait and send the updater to the Actions-zip fallback, which needs a token, while the build was still running).
 _art_build_state() {
-  local repo body rid
+  local repo body rid rc
   repo="$(ci_gate_repo)"
   body="$(ci_gate_api "/repos/${repo}/actions/runs?head_sha=${ART_SHA}&event=push&per_page=100")" || return 2
   rid="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" runid "$ART_SHA" 2>/dev/null)" && [[ "$rid" =~ ^[0-9]+$ ]] || return 2
   body="$(ci_gate_api "/repos/${repo}/actions/runs/${rid}/jobs?filter=latest&per_page=100")" || return 2
-  printf '%s' "$body" | python3 -I -c "$_ART_PY" wait 2>/dev/null && return 0
-  [[ "$(printf '%s' "$body" | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin).get("jobs") or []))' 2>/dev/null)" =~ ^[0-9]+$ ]] || return 2   # not even a jobs list: unknown, not "finished"
-  return 1
+  printf '%s' "$body" | python3 -I -c "$_ART_PY" wait 2>/dev/null; rc=$?   # wait: 0 still to come, 1 finished with no asset coming, anything else (2, a crash) unknown
+  case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
 }
 build_artifact_fetch_release() {
   local repo base name code rc=0 why waited=0 max step announced=0

@@ -265,6 +265,18 @@ def test_a_state_read_that_fails_while_the_build_runs_does_not_end_the_wait(rig)
     assert "ENGINE=artifact" in out and (rig.app / "dist" / "main.js").read_text() == "engine();\n"
 
 
+def test_a_jobs_answer_in_an_unexpected_shape_is_unknown_and_does_not_end_the_wait(rig):   # self-review of ORW-1700: a crash or odd body was read as "finished, no asset"
+    env = _late(rig, after=4)
+    running = (rig.api / "jobs.body").read_text()
+    (rig.api / "jobs.1.body").write_text(running)
+    for n in (2, 3, 4):
+        (rig.api / f"jobs.{n}.body").write_text(json.dumps({"jobs": ["not", "a", "job"]}))
+    env.update({"ORWELL_ARTIFACT_STATE_RECHECK": "1", "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "30"})
+    line, out = _use(rig, env=env)
+    assert line == "==> build artifact: used (verified; engine from the artifact, /play from the artifact)", out
+    assert "ENGINE=artifact" in out
+
+
 def test_a_run_not_yet_listed_right_after_the_merge_does_not_end_the_wait(rig):   # 12:57 shape: "waiting..." then "not used (its build-artifact job has not finished)"
     env = _late(rig, after=4)
     for n in (1, 2):
