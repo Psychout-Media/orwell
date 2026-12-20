@@ -592,6 +592,7 @@ def main():
         t["spectator"] = spectator_mode(st)  # ORW-1759: a voted-out player who watches or skips is not a finale participant
         t["reply_hash"] = reply_hash(t["text"])  # ORW-1765: a short hash of this turn's visible reply, so T2b can tell a repeated reply apart from a re-read without keeping any text
         t["winner"] = t.get("winner") or finale_winner(fin_view)
+        t["reveal_tally"] = reveal_tally(fin_view)  # ORW-1766: counts only, so a report can tell when the votes already decide the finale
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
 
@@ -766,6 +767,19 @@ def is_reveal_beat(t):
     return isinstance(sig, (list, tuple)) and bool(sig) and sig[0] == "reveal"
 
 
+def reveal_tally(view):
+    """ORW-1766: the jury votes revealed so far as sorted counts per finalist, highest first (e.g. [5, 1]); no name. None when there is no finale view."""
+    if not isinstance(view, dict):
+        return None
+    counts = {}
+    for r in view.get("reveals") or []:
+        v = (r.get("votedFor") if isinstance(r, dict) else None) or {}
+        k = v.get("id") or v.get("name") if isinstance(v, dict) else None
+        if k:
+            counts[k] = counts.get(k, 0) + 1
+    return sorted(counts.values(), reverse=True)
+
+
 def finale_winner(view):
     """ORW-1759: the winner from the engine's own `finaleView` (getGameState carries no winner field, so a report's `winner` was always None). A name or a dict with one; None when not crowned."""
     w = view.get("winner") if isinstance(view, dict) else None
@@ -774,7 +788,7 @@ def finale_winner(view):
 
 def finale_view_read(eng, st):
     """The raw finale view, read only while the engine is in the finale (a plain engine read); None elsewhere or on a failed read."""
-    if st.get("phase") not in ("finale", "final-eviction"):
+    if st.get("phase") not in ("finale", "final-eviction") and not st.get("finished"):  # ORW-1766: the view survives the flip to finished and carries the crowned winner; the phase is no longer a finale phase by then, so a phase-only gate dropped the winner from every report
         return None
     try:
         return eng.call("finaleView")

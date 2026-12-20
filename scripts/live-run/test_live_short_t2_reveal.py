@@ -24,3 +24,17 @@ def test_short_turn_outside_reveal_still_fails():
 
 def test_guard_shell_text_fails_even_on_a_reveal_beat():
     assert not _t2("Say that again?", ["reveal", 3, "abc123", False])["T2-real-scene[finale-1]"]["ok"]
+
+
+def test_reveal_tally_is_sorted_counts_without_names():
+    v = {"reveals": [{"votedFor": {"id": "a", "name": "X"}}, {"votedFor": {"id": "b", "name": "Y"}}, {"votedFor": {"id": "a", "name": "X"}}]}
+    assert ls.reveal_tally(v) == [2, 1] and ls.reveal_tally(None) is None and ls.reveal_tally({}) == []
+
+
+class _Eng:
+    def call(self, name): return {"winner": {"name": "W"}}
+
+
+def test_the_finale_view_is_read_once_finished_so_the_winner_is_kept():
+    assert ls.finale_winner(ls.finale_view_read(_Eng(), {"phase": "complete", "finished": True})) == "W"
+    assert ls.finale_view_read(_Eng(), {"phase": "house"}) is None
