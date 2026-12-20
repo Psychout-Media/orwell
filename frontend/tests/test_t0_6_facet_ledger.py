@@ -310,6 +310,45 @@ def test_transactional_guard_adopts_the_regenerate_when_it_lands_clean():
         "city taught them something new about performing for a crowd.")
 
 
+def test_a_no_ink_tattoo_artist_keeps_a_biography_that_names_the_trade():
+    """ORW-1742: genesis dealt a NO-ink slot the job "tattoo artist". Every biography the writer produced named the
+    parlor; the guard read the trade as ink and dropped each one, the card kept genesis's draft, and the house-entry
+    gate (all 15 written) held the season closed for good. The trade is not a mark: the first draft stands, no regenerate."""
+    npc = {**_npc(3), "vocation": "tattoo artist and shop owner"}
+    bio = ("Runs a landmark tattoo parlor on the Gulf Coast and has spent years reading people for a living. "
+           "Books clients months out and quietly memorizes everyone's tells.")
+    assert A.facet_hand_conflicts({"biography": bio, "physicalCharacteristics": npc["physicalCharacteristics"]}, npc) == []
+    calls = {"n": 0}
+
+    async def llm_fn(messages):
+        calls["n"] += 1
+        import json
+        return json.dumps({"houseguestId": "npc:3", "biography": bio,
+                           "physicalCharacteristics": npc["physicalCharacteristics"]})
+
+    written_profiles = []
+
+    async def write_fn(profile):
+        written_profiles.append(profile)
+        return {"accepted": True, "publicFields": [], "hiddenFields": []}
+
+    assert _run(A.author_cast([npc], llm_fn, write_fn, concurrency=1)) == 1
+    assert written_profiles[0].get("biography") == bio
+    # A real mark still counts, trade or not.
+    marked = {"biography": "A tattoo artist with a full sleeve of tattoos of her own."}
+    assert A.facet_hand_conflicts(marked, npc) == ["visible-ink"]
+
+
+def test_the_ink_trade_mask_is_identical_on_both_sides_of_the_wall():
+    """ORW-1742: the FE mask and the engine's INK_TRADE_RE are one lexicon (the engine drops the biography too)."""
+    import pathlib
+    import re
+    ts = (pathlib.Path(__file__).resolve().parents[2] / "src/engine/facetDiff.ts").read_text()
+    m = re.search(r"export const INK_TRADE_RE =\s*/(.+)/gi;", ts)
+    assert m, "the engine's INK_TRADE_RE is gone"
+    assert m.group(1) == A._INK_TRADE_RE.pattern
+
+
 # ── ORW-464: a state per slot, distinct across the cast, on its own side stream ──────────────────
 
 def test_every_slot_gets_a_state_inside_its_region_and_a_cast_never_repeats_one():

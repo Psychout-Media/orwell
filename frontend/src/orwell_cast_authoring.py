@@ -1046,6 +1046,20 @@ _INK_RE = re.compile(
 #: The CLOSED facet dimensions the transactional merge validates (ADR 0005: closed facets only —
 #: open prose is never normalized). Table-driven so a future closed facet is one row, not a new guard.
 _CLOSED_FACET_DIMENSIONS = (("visible-ink", _INK_RE),)
+#: ORW-1742: the ink TRADE named in a biography ("runs a tattoo parlor", "a tattoo artist") is not a mark on
+#: the houseguest's body. A no-ink slot can hold the job "tattoo artist"; scanning the trade words as ink
+#: dropped every biography the writer produced, the card kept genesis's draft, and the house-entry gate held
+#: the season closed for good. Masked out of the BIOGRAPHY only (never the facet fields); "covered in tattoos"
+#: still counts. Kept IDENTICAL to the engine's `INK_TRADE_RE` in `src/engine/facetDiff.ts`.
+_INK_TRADE_RE = re.compile(
+    r"\btattoo(?:ing)?\s+(?:artist|artistry|parlou?r|shop|studio|apprentice(?:ship)?|business|chair|clients?|customers?"
+    r"|machines?|guns?|needles?|industry|conventions?|trade|career)s?\b|\btattooists?\b|\btattooing\b",
+    re.I)
+
+
+def _bio_for_ink_check(bio: str) -> str:
+    """The biography text the closed-facet ink check reads: the ink trade phrases masked out (ORW-1742)."""
+    return _INK_TRADE_RE.sub(" ", bio or "")
 
 _FACET_RETRY = (
     "Your profile contradicts this houseguest's FIXED casting facets ({dims}): the committed skeleton "
@@ -1072,7 +1086,7 @@ def facet_hand_conflicts(profile: dict, npc: dict) -> list:
             continue  # the skeleton GRANTED this dimension — the author may sharpen it freely
         authored_has = isinstance(authored_pc, dict) \
             and any(rx.search(str(v or "")) for v in authored_pc.values())
-        if authored_has or rx.search(bio):
+        if authored_has or rx.search(_bio_for_ink_check(bio)):
             out.append(dim)
     return out
 
@@ -2022,6 +2036,8 @@ def story_missing_features(text: str, profile: dict, npc: dict) -> list:
     out = []
     for code, (said, has) in _FEATURES.items():
         scan = _GLASSES_NOT.sub("", text or "") if code == "glasses" else (text or "")
+        if code == "tattoo":
+            scan = _bio_for_ink_check(scan)  # ORW-1742: "runs a tattoo parlor" names the job, not a tattoo on them
         if said.search(scan) and not has.search(look):
             out.append(code)
     return out

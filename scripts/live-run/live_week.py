@@ -150,6 +150,18 @@ def alliance_result(route, pitch_id, ids_before, alliances_after, spoken):
     return {"route": route, "pitch_staged": route == "pitch", "yes_spoken": bool(spoken), "in_list": bool(inl)}
 
 
+END_OF_RUN_CARDS = ("exit-interview", "spectator-choice")
+
+
+def card_is_stuck(screen_card, pending, player_out):
+    """ORW-109: is a decision card still open at the end of the run a STUCK one? The player voted out in the run opens their own exit-interview (then the spectator choice) as the last turn's answer: that card opens ON the final turn
+    and is the run's own end, not a card left open across player turns. Any other open card still fails."""
+    kind = pending.get("kind") if isinstance(pending, dict) else (pending or None)
+    if player_out and kind in END_OF_RUN_CARDS and not screen_card:
+        return False
+    return bool(screen_card) or bool(pending)
+
+
 def names(lst): return [x.get("name") for x in (lst or []) if isinstance(x, dict)]
 
 
@@ -167,6 +179,7 @@ def main():
     ap.add_argument("--resume", action="store_true", help="attach to the game already running on the rig (no casting, no Week 1 checks) and play on with --season")
     ap.add_argument("--stop-after-week", type=int, default=0, help="with --season: stop once this week has ended (0 = play to the finale)")
     ap.add_argument("--eviction-leg", action="store_true", help="ORW-796, opt-in, OFF by default: play the player abrasively and keep going past their eviction so l3_read can count the exit-interview and spectator-choice cards and check for a double advance (implies --season)")
+    ap.add_argument("--alliance-early", action="store_true", help="ORW-1735: after the premiere early ask, send the named-pact ask on a quiet, non-ceremony turn, record the reply and the engine alliance list, and stop (a few cents)")
     ap.add_argument("--max-turns-total", type=int, default=400); ap.add_argument("--max-turns-per-week", type=int, default=90)
     a = ap.parse_args(); a.season = a.season or a.eviction_leg; a.fe = a.fe or slot_default(a.run_dir, "RIG_BASE", "http://127.0.0.1:17000"); a.engine = a.engine or slot_default(a.run_dir, "RIG_ENGINE_URL", "http://127.0.0.1:18765")  # slot-1 default when neither the environment nor the run's slot.env says otherwise
     from playwright.sync_api import sync_playwright
@@ -275,7 +288,7 @@ def main():
             week = Week(page, a.fe)
             week.name_fn = lambda: ((eng.call("getGameState") or {}).get("player") or {}).get("name")
             if a.resume:
-                season_loop(); check("W6-no-stuck-card", page.evaluate(CARD) is None and not (eng.call("getGameState").get("pending")), "no decision card left on screen / pending"); b.close(); raise _Resume()
+                season_loop(); check("W6-no-stuck-card", not card_is_stuck(page.evaluate(CARD), eng.call("getGameState").get("pending"), False), "no decision card left on screen / pending (the player's own exit-interview opened by the last turn is the run's end)"); b.close(); raise _Resume()
             for i, line in enumerate(CAST_LINES):
                 t0 = time.time(); before = len(page.evaluate(BUB)); page.fill("#message", line); page.wait_for_timeout(300)
                 if page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": page.click(".send-btn")
@@ -286,6 +299,17 @@ def main():
             t0 = time.time(); before = len(page.evaluate(BUB)); page.fill("#message", EARLY_ASK); page.keyboard.press("Enter")
             t, st = snap("early-ask-hoh", EARLY_ASK, week.wait_new(before, t0))
             check("P1-production-hold", not st.get("hoh") and st.get("phase") in ("premiere", "hoh-competition"), f"asked for the HOH comp at {t['clock']}; engine phase {st.get('phase')}")
+            if a.alliance_early:   # ORW-1735: the pact ask on a quiet premiere-day turn (no ceremony); what the houseguest answers and what the engine kept
+                try: gs0 = eng.call("gameStatus") or {}
+                except Exception: gs0 = {}
+                ids0 = [x.get("id") for x in (gs0.get("alliances") or []) if isinstance(x, dict)]
+                t0 = time.time(); before = len(page.evaluate(BUB)); page.fill("#message", ALLIANCE_PROPOSE); page.keyboard.press("Enter")
+                r = week.wait_new(before, t0)
+                try: after = (eng.call("gameStatus") or {}).get("alliances") or []
+                except Exception: after = []
+                snap("pact-early", ALLIANCE_PROPOSE, r, probe="orw1735-pact", more={"orw795": alliance_result("propose", None, ids0, after, r["settled"])})
+                facts["_orw1735"] = {"alliances_before": len(ids0), "alliances_after": len(after)}
+                b.close(); raise _Resume()
             eng.to_just_before_due("m1")
             cap = a.max_turns_per_phase
             ok = play_until(lambda s: s.get("phase") == "nominations" or (s.get("phase") == "veto-competition"), "hoh", cap)
@@ -318,7 +342,7 @@ def main():
                 ev_text = "\n".join(t["text"] for t in turns if t["label"].startswith("evict-"))
                 check("W5c-evictee-voiced", ev[0].split()[0] in ev_text, f"the engine's evictee ({ev[0]}) is named in the eviction-night replies")
             if a.season: season_loop()
-            check("W6-no-stuck-card", page.evaluate(CARD) is None and not (eng.call("getGameState").get("pending")), "no decision card left on screen / pending")
+            check("W6-no-stuck-card", not card_is_stuck(page.evaluate(CARD), eng.call("getGameState").get("pending"), player_out(eng.call("getGameState") or {})), "no decision card left on screen / pending (the player's own exit-interview opened by the last turn is the run's end)")
             b.close()
     except _Resume:
         pass
