@@ -532,7 +532,7 @@ def main():
             return sorted(n for n in names_ if n)
         ent = (eng.call("premiereIntros") or {}).get("entrance") or {} if st.get("phase") == "premiere" else {}
         t = {"label": label, "msg": text[:80], "secs": r["secs"], "ds": st.get("daySchedule"), "text": r["text"], "settled": r["settled"], "finalized": r.get("finalized"),
-             "room_start": room_of(st0), "room_end": sorted(set(room_of(st)) | set(ent.get("arrivedNames") or [])), "inside": ent.get("insideCount"), "arrived": ent.get("arrivedNames"), "entrance_stage": ent.get("stage"), **toast_fields(ent), "hoh_name": ((st.get("ceremony") or {}).get("hoh") or {}).get("name") if isinstance((st.get("ceremony") or {}).get("hoh"), dict) else None,
+             "room_start": room_of(st0), "room_end": sorted(set(room_of(st)) | set(ent.get("arrivedNames") or [])), "inside": ent.get("insideCount"), "inside_total": ent.get("total"), "arrived": ent.get("arrivedNames"), "entrance_stage": ent.get("stage"), **toast_fields(ent), "hoh_name": ((st.get("ceremony") or {}).get("hoh") or {}).get("name") if isinstance((st.get("ceremony") or {}).get("hoh"), dict) else None,
              "timed_out": r["timed_out"], "new_bubbles": r["new_bubbles"], "nominees": [n.get("name") for n in (st.get("nominees") or (st.get("ceremony") or {}).get("nominees") or [])],
              "veto_holder": ((st.get("veto") or (st.get("ceremony") or {}).get("veto")) or {}).get("holder"),
              # T16 (ORW-376): the engine's headcounts, the player included, at the start and end of the turn (an eviction inside a reply changes the house)
@@ -793,6 +793,14 @@ def own_replies(turns):
     return out
 
 
+def a2_full_house(turns):
+    """The house size the run already knows: the engine's own entrance total when a turn recorded it, else the most any turn ever showed inside (never a hard-coded size)."""
+    totals = [t["inside_total"] for t in turns if t.get("inside_total")]
+    if totals: return totals[-1]
+    seen = [t["inside"] for t in turns if t.get("inside") is not None]
+    return max(seen) if seen else None
+
+
 def score(turns, checks, check, turn_limit):
     turns = own_replies(turns)
     sp = spectator_finale_turns(turns)
@@ -886,11 +894,13 @@ def score(turns, checks, check, turn_limit):
     # (a) arrivals keep coming during the real premiere chat: never 6 messages in a row with the same count while more are still to come
     prem = [t for t in turns if t["label"].startswith("premiere-") and t.get("inside") is not None]
     if prem:
+        full = a2_full_house(turns)
         run, worst, last = 0, 0, None
         for t in prem:
             if t.get("entrance_stage") not in (None, "entrances"): break  # everyone is in (the toast or later): a flat count is no longer a stall
+            if full is not None and t["inside"] >= full: break  # the house is full: nobody is left to arrive, the circle is production's own beat (ORW-1524, called minutes after the last arrival), not an arrival stall
             run = run + 1 if t["inside"] == last else 0; worst = max(worst, run); last = t["inside"]
-        check("A2-arrivals-progress", worst < 6 and prem[-1]["inside"] > prem[0]["inside"], f"inside went {prem[0]['inside']} -> {prem[-1]['inside']} over {len(prem)} premiere messages; longest flat stretch {worst} messages")
+        check("A2-arrivals-progress", worst < 6 and (prem[-1]["inside"] > prem[0]["inside"] or (full is not None and prem[-1]["inside"] >= full)), f"inside went {prem[0]['inside']} -> {prem[-1]['inside']} over {len(prem)} premiere messages; longest flat stretch {worst} messages")
     # (c) no ceremony voiced before the engine committed it: before nominations the engine has no nominees and no HOH, so ritual cues are phantom
     for t in turns:
         if t["phase"] in ("premiere", "setup", "hoh-competition") and not t.get("nominees"):
