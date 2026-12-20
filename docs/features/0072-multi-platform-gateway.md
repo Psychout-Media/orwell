@@ -43,6 +43,12 @@ the engine over the **same Vault-free MCP player channel** (`orwell_engine.py`),
    fold. The system prompt tells the model to present a pending decision's options as a numbered list in plain text, but the gateway
    does NOT submit decisions and does NOT advance the game; deciding and advancing happen in the web client. (This item used to promise
    decision-card text degradation with the reply routed to the decision-submit path; that was never built. Finishing it is a future card if Ryne asks.)
+   **Turn order (ORW-1750, ORW-1751).** A gateway turn runs the same closing checks as the web path, in this order:
+   (a) the narrator's draft; (b) the inline-planning scrub, the knowledge wall and the presence wall; (c) the web path's
+   closing one check (`one_check_turn.check_turn`, ORW-1249), behind the same switch and failing closed to the
+   narrator-away line; (d) `scrub_for_platform`; (e) only then the scene fold (`fold_gateway_turn`) and the
+   game-updated push, on the DELIVERED text. A paused turn, a check that raised, a reply the walls emptied, a
+   narration failure or an unreachable engine folds nothing, so no scene is recorded from text the player never saw.
 5. **Game-build tool-gating respected:** platform players can reach only the keep-set tools; the
    `ORWELL_GAME_BUILD` drop-set stays unreachable (no inherited-workspace tools over a platform).
 6. **Cross-device reconcile reuses 0064:** a platform turn is just another device; existing `_publish_game_updated`
@@ -57,6 +63,10 @@ the engine over the **same Vault-free MCP player channel** (`orwell_engine.py`),
 - **Cross-user isolation holds.** No platform call returns another user's game (secret or not).
 - **Reasoning never reaches the public bubble.** A turn whose narration carries reasoning/operator-aside/`npc:<id>`
   is delivered scrubbed; the chokepoint fires regardless of which prompt produced the leak.
+- **The one check runs on every narrated gateway turn** (ORW-1750): a phantom closed-set claim the web path's
+  one check would rewrite never reaches a platform; an unreadable board or a raising check fails closed.
+- **The fold reads only what was delivered** (ORW-1751): the scene fold runs after the walls, the check and the
+  platform scrub, and a paused or failed turn folds nothing.
 - **Chat only.** One narrated turn plus the scene fold; no decision submission and no advancing over the gateway (Ryne, 2026-11-11). A pending decision is only described in plain text; the player decides in the web client.
 - **Game build respected.** A platform player cannot invoke a drop-set / inherited-workspace tool.
 - **Pairing is hardened.** Codes are salted-hashed, TTL-bounded, rate-limited, and lock out after repeated
