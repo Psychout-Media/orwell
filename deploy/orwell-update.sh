@@ -1227,16 +1227,18 @@ elif mode == "provatt":
     # (a clone URL in other casing must not read as a foreign workflow and raise a false alert).
     url = ("https://github.com/" + repo).lower()
     # The certificate must name this workflow: only the repository part ignores case; the path, the ref and the commit are exact.
-    wf_rx = re.compile(b"(?i:" + re.escape(url.encode()) + b")" + re.escape(b"/.github/workflows/ci.yml@refs/heads/main"))
+    # The ref ends there: refs/heads/main2 or refs/heads/mainline is another branch.
+    wf_rx = re.compile(b"(?i:" + re.escape(url.encode()) + b")" + re.escape(b"/.github/workflows/ci.yml@refs/heads/main") + b"(?![A-Za-z0-9._/-])")
     worst = "prov-subject-mismatch"
-    linked = False   # an attestation served with no inline bundle (only a bundle_url): this reader cannot judge it
-    judged = False   # an inline bundle was read and failed: that is a judgement, and one link-only entry beside it never hides it
+    # An entry this reader cannot read (no inline bundle: only a bundle_url, a missing bundle, a shape it does not know) may be the one that holds, so
+    # with any such entry and none that holds there is no judgement: exit 3, no alert. The artifact is still NOT used (the box builds from source), so
+    # no alert never means a tarball is trusted. A malformed INLINE bundle (a dsseEnvelope it cannot decode) is read and failed, as before #4758.
+    unread = False
     for at in atts:
         try:
             b = at.get("bundle") if isinstance(at, dict) else None
-            if b is None and isinstance(at, dict) and at.get("bundle_url"):
-                linked = True; continue
-            judged = True
+            if not (isinstance(b, dict) and "dsseEnvelope" in b):
+                unread = True; continue
             st = json.loads(base64.b64decode(b["dsseEnvelope"]["payload"]))
             subj = st.get("subject") or []
             if st.get("predicateType") != "https://slsa.dev/provenance/v1" or not any(
@@ -1258,7 +1260,7 @@ elif mode == "provatt":
             raise
         except Exception:
             continue   # a malformed inline bundle counts as failed (worst stands), as before
-    if linked and not judged:   # every attestation was link-only: no judgement, no alert (the box builds as now)
+    if unread:
         print("prov-attestation-unreadable"); sys.exit(3)
     bad(worst)
 elif mode == "tgz":
