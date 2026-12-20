@@ -21,8 +21,10 @@ async function playerVotes(seed: number, arm: Arm): Promise<{ playerVotes: numbe
   reg.restore(user, snap);
   const player = reg.resolver()("player", user) as Parameters<typeof driveFinaleSeam>[0];
   const views = await driveFinaleSeam(player);
-  const reveals = views.filter((v) => v.event?.beat === "finale-reveal").map((v) => v.event!.content);
-  return { playerVotes: reveals.filter((c) => c.endsWith("votes for Player")).length, total: reveals.length };
+  // ORW-1766: the crowning is recorded at the clinching vote; the finished view carries every ballot (the played reveals plus the closing tally).
+  const last = views[views.length - 1]!;
+  const reveals = (last.finale?.reveals ?? []).map((r) => r.votedFor.name);
+  return { playerVotes: reveals.filter((n) => n === "Player").length, total: reveals.length };
 }
 
 describe("a Final-HOH part win on the resume moves the live Final-2 vote (equal relationships)", () => {

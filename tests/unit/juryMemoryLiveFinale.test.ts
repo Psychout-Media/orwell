@@ -29,8 +29,9 @@ async function playerVotes(seed: number, memory: "none" | "grudge" | "favor"): P
   const views = await driveFinaleSeam(player);
   const last = views[views.length - 1]!;
   expect(last.finished && last.winner, "the live jury crowned a winner").toBeTruthy();
-  const reveals = views.filter((v) => v.event?.beat === "finale-reveal").map((v) => v.event!.content);
-  return { playerVotes: reveals.filter((c) => c.endsWith("votes for Player")).length, total: reveals.length };
+  // ORW-1766: the crowning is recorded at the clinching vote; the finished view carries every ballot (the played reveals plus the closing tally).
+  const reveals = (last.finale?.reveals ?? []).map((r) => r.votedFor.name);
+  return { playerVotes: reveals.filter((n) => n === "Player").length, total: reveals.length };
 }
 
 describe("jury memory moves real finale votes (identical relationships, different memory)", () => {

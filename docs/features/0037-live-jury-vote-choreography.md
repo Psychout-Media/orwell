@@ -104,6 +104,7 @@ A `finale` sub-state machine advanced one step per `advance()`:
   `leanOf = juryLean(edge, manner)` and per-`(juror,finalist)` `perfOf = appealEffect(...)`.
 - **reveal**: emit one `finale-reveal` beat per juror in `revealOrder`, then a `finale-result` beat naming
   the winner; tie → last-evicted juror (`tallyJury`, reused).
+  *Amendment (ORW-1766):* the crowning is recorded at the **clinching vote** (a strict majority of the jury for one finalist), not after the last ballot. Reveal beats play only up to the vote before the clinch; the clinching ballot and the rest are the closing tally (`closingJurors`), announced with the crowning and shown at once in the finale view. The winner is the one the full count gives (a strict majority cannot be overtaken), so no seeded roll and no outcome moves.
 
 Binding choices change state **only** through `submitDecision` (0034); illegal choices are rejected.
 

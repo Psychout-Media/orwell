@@ -278,9 +278,10 @@ describe("0037 — live finale sub-loop", () => {
     // One opening statement per finalist (2).
     const statements = events.filter((e) => e.beat === "finale" && e.content.includes("opening statement"));
     expect(statements).toHaveLength(2);
-    // One reveal beat per juror, before the single result beat.
+    // ORW-1766: reveal beats are played up to the CLINCHING vote (a strict majority), then the crowning; the rest are the closing tally.
     const reveals = events.filter((e) => e.beat === "finale-reveal");
-    expect(reveals).toHaveLength(jury.length);
+    expect(reveals.length).toBeGreaterThanOrEqual(Math.floor(jury.length / 2));
+    expect(reveals.length).toBeLessThanOrEqual(jury.length);
     const results = events.filter((e) => e.beat === "finale-result");
     expect(results).toHaveLength(1);
     // The reveal beats all precede the result beat.
@@ -291,6 +292,15 @@ describe("0037 — live finale sub-loop", () => {
     expect(s.finished).toBe(true);
     expect(s.finalTwo).toContain(s.winner);
     expect(s.jury).toHaveLength(9);
+    // ORW-1766: the winner is recorded AT the clinching vote: the played reveals do not give anyone a strict majority, the first closing ballot does, and the closing tally ends on every ballot.
+    const f = s.finale!;
+    const played = reveals.map((e) => e.participants[0]!);
+    const best = (js: string[]) => { const c: Record<string, number> = {}; for (const j of js) c[f.votes![j]!] = (c[f.votes![j]!] ?? 0) + 1; return Math.max(0, ...Object.values(c)); };
+    expect(best(played) * 2).toBeLessThanOrEqual(jury.length);
+    expect(best([...played, f.closingJurors![0]!]) * 2).toBeGreaterThan(jury.length);
+    expect(f.votes![f.closingJurors![0]!]).toBe(s.winner);
+    expect(played.length + f.closingJurors!.length).toBe(jury.length);
+    expect(f.revealIx).toBe(jury.length);
   });
 
   it("stops for the player-finalist to give a statement and to answer EVERY juror question", () => {

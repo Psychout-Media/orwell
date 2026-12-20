@@ -65,9 +65,10 @@ describe("ORW-886 - a played finale announces the jury vote reveal and the crown
         expect([votes[0]!.detail!.by, ...votes[0]!.subjects]).toEqual(c.event!.participants);
       }
     }
-    // seed 1's player is still there on finale night: one vote read per advance, each announced in that advance
+    // seed 1's player is still there on finale night: one vote read per advance, each announced in that advance, up to the clinching vote (ORW-1766); the closing ballots are announced with the crowning
     const reveals = playSeason(1).calls.filter((c) => c.event?.beat === "finale-reveal");
-    expect(reveals).toHaveLength(9);
+    expect(reveals.length).toBeGreaterThanOrEqual(4);
+    expect(reveals.length).toBeLessThanOrEqual(8);
     for (const c of reveals) expect((c.announcements ?? []).filter((a) => a.kind === "jury-vote")).toHaveLength(1);
   });
 
