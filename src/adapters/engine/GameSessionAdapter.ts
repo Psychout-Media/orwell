@@ -451,7 +451,7 @@ import { HEARD_TONES, SOUND, TONE_BRIEF, isHeardTone, overheardGist, validSoundL
 import { heardTone } from "../../engine/houseLife";
 import type { TieRevealEvent } from "../../engine/tieReveal";
 import { TIE_REVEAL } from "../../engine/tieRevealConstants";
-import { isMateriallyDistorted } from "../../engine/beliefReliability";
+import { isMateriallyDistorted, GOSSIP_CONSEQUENCE } from "../../engine/beliefReliability";
 import { heardConfidence, isHeardNature, isMisheard, tellerReliability, type HeardNature } from "../../engine/heardAboutMe";
 import { planSpeech, speechActionOf, truthOf, type TruthFacts } from "../../engine/houseSpeech";
 import { sameMoment } from "../../engine/claimMoment";
@@ -20288,6 +20288,7 @@ export class GameSessionAdapter implements GameSession {
         ...(swingRead ? { swing: swingRead } : {}),
         closestBondOf: (target: EntityId) => this.closestBondBelieved(id, target), // ORW-702 (lazy: read only by a get-them-out step); ORW-1708: as the schemer reads it
         holdsOn: (target: EntityId) => claimsOf(s.beliefs, id).some((b) => b.subject === target && b.value && !b.refuted), // ORW-702
+        unsureOn: (target: EntityId) => { const held = claimsOf(s.beliefs, id).filter((b) => b.subject === target && b.value && !b.refuted); return held.length > 0 && held.every((b) => b.confidence <= GOSSIP_CONSEQUENCE.confidenceCeiling); }, // ORW-1758: held, and none of it sure
         ...(!room && this.strategicGroupsEnabled && s.playedGame === true ? { groupTalks: true } : {}),
         ...(!room && habitsOf.get(id) ? { pairHabits: habitsOf.get(id)! } : {}),
         ...(!room && this.courtView(id, s.hoh) ? { court: this.courtView(id, s.hoh)! } : {}),
