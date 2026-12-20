@@ -160,6 +160,7 @@ class Box:
             STUB_PYTHON=sys.executable,
             ORWELL_UPDATE_LOCK=str(self.lock),
             ORWELL_UPDATE_SKIP_CI_GATE="1",   # ORW-1459: these fixtures test the build/revert, not the CI gate (test_orw1459_update_ci_gate.py does)
+            ORWELL_UPDATE_ARTIFACT_SHADOW="0",   # ORW-1700: nor the CI build artifact; with it on, the fetch now waits for a release that never comes (test_orw1700_artifact_*.py have their own rigs)
         )
         env.update(extra)
         return env

@@ -228,12 +228,13 @@ def test_no_wait_when_the_build_job_failed(rig):
     assert int((rig.api / "reltgz.count").read_text()) == 1
 
 
-def test_no_wait_when_the_commit_has_no_ci_run(rig):
+def test_a_commit_with_no_ci_run_waits_only_the_short_unknown_grace_then_builds(rig):   # ORW-1700: it used to give up at once
     env = _late(rig, after=99)
     (rig.api / "runs.body").write_text(json.dumps({"workflow_runs": []}))
     (rig.api / "list.body").write_text(json.dumps({"total_count": 0, "artifacts": []}))
+    env.update({"ORWELL_ARTIFACT_UNKNOWN_SECONDS": "2", "ORWELL_ARTIFACT_STATE_RECHECK": "1"})
     line, out = _use(rig, env=env)
-    assert "==> waiting for the CI build" not in out and ENGINE_BOX(out)
+    assert ENGINE_BOX(out) and int((rig.api / "reltgz.count").read_text()) <= 5
 
 
 def test_no_wait_when_the_publish_job_has_finished_without_an_asset(rig):
@@ -245,6 +246,70 @@ def test_no_wait_when_the_publish_job_has_finished_without_an_asset(rig):
 
 def test_it_keeps_waiting_while_the_build_is_done_but_the_publish_job_is_not(rig):
     env = _late(rig, after=1, jobs=("done", "success"), pub="in_progress")
+    line, out = _use(rig, env=env)
+    assert "ENGINE=artifact" in out and "==> waiting for the CI build" in out
+
+
+# The two shapes seen on prod 2026-12-20 (ORW-1700): the update is requested seconds after the merge and the artifact was used only once in three updates. Any doubt in the state read used to
+# end the wait and send the updater to the Actions-zip fallback (HTTP 401 without a token), while the build job was still running.
+def test_a_state_read_that_fails_while_the_build_runs_does_not_end_the_wait(rig):   # 11:37 shape: "waiting..." then "not used (... HTTP 401)"
+    env = _late(rig, after=4)
+    running = (rig.api / "jobs.body").read_text()
+    (rig.api / "jobs.1.body").write_text(running)
+    for n in (2, 3, 4):   # the anonymous API limit: every later state read is refused
+        (rig.api / f"jobs.{n}.code").write_text("403")
+        (rig.api / f"jobs.{n}.body").write_text(json.dumps({"message": "API rate limit exceeded for this address"}))
+    env.update({"ORWELL_ARTIFACT_STATE_RECHECK": "1", "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "30"})
+    line, out = _use(rig, env=env)
+    assert line == "==> build artifact: used (verified; engine from the artifact, /play from the artifact)", out
+    assert "ENGINE=artifact" in out and (rig.app / "dist" / "main.js").read_text() == "engine();\n"
+
+
+def test_a_jobs_answer_in_an_unexpected_shape_is_unknown_and_does_not_end_the_wait(rig):   # self-review of ORW-1700: a crash or odd body was read as "finished, no asset"
+    env = _late(rig, after=4)
+    running = (rig.api / "jobs.body").read_text()
+    (rig.api / "jobs.1.body").write_text(running)
+    for n in (2, 3, 4):
+        (rig.api / f"jobs.{n}.body").write_text(json.dumps({"jobs": ["not", "a", "job"]}))
+    env.update({"ORWELL_ARTIFACT_STATE_RECHECK": "1", "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "30"})
+    line, out = _use(rig, env=env)
+    assert line == "==> build artifact: used (verified; engine from the artifact, /play from the artifact)", out
+    assert "ENGINE=artifact" in out
+
+
+def test_a_run_not_yet_listed_right_after_the_merge_does_not_end_the_wait(rig):   # 12:57 shape: "waiting..." then "not used (its build-artifact job has not finished)"
+    env = _late(rig, after=4)
+    for n in (1, 2):
+        (rig.api / f"runs.{n}.body").write_text(json.dumps({"workflow_runs": []}))   # GitHub has not listed the push run yet
+    env.update({"ORWELL_ARTIFACT_STATE_RECHECK": "1", "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "30"})
+    line, out = _use(rig, env=env)
+    assert line == "==> build artifact: used (verified; engine from the artifact, /play from the artifact)", out
+    assert "ENGINE=artifact" in out and "==> waiting for the CI build" in out
+
+
+def test_the_state_is_not_read_on_every_poll(rig):   # two anonymous calls every 20 s would spend the 60 an hour limit in ten minutes
+    env = _late(rig, after=5)
+    env["ORWELL_ARTIFACT_STATE_RECHECK"] = "60"
+    line, out = _use(rig, env=env)
+    assert line.startswith("==> build artifact: used"), out
+    assert int((rig.api / "jobs.n").read_text()) <= 2
+
+
+def test_an_unknown_state_is_given_a_bounded_grace_then_the_box_builds(rig):
+    env = _late(rig, after=99, wait="30")
+    (rig.api / "runs.body").write_text(json.dumps({"workflow_runs": []}))
+    (rig.api / "list.body").write_text(json.dumps({"total_count": 0, "artifacts": []}))
+    env.update({"ORWELL_ARTIFACT_STATE_RECHECK": "1", "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "2"})
+    line, out = _use(rig, env=env)
+    assert ENGINE_BOX(out) and int((rig.api / "reltgz.count").read_text()) <= 6
+
+
+def test_it_keeps_waiting_while_the_attestation_runs_and_the_publish_job_is_not_listed_yet(rig):   # ORW-1728: publish now waits for the attestation job, so the asset comes later
+    env = _late(rig, after=3, jobs=("done", "success"), pub=None)
+    jobs = json.loads((rig.api / "jobs.body").read_text())["jobs"]
+    jobs.append({"id": 4, "name": "attest-build-artifact", "status": "in_progress", "conclusion": None, "run_attempt": 1})
+    (rig.api / "jobs.body").write_text(json.dumps({"jobs": jobs}))
+    env["ORWELL_ARTIFACT_STATE_RECHECK"] = "1"
     line, out = _use(rig, env=env)
     assert "ENGINE=artifact" in out and "==> waiting for the CI build" in out
 
