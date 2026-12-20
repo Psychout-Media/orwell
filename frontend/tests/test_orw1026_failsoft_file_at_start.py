@@ -139,3 +139,16 @@ def test_the_doctor_reads_the_service_env_file_over_its_own_shell(tmp_path, monk
     monkeypatch.delenv("ORWELL_FAILSOFT_FILE", raising=False)
     out = _doctor_check({"ENV_FILE": str(env_file), "ORWELL_DATA_DIR_FE": str(tmp_path / "a-shell-only-dir")})
     assert "swallowed failures: none since" in out, out
+
+
+def test_the_mode_holds_under_a_strict_umask_and_an_old_0600_file_is_opened_up(counts, monkeypatch):
+    """Self-review 12-20: the service runs with UMask=0077; the exclusive-create fallback and a file an earlier build left 0600 both end 0644."""
+    import stat
+    old = os.umask(0o077)
+    try:
+        monkeypatch.setattr(fc.os, "link", lambda *a, **k: (_ for _ in ()).throw(PermissionError(1, "no links")))
+        assert fc.ensure_file() is True and stat.S_IMODE(counts.stat().st_mode) == 0o644
+        os.chmod(counts, 0o600)
+        assert fc.ensure_file() is True and stat.S_IMODE(counts.stat().st_mode) == 0o644
+    finally:
+        os.umask(old)

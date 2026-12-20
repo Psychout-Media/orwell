@@ -84,10 +84,17 @@ def ensure_file() -> bool:
                     except FileExistsError:
                         pass
                     else:
+                        os.fchmod(xfd, _MODE)   # the create mode passes through the service's umask (UMask=0077); fchmod does not
                         with os.fdopen(xfd, "w", encoding="utf-8") as fh:
                             fh.write(body)
             finally:
                 os.remove(tmp)
+        try:   # a file an earlier build made 0600 (mkstemp) becomes readable again at start, not only after the next counted failure
+            st = os.stat(path)
+            if st.st_uid == os.geteuid() and (st.st_mode & 0o777) != _MODE:
+                os.chmod(path, _MODE)
+        except OSError:
+            pass
         logger.info("[failsoft] counting swallowed failures in %s", os.path.basename(path))
         return True
     except Exception as exc:  # noqa: BLE001 - failsoft-ok: start-up must never fail on the counts file; the line says it could not be written
