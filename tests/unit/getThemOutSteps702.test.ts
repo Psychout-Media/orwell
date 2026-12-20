@@ -40,7 +40,20 @@ describe("ORW-702: the get-them-out step is read from the state", () => {
   it("with nothing to go on, only then do they plant a story", () => {
     expect(kinds(g, view(g, { hoh: HOLDER }))).toEqual(ONE("plant"));
   });
-  it("never fishes or tests a rumour to get someone out; those are the find-out goal's steps", () => {
+  it("ORW-1758: a belief the holder is unsure of is tested before it is leaked; a sure one still leaks; a block still counts votes", () => {
+    const own = { hoh: HOLDER, closestBondOf: () => 0.1, holdsOn: () => true };
+    expect(kinds(g, view(g, { ...own, unsureOn: () => true }))).toEqual(ONE("test-a-rumor"));
+    expect(kinds(g, view(g, { ...own, unsureOn: () => false }))).toEqual(ONE("leak"));
+    expect([...kinds(g, view(g, { ...own, hoh: HOH, nominees: [FRIEND], unsureOn: () => true }))].sort()).toEqual(["campaign-against", "count-votes"]);
+    expect(kinds(g, view(g, { hoh: HOLDER, unsureOn: () => true }))).toEqual(ONE("plant")); // nothing held: nothing to test
+    // find-out with a target: an unsure belief about them is tested, otherwise fished for; with no target the rumour test is the step, as before
+    const f = goalOf("find-out");
+    expect(kinds(f, view(f, { unsureOn: () => true }))).toEqual(ONE("test-a-rumor"));
+    expect(kinds(f, view(f, { unsureOn: () => false }))).toEqual(ONE("fish"));
+    const nf = { ...f, target: undefined } as Goal;
+    expect(kinds(nf, view(nf))).toEqual(ONE("test-a-rumor"));
+  });
+  it("never fishes or tests a rumour to get someone out (without an unsure belief); those are the find-out goal's steps", () => {
     for (const over of [{ hoh: HOH, nominees: [OTHER] }, { hoh: HOH }, { hoh: HOLDER }, { hoh: HOLDER, closestBondOf: () => 1 }, { hoh: HOLDER, holdsOn: () => true }] as Partial<HourView>[]) {
       const seen = kinds(g, view(g, over));
       expect(seen.has("fish")).toBe(false);
