@@ -196,7 +196,70 @@ async def _call_player_turn(user: str, message_text: str) -> str:
         except Exception:
             pass
 
+    # ORW-1750: the web path's closing "one check" (ORW-1249), the same function with the same switch and the same
+    # fail-closed posture. It reads only the Vault-free player projection (the check's own snapshot read) and the
+    # knowledge wall's Vault-free manifest.
+    if reply:
+        reply = await _one_check_gateway_reply(user, message_text, reply, system_prompt)
+
     return reply or _ENGINE_ERROR_MSG
+
+
+async def _one_check_gateway_reply(user: str, message_text: str, reply: str, system_prompt: str) -> str:
+    """ORW-1750: run `one_check_turn.check_turn` (the web path's ORW-1249 check, never a copy) over the whole gateway reply.
+
+    Active exactly when the web path's check is (`agent_loop.one_check_active`: `game_one_check` and the hold, both ON
+    by default; `game_one_check` False is the shared rollback). The verdict is applied as the web path applies it:
+    pass => the reply unchanged; rewritten / plain => the checked text (the one rewrite, else the engine's plain line);
+    pause (the state unreadable, nothing composable) => the honest pause line. A check that raises has not passed: the
+    pause line, never the unchecked draft (decision O3)."""
+    from src.agent_loop import _NARRATOR_AWAY_LINE, one_check_active
+    if not one_check_active("game"):
+        return reply
+    from src import one_check_turn
+    try:
+        messages = await _gateway_messages(system_prompt, message_text, user)
+
+        async def rewrite(msgs):
+            return await _rewrite_gateway_turn(msgs, user)
+        v = await one_check_turn.check_turn(user, reply, messages=messages, rewrite=rewrite, player_msg=message_text)
+    except Exception as exc:
+        logger.warning("gateway: one check raised for user %s: %s", user, type(exc).__name__)
+        from src import log_rings
+        log_rings.record_soft_failure("gateway:one-check-raised", exc, corrected="fail-closed:pause-line", user=user)
+        v = one_check_turn.Verdict("pause", None, 0, (), 0, 0, 0, 0)
+    logger.info("gateway " + one_check_turn.journal_line(v))
+    if v.result in ("rewritten", "plain"):
+        return scrub_for_platform(v.text or "") or _NARRATOR_AWAY_LINE
+    if v.result == "pause":
+        try:
+            from src import enrichment_policy
+            enrichment_policy.record_runtime_failure(user, "narrator-runtime", "the one check could not judge a gateway reply (game state unreadable or no plain line); the pause line was sent")
+        except Exception as exc:  # failsoft-ok: the alarm is a signal only; the pause line still goes out
+            logger.debug("gateway: one-check pause alarm skipped: %s", exc)
+        return _NARRATOR_AWAY_LINE
+    return reply
+
+
+async def _rewrite_gateway_turn(msgs: list, user: str) -> str:
+    """ORW-1750: the check's ONE rewrite call for a gateway turn: the narrator's own model, no tools (the check bounds it
+    at 12 s). A reply that tries to call a tool is no rewrite (""). The text passes the same walls the draft passed (the
+    inline-planning scrub, the knowledge wall, the presence wall) before the check judges it again."""
+    llm_fn = await _resolve_gateway_llm(user)
+    if llm_fn is None:
+        return ""
+    result = await llm_fn(msgs)
+    raw = result if isinstance(result, str) else ((result.get("content") or result.get("text") or "") if isinstance(result, dict) else str(result or ""))
+    from src.tool_parsing import tool_call_opener_index
+    raw = (raw or "").strip()
+    if not raw or tool_call_opener_index(raw) >= 0:
+        return ""
+    text = _scrub_inline_planning_leak(raw, reasoning_empty=True, at_bubble_start=True)
+    if text:
+        text = await screen_knowledge_wall(user, text)
+    if text:
+        text = await screen_presence_wall(user, text)
+    return (text or "").strip()
 
 
 def _build_gateway_system_prompt(moment_prompt: str, game_state: dict) -> str:
@@ -235,13 +298,7 @@ async def _narrate_gateway_turn(
     # returns an `LlmFn` taking a `messages: list[dict]` and returning a string (no `system=`/`stream=`
     # kwargs). Use the real contract: resolve over the user's model, then pass a system + user message
     # pair (the resolver hands the whole list to the completion).
-    llm_fn = None
-    try:
-        from src.orwell_cast_authoring import _resolve_llm_fn, resolve_prose_llm_fn  # type: ignore[attr-defined]
-        llm_fn = await resolve_prose_llm_fn(_resolve_llm_fn, user)  # ORW-387: a prose prompt; json_object makes a strict provider answer 400
-    except Exception as exc:
-        logger.warning("gateway _narrate_gateway_turn: model resolve failed: %s", exc)
-        llm_fn = None
+    llm_fn = await _resolve_gateway_llm(user)
 
     if llm_fn is None:
         # No LLM configured — return a helpful placeholder
@@ -250,6 +307,34 @@ async def _narrate_gateway_turn(
             "Set a default model in Orwell settings to enable messaging-platform play."
         )
 
+    messages = await _gateway_messages(system_prompt, user_message, user)
+    try:
+        result = await llm_fn(messages)
+        # The resolver's LlmFn returns the assembled assistant text; tolerate a dict shape too.
+        if isinstance(result, str):
+            return result
+        if isinstance(result, dict):
+            return result.get("content") or result.get("text") or str(result)
+        return str(result)
+    except Exception as exc:
+        logger.warning("gateway _narrate_gateway_turn: LLM call failed: %s", exc)
+        raise
+
+
+async def _resolve_gateway_llm(user: str):
+    """The narrator's model for a gateway turn (the app-level default), or None when none resolves. Shared by the
+    narration call and the one check's rewrite (ORW-1750), so both use the same model."""
+    try:
+        from src.orwell_cast_authoring import _resolve_llm_fn, resolve_prose_llm_fn  # type: ignore[attr-defined]
+        return await resolve_prose_llm_fn(_resolve_llm_fn, user)  # ORW-387: a prose prompt; json_object makes a strict provider answer 400
+    except Exception as exc:
+        logger.warning("gateway _narrate_gateway_turn: model resolve failed: %s", exc)
+        return None
+
+
+async def _gateway_messages(system_prompt: str, user_message: str, user: str) -> list:
+    """The narration call's messages: the system prompt, the recent gateway narration, the player's message. The one
+    check's rewrite (ORW-1750) is asked over the same messages."""
     # R-PAR-4 (#1879): feed recent gateway narration history (last N=5 turns)
     # so the gateway can remember its own prior replies in the shared transcript
     # surface. History is stored per-user via the orwell_game_session's canonical
@@ -277,14 +362,4 @@ async def _narrate_gateway_turn(
     if recent_history:
         messages.extend(reversed(recent_history))
     messages.append({"role": "user", "content": user_message})
-    try:
-        result = await llm_fn(messages)
-        # The resolver's LlmFn returns the assembled assistant text; tolerate a dict shape too.
-        if isinstance(result, str):
-            return result
-        if isinstance(result, dict):
-            return result.get("content") or result.get("text") or str(result)
-        return str(result)
-    except Exception as exc:
-        logger.warning("gateway _narrate_gateway_turn: LLM call failed: %s", exc)
-        raise
+    return messages
