@@ -169,6 +169,36 @@ def season_reply_digests(rows) -> "frozenset[str]":
         return frozenset()
 
 
+def session_reply_digests(sess) -> "frozenset[str]":
+    """ORW-1765: `season_reply_digests` over a live chat session's rows in the narrator's own scope (current season; no casting turn, no slash chatter, nothing before the live boundary), read off the
+    rows themselves so a late-season save costs about one attribute read per row, not a rebuild of the whole prompt list. Each row remembers its own digest (keyed by the exact content it was made
+    from), so a reload (fresh row objects), a delete or a regenerate (the rows are the truth) and an edit (new content) all stay right with no second store. Never raises."""
+    try:
+        from src.one_check_rules.repeat_reply import reply_digest
+        from core.models import current_season_rows
+        rows = current_season_rows(getattr(sess, "history", None))
+        boundary = next((i for i, m in enumerate(rows) if (m.metadata or {}).get("phase") == "game"), -1)
+        out = set()
+        for i, m in enumerate(rows):
+            if m.role != "assistant" or not isinstance(m.content, str):
+                continue
+            md = m.metadata or {}
+            if md.get("source") == "slash" or md.get("phase") == "casting" or (boundary >= 0 and i < boundary and md.get("phase") != "game"):
+                continue
+            memo = getattr(m, "_reply_digest", None)
+            if memo is None or memo[0] != m.content:
+                memo = (m.content, reply_digest(m.content))
+                try:
+                    m._reply_digest = memo
+                except Exception:  # failsoft-ok: no memo, just recomputed next turn
+                    pass
+            if memo[1] is not None:
+                out.add(memo[1])
+        return frozenset(out)
+    except Exception:  # failsoft-ok: no history, no repeat finding
+        return frozenset()
+
+
 async def check_turn(owner: Any, draft: str, **kw) -> Verdict:
     """`_check_turn`, then ORW-1313: the turn's held draft assurances are settled on the verdict (written on a pass, dropped otherwise; dropped when the check itself fails)."""
     from src import shown_promise_gate as _spg
