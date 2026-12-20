@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { testTmpDir } from "../support/freshTmpDir";
-import { ablationSeeds } from "../support/whatFired/ablationSeeds";
+import { ablationSeeds, seedsForStep } from "../support/whatFired/ablationSeeds";
 
 const read = (p: string): string => readFileSync(fileURLToPath(new URL(`../../${p}`, import.meta.url)), "utf8");
 
@@ -83,5 +83,23 @@ describe("ORW-1633 slice 2: the nightly also replays the season where a pre-show
     for (const step of ['social("turnIn"', "await walkIn()", 'social("confront", { npcId: f.subject', "rec.tieTouches ="]) expect(turn).toContain(step);
     expect(player).toContain('social("moveTo", { room: talk.houseLife.place })');
     expect(player).toMatch(/if \(opts\.measureMore === true && lateNights < LATE_NIGHTS && k === 0 && holdsHoh\(\)\)/);
+  });
+});
+
+describe("ORW-1724: a flag with a measuring step is replayed first in the seasons it was taken in", () => {
+  it("most takes first, capped, then the common picks without repeats; a flag with no step keeps the common picks", () => {
+    const dir = testTmpDir("orw1724-");
+    const put = (seed: number, steps: Record<string, number>, trace = true): void => {
+      writeFileSync(join(dir, `season-${seed}.json`), JSON.stringify({ seed, week: 14, messages: 100, steps }));
+      if (trace) writeFileSync(join(dir, `trace-${seed}.json`), "[]");
+    };
+    put(1, {}); put(2, { "tie-touch": 1 }); put(3, { "tie-touch": 3 }); put(4, { "tie-touch": 3 }); put(5, { "tie-touch": 9 }, false); put(6, { "tie-touch": 2, other: 7 }); put(7, { "tie-touch": 1 }); put(8, { "tie-touch": 1 });
+    expect(seedsForStep(["tie-touch"], dir, [4, 1])).toEqual([3, 4, 6, 2, 1]);
+    expect(seedsForStep([], dir, [4, 1])).toEqual([4, 1]);
+    expect(seedsForStep(["walk-in-group"], dir, [4, 1])).toEqual([4, 1]);
+  });
+
+  it("the nightly's ablation loop uses it", () => {
+    expect(read("scripts/what-fired.ts")).toContain("seedsForStep(SCRIPT_STEPS[f.envKey]?.steps ?? [], traceDir, seeds)");
   });
 });
