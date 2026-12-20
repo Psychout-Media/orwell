@@ -34,3 +34,9 @@ def test_the_rule_is_registered_as_a_finding():
     from src.one_check_rules import register_all
     register_all()
     assert fc.RULE in one_check.registered_rules() and one_check.rule_mode(fc.RULE) == one_check.MODE_FINDING
+
+
+def test_a_first_name_counts_but_a_word_that_contains_a_name_does_not():
+    assert fc.finale_crown_hits("Ana wins the season!", _snap(), None)
+    assert fc.finale_crown_hits("Both of them hold their breath; someone has won the season.", _snap(), None) == []  # "Bo" inside "Both"
+    assert fc.finale_crown_hits("Ana Reed, who won the season's final HOH, watches the votes.", _snap(), None) == []

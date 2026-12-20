@@ -14,7 +14,7 @@ from src import one_check
 
 RULE = "finale-crown"
 
-_WON_RE = re.compile(r"\b(?:won|wins|has won)\s+(?:the\s+)?(?:season|big\s+brother)\b", re.IGNORECASE)
+_WON_RE = re.compile(r"\b(?:won|wins|has won)\s+(?:the\s+)?(?:season|big\s+brother)\b(?!['\u2019]s)", re.IGNORECASE)
 
 
 def _names(snap) -> "list[str]":
@@ -23,6 +23,15 @@ def _names(snap) -> "list[str]":
         if isinstance(h, dict) and (h.get("status") or "active") == "active" and isinstance(h.get("name"), str) and h["name"].strip():
             out.append(h["name"].strip())
     return out
+
+
+def _names_sentence(names, sentence) -> bool:
+    """True when the sentence names a finalist: the full name or any one name token (a first name is how the narrator says it), on word boundaries."""
+    for n in names:
+        for tok in {n, *n.split()}:
+            if re.search(r"(?<!\w)" + re.escape(tok) + r"(?!\w)", sentence, re.IGNORECASE):
+                return True
+    return False
 
 
 def finale_crown_hits(text, snap, ctx):
@@ -35,10 +44,10 @@ def finale_crown_hits(text, snap, ctx):
         return []
     out = []
     for i, off, s in _sentences(text or ""):
-        if not s.strip() or not any(n.casefold() in s.casefold() for n in names):
+        if not s.strip() or not _names_sentence(names, s):
             continue
         if ch._committed_claim(ch._CLAIM_WINNER_RE, s) or ch._committed_claim(_WON_RE, s):
-            out.append(one_check.Hit(i, (off, off + len(s)), s.strip(), source=("ceremony",)))
+            out.append(one_check.Hit(i, (off, off + len(s)), s.strip(), source=("phase", "finished", "house")))
     return out
 
 
