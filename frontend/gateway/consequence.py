@@ -13,8 +13,9 @@ rides via ``EngineCommandsAdapter``'s ``onPersist`` → ``registry.commit`` →
 ``registry.setCommit(...)``) never fired either, freezing the off-screen society for gateway-only
 players.
 
-THE FIX. ``handler.py`` calls :func:`fold_gateway_turn` once, after narration, with the player's raw
-message + the narrated reply + the live house roster. It is a deliberately self-contained MIRROR of
+THE FIX. ``handler.py`` calls :func:`fold_gateway_turn` once, LAST, with the player's raw message +
+the reply the player was SENT (after the walls, the one check and the platform scrub; never the raw
+draft, and never on a turn the check paused: ORW-1751) + the live house roster. It is a deliberately self-contained MIRROR of
 ``_auto_record_scene``'s contract — it does NOT import ``frontend/src/agent_loop.py`` (locked
 tonight, and importing the full streaming agent loop is exactly the weight the 0072 design
 deliberately avoids for this lightweight HTTP-turn path):

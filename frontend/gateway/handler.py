@@ -146,33 +146,6 @@ async def _call_player_turn(user: str, message_text: str) -> str:
         logger.warning("gateway: narration failed for user %s: %s", user, exc)
         return _ENGINE_ERROR_MSG
 
-    # 2026-07-22 gap-audit G1 fix: fold this turn's hidden-layer consequence (mandate #4 /
-    # feature 0023 — "never ship an action that is narrated but never recorded"). Every prior
-    # gateway turn called ONLY read tools, so no mutating engine call ever fired here and
-    # Orchestrator.commitPlayerTurn's per-turn bounded off-screen tick never ran either (see
-    # src/composition/runtime.ts's registry.setCommit funnel — recordInteraction is the ONLY
-    # mutating call in this path, so it is what wakes the tick). fold_gateway_turn is a
-    # self-contained mirror of the streaming loop's 0055 _auto_record_scene belt — it does NOT
-    # import agent_loop.py — and is fail-soft by construction (never raises); still guarded here
-    # so a future change to it can never turn a consequence-fold hiccup into a lost reply.
-    try:
-        await fold_gateway_turn(user, message_text, reply, (game_state or {}).get("house") or [])
-    except Exception as exc:
-        logger.warning("gateway: consequence fold raised unexpectedly for user %s: %s", user, exc)
-        from src import log_rings
-        log_rings.record_soft_failure("gateway:consequence-fold-raised", exc, user=user)
-
-    # 2026-07-22 R-PAR-4 fix (#1879): push game-updated so every web device on the
-    # user's canonical session reconciles its HUD instantly instead of waiting for
-    # the next poll (which under default-ON WS mode is cancelled entirely —
-    # orwellStatusPanel.js:852-877). Best-effort, fail-soft — polling is the
-    # correctness floor.
-    try:
-        from src import orwell_game_session
-        orwell_game_session.publish_game_updated(user)
-    except Exception:
-        logger.debug("gateway: game-updated publish skipped", exc_info=True)
-
     # 2026-07-22 R-VLT-3: Vault Wall guards — knowledge wall, presence wall,
     # inline-planning scrub.  The web agent_loop applies these pre-emission
     # (agent_loop.py:6902-6905, 7072-7073); the gateway path was missing them
@@ -199,23 +172,62 @@ async def _call_player_turn(user: str, message_text: str) -> str:
     # ORW-1750: the web path's closing "one check" (ORW-1249), the same function with the same switch and the same
     # fail-closed posture. It reads only the Vault-free player projection (the check's own snapshot read) and the
     # knowledge wall's Vault-free manifest.
-    if reply:
-        reply = await _one_check_gateway_reply(user, message_text, reply, system_prompt)
+    if not reply:
+        return _ENGINE_ERROR_MSG  # nothing passed the walls: no scene was shown, so none is folded (ORW-1751)
+    reply, delivered = await _one_check_gateway_reply(user, message_text, reply, system_prompt)
+    reply = scrub_for_platform(reply)
+    if not delivered or not reply:
+        return reply or _ENGINE_ERROR_MSG  # the pause line (or nothing): the draft was never sent, so nothing is folded (ORW-1751)
 
-    return reply or _ENGINE_ERROR_MSG
+    # ORW-1751: the fold runs LAST, on the text the player is sent (after the walls, the one check and the platform
+    # scrub), as the web path banks its scene belt on the checked reply (agent_loop `_oc_check` sets `cleaned_round` to the
+    # shown text, "" on a pause). A sentence a wall cut or a phantom the check rewrote never becomes a recorded scene.
+    await _fold_delivered_turn(user, message_text, reply, game_state)
+    return reply
 
 
-async def _one_check_gateway_reply(user: str, message_text: str, reply: str, system_prompt: str) -> str:
+async def _fold_delivered_turn(user: str, message_text: str, delivered: str, game_state) -> None:
+    """Fold the hidden-layer consequence of the scene the player was SENT (`delivered`), then tell the user's web devices."""
+    # 2026-07-22 gap-audit G1 fix: fold this turn's hidden-layer consequence (mandate #4 /
+    # feature 0023 — "never ship an action that is narrated but never recorded"). Every prior
+    # gateway turn called ONLY read tools, so no mutating engine call ever fired here and
+    # Orchestrator.commitPlayerTurn's per-turn bounded off-screen tick never ran either (see
+    # src/composition/runtime.ts's registry.setCommit funnel — recordInteraction is the ONLY
+    # mutating call in this path, so it is what wakes the tick). fold_gateway_turn is a
+    # self-contained mirror of the streaming loop's 0055 _auto_record_scene belt — it does NOT
+    # import agent_loop.py — and is fail-soft by construction (never raises); still guarded here
+    # so a future change to it can never turn a consequence-fold hiccup into a lost reply.
+    try:
+        await fold_gateway_turn(user, message_text, delivered, (game_state or {}).get("house") or [])
+    except Exception as exc:
+        logger.warning("gateway: consequence fold raised unexpectedly for user %s: %s", user, exc)
+        from src import log_rings
+        log_rings.record_soft_failure("gateway:consequence-fold-raised", exc, user=user)
+
+    # 2026-07-22 R-PAR-4 fix (#1879): push game-updated so every web device on the
+    # user's canonical session reconciles its HUD instantly instead of waiting for
+    # the next poll (which under default-ON WS mode is cancelled entirely —
+    # orwellStatusPanel.js:852-877). Best-effort, fail-soft — polling is the
+    # correctness floor.
+    try:
+        from src import orwell_game_session
+        orwell_game_session.publish_game_updated(user)
+    except Exception:
+        logger.debug("gateway: game-updated publish skipped", exc_info=True)
+
+
+async def _one_check_gateway_reply(user: str, message_text: str, reply: str, system_prompt: str) -> tuple:
     """ORW-1750: run `one_check_turn.check_turn` (the web path's ORW-1249 check, never a copy) over the whole gateway reply.
 
     Active exactly when the web path's check is (`agent_loop.one_check_active`: `game_one_check` and the hold, both ON
     by default; `game_one_check` False is the shared rollback). The verdict is applied as the web path applies it:
     pass => the reply unchanged; rewritten / plain => the checked text (the one rewrite, else the engine's plain line);
     pause (the state unreadable, nothing composable) => the honest pause line. A check that raises has not passed: the
-    pause line, never the unchecked draft (decision O3)."""
+    pause line, never the unchecked draft (decision O3). Returns (text to send, delivered): delivered is False for the pause line, whose turn shows
+    no scene and so folds none (ORW-1751)."""
     from src.agent_loop import _NARRATOR_AWAY_LINE, one_check_active
     if not one_check_active("game"):
-        return reply
+        return reply, True
     from src import one_check_turn
     try:
         messages = await _gateway_messages(system_prompt, message_text, user)
@@ -230,15 +242,16 @@ async def _one_check_gateway_reply(user: str, message_text: str, reply: str, sys
         v = one_check_turn.Verdict("pause", None, 0, (), 0, 0, 0, 0)
     logger.info("gateway " + one_check_turn.journal_line(v))
     if v.result in ("rewritten", "plain"):
-        return scrub_for_platform(v.text or "") or _NARRATOR_AWAY_LINE
+        text = scrub_for_platform(v.text or "")
+        return (text, True) if text else (_NARRATOR_AWAY_LINE, False)
     if v.result == "pause":
         try:
             from src import enrichment_policy
             enrichment_policy.record_runtime_failure(user, "narrator-runtime", "the one check could not judge a gateway reply (game state unreadable or no plain line); the pause line was sent")
         except Exception as exc:  # failsoft-ok: the alarm is a signal only; the pause line still goes out
             logger.debug("gateway: one-check pause alarm skipped: %s", exc)
-        return _NARRATOR_AWAY_LINE
-    return reply
+        return _NARRATOR_AWAY_LINE, False
+    return reply, True
 
 
 async def _rewrite_gateway_turn(msgs: list, user: str) -> str:

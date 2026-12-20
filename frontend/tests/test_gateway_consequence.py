@@ -56,7 +56,15 @@ def _stub_reads(monkeypatch, *, present_ids=None, whereabouts_raises=False):
         return {"present": [{"id": i, "name": n} for i, n in
                             ((h["id"], h["name"]) for h in _HOUSE if h["id"] in (present_ids or set()))]}
 
+    async def fake_empty(*_a, **_kw):
+        return []
+
     monkeypatch.setattr(orwell_engine, "get_game_state", fake_get_game_state)
+    # ORW-1751: the one check (ORW-1750) reads the board and the knowledge wall's manifests; unanswered it pauses the turn,
+    # and a paused turn (the draft never sent) folds nothing. Answer them so the turn is delivered and folds.
+    monkeypatch.setattr(orwell_engine, "get_game_state_polled", fake_get_game_state)
+    monkeypatch.setattr(orwell_engine, "sealed_from_house", fake_empty)
+    monkeypatch.setattr(orwell_engine, "knowledge_scope_manifest", fake_empty)
     monkeypatch.setattr(orwell_engine, "get_moment_prompt", fake_get_moment_prompt)
     monkeypatch.setattr(orwell_engine, "whereabouts", fake_whereabouts)
 
@@ -104,7 +112,7 @@ class TestGatewayTurnFoldsConsequence:
             if "Extract the recordable consequence" in sys_content:
                 return ('{"withIds":["npc:1"],"kind":"bonding",'
                         '"content":"The player reassured Alex about the vote."}')
-            return "You pull Alex aside in the kitchen and reassure her you have her back."
+            return "Alex leans on the kitchen counter and says she is glad to hear it."  # ORW-1751: a line the one check passes (the narrator never voices the player), so the turn is delivered
 
         async def fake_resolve(owner):
             return fake_llm_fn
