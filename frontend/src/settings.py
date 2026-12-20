@@ -61,6 +61,8 @@ DEFAULT_SETTINGS = {
     "game_one_check_judge": True,
     "game_one_check_judge_timeout_s": 2.0,
     "game_one_check_judge_max_rewrite_rate": 0.05,
+    # ORW-1737: the kit-only capture of what the one check found (each finding's sentence and correction, the room and who was present), appended to data/one-check-capture.jsonl for the run folder. OFF everywhere but a kit run (week.sh turns it on); no game text goes to a log. ships-off: ORW-1737 a kit-only diagnostic, never a player feature.
+    "game_one_check_capture": False,
     # ORW-1315 (TC-5.5): the one check also asks whether the reply contradicts what is already established (room details, own-life lines, open promises, public cards): one rewrite, never
     # by itself the plain line; past the share above its findings are only counted (module `one_check_rules.canon_judge`). ON; it runs only inside the one check. False is the rollback.
     "game_one_check_canon_judge": True,

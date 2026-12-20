@@ -461,3 +461,45 @@ def test_a_clean_first_rewrite_makes_no_second_call(monkeypatch):
     calls = _rw_seq(monkeypatch, [_REDO])
     shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}])
     assert shown.strip() == _REDO and len(calls) == 1
+
+
+# ---- ORW-1737: the kit-only capture of what the check found (setting off by default) ------------------------------------------------------
+def _capture_dir(monkeypatch, tmp_path, on):
+    from src import llm_trace, settings as st
+    monkeypatch.setattr(llm_trace, "_data_dir", lambda: str(tmp_path))
+    real = st.get_setting
+    monkeypatch.setattr(st, "get_setting", lambda k, d=None: on if k == "game_one_check_capture" else real(k, d))
+    return tmp_path / "one-check-capture.jsonl"
+
+
+def test_the_capture_is_off_by_default_and_writes_nothing(monkeypatch, tmp_path):
+    from src import settings as st
+    assert st.DEFAULT_SETTINGS["game_one_check_capture"] is False
+    _on(monkeypatch)
+    f = _capture_dir(monkeypatch, tmp_path, False)
+    _rw(monkeypatch, _REDO)
+    _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="oc-cap-off")
+    assert not f.exists()
+
+
+def test_the_capture_records_each_finding_with_the_room_it_was_judged_against(monkeypatch, tmp_path):
+    import json
+    _on(monkeypatch)
+    f = _capture_dir(monkeypatch, tmp_path, True)
+    _rw(monkeypatch, _REDO)
+    _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="oc-cap-on")
+    rows = [json.loads(x) for x in f.read_text().splitlines()]
+    assert len(rows) == 1 and rows[0]["findings"] and rows[0]["findings"][0]["rule"] == "presence-wall"
+    fd = rows[0]["findings"][0]
+    assert "Bo Lane" in fd["sentence"] and "Bo Lane is not here" in fd["correction"]
+    assert rows[0]["room"] == "living-room" and rows[0]["present"] == ["Ana Reed"]
+
+
+def test_the_capture_also_records_what_the_recheck_found_in_a_rejected_rewrite(monkeypatch, tmp_path):
+    import json
+    _on(monkeypatch)
+    f = _capture_dir(monkeypatch, tmp_path, True)
+    _rw(monkeypatch, 'Bo Lane says, "Still here." ' + _REDO)
+    _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="oc-cap-re")
+    rows = [json.loads(x) for x in f.read_text().splitlines()]
+    assert [r["attempt"] for r in rows][:2] == [0, 1] and "Still here" in rows[1]["findings"][0]["sentence"]

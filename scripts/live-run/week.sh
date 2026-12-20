@@ -24,7 +24,7 @@ fi
 RUN=$(cat "$RIG_RUN_PTR")
 python3 - <<P || { echo "LIVE-WEEK COULD-NOT-RUN $SHA could not switch images off"; "$KIT/stop.sh" >/dev/null 2>&1; exit 2; }
 import json
-f="$WT/frontend/data/settings.json"; d=json.load(open(f)); d["image_gen_enabled"]=False; json.dump(d,open(f,"w"))
+f="$WT/frontend/data/settings.json"; d=json.load(open(f)); d["image_gen_enabled"]=False; d["game_one_check_capture"]=True; json.dump(d,open(f,"w"))
 P
 if [ "${RIG_DRY:-0}" = 1 ]; then
   FE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$RIG_BASE/api/orwell/status"); EN=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H "x-orwell-token: rehlocal" "$RIG_ENGINE_URL/health")

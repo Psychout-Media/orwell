@@ -103,6 +103,25 @@ def tool_outcomes(tool_events) -> "list[str]":
 _CONTENT_FREE_MARK = "leave it out"  # the closing words of one_check._content_free: a correction that names no fact for the rewrite to use
 
 
+def _capture_findings(res, snap_raw, snap_facts, attempt: int = 0) -> None:
+    """ORW-1737: kit-only (setting `game_one_check_capture`, off by default): one line per checked reply with findings, in `one-check-capture.jsonl` in the data dir, so a rejected rewrite can be read
+    offline: each finding's rule, sentence and correction, the room and who was present. Never raises; never changes the reply."""
+    try:
+        from src import settings as _st
+        if not _st.get_setting("game_one_check_capture", False):
+            return
+        import json
+        import os
+        from src import llm_trace
+        wh = snap_raw.get("whereabouts") if isinstance(snap_raw, dict) and isinstance(snap_raw.get("whereabouts"), dict) else {}
+        row = {"ts": int(time.time() * 1000), "attempt": attempt, "room": wh.get("room"), "present": list(snap_facts.get("present") or []), "part_of_day": snap_facts.get("part_of_day"),
+               "findings": [{"rule": f.rule, "sentence_no": f.sentence_no, "sentence": f.sentence, "correction": f.correction} for f in res.findings]}
+        with open(os.path.join(llm_trace._data_dir(), "one-check-capture.jsonl"), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except Exception:  # failsoft-ok: a capture never changes the reply
+        pass
+
+
 def content_free_by_rule(found) -> dict:
     """ORW-1737: how many of each rule's findings reached the rewrite with a content-free correction (nothing to fix it with). Counts and rule names only."""
     out: dict = {}
@@ -177,7 +196,9 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
         return Verdict("pass", None, 0, (), 0, check_ms, 0, 0)
     found = res.findings[:MAX_FINDINGS]
     rules = tuple(dict.fromkeys(f.rule for f in res.findings))
-    snap_facts = one_check.snapshot_facts(await ctx.snapshot(), ctx)
+    snap_raw = await ctx.snapshot()
+    snap_facts = one_check.snapshot_facts(snap_raw, ctx)
+    _capture_findings(res, snap_raw, snap_facts)
     t1, good, good_check = time.monotonic(), None, None
     try:
         logger.info("[one-check-diag] rewrite asked: findings=%d content-free=%s", len(found), ",".join(f"{k}:{v}" for k, v in sorted(content_free_by_rule(found).items())) or "-")  # ORW-1737: counts only
@@ -201,6 +222,8 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
             if not raw or tool_call_opener_index(raw) >= 0:  # a rewrite that tries to call a tool is no rewrite
                 break
             again = await one_check.run_check(ctx, raw, attempt=1)  # same context: no second state read
+            if again.findings:
+                _capture_findings(again, snap_raw, snap_facts, attempt_no)  # ORW-1737 (kit only): what the re-check found in the rewrite
             if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again):
                 good, good_check = raw, again
                 break
