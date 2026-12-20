@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from typing import Dict, Optional
@@ -54,6 +55,35 @@ def counts_path() -> str:
     return os.environ.get("ORWELL_FAILSOFT_FILE") or os.path.join(DATA_DIR, "failsoft.json")
 
 
+def ensure_file() -> bool:
+    """At app start: create the counts file with no sites when it is missing, so a missing file on a running box means the front end cannot write
+    there, never "nothing failed yet". An existing file is left as it is (a standby front end starting beside the live one must not wipe the live
+    counts). Logs one line, so the journal shows this logger is heard. Returns whether the file exists afterwards. Never raises."""
+    try:
+        path = counts_path()
+        if not os.path.exists(path):
+            if not os.path.isdir(os.path.dirname(path)):
+                logger.warning("[failsoft] no folder for the counts file %s; swallowed failures are logged only", os.path.basename(path))
+                return False
+            # Its own temp name (never the one _write uses), and created with a hard link, which fails if the file exists by then: a live front end that
+            # wrote its first counts between the check above and here keeps them (a rename would overwrite them with an empty map).
+            fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".start.tmp", dir=os.path.dirname(path))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    json.dump({"since": int(_started), "sites": {}}, fh)
+                try:
+                    os.link(tmp, path)
+                except FileExistsError:
+                    pass
+            finally:
+                os.remove(tmp)
+        logger.info("[failsoft] counting swallowed failures in %s", os.path.basename(path))
+        return True
+    except Exception as exc:  # noqa: BLE001 - failsoft-ok: start-up must never fail on the counts file; the line says it could not be written
+        logger.warning("[failsoft] counts file not writable (%s); swallowed failures are logged only", type(exc).__name__)
+        return False
+
+
 def _write(now: float, *, force: bool) -> None:
     """The counts to disk (site ids, numbers and exception class names only). Never raises."""
     try:
@@ -64,10 +94,17 @@ def _write(now: float, *, force: bool) -> None:
         path = counts_path()
         if not os.path.isdir(os.path.dirname(path)):
             return
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"since": int(_started), "sites": snapshot()}, fh)
-        os.replace(tmp, path)
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path))   # unique per call: two threads never share one
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump({"since": int(_started), "sites": snapshot()}, fh)
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
     except Exception:  # noqa: BLE001 - failsoft-ok: the file is a convenience; the log line above already said it
         pass
 

@@ -57,6 +57,30 @@ def strict_count(v: Any) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
+#: ORW-1330 (TC-7.6): the kept data blocks counted per turn by ``src/block_use.py`` (same ids, pinned by test_orw1330_block_use.py). ALREADY USED ("used") lists
+#: what the narration should vary, so a "use" there is a repeat and its rates read the other way.
+BLOCK_USE_IDS = ("canon", "threads", "open", "used", "learned")
+BLOCK_USE_REPEAT = ("used",)
+
+
+def season_block_use(rows) -> dict:
+    """ORW-1330: per data block, the turns it was served, the turns whose shown reply used it, the items served and used, and both rates (counts only)."""
+    acc: dict = {}
+    for e in rows or []:
+        cs = e.get("counters") if isinstance(e, dict) and isinstance(e.get("counters"), dict) else {}
+        for bid in BLOCK_USE_IDS:
+            sent = strict_count(cs.get("block-sent:" + bid))
+            if not sent:
+                continue
+            used = min(strict_count(cs.get("block-used:" + bid)) or 0, sent)
+            a = acc.setdefault(bid, {"turns": 0, "turnsUsed": 0, "items": 0, "itemsUsed": 0})
+            a["turns"] += 1
+            a["turnsUsed"] += 1 if used else 0
+            a["items"] += sent
+            a["itemsUsed"] += used
+    return {bid: {**a, "turnRate": round(a["turnsUsed"] / a["turns"], 3), "itemRate": round(a["itemsUsed"] / a["items"], 3),
+                  "reads": "repeat (lower is better)" if bid in BLOCK_USE_REPEAT else "use"} for bid, a in acc.items()}
+
 def move_shares_by_day(rows: list) -> list[dict]:
     """ORW-1282 (TC-2.5): engine moves by reason category per finished game day, from the ``move-day:<day>:<category>`` counters. A finished day is noted on every later turn,
     so each count is read once (the largest), never summed. ``held`` is the wanders the share bound kept back."""
@@ -90,10 +114,10 @@ def newfacts_path(ttfw_path: str | None) -> str | None:
 
 
 def newfacts_summary(path: str | None, since_s: float, until_s: float, max_lines: int = 20000) -> dict:
-    """ORW-1274: the new-facts share over the classified replies stamped inside [since_s, until_s] (epoch seconds): ``{introduced, recorded, replies, share, sample}``.
+    """ORW-1274: the new-facts share over the classified replies stamped inside [since_s, until_s] (epoch seconds): ``{introduced, recorded, replies, share, sample, byKind}`` (``byKind``: the same three numbers per kind).
     ``share`` is None until a reply is classified ("not measured"). ``sample`` is up to NEWFACTS_SAMPLE_N replies spread evenly across the window, with the shown text and the turn's
     records, for a human to check the classification against. A malformed line, or a fact of another kind, is skipped. Never raises."""
-    out: dict = {"introduced": 0, "recorded": 0, "replies": 0, "share": None, "sample": []}
+    out: dict = {"introduced": 0, "recorded": 0, "replies": 0, "share": None, "sample": [], "byKind": {k: {"introduced": 0, "recorded": 0, "share": None} for k in NEWFACTS_KINDS}}
     if not path:
         return out
     try:
@@ -114,10 +138,17 @@ def newfacts_summary(path: str | None, since_s: float, until_s: float, max_lines
         out["replies"] += 1
         out["introduced"] += len(facts)
         out["recorded"] += sum(1 for f in facts if f["recorded"])
+        for f in facts:  # ORW-1312/1313: each TC-0.15 class's own share (room-detail b, biography c, commitment d)
+            k = out["byKind"][f["kind"]]
+            k["introduced"] += 1
+            k["recorded"] += 1 if f["recorded"] else 0
         kept.append({"ts": ts, "m": str(e.get("m") or "")[:80], "facts": facts, "reply": str(e.get("reply") or "")[:1200],
                      "records": [str(r)[:240] for r in (e.get("records") if isinstance(e.get("records"), list) else [])[:12]]})
     if out["introduced"]:
         out["share"] = round(out["recorded"] / out["introduced"], 3)
+    for k in out["byKind"].values():
+        if k["introduced"]:
+            k["share"] = round(k["recorded"] / k["introduced"], 3)
     if kept:
         step = max(1, len(kept) // NEWFACTS_SAMPLE_N)
         out["sample"] = kept[::step][:NEWFACTS_SAMPLE_N]
@@ -240,7 +271,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             # ORW-1274 (TC-0.15): "not measured" until the offline classifier has read this season's replies
             "newFactsShare": nf["share"] if nf["share"] is not None else "not measured", "newFactsGoal": NEWFACTS_TARGET, "newFactsIntroduced": nf["introduced"],
             "newFactsRecorded": nf["recorded"], "newFactsReplies": nf["replies"], "newFactsUnderGoal": bool(nf["share"] is not None and nf["share"] < NEWFACTS_TARGET),
-            "newFactsSample": nf["sample"], "unreadableRows": unreadable,
+            "newFactsSample": nf["sample"], "newFactsByKind": nf["byKind"], "unreadableRows": unreadable,
             "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
             "cutLedgerByRule": ledger_cuts, "roundTextMismatches": mismatches,
             "removalSitesCounted": counted, "removalSitesKnown": known,
@@ -253,6 +284,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "voicedEventsHanded": evh, "voicedNote": "arrivals, exits, waking and falling asleep (same turn) and open pitches and offers (within a few replies)",
             "arrivalsHanded": arr, "arrivalsUnvoiced": aru, "sleepEventsHanded": slp, "sleepEventsUnvoiced": slu,
             "offersOpened": ofo, "offersVoiced": ofv, "offersUnvoiced": ofu, "offersUnvoicedByKind": ofk, "offersVoicedRate": round(ofv / (ofv + ofu), 3) if (ofv + ofu) else None,
+            "blockUse": season_block_use(rows),  # ORW-1330 (TC-7.6): per data block, turns and items served and used (ALREADY USED reads as repeats)
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
             "shadowTurns": sh_turns, "shadowMiss": shadow_miss, "overseerWouldPull": ov_would, "judgeSlips": judge_slips, "judgeUncaught": judge_unc,
@@ -469,7 +501,14 @@ def format_line(user: str, season: str, r: dict) -> str:
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
     whole += (" (hold added p50 %dms p90 %dms, %d turns)" % (r["heldAddedP50Ms"], r["heldAddedP90Ms"], r.get("heldAddedN") or 0)  # ORW-1306
               if r.get("heldAddedP50Ms") is not None else " (hold added n/a)")
-    return _format_base(user, season, r) + ", " + whole + ", " + _newfacts_line(r) + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r) + _judge_line(r)
+    return _format_base(user, season, r) + ", " + whole + ", " + _newfacts_line(r) + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r) + _judge_line(r) + _block_line(r)
+
+
+def _block_line(r: dict) -> str:
+    """ORW-1330: ", block use (turns the reply used it / served): canon 3/10, ..., used 1/12 repeats"; nothing when no block was counted."""
+    bu = r.get("blockUse") or {}
+    parts = ["%s %d/%d%s" % (b, bu[b]["turnsUsed"], bu[b]["turns"], " repeats" if b in BLOCK_USE_REPEAT else "") for b in BLOCK_USE_IDS if b in bu]
+    return (", block use (turns used/served): " + ", ".join(parts)) if parts else ""
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:

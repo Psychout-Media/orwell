@@ -131,6 +131,30 @@ def test_one_good_attestation_among_others_is_enough(rig):
     assert line == USED, out
 
 
+def test_an_attestation_served_by_link_only_is_no_judgement_and_no_alert(rig):
+    """Review 12-20: an attestation whose bundle is not inline (bundle null, a bundle_url instead) cannot be read here: no judgement, no false alert."""
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [{"repository_id": 4242, "bundle": None, "bundle_url": "https://example.invalid/b"}]}))
+    _not_used(rig, "prov-attestation-unreadable", alert=False)
+    other = attestation(rig, rig.tgz, commit="2" * 40)
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [other, {"bundle": "junk"}]}))
+    _not_used(rig, "prov-attestation-unreadable", alert=False)
+
+
+def test_the_repository_is_compared_without_case(rig):
+    """Review 12-20: the repository comes from the box's remote URL; GitHub names are case-insensitive, so other casing is the same repository."""
+    import base64
+    good = attestation(rig, rig.tgz)
+    st = json.loads(base64.b64decode(good["bundle"]["dsseEnvelope"]["payload"]))
+    wf = st["predicate"]["buildDefinition"]["externalParameters"]["workflow"]
+    wf["repository"] = wf["repository"].upper().replace("HTTPS://GITHUB.COM", "https://github.com")
+    good["bundle"]["dsseEnvelope"]["payload"] = base64.b64encode(json.dumps(st).encode()).decode()
+    der = base64.b64decode(good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"])
+    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der.upper()).decode()
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
+    line, out = _use(rig)
+    assert line == USED, out
+
+
 def test_the_alert_goes_out_only_on_a_box_that_verified_before(rig):
     (rig.api / "relmeta.body").write_text(json.dumps(release_meta(rig, rig.tgz, uploader="someone", kind="User")))
     line, out = _use(rig)

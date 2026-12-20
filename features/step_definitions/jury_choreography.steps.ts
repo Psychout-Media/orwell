@@ -49,7 +49,9 @@ Then("each of the nine jurors questions both finalists", function (this: BbWorld
 
 Then("the votes are revealed one juror at a time before the winner is named", function (this: BbWorld) {
   const reveals = this.finaleViews!.filter((v) => v.event?.beat === "finale-reveal");
-  assert.equal(reveals.length, 9, "one reveal per juror");
+  // ORW-1766: reveals are played up to the vote before the clinch; the clinching ballot and the rest are the closing tally the finished view carries.
+  assert.ok(reveals.length >= 4 && reveals.length <= 8, "reveals play up to the clinch");
+  assert.equal(this.finaleViews![this.finaleViews!.length - 1]!.finale!.reveals.length, 9, "every ballot is shown once the season is over");
   const resultIx = this.finaleViews!.findIndex((v) => v.event?.beat === "finale-result");
   const lastRevealIx = this.finaleViews!.map((v) => v.event?.beat).lastIndexOf("finale-reveal");
   assert.ok(resultIx > lastRevealIx && lastRevealIx >= 0, "all reveals precede the result");
@@ -61,7 +63,8 @@ Then("the votes are revealed one juror at a time before the winner is named", fu
 
 Then("each revealed jury vote is announced once with its juror and finalist", function (this: BbWorld) {
   const reveals = this.finaleViews!.filter((v) => v.event?.beat === "finale-reveal");
-  assert.equal(reveals.length, 9);
+  assert.ok(reveals.length >= 4 && reveals.length <= 8); // ORW-1766: the rest are announced with the crowning
+  assert.equal(this.finaleViews!.flatMap((v) => v.announcements ?? []).filter((a) => a.kind === "jury-vote").length, 9, "all nine ballots are announced once");
   for (const v of reveals) {
     const votes = (v.announcements ?? []).filter((a) => a.kind === "jury-vote");
     assert.equal(votes.length, 1, "one announcement per reveal");

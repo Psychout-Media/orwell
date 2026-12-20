@@ -290,15 +290,26 @@ PY
 
 # ORW-1026: failures the front end swallowed to keep a turn alive, from the counts file it writes (site ids, numbers, exception class names).
 swallowed_failures_check() {
-  local f="${ORWELL_FAILSOFT_FILE:-${APP_DIR}/frontend/data/failsoft.json}" line
-  [[ -r "$f" ]] || { info "swallowed failures: none recorded"; return 0; }
+  # The path the front end writes, in its order (frontend/src/failsoft_counter.py counts_path, frontend/src/constants.py DATA_DIR): ORWELL_FAILSOFT_FILE,
+  # else <ORWELL_DATA_DIR_FE>/failsoft.json, else its own data dir. The service reads data/.env, so a value there counts when this shell lacks it.
+  local f line dfe
+  _fs_env() {
+    local v="${!1:-}"
+    [[ -n "$v" || -z "${ENV_FILE:-}" ]] || v="$(sed -n "s/^$1=[[:space:]]*//p" "$ENV_FILE" 2>/dev/null | tail -n1 || true)"
+    v="${v%"${v##*[![:space:]]}"}"; v="${v#[\"\']}"; v="${v%[\"\']}"
+    printf '%s' "$v"
+  }
+  f="$(_fs_env ORWELL_FAILSOFT_FILE)"
+  if [[ -z "$f" ]]; then dfe="$(_fs_env ORWELL_DATA_DIR_FE)"; [[ -z "$dfe" ]] || f="${dfe%/}/failsoft.json"; fi
+  f="${f:-${APP_DIR}/frontend/data/failsoft.json}"
+  [[ -r "$f" ]] || { info "swallowed failures: no counts file (${f##*/}); the front end writes it at start, so on a running box it cannot write there"; return 0; }
   line="$(python3 - "$f" 2>/dev/null <<'PY'
 import json, sys, time
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 sites = sorted((d.get("sites") or {}).items(), key=lambda kv: (-int(kv[1].get("count", 0)), kv[0]))
 since = time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(int(d.get("since", 0))))
 total = sum(int(v.get("count", 0)) for _, v in sites)
-print("%d at %d places since %s; most: %s" % (total, len(sites), since, ", ".join("%s %d (%s)" % (s, v.get("count", 0), v.get("last_class", "")) for s, v in sites[:5])))
+print("none since %s" % since if not total else "%d at %d places since %s; most: %s" % (total, len(sites), since, ", ".join("%s %d (%s)" % (s, v.get("count", 0), v.get("last_class", "")) for s, v in sites[:5])))
 PY
 )" || line=""
   [[ -n "$line" ]] || { info "swallowed failures: counts file unreadable (${f##*/})"; return 0; }

@@ -1223,12 +1223,17 @@ elif mode == "provatt":
         print("prov-attestation-unreadable"); sys.exit(3)
     if not isinstance(atts, list) or not atts:
         bad("prov-no-attestation")
-    url = "https://github.com/" + repo
+    # GitHub names are case-insensitive, and the repository string here comes from the git remote URL of the box, so it is compared without case
+    # (a clone URL in other casing must not read as a foreign workflow and raise a false alert).
+    url = ("https://github.com/" + repo).lower()
     wf = url + "/.github/workflows/ci.yml@refs/heads/main"
     worst = "prov-subject-mismatch"
+    unreadable = False   # an attestation this code cannot read (no inline bundle, e.g. only a bundle_url; a shape it does not know) is no judgement
     for at in atts:
         try:
-            b = at["bundle"]
+            b = at.get("bundle") if isinstance(at, dict) else None
+            if not isinstance(b, dict):
+                unreadable = True; continue
             st = json.loads(base64.b64decode(b["dsseEnvelope"]["payload"]))
             subj = st.get("subject") or []
             if st.get("predicateType") != "https://slsa.dev/provenance/v1" or not any(
@@ -1236,20 +1241,23 @@ elif mode == "provatt":
                 continue
             bd = (st.get("predicate") or {}).get("buildDefinition") or {}
             w = (bd.get("externalParameters") or {}).get("workflow") or {}
-            if (w.get("repository"), w.get("path"), w.get("ref")) != (url, ".github/workflows/ci.yml", "refs/heads/main"):
+            if (str(w.get("repository") or "").lower(), w.get("path"), w.get("ref")) != (url, ".github/workflows/ci.yml", "refs/heads/main"):
                 worst = "prov-workflow-mismatch"; continue
             if not any((d.get("digest") or {}).get("gitCommit") == sha for d in (bd.get("resolvedDependencies") or [])):
                 worst = "prov-commit-mismatch"; continue
             vm = b.get("verificationMaterial") or {}
             raw = (vm.get("certificate") or {}).get("rawBytes") or (((vm.get("x509CertificateChain") or {}).get("certificates") or [{}])[0]).get("rawBytes")
             der = base64.b64decode(raw or "")
-            if wf.encode() not in der or sha.encode() not in der:
+            if wf.encode() not in der.lower() or sha.encode() not in der.lower():
                 worst = "prov-cert-mismatch"; continue
             sys.exit(0)
         except SystemExit:
             raise
         except Exception:
+            unreadable = True
             continue
+    if unreadable:   # none of the readable ones held, but one could not be read: no judgement, no alert (the box builds as now)
+        print("prov-attestation-unreadable"); sys.exit(3)
     bad(worst)
 elif mode == "tgz":
     # ORW-1700: the release-asset form: the tarball and its .sha256 file, downloaded as they are (no zip around them).

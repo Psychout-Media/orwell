@@ -308,6 +308,8 @@ export interface HourView {
   closestBondOf?: (target: EntityId) => number;
   /** ORW-702: whether the holder holds something on the target (a belief they hold true about them): something to leak. Absent = nothing. */
   holdsOn?: (target: EntityId) => boolean;
+  /** ORW-1758: whether the holder holds a belief about the target they are unsure of (held, none of them sure): something to test before it is leaked. Absent = no read (a leak stays the pick). */
+  unsureOn?: (target: EntityId) => boolean;
   /** ORW-620 (night owls): present only when the late-night mode is on in a played game. `playerUp`: the player is still awake, so an awake houseguest may seek THEM out (through the desire clock's own approach path); absent = byte-identical. */
   nightOwl?: { playerUp: boolean };
 }
@@ -484,7 +486,8 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
       if (v.nominees.length > 0) return pick("count-votes", ears, t);
       if (v.hoh && v.hoh !== v.owner) return pick("campaign-against", [v.hoh], t);
       if ((v.closestBondOf?.(t) ?? 0) >= HOUSE_LIFE.closeBond) return pick("drive-a-wedge", ears, t);
-      if (v.holdsOn?.(t)) return pick("leak", ears, t);
+      // ORW-1758: a belief the holder is unsure of is tested before it is leaked (#4605 dropped test-a-rumor from this goal); only after the vote work and the wedge, so no hours leave them.
+      if (v.holdsOn?.(t)) return pick(v.unsureOn?.(t) ? "test-a-rumor" : "leak", ears, t);
       return pick("plant", ears, t);
     }
     case "stay-safe": {
@@ -501,7 +504,8 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
     case "keep-them-safe": return t ? pick(v.hoh && v.hoh !== v.owner ? "lobby-for" : "count-votes", v.hoh && v.hoh !== v.owner ? [v.hoh] : byScore(voters, aff), t) : undefined;
     case "protect-my-person": return t ? pick(among(["check-in", "comfort", "tell-stories", "cook"] as const), [t]) : undefined;
     case "long-con": return t ? (v.nominees.includes(t) ? pick("flip-a-vote", earsFor(t), t) : pick(among(["check-in", "comfort", "tell-stories", "game-of-cards"] as const), [t], t)) : undefined;
-    case "find-out": return pick(t ? "fish" : "test-a-rumor", byScore(pool.filter((p) => p !== t), aff), t);
+    // ORW-1758: with a target, a belief the holder is unsure of is tested rather than fished for (no target: the rumour test, as before)
+    case "find-out": return pick(t ? (v.unsureOn?.(t) ? "test-a-rumor" : "fish") : "test-a-rumor", byScore(pool.filter((p) => p !== t), aff), t);
     case "win-power": return { kind: "study-for-comps", with: [], goalId: goal.id, goalKind: goal.kind };
     case "keep-my-secret": return undefined; // a secret is kept by what they DON'T do: it shapes speech (themes 2 and 4), not an hourly action
     case "last-alliance-standing": return v.mates.length ? pick(among(["split-roles", "check-in", "count-votes", "confirm"] as const), byScore([...v.mates].filter((m) => pool.includes(m)), aff)) : undefined;

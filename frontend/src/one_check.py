@@ -20,7 +20,7 @@ MODE_FINDING, MODE_COUNT = "finding", "count"
 # the plain line (a reply that leaves an arrival out is still better than a bare engine line in its place).
 MODE_ONCE = "once"
 RESULT_PASS, RESULT_FINDINGS, RESULT_UNREADABLE, RESULT_INACTIVE = "pass", "findings", "state_unreadable", "inactive"
-FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon", "speech-clock", "persona")
+FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon", "speech-clock", "persona", "repeat")
 MAX_HITS_PER_RULE = 20  # ORW-1383: the most hits one rule may contribute in one check
 MAX_REWRITE_FINDINGS = 6  # the rewrite note names at most this many sentences (the first ones, in text order)
 _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
@@ -32,6 +32,7 @@ WHITELIST: "dict[str, tuple[str, ...]]" = {
     "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result", "no_promise"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
     "speech-clock": ("part_of_day",),  # ORW-1530: a houseguest's spoken time
+    "repeat": (),  # ORW-1765: the correction is content-free: this reply is word for word an earlier reply of the narrator's
     "persona": (),  # ORW-1309: the correction is the houseguest's own public card line, passed as the subject and checked against the frame's own list
     "canon": (),  # ORW-1315: the correction is an established line the player already heard or can see, passed as the subject and checked against the frame's own list
     "must-voice": ("arrived", "left", "hoh_room_opened", "hoh_letter", "hoh_room_open", "heard_words"),  # ORW-1664: the houseguest picked to use the player's own words back (their name only; the words are never in a note).  # ORW-1286 (R2-3): the new HOH whose room opened this turn / whose photos and letter were shown / whose room is open to the house now. ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
@@ -420,6 +421,9 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
                 "end where they would next speak or choose.")
     if fact_kind in ("knowledge", "out-of-character"):
         return _content_free(n)
+    if fact_kind == "repeat":  # ORW-1765: the whole reply is an earlier reply again; the engine's beat for this turn is in the conversation above
+        return ("this reply is word for word one of your earlier replies. Do not reuse it: voice what the game gives you THIS turn (the newest beat and the player's newest message above), "
+                "in new words, as a scene that moves on.")
     if fact_kind == "canon" and subject:
         return f"this contradicts what is already established ({subject.rstrip('.')}). Keep to that; new detail that fits it is welcome."
     if fact_kind == "persona":  # ORW-1309: a houseguest out of voice: the correction is the card line (a public card, already on the roster), never the model's words
@@ -445,7 +449,8 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         return (f"{subject} is at the far end of the room, out of earshot of the player: what they say cannot be heard, so leave their words out"
                 + (f" (the people here who can be heard are {_join(near)})." if near else "."))
     if fact_kind == "presence" and "present" in f:
-        who = f"{subject} is not here. " if subject else ""
+        # ORW-1737: never "X is not here" next to a list that holds X (the 12-20 kit capture: two corrections that told the rewriter both at once); say only who is in the room
+        who = f"{subject} is not here. " if (subject and subject not in (f.get("present") or [])) else ""
         if not f["present"]:
             return who + "nobody else is awake here with the player."
         return who + f"the only people here with the player are {_join(f['present'])}."

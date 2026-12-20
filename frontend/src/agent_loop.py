@@ -1775,7 +1775,53 @@ def _narrator_game_allowed(allowed, owner=None):
     if _prose_toolless_this_turn(owner):  # ORW-1298 (TC-3.10): the prose request carries nothing the reading decides
         from src.agent_tools import NARRATOR_READING_OWNED_TOOLS
         out = frozenset(set(out) - NARRATOR_READING_OWNED_TOOLS)
+    else:
+        gone = _card_turn_dropped_tools(owner)
+        if gone:
+            out = frozenset(set(out) - gone)
     return out
+
+
+#: ORW-1491: the tools a card-owned turn still keeps: the card's own decision and the competition run (the engine stays the single outcome authority), and recordInteraction (a chat message sent beside an open card gets no reading, and a scene must never be narrated but not recorded), never dropped on a guess
+_CARD_TURN_KEPT_TOOLS = frozenset({"submitDecision", "runCompetition", "recordInteraction"})
+_TOOLS_NOT_SENT: "collections.Counter[str]" = collections.Counter()  # process-wide, keyed by tool name, NOT by owner (so not a season-reset store, like `_SEASON_GENERATION`): tool name -> times the storyteller named a tool this turn's gate had dropped (name and count only)
+
+
+def _card_turn_dropped_tools(owner) -> frozenset:
+    """ORW-1491: on a turn a CARD owns (the framing key names an open pending kind) where no reading was made or failed, the storyteller goes without the tools the reading would own (22 of 43 tools,
+    about 10k tokens). A failed reading keeps them (the fallback net, ORW-1553), a turn with no card open is unchanged, and the card's own decision and the competition run are never dropped. Empty when off."""
+    try:
+        from src.settings import card_turn_toolless_enabled
+        if not card_turn_toolless_enabled():
+            return frozenset()
+        from src import reading_turn as _rt
+        if _rt.turn_was_read(owner) or _rt.turn_reading_failed(owner):
+            return frozenset()
+        from routes import chat_helpers as _ch
+        fk = _ch._LAST_FRAMED_BEAT_KEY.get(_belt_key(owner))
+        if not (isinstance(fk, (tuple, list)) and len(fk) >= 4 and fk[3]):
+            return frozenset()
+        from src.agent_tools import NARRATOR_READING_OWNED_TOOLS
+        return frozenset(NARRATOR_READING_OWNED_TOOLS - _CARD_TURN_KEPT_TOOLS)
+    except Exception:  # failsoft-ok: any doubt keeps the tools
+        return frozenset()
+
+
+def tools_not_sent_total() -> int:
+    return sum(_TOOLS_NOT_SENT.values())
+
+
+def _note_unsent_tool_calls(native_tool_calls, tool_blocks=None, owner=None):
+    """ORW-1491: the guard counter. A tool the storyteller names that this turn's card gate dropped is COUNTED (name and count in the log, never any text) and still passes through unchanged: its wish is the signal that the gate is
+    too narrow. The kit week must read 0."""
+    gone = _card_turn_dropped_tools(owner)
+    if gone:
+        named = [c.get("name") for c in (native_tool_calls or []) if isinstance(c, dict) and c.get("name") in gone] + [b.tool_type for b in (tool_blocks or []) if getattr(b, "tool_type", None) in gone]
+        for n in named:
+            _TOOLS_NOT_SENT[n] = _TOOLS_NOT_SENT.get(n, 0) + 1
+        if named:
+            logger.warning("[orwell] ORW-1491 tool not sent: the storyteller named %s on a card turn; the gate is too narrow for this beat", sorted(set(named)))
+    return native_tool_calls, tool_blocks
 
 
 def _ignore_state_changing_calls(native_tool_calls, tool_blocks=None, owner=None):
@@ -10961,7 +11007,7 @@ async def _stream_agent_loop_impl(
                 _failsoft_note("agent_loop:ooc-edge-strip", _fs_exc)
         evts: list = []
         task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=tool_events, alt_state=_pre_bed_state,
-                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts) if _oc_owns_pd else None, tail=_oc_tail, player_msg=_pv_msg))
+                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts) if _oc_owns_pd else None, tail=_oc_tail, player_msg=_pv_msg, prior=_oc_prior))
         try:
             while not (await asyncio.wait({task}, timeout=_PD_BEAT_S))[0]:
                 yield _PD_KEEPALIVE
@@ -11029,6 +11075,11 @@ async def _stream_agent_loop_impl(
     # resolves no policy ⇒ byte-identical (no reasoning override on the general assistant).
     _call_class = "casting" if game_mode == "casting" else ("narration" if _is_live_game else None)
     _guard_cuts.take_turn_cuts(owner)  # ORW-1208: this turn starts with no remembered cut text
+    try:  # ORW-1765: the narrator's last replies in this conversation, read BEFORE this turn's own rounds join `messages`: the one check looks for an exact repeat of any of them
+        from src.one_check_turn import prior_replies as _oc_prior_replies
+        _oc_prior = _oc_prior_replies(messages)
+    except Exception as _fs_exc:  # failsoft-ok: no history, no repeat finding
+        _oc_prior = ()
     _guard_cuts.set_turn_context(owner, turn_id="-", round_no=0, session=session_id)  # ORW-1259: this turn's cut ledger lines belong to this (owner, session)
     _guard_cuts.take_question_cut(owner)  # ORW-1208: a stale question-cut flag from an earlier turn never triggers this turn's correction
     _TURN_IS_CASTING.set(game_mode == "casting")  # ORW-1208: the game-state text guards (zero-clock) stand down on the casting interview
@@ -11949,7 +12000,7 @@ async def _stream_agent_loop_impl(
                                     _doc_last_len = len(decoded)
                                     yield f'data: {json.dumps({"type": "doc_stream_delta", "content": decoded})}\n\n'
                     elif data.get("type") == "tool_calls":
-                        native_tool_calls = _ignore_state_changing_calls(data.get("calls", []), owner=owner)[0]
+                        native_tool_calls = _note_unsent_tool_calls(_ignore_state_changing_calls(data.get("calls", []), owner=owner)[0], owner=owner)[0]
                         logger.info(f"Agent round {round_num}: received {len(native_tool_calls)} native tool call(s)")
                     elif data.get("type") == "finish":
                         # F-S4-D: the round's terminal finish_reason (from llm_core). Recorded, not
@@ -12573,7 +12624,7 @@ async def _stream_agent_loop_impl(
                 yield f'data: {json.dumps({"delta": _halt_close})}\n\n'
 
         tool_blocks, used_native = _resolve_tool_blocks(round_response, native_tool_calls, round_num)
-        tool_blocks = _ignore_state_changing_calls(None, tool_blocks, owner=owner)[1]  # ORW-1298: a fenced state-changing block is ignored too
+        tool_blocks = _note_unsent_tool_calls(None, _ignore_state_changing_calls(None, tool_blocks, owner=owner)[1], owner=owner)[1]  # ORW-1298: a fenced state-changing block is ignored too
 
         # CodeRabbit MAJOR (PR #1821): resolve a forced-tool_choice attempt's outcome HERE,
         # immediately after the round's tool_blocks are parsed — the exact F2 case this

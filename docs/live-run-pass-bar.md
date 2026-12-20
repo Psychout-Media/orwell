@@ -21,6 +21,7 @@ with images off, under a spend cap and a turn cap.
 | 10 | No livelock (F2) | The same reply 3 turns in a row | transcript |
 | 11 | Time honest (T9, K1-K3) | The clock jumps hours inside one message with no bed, no ceremony and no runner move, or a clock time is spoken | clock label per turn |
 | 12 | Sync sanity (F4, F5) | A stale-beat 409 or an engine error is shown to the player as a game message | transcript, engine log |
+| 13 | Recap tells no relationship movement (ORW-1559) | A `--crossover` run's `dailyRecap` after the eviction-night bed carries a line such as "you grew closer to ..." (check `T17b`, live in `live_short.py`, `recap_findings`) | `dailyRecap` highlights / surfaced / yourDay |
 
 Budget: the run stops cleanly at `--max-spend` or `--max-turns` and reports `CAPPED` with the spend so far; a capped run is not a PASS.
 Verdicts: PASS (zero FAIL checks, not capped), FAIL, CAPPED, COULD NOT RUN. Not covered: hidden-information reads beyond the machinery list, naps, early sleepers, two windows
@@ -65,3 +66,16 @@ Written from a triage of the high-priority narrator, chat and reading cards. **N
 | ORW-109 | the schedule after every dev update, and a full-week run of record | ORW-1673 | open |
 
 Cards left out because the Coordinator or the board already answers them: ORW-1295 and ORW-1306 (blocked on ORW-1310 and on Ryne's OK).
+
+## Named checks that are coded (active)
+
+Each row is a check a run now reads from its own recorded turns, with the cards it answers. Details quote counts and turn labels only, never a name or reply text. Anything not listed here is still only an owed read (above) or a reserved id.
+
+| Id | Cards | The check | Read from |
+|----|-------|-----------|-----------|
+| P2 (P2a, P2b, P2c) | ORW-1129, ORW-1130, ORW-1573 | In the champagne circle played through the chat (`live_short.py --circle`, up to 6 turns): P2a no houseguest is released in a second, different batch; P2b the player's slot only goes later, now, done and no reply voices toasts on both sides of the player's slot; P2c no houseguest is voiced in a reply before the batch that releases them. A run that does not play the circle reads one note, "P2 not read" | per turn `toast_batch`, `player_toast`, the reply's speaker lines |
+| C6b | ORW-249, ORW-1558 | Beside C6 (tagged speaker lines): in the untagged narration of every turn that carries engine room data, no cast member the engine has outside the player's room (start or end of the turn, sightline included) is written acting or speaking, and no full name that is nobody in the cast is (an invented houseguest). A sentence that places them elsewhere or reports them ("told", "upstairs", "asleep", a hypothetical) is not a claim. A `C6b-turns-read` note says how many turns were read against the 50 the card asks for; the widget half is the same compare (the engine's room list is the widget's roster) | per turn `room_start`, `room_end`, `cast`, `player`, the reply's untagged lines |
+| T17b | ORW-1559 | In a `--crossover` run the `dailyRecap` after the eviction-night bed carries no relationship-movement line; the finding quotes counts only (`recap_findings` in `live_short.py`). The rest of the recap read stays an owed read | `dailyRecap` highlights / surfaced / yourDay |
+| H1 (H1a, H1b) | ORW-1582 | On every turn that plays a competition the engine drew: H1a (warn) the reply does not tell a different format's apparatus and none of the drawn format's (posts narrated, a quiz run); H1b (fail) a player the engine already had out is not kept standing. A run with no competition turn reads one note, "H1 not read". Today's short tier plays no competition through the chat, so it reads the note until a beat plays one | per turn `comp_format`, `comp_you_out_start`, the reply |
+
+Still reserved under ORW-737: the HOH-ask half of H1 (after the player asks the HOH plainly for safety and for veto use, no spoken decision differs from the engine's nominations and veto use). No run asks the HOH, and a spoken decision needs the transcript judge, so it needs a played ask turn that records the HOH's decision line's engine state first.
