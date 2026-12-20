@@ -126,8 +126,8 @@ function expectHeldOutside(r: Run, goalId: string): void {
  * for the first whose played game reaches the precondition (`reach` below says only whether the game GOT there; the assertions are made on what happened), and the scan fails naming the range when
  * fewer seeds than the case needs qualify. `hint` is the last seed known to qualify, tried first, so the usual run plays one game.
  */
-const WIDE = { maxSeasons: 60, budgetMs: 600_000, reason: "about 1 seed in 60 plays to a held-back visitor whose plan is a spoken line; the wide range is what keeps an engine change from needing a re-pin" } as const;
-const scan = (what: string, hint?: number[]) => ({ from: 1, to: 60, sandbox: (s: number) => `probe${s}`, what, ...(hint ? { hint } : {}), wide: WIDE });
+const WIDE = { maxSeasons: 120, budgetMs: 600_000, reason: "about 1 seed in 60 plays to a held-back visitor whose plan is a spoken line; the wide range is what keeps an engine change from needing a re-pin" } as const;
+const scan = (what: string, hint?: number[]) => ({ from: 1, to: 120, sandbox: (s: number) => `probe${s}`, what, ...(hint ? { hint } : {}), wide: WIDE });
 /** Whether the visitor is held outside with a plan for the player and nothing raised yet (the same facts `expectHeldOutside` asserts, as a precondition). */
 function heldOutside(r: Run): boolean {
   const early = r.s.live.goalApproaches?.[r.d.visitor];
@@ -158,7 +158,7 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
 
   it("a line they meant to say is kept through the wait, including when the entrance has to queue", async () => {
     // the case needs a plan that carries a spoken line to the player (a cook or a comfort carries none), and the engine's own rule for which kinds speak
-    const { at: r } = await firstSeedWhere((seed) => reachHeld(seed, (x) => !!speechActionOf(x.d.plan.kind)), scan("a visitor is held back whose plan is a spoken line to the player", [20]));
+    const { at: r } = await firstSeedWhere((seed) => reachHeld(seed, (x) => !!speechActionOf(x.d.plan.kind)), scan("a visitor is held back whose plan is a spoken line to the player", [67]));
     const goalId = r.d.plan.goalId!;
     expectHeldOutside(r, goalId);
     // read the line as the held approach is raised, which is when they land (the planner may set the same goal with its own line while they are still on the way)

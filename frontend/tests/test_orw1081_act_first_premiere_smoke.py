@@ -3,7 +3,7 @@
 Real engine (dist/main.js) + the real FE turn route + the scripted OpenAI-compatible stub as the model. The player ONLY TALKS: casting is done, then arrivals, the champagne circle, the first night and day 2.
 The engine-only half is `tests/realpath/premiereSmoke1081.test.ts`; `npm run test:smoke:premiere` runs both (the job to run before a production reset).
 Replies are invented (no recorded player or cast text). The misbehaviours: every circle reply voices EVERY toast; a houseguest recites their introduction after the circle closed; a houseguest who is not in the room
-speaks; the act-first round answers noAction to a themed room name and to a bed claim, and the narrator calls nothing; the narrator walks the player off unasked (a known open gap, strict xfail below).
+speaks; the act-first round answers noAction to a themed room name and to a bed claim, and the narrator calls nothing; the narrator walks the player off unasked (once a known gap under a strict xfail; ORW-1578's fix, #4190, made it pass and the marker was removed).
 Needs the built engine bundle (`npm run build`)."""
 from __future__ import annotations
 

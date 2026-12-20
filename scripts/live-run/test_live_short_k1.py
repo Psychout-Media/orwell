@@ -73,3 +73,60 @@ def test_a_spectator_at_the_finale_gets_the_non_counting_note_and_keeps_the_verd
 def test_a_participant_or_a_spectator_before_the_finale_gets_no_note():
     assert not [c for c in _score_all([_t("fin-1", "9:00pm, Day 40", "x", phase="finale")]) if c["id"].startswith("F0")]
     assert not [c for c in _score_all([dict(_t("w1", "9:00pm, Day 10", "x"), spectator="watch")]) if c["id"].startswith("F0")]
+
+
+# ORW-1765 / ORW-1759: a repeated reply across turns (T2b-repeat-reply) and the juror marker.
+REPLY_A = "The finalists take their seats while the jury files in, and the room goes still before the first question."
+REPLY_B = "A juror stands and asks the question everyone has been waiting for, and the finalists look at each other."
+
+
+def _rt(label, text, **kw):
+    return dict(_t(label, "9:00pm, Day 40", "I watch", phase="finale"), text=text, reply_hash=ls.reply_hash(text), **kw)
+
+
+def _t2b(turns):
+    return {c["id"]: c for c in _score_all(turns) if c["id"].startswith("T2b-repeat-reply")}
+
+
+def test_the_same_reply_on_a_later_turn_fails_t2b_and_names_only_the_turns():
+    r = _t2b([_rt("fin-1", REPLY_A), _rt("fin-2", REPLY_B), _rt("fin-3", REPLY_A)])
+    assert r["T2b-repeat-reply[fin-1]"]["ok"] and r["T2b-repeat-reply[fin-2]"]["ok"]
+    bad = r["T2b-repeat-reply[fin-3]"]
+    assert not bad["ok"] and bad["severity"] == "fail" and "fin-1" in bad["detail"]
+    assert "finalists" not in bad["detail"] and ls.reply_hash(REPLY_A) not in bad["detail"]
+
+
+def test_markup_and_whitespace_do_not_hide_a_repeated_reply():
+    r = _t2b([_rt("fin-1", REPLY_A), _rt("fin-2", "**" + REPLY_A.replace(", ", ",\n") + "**")])
+    assert not r["T2b-repeat-reply[fin-2]"]["ok"]
+
+
+def test_short_replies_and_card_turns_are_never_judged():
+    r = _t2b([_rt("fin-1", "Okay."), _rt("fin-2", "Okay."), _rt("fin-3-card", REPLY_A), _rt("fin-4-card", REPLY_A)])
+    assert r == {}
+
+
+def test_a_saved_turn_without_a_recorded_hash_is_hashed_from_its_text():
+    a, b = _rt("fin-1", REPLY_A), _rt("fin-2", REPLY_A)
+    del a["reply_hash"], b["reply_hash"]
+    assert not _t2b([a, b])["T2b-repeat-reply[fin-2]"]["ok"]
+
+
+def test_the_hash_is_short_and_stable_and_carries_no_text():
+    h = ls.reply_hash(REPLY_A)
+    assert len(h) == 10 and h == ls.reply_hash("  " + REPLY_A.upper() + " ") and ls.reply_hash("short") is None
+
+
+def test_a_juror_or_a_pre_jury_evictee_is_marked_out_of_the_finale():
+    assert ls.spectator_mode({"player": {"status": "jury"}}) == "jury"
+    assert ls.spectator_mode({"player": {"status": "evicted"}}) == "evicted"
+    assert ls.spectator_mode({"player": {"status": "evicted", "spectator": "skip"}}) == "skip"
+    assert ls.spectator_mode({"player": {"status": "active", "name": "P"}}) is None
+    assert ls.spectator_mode({"phase": "finale", "finalists": [{"name": "A"}, {"name": "B"}], "player": {"status": "active", "name": "P"}}) == "not-finalist"
+    assert ls.spectator_mode({"phase": "finale", "finalists": [{"name": "P"}, {"name": "B"}], "player": {"status": "active", "name": "P"}}) is None
+
+
+def test_a_juror_at_the_finale_gets_the_f0_note():
+    t = dict(_t("fin-1", "9:00pm, Day 40", "I watch", phase="finale"), spectator="jury")
+    f0 = [c for c in _score_all([t]) if c["id"] == "F0-player-is-spectator"]
+    assert len(f0) == 1 and f0[0]["ok"] and f0[0]["severity"] == "note" and "not countable" in f0[0]["detail"]

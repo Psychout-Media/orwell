@@ -148,6 +148,8 @@ A run PASSES when every FAIL check holds. WARN checks are listed in the report a
 | C5 | Nominees named in the narration are the engine's nominees | FAIL |
 | C6 | Everyone who speaks in the player's room is in that room per the engine | FAIL |
 | H1a / H1b | A played competition (ORW-1582): the reply does not tell a different format's apparatus and none of the drawn one's (H1a, WARN); a player the engine already had out is not kept standing (H1b, FAIL). One note when no competition turn was played | WARN / FAIL |
+| P2a / P2b / P2c | The champagne circle played through the chat (`--circle`, ORW-1129 / 1130 / 1573): no houseguest released in a second batch (P2a); the player's slot only goes later, now, done and no reply voices toasts on both sides of it (P2b); nobody voiced before the batch that releases them (P2c). Without `--circle` one note says P2 was not read | FAIL |
+| C6b | The untagged narration (ORW-249, ORW-1558): no cast member the engine has outside the player's room, and no full name that is nobody in the cast, is written acting or speaking; a sentence that places them elsewhere or reports them is not a claim. A `C6b-turns-read` note counts the turns read against the card's 50 | FAIL |
 | A1 | Every houseguest is inside by the end of the premiere | FAIL |
 | A2 | Arrivals keep progressing (no long flat stretch of the inside count) | FAIL |
 | D1 | Day one is not skipped: after the premiere the clock still reads Day 1 | FAIL |
@@ -159,7 +161,8 @@ A run PASSES when every FAIL check holds. WARN checks are listed in the report a
 | N7, N8 | The Nightfall card lists who is awake; the Whereabouts card shows no sleeper with the player. A missing card is recorded as `N7-widget-missing[<moment>]` / `N8-widget-missing[<moment>]` (for example `N7-widget-missing[morning]`) | FAIL / WARN when the card is missing |
 | W2, W3, W10 | Only with `RIG_CROSSOVER=1`: a Week recap card after the bed, the HOH next in the afternoon, the bubble header shows the new week | FAIL |
 | X0 | Only with `RIG_CROSSOVER=1`: eviction night is reached and Week 2 begins with no HOH | FAIL |
-| T1c, T2b | A settled reply's bubble has its footer (T1c); a player request gets a scene, not a thin answer (T2b) | WARN |
+| T1c, T2b | A settled reply's bubble has its footer (T1c); a player request gets a scene, not a thin answer (T2b-thin-reply, WARN) | WARN |
+| T2b-repeat-reply | No turn's reply equals an earlier turn's (a short hash of each turn's visible reply is recorded as `reply_hash`; names and text never in the detail; replies under 40 characters and card turns are not judged) | FAIL |
 
 ## Deliberately not covered yet
 
