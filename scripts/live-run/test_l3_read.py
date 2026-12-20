@@ -381,6 +381,18 @@ def test_tc015_class_shares_are_read_against_95_and_uncounted_classes_say_so(tmp
     assert l3.tc015_gates([{"counters": {}}])[1]["status"] == "n/a"
 
 
+def test_tc015_classes_c_and_d_read_their_own_kind_from_the_new_facts_split():
+    """ORW-1312/1313: class c (biography) and class d (commitment) read their own share from the report's newFactsByKind, not the all-kinds share."""
+    r = {"newFactsByKind": {"room-detail": {"introduced": 10, "recorded": 3}, "biography": {"introduced": 20, "recorded": 19},
+                            "commitment": {"introduced": 10, "recorded": 8}}}
+    g = {x["card"]: x for x in l3.tc015_gates([{"counters": {}}], r)}
+    assert g["ORW-1312"]["status"] == "pass" and g["ORW-1312"]["value"].startswith("19 of 20 (95.0%)")
+    assert g["ORW-1313"]["status"] == "FAIL" and g["ORW-1313"]["value"].startswith("8 of 10 (80.0%)")
+    for none in (None, {}, {"newFactsByKind": {"biography": {"introduced": 0, "recorded": 0}}}, {"newFactsByKind": "junk"}):
+        g = {x["card"]: x for x in l3.tc015_gates([{"counters": {}}], none)}
+        assert g["ORW-1312"]["status"] == "n/a" and "not measured" in g["ORW-1312"]["value"]
+
+
 def test_season_log_gates_count_plan_commits_photo_checks_look_rewrites_and_image_spend(tmp_path):
     log = tmp_path / "fe.log"
     log.write_text("\n".join([
