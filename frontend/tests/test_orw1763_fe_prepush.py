@@ -153,8 +153,10 @@ def test_changed_paths_can_be_given_where_there_is_no_git(capsys):
 
 def test_a_loop_lag_measure_runs_alone_after_the_parallel_lane():
     """12-20: a loop-lag test gave a false red at -n 8 on a loaded box (CI stayed green); it leaves the parallel lane and runs by itself next."""
-    p = P.plan(["frontend/src/orwell_accuracy_report.py"], 8)
-    lane, alone = p["steps"][0], p["steps"][1]
+    p = P.plan(["frontend/src/orwell_accuracy_report.py"], 8, lane=YES)
+    lane = next(st for st in p["steps"] if "-n" in st and "not browser" in st)
+    alone = next(st for st in p["steps"] if st is not lane and P.LOAD_SENSITIVE[0] in st)
+    assert p["steps"].index(alone) == p["steps"].index(lane) + 1
     for t in P.LOAD_SENSITIVE:
         assert "--ignore=" + t in lane and t in alone
         assert os.path.exists(os.path.join(P.FE, t)), t
