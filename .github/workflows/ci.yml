@@ -1152,9 +1152,11 @@ jobs:
   # it with no token at all (the repository is public). Main pushes only; a job of its own so the write permission belongs to a step that runs
   # only the runner's gh CLI on the downloaded tarball, never the repository's build. Pre-releases (never "latest"); the newest 40 are kept.
   # The tag is made by the release itself at this commit; nothing in this repository runs on a tag push.
+  # ORW-1728: it waits for the attest job, so a release never exists before the attestation the updater checks for it (no race, and a
+  # failed attestation publishes nothing: the updater then takes the Actions artifact or builds on the box).
   publish-build-release:
-    needs: build-artifact
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build-artifact.result == 'success'
+    needs: [build-artifact, attest-build-artifact]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build-artifact.result == 'success' && needs.attest-build-artifact.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
