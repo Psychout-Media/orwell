@@ -73,3 +73,17 @@ def pick_for_card(card, me=None):
 def card_budget_left(answered, max_cards):
     """A card answer costs a model call, so cards are bounded like messages: never answer past the bound."""
     return answered < max_cards
+
+
+def bubbles_since(pre, now):
+    """ORW-1747: the reply bubbles of a turn, from the bubble texts on screen before the send (`pre`) and the bubbles on screen now. Kit-local twin of
+    scripts/live-run/live_short.py `bubbles_since` (ORW-1744; read its docstring): counting "more bubbles than before" misses a reply at a week-chapter switch
+    (the chat shows one chapter at a time, orwellChapters.js rowsFor), where the list SHRINKS. Compares by content, never by count."""
+    now = list(now or [])
+    if not pre: return now
+    txt = [x["txt"] for x in now]
+    if txt[:len(pre)] == list(pre): return now[len(pre):]
+    last = next((i for i in range(len(txt) - 1, -1, -1) if txt[i] == pre[-1]), None)
+    if last is not None: return now[last + 1:]
+    if txt and txt[0] == pre[0]: return now[len(pre):]   # the same view with an earlier bubble rewritten in place
+    return now
