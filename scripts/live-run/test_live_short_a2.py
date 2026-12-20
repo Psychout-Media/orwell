@@ -20,8 +20,8 @@ def test_a_full_house_that_stays_full_is_green():  # run 3: all in by message 4,
     assert _a2([13, 13, 14, 14, 16, 16, 16, 16, 16, 16], total=16)["ok"]
 
 
-def test_the_full_house_is_read_from_the_run_when_no_total_was_recorded():  # an older report.json
-    assert _a2([13, 13, 14, 14, 16, 16, 16, 16, 16, 16])["ok"]
+def test_with_no_recorded_total_every_flat_stretch_counts_as_before():  # an older report: nothing says the house is full
+    assert not _a2([9, 9, 9, 9, 9, 9, 9, 9])["ok"]
 
 
 def test_the_house_size_is_not_hard_coded():

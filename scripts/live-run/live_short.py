@@ -794,11 +794,9 @@ def own_replies(turns):
 
 
 def a2_full_house(turns):
-    """The house size the run already knows: the engine's own entrance total when a turn recorded it, else the most any turn ever showed inside (never a hard-coded size)."""
+    """The house size the run already knows: the engine's own entrance total, recorded on the premiere turns (`inside_total`). None when no turn recorded it (an older report): then every flat stretch counts, as before."""
     totals = [t["inside_total"] for t in turns if t.get("inside_total")]
-    if totals: return totals[-1]
-    seen = [t["inside"] for t in turns if t.get("inside") is not None]
-    return max(seen) if seen else None
+    return totals[-1] if totals else None
 
 
 def score(turns, checks, check, turn_limit):
