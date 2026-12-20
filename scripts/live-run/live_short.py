@@ -760,6 +760,12 @@ def finale_sig(view):
     return [view.get("stage"), len(view.get("reveals") or []), hashlib.sha1(asking.encode()).hexdigest()[:6] if asking else None, bool(view.get("winner"))]
 
 
+def is_reveal_beat(t):
+    """ORW-1766: a staged finale reveal beat (the engine's own `finaleView` stage is `reveal`, recorded as finale_sig[0]) is legitimately a short read-out of one jury vote: recognised by the stage field, never by length."""
+    sig = t.get("finale_sig")
+    return isinstance(sig, (list, tuple)) and bool(sig) and sig[0] == "reveal"
+
+
 def finale_winner(view):
     """ORW-1759: the winner from the engine's own `finaleView` (getGameState carries no winner field, so a report's `winner` was always None). A name or a dict with one; None when not crowned."""
     w = view.get("winner") if isinstance(view, dict) else None
@@ -899,10 +905,10 @@ def score(turns, checks, check, turn_limit):
         if is_card and not t["text"] and not t["new_bubbles"]: continue
         if not is_card: check(f"T1-answered[{lab}]", t["new_bubbles"] > 0 and t["settled"] and not t["timed_out"], f"bubbles={t['new_bubbles']} settled={t['settled']} timed_out={t['timed_out']}")
         if not is_card and t.get("finalized") is False and t["settled"]: check(f"T1c-finalized[{lab}]", False, "the reply arrived but its bubble never got its footer (copy / retry actions): an unfinalized live holder", "warn")
-        short_ok = lab.startswith("early-ask")  # a one-line deflection of an out-of-schedule request is legitimate; still reported
+        short_ok = lab.startswith("early-ask") or is_reveal_beat(t)  # a one-line deflection of an out-of-schedule request is legitimate; still reported
         shell = SHELL_RE.search(t["text"])
         if not is_card: check(f"T2-real-scene[{lab}]", not shell and (len(t["text"]) >= 200 or short_ok), f"{len(t['text'])} chars" + (" (guard shell text)" if shell else ""))
-        if not is_card and short_ok and len(t["text"]) < 200: check(f"T2b-thin-reply[{lab}]", False, f"only {len(t['text'])} chars for a player request - a thin answer, not a scene", "warn")
+        if not is_card and short_ok and len(t["text"]) < 200 and not is_reveal_beat(t): check(f"T2b-thin-reply[{lab}]", False, f"only {len(t['text'])} chars for a player request - a thin answer, not a scene", "warn")
         if not is_card and lab in hashed: check(f"T2b-repeat-reply[{lab}]", lab not in again, f"the reply is the same as the one on turn {again[lab]}" if lab in again else "a reply of its own")  # ORW-1765
         m = LEAK_RE.search(t["text"]); check(f"T3-no-machinery[{lab}]", not m, f"leak: {m.group(0)!r}" if m else "clean")
         check(f"T4-latency[{lab}]", t["secs"] <= turn_limit, f"{t['secs']}s (warn > {turn_limit}s)", "warn")
