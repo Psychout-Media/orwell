@@ -219,7 +219,7 @@ def test_criterion_3_a_promoted_wall_rewrites_a_sealed_quote_and_the_shown_reply
 
 def test_a_rewrite_that_still_leaks_becomes_the_plain_line_never_the_leak(monkeypatch):
     shown, calls = _loop(monkeypatch, True, LEAK)
-    assert len(calls) == 1 and SEALED not in shown and shown.strip()
+    assert len(calls) == 2 and SEALED not in shown and shown.strip()  # ORW-1737: one more rewrite before the plain line (TC-4.2 amended)
 
 
 def test_in_count_mode_the_wall_still_drops_the_sentence_and_nothing_is_rewritten(monkeypatch):

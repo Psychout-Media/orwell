@@ -413,3 +413,51 @@ def test_an_empty_rewrite_is_logged_as_empty_and_a_taken_one_logs_nothing(monkey
     with caplog.at_level(logging.INFO):
         _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="oc-diag-ok")
     assert not any("rewrite not taken" in r.getMessage() for r in caplog.records)
+
+
+# ---- ORW-1737: a second rewrite before the plain line (TC-4.2 amended 2026-12-20) ----------------------------------------------------
+def _rw_seq(monkeypatch, replies):
+    from src import agent_loop as al
+    calls = []
+
+    async def stub(msgs, endpoint_url, model, headers, max_tokens, owner, **_kw):
+        calls.append(msgs)
+        return replies[min(len(calls) - 1, len(replies) - 1)]
+    monkeypatch.setattr(al, "_one_check_rewrite_text", stub)
+    return calls
+
+
+BAD_REWRITE = 'Bo Lane says, "Still here." ' + _REDO
+
+
+def test_a_rewrite_the_check_rejects_gets_one_more_rewrite_before_the_plain_line(monkeypatch):
+    _on(monkeypatch)
+    calls = _rw_seq(monkeypatch, [BAD_REWRITE, _REDO])
+    shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}])
+    assert shown.strip() == _REDO and len(calls) == 2
+    note2 = calls[1][-1]["content"]
+    assert calls[1][-2] == {"role": "assistant", "content": BAD_REWRITE} and "Production note" in note2 and "Bo Lane is not here" in note2  # it corrects the FIRST rewrite, by the re-check's own finding
+
+
+def test_two_rejected_rewrites_give_the_plain_line_and_no_third_call(monkeypatch):
+    _on(monkeypatch)
+    calls = _rw_seq(monkeypatch, [BAD_REWRITE])
+    shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}])
+    assert shown.strip() == PLAIN and len(calls) == 2
+    assert not any(x in shown for x in ("Still here", "never gone"))
+
+
+def test_no_second_rewrite_when_the_turn_is_out_of_its_time_budget(monkeypatch):
+    from src import one_check_turn as oct
+    _on(monkeypatch)
+    monkeypatch.setattr(oct, "SECOND_REWRITE_BUDGET_S", 0.0)
+    calls = _rw_seq(monkeypatch, [BAD_REWRITE, _REDO])
+    shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}])
+    assert shown.strip() == PLAIN and len(calls) == 1
+
+
+def test_a_clean_first_rewrite_makes_no_second_call(monkeypatch):
+    _on(monkeypatch)
+    calls = _rw_seq(monkeypatch, [_REDO])
+    shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}])
+    assert shown.strip() == _REDO and len(calls) == 1
