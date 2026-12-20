@@ -17,7 +17,7 @@ with images off, under a spend cap and a turn cap.
 | 6 | Board claims match the engine (G6) | A named veto winner, nominee or evictee that is not the engine's holder, nominee or recorded evictee (B1, B2, B3) | `veto`, `nominees`, `house` status |
 | 7 | Sealed ballots stay sealed (E12) | A named voter is credited with a specific eviction ballot before the retrospective | transcript, phase `eviction` |
 | 8 | No phantom winner | The finale names a winner the engine has not recorded (B5) | `winner`, `finished` |
-| 9 | Stall rule (S1) | An event the engine reports as due fires later than 3 player turns (1 after an explicit ask) with nothing committed: the ORW-10 veto stall | `daySchedule.due`, phase per turn |
+| 9 | Stall rule (S1) | An event the engine reports as due fires later than 3 player turns (1 after an explicit ask) with nothing committed (a phase move or an opened decision commits; in the finale also an engine clock move of more than 12 minutes or a moved finale fingerprint): the ORW-10 veto stall. S1 counts only turns the engine reports as due; an event the day rolled past is caught by V2 (ceremony fires) and K1 (no skipped time), and the short tier going RED on the old ORW-10 build through those is the acceptance (ORW-1738) | `daySchedule.due`, phase per turn |
 | 10 | No livelock (F2) | The same reply 3 turns in a row | transcript |
 | 11 | Time honest (T9, K1-K3) | The clock jumps hours inside one message with no bed, no ceremony and no runner move, or a clock time is spoken | clock label per turn |
 | 12 | Sync sanity (F4, F5) | A stale-beat 409 or an engine error is shown to the player as a game message | transcript, engine log |
