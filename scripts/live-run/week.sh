@@ -45,6 +45,8 @@ kill "$WATCH" 2>/dev/null
 _kill_ours "$RUN/spend.pid" spend_guard
 python3 "$KIT/spend_guard.py" "$LLMIO" "$CAP" "$RUN" --once >/dev/null 2>&1   # a final spend.json
 (cd "$KIT" && python3 rig_stats.py "$LLMIO" "$RUN" >/dev/null 2>&1)
+# ORW-1737: the one-check capture and the call archive live in the slot's data dir, which the NEXT stage on this slot wipes: keep them in the run folder (the 13:00 week's capture was gone by the time it was read)
+for f in one-check-capture.jsonl llm-io.jsonl; do [ -f "$WT/frontend/data/$f" ] && cp "$WT/frontend/data/$f" "$RUN/$f" 2>/dev/null; done
 "$KIT/stop.sh" >/dev/null 2>&1
 [ -f "$RUN/GUARD-DIED" ] && { echo "LIVE-WEEK COULD-NOT-RUN $SHA the spend guard died mid-run; the driver was stopped ($RUN)"; exit 2; }
 if [ -f "$RUN/SPEND-CAP-HIT" ] && [ ! -f "$RUN/report.md" ]; then echo "LIVE-WEEK CAPPED $SHA $RUN/spend.json (spend cap \$$CAP hit; the driver was stopped before it wrote a report; see also $RUN/rig-stats.md)"; exit 4; fi
