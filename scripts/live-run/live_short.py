@@ -135,6 +135,8 @@ def disarm_wall_clock():
 def _get_json(url, timeout=10):
     try:
         return json.load(urllib.request.urlopen(url, timeout=timeout))
+    except WallClockExceeded:  # the one-shot alarm must reach the run, not be read as an unreadable probe
+        raise
     except Exception as e:  # noqa: BLE001 - a probe of a stuck run reports what it could not read
         return {"unreadable": type(e).__name__}
 
@@ -157,6 +159,45 @@ def stuck_state(eng, fe):
 def stuck_line(state):
     """One readable line from `stuck_state` (json, cut to 600 characters)."""
     return json.dumps(state, sort_keys=True, default=str)[:600]
+
+
+# ORW-1673: the casting status readiness history. A hang at move-in used to leave no record of how far the cast build had got; the run now samples the
+# front end's cast progress while it waits (at most one sample per CAST_SAMPLE_SECS, the newest CAST_LOG_MAX kept) and saves the last one beside the log.
+CAST_LOG_MAX = 60
+CAST_SAMPLE_SECS = 10.0
+CAST_PROGRESS = {"last": None, "log": []}
+
+
+def _scalar(v):
+    """A counts-and-words value only: a number, bool or short string stays; a list or dict is reduced to its length; anything else is dropped."""
+    if isinstance(v, bool) or v is None or isinstance(v, (int, float)): return v
+    if isinstance(v, str): return v[:40]
+    if isinstance(v, (list, tuple, dict)): return len(v)
+    return None
+
+
+def cast_sample(raw, secs=None):
+    """One compact cast-progress sample from the front end's /cast-progress answer: phase, faces, total, facesRetrying and the readiness stage/done/total/pending. Fields only, no names."""
+    if not isinstance(raw, dict): return {"t": secs, "unreadable": True}
+    if raw.get("unreadable"): return {"t": secs, "unreadable": raw["unreadable"]}   # the endpoint could not be read: say so, not "nothing started"
+    rd = raw.get("readiness") if isinstance(raw.get("readiness"), dict) else {}
+    return {"t": secs, **{k: _scalar(raw.get(k)) for k in ("phase", "faces", "total", "facesRetrying")},
+            "readiness": {k: _scalar(rd.get(k)) for k in ("stage", "done", "total", "pending")}}
+
+
+def note_cast_progress(sample, state=None):
+    """Record a sample: it becomes `last`, and joins the log, which keeps only the newest CAST_LOG_MAX."""
+    state = CAST_PROGRESS if state is None else state
+    state["last"] = sample
+    state["log"].append(sample)
+    del state["log"][:-CAST_LOG_MAX]
+    return sample
+
+
+def cast_last_line(state=None):
+    """The last sample as one short json line, for the COULD-NOT-RUN summary; empty when none was taken."""
+    state = CAST_PROGRESS if state is None else state
+    return json.dumps(state["last"], sort_keys=True, default=str) if state.get("last") else ""
 
 
 class Engine:
@@ -492,6 +533,12 @@ def bubbles_since(pre, now):
 class Chat:
     def __init__(self, page, base):
         self.page, self.base = page, base
+        self.sample_cast, self._cast_at = False, 0.0   # ORW-1673: while casting / waiting for move-in, record the cast progress as the wait goes on
+
+    def _sample_cast(self, t0, force=False):
+        if not self.sample_cast or (not force and time.time() - self._cast_at < CAST_SAMPLE_SECS): return
+        self._cast_at = time.time()
+        note_cast_progress(cast_sample(_get_json(self.base.rstrip("/") + "/api/orwell/cast-progress", timeout=5), round(time.time() - t0)))
 
     def send(self, text, limit=240):
         t0 = time.time(); pre = [x["txt"] for x in self.page.evaluate(BUB)]
@@ -499,8 +546,10 @@ class Chat:
         if self.page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": self.page.click(".send-btn")
         else: self.page.keyboard.press("Enter")
         self.page.wait_for_timeout(3000); stable, prev = 0, None
+        self._sample_cast(t0, force=True)
         while time.time() - t0 < limit:
             self.page.wait_for_timeout(2000)
+            self._sample_cast(t0)
             bs = self.page.evaluate(BUB); sig = json.dumps([x["txt"] for x in bs])
             busy = self.page.evaluate(BUSY_JS)
             arrived = bool(bubbles_since(pre, bs))  # a reply that has not started yet (the casting finalize builds the whole season first) is not "settled"
@@ -639,6 +688,7 @@ def main():
     a.fe = a.fe or slot_default(a.run_dir, "RIG_BASE", "http://127.0.0.1:17000"); a.engine = a.engine or slot_default(a.run_dir, "RIG_ENGINE_URL", "http://127.0.0.1:18765")  # slot-1 default when neither the environment nor the run's slot.env says otherwise
     if a.rescore:
         saved = json.load(open(f"{a.run_dir}/report.json")); turns = saved["turns"]; checks = []
+        CAST_PROGRESS.update(last=saved.get("cast_progress"), log=list(saved.get("cast_progress_log") or []))  # ORW-1673: a rescore keeps the saved readiness history
         _rc = lambda cid, ok, detail, severity="fail": checks.append({"id": cid, "ok": bool(ok), "severity": severity, "detail": detail})
         rescore_x0(turns, _rc)
         keep_live_checks(saved, checks)
@@ -686,7 +736,8 @@ def main():
         t.update(engine_reads(eng, st0, st, fin0, fin))
         t["spectator"] = spectator_mode(st)  # ORW-1759: a voted-out player who watches or skips is not a finale participant
         t["reply_hash"] = reply_hash(t["text"])  # ORW-1765: a short hash of this turn's visible reply, so T2b can tell a repeated reply apart from a re-read without keeping any text
-        t["winner"] = t.get("winner") or finale_winner(fin_view)
+        t["winner"] = _name_of(t.get("winner")) or finale_winner(fin_view)
+        t.update(winner_fields(st, fin_view))
         t["reveal_tally"] = reveal_tally(fin_view)  # ORW-1766: counts only, so a report can tell when the votes already decide the finale
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
@@ -699,11 +750,15 @@ def main():
             page = b.new_context(viewport={"width": 1440, "height": 900}).new_page()
             page.goto(a.fe + "/", wait_until="load", timeout=60000); page.wait_for_timeout(6000)
             chat = Chat(page, a.fe)
-            for i, line in enumerate(CAST_LINES): play(f"cast-{i + 1}", line)
-            st = eng.call("getGameState")
-            check("G1-game-started", st.get("phase") not in (None, "setup"), f"phase after casting: {st.get('phase')}")
-            # (a) the premiere through the REAL chat path: every few messages another houseguest must walk in (ORW prod: arrivals froze at 9 of 16)
-            for i, line in enumerate(PREMIERE_MINGLE): play(f"premiere-{i + 1}", line)
+            chat.sample_cast = True   # sampled through the casting turns and the premiere mingle (the move-in wait)
+            try:
+                for i, line in enumerate(CAST_LINES): play(f"cast-{i + 1}", line)
+                st = eng.call("getGameState")
+                check("G1-game-started", st.get("phase") not in (None, "setup"), f"phase after casting: {st.get('phase')}")
+                # (a) the premiere through the REAL chat path: every few messages another houseguest must walk in (ORW prod: arrivals froze at 9 of 16)
+                for i, line in enumerate(PREMIERE_MINGLE): play(f"premiere-{i + 1}", line)
+            finally:
+                chat.sample_cast = False
             if a.circle:
                 eng.entrances(stop_at="toast")
                 for i, line in enumerate(CIRCLE_LINES):
@@ -740,7 +795,8 @@ def main():
             b.close()
     except WallClockExceeded as e:  # ORW-1742: never a hang: name the state the run was stuck in
         disarm_wall_clock()
-        err = f"{e}; stuck at {stuck_line(stuck_state(eng, a.fe))}"
+        last = cast_last_line()
+        err = f"{e}; last cast_progress sample {last}; stuck at {stuck_line(stuck_state(eng, a.fe))}" if last else f"{e}; stuck at {stuck_line(stuck_state(eng, a.fe))}"
         print("could not run:", err); write(a.run_dir, turns, checks, err); _bar(a, turns, checks, budget, beats_played, err[:300], False); sys.exit(2)
     except live_compare.BudgetExceeded as e:  # ORW-109: the cap is a clean stop, not a crash: score what was played, report CAPPED with the spend so far
         disarm_wall_clock()
@@ -890,10 +946,25 @@ def reveal_tally(view):
     return sorted(counts.values(), reverse=True)
 
 
+def _name_of(w):
+    return (w.get("name") if isinstance(w, dict) else w) or None
+
+
+def winner_fields(st, view):
+    """ORW-1673: whether a winner was recorded this turn and whether it is the player, as booleans only (no name). The crowned winner is read from the engine's game state
+    (a name or a NamedRef) OR from the finale view, whichever carries it: the view is a separate read, and a turn whose view came back empty (no read, a failed read, or a view
+    without the winner) still records a winner the game state names. `finale_view` says what the view read gave, so a missing winner can be told apart from a missing read."""
+    st = st if isinstance(st, dict) else {}
+    w = _name_of(st.get("winner")) or finale_winner(view)
+    p = st.get("player") if isinstance(st.get("player"), dict) else {}
+    view_state = "not-read" if view is None else ("winner" if finale_winner(view) else "no-winner")
+    return {"winner_recorded": bool(w), "winner_is_player": bool(w and p.get("name") and w == p.get("name")), "finale_view": view_state}
+
+
 def finale_winner(view):
     """ORW-1759: the winner from the engine's own `finaleView` (getGameState carries no winner field, so a report's `winner` was always None). A name or a dict with one; None when not crowned."""
     w = view.get("winner") if isinstance(view, dict) else None
-    return (w.get("name") if isinstance(w, dict) else w) or None
+    return _name_of(w)
 
 
 def finale_view_read(eng, st):
@@ -1240,7 +1311,7 @@ def _header(run_dir, turns):
 def write(run_dir, turns, checks, error):
     hard = [c for c in checks if not c["ok"] and c["severity"] == "fail"]; warn = [c for c in checks if not c["ok"] and c["severity"] == "warn"]
     verdict = "COULD NOT RUN" if error else ("FAIL" if hard else "PASS")
-    json.dump({"verdict": verdict, "error": error, "checks": checks, "turns": turns}, open(f"{run_dir}/report.json", "w"), indent=1)
+    json.dump({"verdict": verdict, "error": error, "checks": checks, "turns": turns, "cast_progress": CAST_PROGRESS["last"], "cast_progress_log": CAST_PROGRESS["log"]}, open(f"{run_dir}/report.json", "w"), indent=1)
     L = [f"# Live run (short tier) - {verdict}", ""] + _header(run_dir, turns) + [f"Turns played: {len(turns)}. Failing checks: {len(hard)}. Warnings: {len(warn)}." + (f" Could not run: {error}" if error else ""), ""]
     L += ["## Checked against the Live Run Pass Bar", ""] + [f"- {bar}: {', '.join(sorted({c['id'].split('[')[0] for c in checks if c['id'].split('[')[0].split('-')[0] in ids})) or '-'}" for bar, ids in BAR_MAP] + [""]
     L += ["## Not covered by the short tier", ""] + [f"- {x}" for x in not_covered(checks, turns)] + [""]
