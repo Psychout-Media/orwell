@@ -51,6 +51,9 @@ class _FakeHttpx(types.ModuleType):
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(P, "PORTRAITS_DIR", tmp_path / "portraits")
     monkeypatch.setattr(P, "PORTRAIT_LOG_PATH", tmp_path / "log.jsonl")
+    # The token ledger writes on a background thread and reads LEDGER_PATH at write time: an entry an earlier test queued would land in this test's
+    # file if the writer had not caught up when the path moved (a loaded -n 8 run did exactly that). Drain first; the teardown drains again below.
+    assert ledger.drain_pending_writes(30.0), "an earlier test's ledger writes did not finish"
     monkeypatch.setattr(ledger, "LEDGER_PATH", tmp_path / "ledger.json")
     monkeypatch.setattr(P, "image_generation_available", lambda user: True)
     monkeypatch.setattr(P, "image_gen_disabled", lambda: False)
@@ -102,7 +105,8 @@ def env(tmp_path, monkeypatch):
 
     monkeypatch.setattr(P, "_generate_one", fake)
     monkeypatch.setattr(C, "_image_data_url", lambda png: "data:image/png;base64,AAAA")
-    return st
+    yield st
+    ledger.drain_pending_writes(30.0)   # this test's own entries are written to its own file before the path moves back
 
 
 def _entry(hid="npc:1", prompt=V3):

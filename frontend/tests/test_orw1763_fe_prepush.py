@@ -97,7 +97,7 @@ def test_a_changed_browser_test_and_the_browser_tests_naming_a_changed_file_are_
     monkeypatch.setattr(P, "browser_files", lambda: fake)
     p = P.plan(["frontend/src/orwell_widget.py", "frontend/static/js/orwellPanel.js"], 8, lane=YES)
     assert p["browser"] == ["test_role_a_browser.py", "test_role_b_browser.py"]
-    br = p["steps"][1]
+    br = next(st for st in p["steps"] if "loadgroup" in st)
     assert "tests/test_role_a_browser.py" in br and br[br.index("-n") + 1] == "3" and "loadgroup" in br and "--reruns" in br
     p = P.plan(["frontend/tests/test_role_c_browser.py"], 8, lane=YES)
     assert p["browser"] == ["test_role_c_browser.py"]
@@ -149,3 +149,13 @@ def test_changed_paths_can_be_given_where_there_is_no_git(capsys):
     assert "nothing to run" in capsys.readouterr().out
     assert P.main(["--changed", "frontend/app.py"]) == 0
     assert "not browser" in capsys.readouterr().out
+
+
+def test_a_loop_lag_measure_runs_alone_after_the_parallel_lane():
+    """12-20: a loop-lag test gave a false red at -n 8 on a loaded box (CI stayed green); it leaves the parallel lane and runs by itself next."""
+    p = P.plan(["frontend/src/orwell_accuracy_report.py"], 8)
+    lane, alone = p["steps"][0], p["steps"][1]
+    for t in P.LOAD_SENSITIVE:
+        assert "--ignore=" + t in lane and t in alone
+        assert os.path.exists(os.path.join(P.FE, t)), t
+    assert "-n" not in alone and "not browser" in alone
