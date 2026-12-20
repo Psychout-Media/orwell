@@ -533,21 +533,26 @@ def bubbles_since(pre, now):
 # ORW-1773: a reply the front end already stored but the browser never showed. A turn once waited its whole 240 s limit with the FE's reply logged in seconds
 # (no bubble reached the page). The loop reads the stored chat now and then; once the stored reply count has grown and no new bubble is on screen after the
 # grace, the turn ends at once as "reply never rendered" with how long the FE took, instead of an anonymous timeout. The 240 s limit stays the outer bound.
-RENDER_GRACE_SECS = 20
+RENDER_GRACE_SECS = 60   # long enough for a held reply to be released; the stored reply is already complete when this starts
+RENDER_POLL_SECS = 6     # the stored chat is read at most this often (the newest rows only)
 
 
-def assistant_count(history_body):
-    """How many reply rows the stored chat holds, from a /api/history body ({"history": [...]} or a bare list); None when it cannot be read."""
+def replies_after_send(history_body, text):
+    """How many non-empty reply rows follow THIS send's own user row in the stored chat (the last user row whose text is `text`); None when the body cannot be
+    read or that user row is not there (then the detector stays off for the turn, never guessing). Earlier turns' late rows, empty rows and rows of other roles never count."""
     rows = history_body.get("history") if isinstance(history_body, dict) else history_body
     if not isinstance(rows, list): return None
-    return sum(1 for r in rows if isinstance(r, dict) and r.get("role") == "assistant")
+    at = [i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("role") == "user" and (r.get("content") or "").strip() == (text or "").strip()]
+    if not at: return None
+    return sum(1 for r in rows[at[-1] + 1:] if isinstance(r, dict) and r.get("role") == "assistant" and (r.get("content") or "").strip())
 
 
-def render_gap(pre_count, count_now, arrived, answered_at, now, grace=RENDER_GRACE_SECS):
-    """(answered_at, gap_note): answered_at is the first time (secs into the turn) the stored reply count grew past `pre_count`; gap_note names the failure once
-    no bubble is on screen `grace` secs after that, else None. Pure."""
-    if answered_at is None and pre_count is not None and count_now is not None and count_now > pre_count: answered_at = now
-    if answered_at is not None and not arrived and now - answered_at >= grace:
+def render_gap(count_now, arrived, busy, answered_at, now, grace=RENDER_GRACE_SECS):
+    """(answered_at, gap_note): answered_at is the first time (secs into the turn) a stored reply followed this send (`count_now` > 0); gap_note names the failure
+    once no bubble is on screen and the page is idle `grace` secs after that, else None. A page still streaming never counts as a gap. Pure."""
+    if answered_at is None and count_now: answered_at = now
+    if busy or arrived: return answered_at, None
+    if answered_at is not None and now - answered_at >= grace:
         return answered_at, f"reply never rendered after {round(now)} s; the FE answered at {round(answered_at)} s"
     return answered_at, None
 
@@ -562,19 +567,19 @@ class Chat:
         self._cast_at = time.time()
         note_cast_progress(cast_sample(_get_json(self.base.rstrip("/") + "/api/orwell/cast-progress", timeout=5), round(time.time() - t0)))
 
-    def _stored_replies(self):
-        """The stored reply count of the window's chat (None when unreadable); never raises."""
+    def _stored_replies(self, text):
+        """Stored replies that follow this send's own user row, from the newest rows of the window's chat (None when unreadable); never raises."""
         try:
             sid = self.page.evaluate("window.sessionModule?.getCurrentSessionId?.() || null")
             if not sid: return None
-            r = self.page.request.get(self.base.rstrip("/") + "/api/history/" + sid, timeout=8000)
-            return assistant_count(r.json()) if r.ok else None
+            r = self.page.request.get(self.base.rstrip("/") + "/api/history/" + sid + "?limit=12", timeout=8000)
+            return replies_after_send(r.json(), text) if r.ok else None
         except WallClockExceeded: raise
         except Exception: return None
 
     def send(self, text, limit=240):
         t0 = time.time(); pre = [x["txt"] for x in self.page.evaluate(BUB)]
-        pre_count, answered_at, gap = self._stored_replies(), None, None
+        answered_at, gap, checked, read_at = None, None, False, 0.0
         self.page.fill("#message", text); self.page.wait_for_timeout(300)
         if self.page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": self.page.click(".send-btn")
         else: self.page.keyboard.press("Enter")
@@ -589,8 +594,10 @@ class Chat:
             stable = stable + 1 if (sig == prev and not busy and arrived) else 0
             prev = sig
             if stable >= 3: break
-            answered_at, gap = render_gap(pre_count, self._stored_replies() if (pre_count is not None and not arrived) else None, arrived, answered_at, time.time() - t0)
-            if gap: print(f"send: {gap}", flush=True); break
+            if not arrived and time.time() - read_at >= RENDER_POLL_SECS:
+                read_at = time.time(); n = self._stored_replies(text); checked = checked or n is not None
+                answered_at, gap = render_gap(n, arrived, busy, answered_at, time.time() - t0)
+                if gap: print(f"send: {gap}", flush=True); break
         new = bubbles_since(pre, self.page.evaluate(BUB))
         # The footer (copy / retry actions) is added when the bubble is finalized; give a late one a few more seconds before calling the bubble unfinalized.
         for _ in range(8):
@@ -599,7 +606,7 @@ class Chat:
         text = "\n".join(x["txt"] for x in new)
         return {"secs": round(time.time() - t0), "new_bubbles": len(new), "text": text, "settled": bool(new) and bool(text.strip()) and not self.page.evaluate(BUSY_JS),
                 "finalized": bool(new) and new[-1]["done"], "timed_out": time.time() - t0 >= limit,
-                "reply_not_rendered": gap, "fe_answered_secs": None if answered_at is None else round(answered_at)}
+                "reply_not_rendered": gap, "render_gap_checked": checked, "fe_answered_secs": None if answered_at is None else round(answered_at)}
 
 
 CROSS_EVENING = ["I hang out in the kitchen with whoever is still up until morning.", "I chat quietly about tonight's eviction with the people near me."]

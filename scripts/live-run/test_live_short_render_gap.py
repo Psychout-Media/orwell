@@ -1,20 +1,26 @@
-"""ORW-1773: the rig's send() ends a turn early, with a named failure, when the FE stored a reply that the page never showed."""
+"""ORW-1773: the rig's send() ends a turn early, with a named failure, when the FE stored a reply to THIS send that the page never showed."""
 import importlib.util, pathlib
 spec = importlib.util.spec_from_file_location("live_short", pathlib.Path(__file__).parent / "live_short.py")
 ls = importlib.util.module_from_spec(spec); spec.loader.exec_module(ls)
 
-
-def test_assistant_count_reads_both_body_shapes_and_none_when_unreadable():
-    rows = [{"role": "user"}, {"role": "assistant"}, {"role": "assistant"}]
-    assert ls.assistant_count({"history": rows}) == 2 and ls.assistant_count(rows) == 2
-    assert ls.assistant_count({"unreadable": "x"}) is None and ls.assistant_count(None) is None
+U = lambda t: {"role": "user", "content": t}
+A = lambda t: {"role": "assistant", "content": t}
 
 
-def test_gap_names_the_failure_only_after_the_grace_with_no_bubble():
-    a, note = ls.render_gap(3, 4, False, None, 6)           # the FE stored a reply at 6 s
-    assert a == 6 and note is None                           # inside the grace: not yet
-    a, note = ls.render_gap(3, 4, False, a, 6 + ls.RENDER_GRACE_SECS)
-    assert note == "reply never rendered after 26 s; the FE answered at 6 s"
-    assert ls.render_gap(3, 4, True, None, 99)[1] is None    # a bubble is on screen: fine
-    assert ls.render_gap(3, 3, False, None, 99) == (None, None)   # nothing stored yet: still just waiting (the 240 s limit bounds it)
-    assert ls.render_gap(None, 4, False, None, 99) == (None, None)  # the first read failed: never guess
+def test_only_replies_after_this_sends_user_row_count():
+    h = [U("a"), A("old reply"), U("b")]
+    assert ls.replies_after_send({"history": h}, "b") == 0                       # an earlier turn's reply never counts
+    assert ls.replies_after_send({"history": h + [A("  "), {"role": "tool", "content": "x"}]}, "b") == 0   # empty / other-role rows never count
+    assert ls.replies_after_send(h + [A("new")], "b") == 1
+    assert ls.replies_after_send({"history": h}, "zzz") is None and ls.replies_after_send({"unreadable": "x"}, "b") is None   # unknown: detector off
+
+
+def test_gap_waits_for_the_grace_an_idle_page_and_no_bubble():
+    a, note = ls.render_gap(1, False, False, None, 6)        # stored at 6 s
+    assert a == 6 and note is None
+    assert ls.render_gap(1, False, True, a, 6 + ls.RENDER_GRACE_SECS)[1] is None    # the page still streams: never a gap
+    assert ls.render_gap(1, True, False, a, 999)[1] is None                          # a bubble is on screen
+    a2, note = ls.render_gap(1, False, False, a, 6 + ls.RENDER_GRACE_SECS)
+    assert note == "reply never rendered after %d s; the FE answered at 6 s" % (6 + ls.RENDER_GRACE_SECS)
+    assert ls.render_gap(0, False, False, None, 999) == (None, None)                 # nothing stored: just the 240 s wait, as before
+    assert ls.render_gap(None, False, False, None, 999) == (None, None)              # unreadable: never guess
