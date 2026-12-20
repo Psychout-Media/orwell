@@ -407,6 +407,11 @@ def _settle(tmp_path, app):
     assert _run_fn(_ownership_fn(), tmp_path, app, tmp_path / "settle.log")[0].returncode == 0
 
 
+@pytest.mark.skipif(
+    len(set(os.getgroups()) | {os.getgid()}) < 2,
+    reason="ORW-1729: this test account is in a single group, so the stubbed service/code groups are the same gid and "
+           "there is nothing to chown (an unprivileged user cannot chown to a group it is not in); the first run is "
+           "then correctly a no-op. CI's account has several groups.")
 def test_a_tree_without_setid_bits_settles_in_one_run(tmp_path):
     app = _make_app(tmp_path)
     proc, first = _run_fn(_ownership_fn(), tmp_path, app, tmp_path / "first.log")
