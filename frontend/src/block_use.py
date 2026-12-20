@@ -32,8 +32,9 @@ _LOCK = threading.Lock()
 _SERVED: Dict[str, Dict[str, List[str]]] = {}
 
 
-def _key(user) -> str:
-    return str(user or "default")
+def _key(user, session_id=None) -> str:
+    # Per user AND chat session: two windows on one game frame their own turns, and one window's served blocks must never be scored against the other's reply.
+    return "%s|%s" % (user or "default", session_id or "")
 
 
 def parse_blocks(text: Optional[str]) -> Dict[str, List[str]]:
@@ -66,27 +67,63 @@ _PERSON = {"i", "me", "my", "mine", "myself", "you", "your", "yours", "yourself"
 
 
 def _words(text: str) -> List[str]:
-    return ["~" if w in _PERSON else w for w in _WORD.findall((text or "").lower())]
+    t = (text or "").replace("\u2019", "'").replace("\u2018", "'")   # a model's curly apostrophe (you\u2019ll) is the item's straight one (you'll)
+    return ["~" if w in _PERSON else w for w in _WORD.findall(t.lower())]
+
+
+_QUOTED = re.compile(r'"((?:[^"\\]|\\.)*)"|\u201c([^\u201d]*)\u201d')
+_LEAD = re.compile(r"^([A-Z][^:]{0,40}):\s+(\S.*)$")   # "<Name>: what they said of their own life" (a CANON biography line)
+_THREAD = re.compile(r"^a (promise) you owe (.+?):|^a (deal) with (.+?):")
+_THREAD_WORDS = {"promise": ("promise", "promised", "owe", "owed"), "deal": ("deal", "arrangement", "agreement", "pact", "bargain")}
+
+
+def _payload(item: str) -> str:
+    """The part of an item a reply would actually use: the quoted words of an OPEN BETWEEN line (not its "you heard <Name> say (kind)" frame), the
+    statement of a "<Name>: ..." CANON line. The engine's frame is shared with any reply that merely names the person, so it is never matched."""
+    q = [a or b for a, b in _QUOTED.findall(item or "")]
+    if q:
+        return " ".join(q)
+    m = _LEAD.match(item or "")
+    if m and len(m.group(1).split()) <= 4:
+        return m.group(2)
+    return item or ""
+
+
+def _thread_used(item: str, reply_lower: str, reply_words: set) -> bool:
+    """OPEN THREADS lines are a frame and a status ("a deal with <Name>: still standing"): a reply that acts on one names the counterpart and the kind of
+    tie, not four of those words in a row. Used: a name word of the counterpart AND a word for that kind of tie are both in the reply."""
+    m = _THREAD.match(item or "")
+    if not m:
+        return False
+    kind = m.group(1) or m.group(3)
+    who = (m.group(2) or m.group(4) or "").lower()
+    names = [w for w in _WORD.findall(who) if len(w) >= 3]
+    return bool(names) and any(n in reply_words for n in names) and any(k in reply_words for k in _THREAD_WORDS[kind])
 
 
 def _runs(words: List[str], n: int) -> set:
     return {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
 
 
-def items_used(items: List[str], reply: str, run: int = USE_RUN) -> int:
-    """How many items share `run` consecutive words with the reply (first and second person compare as one word)."""
-    have = _runs(_words(reply), run)
+def items_used(items: List[str], reply: str, run: int = USE_RUN, block: Optional[str] = None) -> int:
+    """How many items the reply used. OPEN THREADS (`block="threads"`): the counterpart and the kind of tie are named. Every other block: the item's
+    payload (`_payload`) shares `run` consecutive words with the reply (first and second person compare as one word)."""
+    words = _words(reply)
+    if block == "threads":
+        ws = set(words)
+        return sum(1 for it in items if _thread_used(it, (reply or "").lower(), ws))
+    have = _runs(words, run)
     if not have:
         return 0
-    return sum(1 for it in items if _runs(_words(it), run) & have)
+    return sum(1 for it in items if _runs(_words(_payload(it)), run) & have)
 
 
-def note_served(user, text: Optional[str], *, reset: bool = False) -> None:
+def note_served(user, text: Optional[str], *, reset: bool = False, session_id=None) -> None:
     """Remember the kept blocks served to the narrator this turn. `reset` starts the turn (the moment prompt); later texts (the brief) add to it."""
     try:
         found = parse_blocks(text)
         with _LOCK:
-            k = _key(user)
+            k = _key(user, session_id)
             cur = {} if reset else _SERVED.get(k, {})
             for bid, items in found.items():
                 cur.setdefault(bid, []).extend(items)
@@ -98,16 +135,16 @@ def note_served(user, text: Optional[str], *, reset: bool = False) -> None:
         pass
 
 
-def count_turn(user, reply: Optional[str], note) -> Dict[str, Dict[str, int]]:
+def count_turn(user, reply: Optional[str], note, session_id=None) -> Dict[str, Dict[str, int]]:
     """Post-turn: count each served block's items and how many the shown reply used, through `note(user, name, n)`; forget the turn. Returns the counts."""
     out: Dict[str, Dict[str, int]] = {}
     try:
         with _LOCK:
-            served = _SERVED.pop(_key(user), None)
+            served = _SERVED.pop(_key(user, session_id), None)
         if not served or not reply:
             return out
         for bid, items in served.items():
-            used = items_used(items, reply)
+            used = items_used(items, reply, block=bid)
             out[bid] = {"sent": len(items), "used": used}
             note(user, "block-sent:" + bid, len(items))
             note(user, "block-used:" + bid, used)
