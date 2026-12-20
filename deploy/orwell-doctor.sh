@@ -291,11 +291,12 @@ PY
 # ORW-1026: failures the front end swallowed to keep a turn alive, from the counts file it writes (site ids, numbers, exception class names).
 swallowed_failures_check() {
   # The path the front end writes, in its order (frontend/src/failsoft_counter.py counts_path, frontend/src/constants.py DATA_DIR): ORWELL_FAILSOFT_FILE,
-  # else <ORWELL_DATA_DIR_FE>/failsoft.json, else its own data dir. The service reads data/.env, so a value there counts when this shell lacks it.
+  # else <ORWELL_DATA_DIR_FE>/failsoft.json, else its own data dir. The service gets its settings from data/.env (EnvironmentFile), never from this shell,
+  # so when that file exists it is the only source; the shell's value counts only where there is no env file (a dev checkout, the tests).
   local f line dfe
   _fs_env() {
-    local v="${!1:-}"
-    [[ -n "$v" || -z "${ENV_FILE:-}" ]] || v="$(sed -n "s/^$1=[[:space:]]*//p" "$ENV_FILE" 2>/dev/null | tail -n1 || true)"
+    local v=""
+    if [[ -n "${ENV_FILE:-}" && -r "$ENV_FILE" ]]; then v="$(sed -n "s/^$1=[[:space:]]*//p" "$ENV_FILE" 2>/dev/null | tail -n1 || true)"; else v="${!1:-}"; fi
     v="${v%"${v##*[![:space:]]}"}"; v="${v#[\"\']}"; v="${v%[\"\']}"
     printf '%s' "$v"
   }

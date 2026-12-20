@@ -115,3 +115,27 @@ def test_the_doctor_reads_the_front_end_data_dir_from_the_service_env(tmp_path, 
     assert "swallowed failures: none since" in out, out
     out = _doctor_check({"ENV_FILE": str(tmp_path / "absent.env")})
     assert "no counts file" in out, out
+
+
+def test_the_counts_file_is_readable_by_others_and_start_works_without_hard_links(counts, monkeypatch):
+    """Self-review 12-20: mkstemp makes 0600 (the doctor run by another user could not read it); a filesystem that refuses link(2) still gets the file."""
+    import stat
+    def no_link(*a, **k):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(fc.os, "link", no_link)
+    assert fc.ensure_file() is True and json.loads(counts.read_text())["sites"] == {}
+    assert stat.S_IMODE(counts.stat().st_mode) == 0o644
+    fc.note("agent_loop:a_site:3", ValueError("x"))
+    assert stat.S_IMODE(counts.stat().st_mode) == 0o644
+    assert [p.name for p in counts.parent.iterdir()] == ["failsoft.json"]
+
+
+def test_the_doctor_reads_the_service_env_file_over_its_own_shell(tmp_path, monkeypatch):
+    data = tmp_path / "fe-data"
+    data.mkdir()
+    (data / "failsoft.json").write_text(json.dumps({"since": 1, "sites": {}}))
+    env_file = tmp_path / ".env"
+    env_file.write_text("ORWELL_DATA_DIR_FE=%s\n" % data)
+    monkeypatch.delenv("ORWELL_FAILSOFT_FILE", raising=False)
+    out = _doctor_check({"ENV_FILE": str(env_file), "ORWELL_DATA_DIR_FE": str(tmp_path / "a-shell-only-dir")})
+    assert "swallowed failures: none since" in out, out
