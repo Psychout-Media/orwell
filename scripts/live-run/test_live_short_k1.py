@@ -39,6 +39,14 @@ def test_a_conversation_turn_that_jumps_over_an_hour_is_still_skipped_time():  #
     assert _k1([a, b])
 
 
+def test_a_recap_line_that_tells_relationship_movement_is_found():  # ORW-1559: "You grew closer to ..." is hidden relationship movement told as fact
+    rec = {"highlights": ["The veto was played.", "You grew closer to a houseguest."], "surfaced": [], "yourDay": ["You talked by the pool."]}
+    assert len(ls.recap_findings(rec)) == 1
+    assert ls.recap_findings({"highlights": [{"text": "You bonded with the room"}], "yourDay": []}) == ["You bonded with the room"]
+    assert ls.recap_findings({"highlights": ["You moved closer to the door.", "The HOH got closer to the truth.", "Two houseguests bonded with each other. You slept."], "yourDay": [7, None]}) == []
+    assert ls.recap_findings({"highlights": ["The eviction was held."], "yourDay": ["You walked to the kitchen."]}) == []
+    assert ls.recap_findings(None) == [] and ls.recap_findings({}) == []
+
 # ORW-1759: a voted-out player who watches is a spectator at the finale; that run is not a finale test.
 def _score_all(turns):
     checks = []

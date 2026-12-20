@@ -523,6 +523,8 @@ def crossover(eng, play, check, chat):
     items = [x for k in ("highlights", "surfaced", "yourDay") for x in (rec.get(k) or [])] if isinstance(rec, dict) else []
     check("T17-a-recap-every-bedtime", bool(items), f"dailyRecap after the bed: day {rec.get('day') if isinstance(rec, dict) else None}, {len(items)} item(s) (highlights / surfaced / yourDay); the closed day was Day {day0}, with the eviction and {len(CROSS_EVENING)} evening scenes witnessed")
     if isinstance(rec, dict) and rec.get("day") is not None and rec.get("day") != day0: check("T17-the-recap-is-the-closed-day", False, f"dailyRecap is for Day {rec.get('day')}, the bed closed Day {day0}", "warn")
+    closers = recap_findings(rec)
+    check("T17b-recap-tells-no-relationship-movement", not closers, f"{len(closers)} recap line(s) tell the player who they grew closer to (hidden relationship movement, ORW-1559)" if closers else "no recap line states relationship movement")
     bed["recap"] = rec
     for i, line in enumerate(CROSS_MORNING): play(f"cross-morning-{i + 1}", line)
     # T19 (ORW-418/419): the engine moves the player FIRST, from the player's own words, before the narrator runs. Walk somewhere the player is not.
@@ -798,6 +800,18 @@ def _e1_resolved():
 def draw_voiced(text):
     """The reply voices the veto chip draw (the ceremony that sanctions about an hour of clock, and the C2 check)."""
     return bool(re.search(r"(?i)veto", text or "") and re.search(r"(?i)draw|chip|pull|playing for", text or ""))
+
+
+# Second person only, same sentence: "closer to the door", "got closer to the truth" and a houseguest bonding with another are neutral prose, not told relationship movement.
+RECAP_CLOSER_RE = re.compile(r"\byou\b[^.!?]*?\b(?:(?:grew|grow|growing|become|became|becoming) closer\b|bond(?:ed|ing)? with\b)", re.I)
+
+
+def recap_findings(rec):
+    """ORW-1559: the day recap states only what the player could see, so it never tells the player how a relationship moved. The 'Closer' section ('You grew closer to ...') was
+    hidden relationship movement told as fact. Returns the recap lines (highlights / surfaced / yourDay) that carry such a phrase; no names or text are kept by the caller."""
+    if not isinstance(rec, dict): return []
+    lines = [x if isinstance(x, str) else str((x.get("text") or x.get("line") or "") if isinstance(x, dict) else x or "") for k in ("highlights", "surfaced", "yourDay") for x in (rec.get(k) or [])]
+    return [ln for ln in lines if RECAP_CLOSER_RE.search(ln)]
 
 
 def eviction_voiced(text):
