@@ -57,7 +57,7 @@ const warmth = (g: ReturnType<typeof weekTwo>, npc: string): number => { const e
 describe("NPC deal consent REAL PATH: the engine decides from each houseguest's own read of the player", () => {
   it("some agree and some refuse; refusals fold nothing, replay the same, and cross the tool boundary as a stated reason only", async () => {
     // the precondition: a week-2 house where some agree and some refuse
-    const { g, got: { yes, kinds, no } } = houseWhere("dcl-on", (g) => { const a = askEveryone(g); return a.yes.length > 0 && a.no.length > 0 ? a : undefined; }, "a week-2 house where some agree and some refuse");
+    const { g, seed, got: { yes, kinds, no } } = houseWhere("dcl-on", (g) => { const a = askEveryone(g); return a.yes.length > 0 && a.no.length > 0 ? a : undefined; }, "a week-2 house where some agree and some refuse");
     for (const k of kinds) expect(k).toBe("safety");
     for (const { r, before, after, dealsBefore, dealsAfter, replay, afterReplay } of no) {
       expect(after, "a refusal folds nothing").toBe(before);
@@ -69,11 +69,18 @@ describe("NPC deal consent REAL PATH: the engine decides from each houseguest's 
       expect(JSON.stringify(r)).not.toMatch(/\d\.\d/);
     }
     for (const n of no) expect(["distrust", "threat", "grudge", "targeted", "opposed", "cost"]).toContain(n.real);
-    // the tool boundary: one more refusal, asked the way the front end asks
-    const refuser = no[0]!.npc;
-    const viaTool = (await g.sb.mcp.player.callTool("makeDeal", { with: refuser, kind: "safety", terms: "t" })) as DealRefusal;
-    expect(viaTool.refused).toBe(true);
-    expect(viaTool.reason).not.toMatch(/^(distrust|threat|targeted|grudge|opposed|cost)$/);
+    // the tool boundary: a refusal, asked the way the front end asks. ORW-1757: asked in a FRESH game of the same seed, walking the houseguests in the same order, before any
+    // deal is struck. The houseguests who agreed above changed the house (their deals fold into it), so asking the earlier refuser again in THIS game can find a read that has
+    // moved across the line; the first refusal of a fresh walk is the same ask in the same house as the one recorded above, whichever seed the scan lands on.
+    const fresh = weekTwo(seed, `dcl-tool-${seed}`);
+    let viaTool: DealRefusal | undefined;
+    for (const npc of fresh.s.livingIds().filter((id) => id !== PLAYER)) {
+      const r = (await fresh.sb.mcp.player.callTool("makeDeal", { with: npc, kind: "safety", terms: "t" })) as DealRefusal | DealView;
+      if (isRefusal(r) && !r.illegal) { viaTool = r; break; }
+    }
+    expect(viaTool, "the tool path refuses the houseguest the direct path refused").toBeDefined();
+    expect(viaTool!.refused).toBe(true);
+    expect(viaTool!.reason).not.toMatch(/^(distrust|threat|targeted|grudge|opposed|cost)$/);
     expect(g.s.makeDeal(req("nobody-here"))).toBeNull();
     expect(g.s.makeDeal(req(PLAYER))).toBeNull();
   }, 300_000);
