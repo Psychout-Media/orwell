@@ -1784,7 +1784,7 @@ def _narrator_game_allowed(allowed, owner=None):
 
 #: ORW-1491: the tools a card-owned turn still keeps: the card's own decision and the competition run (the engine stays the single outcome authority), never dropped on a guess
 _CARD_TURN_KEPT_TOOLS = frozenset({"submitDecision", "runCompetition"})
-_TOOLS_NOT_SENT: dict = {}  # tool name -> times the storyteller named a tool this turn's gate had dropped (name and count only)
+_TOOLS_NOT_SENT: "collections.Counter[str]" = collections.Counter()  # process-wide, keyed by tool name, NOT by owner (so not a season-reset store, like `_SEASON_GENERATION`): tool name -> times the storyteller named a tool this turn's gate had dropped (name and count only)
 
 
 def _card_turn_dropped_tools(owner) -> frozenset:
