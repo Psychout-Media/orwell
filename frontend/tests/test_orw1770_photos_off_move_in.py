@@ -46,6 +46,23 @@ def test_switched_off_reads_the_setting_and_the_kill_switch(monkeypatch):
     monkeypatch.setattr(portraits, "_image_settings", lambda user: (False, "", "medium"))
     assert portraits.image_generation_switched_off("u") is True
     monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "", "medium"))
+    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user: False)
     assert portraits.image_generation_switched_off("u") is False
     monkeypatch.setattr(portraits, "image_gen_disabled", lambda: True)
     assert portraits.image_generation_switched_off("u") is True
+
+
+def test_no_image_endpoint_counts_as_off_and_is_cached(monkeypatch):
+    from src import orwell_portraits as portraits, ai_interaction
+    monkeypatch.setattr(portraits, "image_gen_disabled", lambda: False)
+    monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "", "medium"))
+    portraits._NO_ENDPOINT_CACHE.clear()
+    calls = []
+    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: calls.append(1) or False)
+    assert portraits.image_generation_switched_off("u") is True
+    assert portraits.image_generation_switched_off("u") is True
+    assert len(calls) == 1  # the second poll rides the cache
+    portraits._NO_ENDPOINT_CACHE.clear()
+    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: True)
+    assert portraits.image_generation_switched_off("u") is False
+    portraits._NO_ENDPOINT_CACHE.clear()

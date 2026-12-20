@@ -1447,16 +1447,39 @@ def image_generation_available(user: Optional[str]) -> bool:
         return False
 
 
+_NO_ENDPOINT_TTL_S = 120.0
+_NO_ENDPOINT_CACHE: dict = {}  # safe user -> (checked at, no image-capable endpoint is configured)
+
+
+def _no_image_endpoint(user: Optional[str]) -> bool:
+    """True when no enabled image-capable endpoint is configured (a pure DB read, no network). Cached for a couple of
+    minutes so a status poll never costs a read per call; an unreadable answer is never cached and never claims absence."""
+    key, now = _safe_user(user), time.monotonic()
+    hit = _NO_ENDPOINT_CACHE.get(key)
+    if hit is not None and now - hit[0] < _NO_ENDPOINT_TTL_S:
+        return hit[1]
+    try:
+        from src.ai_interaction import has_image_capable_endpoint
+        absent = not has_image_capable_endpoint(user or None)
+    except Exception:  # failsoft-ok: capability-probe (an unreadable endpoint list never claims absence)
+        return False
+    _NO_ENDPOINT_CACHE[key] = (now, absent)
+    return absent
+
+
 def image_generation_switched_off(user: Optional[str]) -> bool:
-    """ORW-1770: True when photos are OFF by configuration (the env kill-switch or ``image_gen_enabled`` false). Cheap and
-    deterministic: a settings read, never a network probe, so the cast status can call it on every poll. A missing
-    endpoint is NOT covered here (that verdict needs the probe); only a deliberate off switch is."""
+    """ORW-1770: True when no face can ever come: photos are OFF by configuration (the env kill-switch or
+    ``image_gen_enabled`` false), or ON with no image-capable endpoint configured (the shipped default: photos on, and a
+    DeepSeek-only install has none). Cheap and deterministic: settings and DB reads only, never a catalog probe, so the
+    cast status can call it on every poll. A configured endpoint whose generation merely fails is NOT covered here."""
     if image_gen_disabled():
         return True
     try:
-        return not _image_settings(user)[0]
+        if not _image_settings(user)[0]:
+            return True
     except Exception:  # failsoft-ok: capability-probe (an unreadable setting never claims photos are off)
         return False
+    return _no_image_endpoint(user)
 
 
 # ORW-1461: `image_generation_available` is synchronous: a DB read, and per candidate model a `/models` catalog probe
