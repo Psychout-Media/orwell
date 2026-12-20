@@ -94,7 +94,7 @@ def main():
                 stable = stable + 1 if (sig == prev and not busy) else 0; prev = sig
                 if stable >= 3: break
             bs = page.evaluate(BUB)
-            return bs[before:] if len(bs) >= before else bs
+            return sync_lib.bubbles_since(before, bs)
 
         def answer_cards():
             """Answer every card on screen (bounded by --max-cards and the shared message bound); True when the screen is clear."""
@@ -111,7 +111,7 @@ def main():
                     if i < len(btns): btns[i].click(); page.wait_for_timeout(150)
                 ta = page.query_selector("#orwell-decision-card textarea")
                 if c.get("hasText") and ta: ta.fill("I will miss you all. Play your own game, and good luck.")
-                t0 = time.time(); before = len(page.evaluate(BUB))
+                t0 = time.time(); before = [x["txt"] for x in page.evaluate(BUB)]
                 try: page.click("#orwell-decision-card .odec-confirm", timeout=8000)
                 except Exception as e: log({"abort": "card Confirm never enabled", "err": repr(e)[:120], "card": c}); return False
                 cards += 1
@@ -125,7 +125,7 @@ def main():
                 log({"abort": "message bound reached", "bound": cap_msgs}); return False
             if not answer_cards():
                 return False
-            t0 = time.time(); before = len(page.evaluate(BUB))
+            t0 = time.time(); before = [x["txt"] for x in page.evaluate(BUB)]
             page.fill("#message", text); page.wait_for_timeout(300)
             if page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": page.click(".send-btn")
             else: page.keyboard.press("Enter")

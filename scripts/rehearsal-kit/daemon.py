@@ -3,6 +3,8 @@ resp.json={"n","bubbles":[..new AI bubbles raw..],"card":{title,opts}|null,"stat
 usage: daemon.py RUN_DIR [LAST_N] [--account-file PATH]  (the flag: a server with login on; PATH is JSON {"username","password"[,"server"]}, read in code, never printed)"""
 import argparse, json, os, sys, time, re
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sync_lib  # noqa: E402  (ORW-1747: bubbles_since, the chapter-switch-safe way to find a turn's reply)
 
 def _rig_base(run):
     """The front-end base URL for this run's slot: the run's own slot.env RIG_BASE is authoritative (an exported RIG_BASE that disagrees is refused); the environment is used only when there is no slot.env, then the slot-1 default (a run staged before slots existed has no slot.env)."""
@@ -74,7 +76,7 @@ with sync_playwright() as p:
         try: req = json.load(open(REQ))
         except Exception: continue
         if req["n"] <= last: continue
-        last = req["n"]; t0 = time.time(); before = len(page.evaluate(BUB))
+        last = req["n"]; t0 = time.time(); pre = [x["txt"] for x in page.evaluate(BUB)]
         if req.get("reload"): page.reload(wait_until="load"); page.wait_for_timeout(5000)
         c = req.get("card")
         notes = []   # ORW-932: what could not be clicked this turn, reported in resp.json, turns.jsonl and turnlog.txt
@@ -106,12 +108,12 @@ with sync_playwright() as p:
             page.wait_for_timeout(2000)
             bs = page.evaluate(BUB); sig = json.dumps([x["txt"] for x in bs])
             busy = page.evaluate("!!document.querySelector('.send-btn[data-mode=\"streaming\"]')")   # the UI's real active-generation state
-            fresh = len(bs) > before or not req.get("text")   # a text turn is finished only once a NEW bubble exists (a failed submission must not report the previous reply)
-            if sig == prev and not busy and fresh and (not bs or bs[-1]["done"] or len(bs) > before or stable > 4): stable += 1
+            fresh = bool(sync_lib.bubbles_since(pre, bs)) or not req.get("text")   # a text turn is finished only once a NEW bubble exists (a failed submission must not report the previous reply)
+            if sig == prev and not busy and fresh and (not bs or bs[-1]["done"] or fresh or stable > 4): stable += 1
             else: stable = 0
             prev = sig
             if stable >= 3: break
-        bs = page.evaluate(BUB); new = bs[before:] if len(bs) >= before else bs
+        bs = page.evaluate(BUB); new = sync_lib.bubbles_since(pre, bs)
         card = page.evaluate(CARD)
         st = {}
         try: st = ctx.request.get(BASE + "/api/orwell/status").json()

@@ -1,6 +1,8 @@
 """A9 live premiere driver (headless=old; the daemon's init-script context crashed Chromium on this box). usage: a9drive.py RUN  (reads RUN/script.txt: one message per line; '#' lines ignored). Logs to RUN/a9.log."""
 import json, os, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sync_lib  # noqa: E402  (ORW-1747: bubbles_since, the chapter-switch-safe way to find a turn's reply)
 
 def _rig_base(run):
     """The front-end base URL for this run's slot: RIG_BASE from the environment, else the run's slot.env, else the slot-1 default (a run staged before slots existed has no slot.env)."""
@@ -41,7 +43,7 @@ with sync_playwright() as p:
     page = b.new_context(viewport={"width": 1440, "height": 900}).new_page()
     page.goto(BASE + "/", wait_until="load", timeout=60000); page.wait_for_timeout(6000)
     for i, text in enumerate(lines, 1):
-        t0 = time.time(); before = len(page.evaluate(BUB))
+        t0 = time.time(); pre = [x["txt"] for x in page.evaluate(BUB)]
         page.fill("#message", text); page.wait_for_timeout(300)
         if page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": page.click(".send-btn")
         else: page.keyboard.press("Enter")
@@ -54,7 +56,7 @@ with sync_playwright() as p:
             else: stable = 0
             prev = sig
             if stable >= 3: break
-        bs = page.evaluate(BUB); new = bs[before:] if len(bs) >= before else bs
+        bs = page.evaluate(BUB); new = sync_lib.bubbles_since(pre, bs)
         st = state(); e = entrance()
         page.screenshot(path=f"{RUN}/shots/a9_{i:02d}.png")
         txt = "\n".join(x["txt"] for x in new)
