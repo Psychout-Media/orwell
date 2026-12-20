@@ -182,18 +182,27 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
         logger.info("[one-check-diag] rewrite asked: findings=%d content-free=%s", len(found), ",".join(f"{k}:{v}" for k, v in sorted(content_free_by_rule(found).items())) or "-")  # ORW-1737: counts only
     except Exception:  # failsoft-ok: a diagnostic line never changes the reply
         pass
+    why = "exception"  # ORW-1737: why a rewrite was not taken, counts and rule names only (never any text)
     try:
         raw = await asyncio.wait_for(rewrite(one_check.rewrite_messages(messages, draft, found, limit=MAX_FINDINGS)), REWRITE_TIMEOUT_S)
         raw = (raw or "").strip()
         from src.tool_parsing import tool_call_opener_index
+        why = "empty" if not raw else "tool-call"
         if raw and tool_call_opener_index(raw) < 0:  # a rewrite that tries to call a tool is no rewrite
             again = await one_check.run_check(ctx, raw, attempt=1)  # same context: no second state read
             if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again):
                 good, good_check = raw, again
+            else:
+                why = "recheck-error" if one_check.fail_closed_error(again) else "recheck-findings:" + (",".join(dict.fromkeys(f.rule for f in again.findings)) or "-")
     except asyncio.CancelledError:
         raise
     except Exception:  # failsoft-ok: a failed rewrite is the plain line, never the draft
         logger.warning("[one-check] rewrite failed")
+    if not good:
+        try:
+            logger.info("[one-check-diag] rewrite not taken: why=%s", why)
+        except Exception:  # failsoft-ok: a diagnostic line never changes the reply
+            pass
     rewrite_ms = int((time.monotonic() - t1) * 1000)
     base = (len(res.findings), rules, 1, check_ms, rewrite_ms, len(res.findings) - len(found))
     async def with_tail(text):
