@@ -13,10 +13,11 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import time
 
 import pytest
 
-from test_orw206_update_defers_live_game import LIB, _db, needs_bash, not_root  # the shared fixture DB + guards
+from test_orw206_update_defers_live_game import LIB, _bracket, _db, needs_bash, not_root  # the shared fixture DB + guards
 
 # What the reader may call. sqlite3 is deliberately NOT here: production does not have it.
 _TOOLS = ("bash", "python3", "timeout", "mktemp", "rm", "grep", "id", "cat", "sed", "tr", "head", "tail", "env",
@@ -60,9 +61,10 @@ def run(script, bindir, env=None):
 def test_the_real_idle_seconds_come_back_with_no_sqlite3_cli_on_path(tmp_path):
     path = _bin(tmp_path)
     assert run("command -v sqlite3 || echo absent", path) == "absent"       # exactly the production box
+    t0 = time.time()
     db = _db(tmp_path, [("user", 3000), ("user", 120), ("assistant", 5)])
     got = int(run(f"live_game_idle_seconds '{db}'", path))
-    assert 118 <= got <= 130, "the newest PLAYER message (120 s ago), not the assistant's (5 s ago)"
+    assert _bracket(120, got, t0, time.time()), (got, "the newest PLAYER message (120 s ago), not the assistant's (5 s ago)")
 
 
 @needs_bash
@@ -85,6 +87,7 @@ def test_without_the_cli_no_db_table_or_player_message_is_none_and_a_corrupt_db_
 @not_root
 def test_a_locked_db_is_a_transient_error_after_the_two_second_busy_timeout(tmp_path):
     path = _bin(tmp_path)
+    t0 = time.time()
     db = _db(tmp_path, [("user", 60)])
     holder = sqlite3.connect(db, isolation_level=None)
     holder.execute("BEGIN EXCLUSIVE")                                         # a writer mid-commit
@@ -93,7 +96,8 @@ def test_a_locked_db_is_a_transient_error_after_the_two_second_busy_timeout(tmp_
     finally:
         holder.execute("ROLLBACK")
         holder.close()
-    assert 55 <= int(run(f"live_game_idle_seconds '{db}'", path)) <= 70       # free again -> the real value
+    got = int(run(f"live_game_idle_seconds '{db}'", path))
+    assert _bracket(60, got, t0, time.time()), got                            # free again -> the real value
 
 
 @needs_bash
