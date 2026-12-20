@@ -155,6 +155,36 @@ describe("0133 — watch is the engine's skeleton season; skip fast-forwards to 
     expect(s.getGameState().player!.spectator).toBe("skip");
   });
 
+  it("watch: walked to the finale, ONE advance lands on the statements (not the reveal, not finished); ending it still raises the finale-night interview (ORW-1759)", () => {
+    const { s } = findEarlyEvictionSession();
+    s.submitDecision({ kind: "spectator-choice", vote: "watch" });
+    for (let i = 0; i < 8000; i++) {
+      const live = s.snapshot().live!;
+      if (live.beat === "finale" || live.finale) break;
+      const v = s.advanceGame();
+      if (v.pending) resolve(s, v.pending);
+    }
+    const before = s.snapshot().live!;
+    expect(before.beat === "finale" || !!before.finale).toBe(true);
+    expect(before.finished).toBeFalsy();
+    const v = s.advanceGame();
+    const live = s.snapshot().live!;
+    expect(v.finished).toBeFalsy();
+    expect(live.finished).toBeFalsy();
+    expect(live.winner ?? null).toBeNull();
+    expect(live.finale?.stage).toBe("statements");
+    expect(live.finale?.revealIx ?? 0).toBe(0);
+    // the rest of the finale still plays out, beat by beat, and the interview follows the crowning
+    let sawBeats = 0;
+    for (let i = 0; i < 8000 && !s.snapshot().live!.finished; i++) {
+      const w = s.advanceGame();
+      sawBeats += 1;
+      if (w.pending && w.pending.kind !== "finale-interview") resolve(s, w.pending);
+    }
+    expect(sawBeats).toBeGreaterThan(1);
+    expect(s.getGameState().pending!.kind).toBe("finale-interview");
+  });
+
   it("watch can be switched to skip later; skip cannot go back; the offer cannot be repeated", () => {
     const { s } = findEarlyEvictionSession();
     s.submitDecision({ kind: "spectator-choice", vote: "watch" });
