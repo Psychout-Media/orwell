@@ -1447,7 +1447,7 @@ def image_generation_available(user: Optional[str]) -> bool:
         return False
 
 
-_NO_ENDPOINT_TTL_S = 120.0
+_NO_ENDPOINT_TTL_S = 30.0
 _NO_ENDPOINT_CACHE: dict = {}  # safe user -> (checked at, no image-capable endpoint is configured)
 
 
@@ -1475,10 +1475,13 @@ def image_generation_switched_off(user: Optional[str]) -> bool:
     if image_gen_disabled():
         return True
     try:
-        if not _image_settings(user)[0]:
-            return True
+        enabled, model_spec, _ = _image_settings(user)
     except Exception:  # failsoft-ok: capability-probe (an unreadable setting never claims photos are off)
         return False
+    if not enabled:
+        return True
+    if model_spec:
+        return False  # an explicitly chosen image model (e.g. a fal.ai one) may not need a DB endpoint: leave it owed
     return _no_image_endpoint(user)
 
 
