@@ -37,3 +37,11 @@ def test_a_conversation_turn_that_jumps_over_an_hour_is_still_skipped_time():  #
     a = _t("hoh-1", "12:00pm, Day 2", "I look around")
     b = _t("hoh-2", "1:12pm, Day 2", "I chat with someone about the weather")
     assert _k1([a, b])
+
+
+def test_a_recap_line_that_tells_relationship_movement_is_found():  # ORW-1559: "You grew closer to ..." is hidden relationship movement told as fact
+    rec = {"highlights": ["The veto was played.", "You grew closer to a houseguest."], "surfaced": [], "yourDay": ["You talked by the pool."]}
+    assert len(ls.recap_findings(rec)) == 1
+    assert ls.recap_findings({"highlights": [{"text": "bonded with the room"}], "yourDay": []}) == [{"text": "bonded with the room"}.get("text")]
+    assert ls.recap_findings({"highlights": ["The eviction was held."], "yourDay": ["You walked to the kitchen."]}) == []
+    assert ls.recap_findings(None) == [] and ls.recap_findings({}) == []
