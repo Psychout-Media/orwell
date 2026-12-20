@@ -112,24 +112,31 @@ describe("ORW-886 - a played finale announces the jury vote reveal and the crown
 });
 
 describe("ORW-1768 - each reveal beat carries the running count of the ballots already read", () => {
-  it("the count follows the revealed ballots only, grows by one per beat, and differs beat to beat", { timeout: 120_000 }, () => {
-    for (const seed of [1, 886]) {
-      const reveals = playSeason(seed).calls.filter((c) => c.event?.beat === "finale-reveal");
-      expect(reveals.length).toBeGreaterThanOrEqual(4);
+  it("the count follows the revealed ballots only, grows by one per beat, differs every beat, and the last played beat is the one before the clinch", { timeout: 240_000 }, () => {
+    for (const [seed, fury] of [[1, true], [886, true], [886, false]] as Array<[number, boolean]>) {
+      const { calls } = playSeason(seed, fury);
+      const reveals = calls.filter((c) => c.event?.beat === "finale-reveal");
+      expect(reveals.length).toBeGreaterThanOrEqual(1);
       const seen = new Set<string>();
       reveals.forEach((c, i) => {
         const f = c.finale!;
         const count = f.count!;
         expect(count.ballotsRead).toBe(i + 1);
         expect(f.reveals).toHaveLength(i + 1);
+        expect(count.jurySize).toBe(9); // the ballots the reveal reads are the whole jury, in every mode
         expect(count.toWin).toBe(Math.floor(count.jurySize / 2) + 1);
         expect(count.perFinalist.map((t) => t.finalist.id)).toEqual(f.finalists.map((x) => x.id));
         for (const t of count.perFinalist) expect(t.ballots).toBe(f.reveals.filter((r) => r.votedFor.id === t.finalist.id).length);
         expect(count.perFinalist.reduce((n, t) => n + t.ballots, 0)).toBe(i + 1);
-        for (const t of count.perFinalist) expect(t.ballots).toBeLessThan(count.toWin); // a played beat is never the clinching one
+        for (const t of count.perFinalist) expect(t.ballots).toBeLessThan(count.toWin); // a played beat is never the clinching one (ORW-1766)
         seen.add(JSON.stringify(count));
       });
       expect(seen.size).toBe(reveals.length);
+      // the crowning beat: the leader has clinched, and the closing ballots are the rest of the jury
+      const last = calls.find((c) => c.event?.beat === "finale-result")!.finale!;
+      expect(last.count!.ballotsRead).toBe(9);
+      expect(Math.max(...last.count!.perFinalist.map((t) => t.ballots))).toBeGreaterThanOrEqual(last.count!.toWin);
+      expect(reveals[reveals.length - 1]!.finale!.count!.ballotsRead).toBeLessThan(9);
     }
   });
 });
