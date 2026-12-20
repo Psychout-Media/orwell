@@ -601,6 +601,7 @@ def main():
         t["spectator"] = spectator_mode(st)  # ORW-1759: a voted-out player who watches or skips is not a finale participant
         t["reply_hash"] = reply_hash(t["text"])  # ORW-1765: a short hash of this turn's visible reply, so T2b can tell a repeated reply apart from a re-read without keeping any text
         t["winner"] = t.get("winner") or finale_winner(fin_view)
+        t["reveal_tally"] = reveal_tally(fin_view)  # ORW-1766: counts only, so a report can tell when the votes already decide the finale
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
 
@@ -769,6 +770,25 @@ def finale_sig(view):
     return [view.get("stage"), len(view.get("reveals") or []), hashlib.sha1(asking.encode()).hexdigest()[:6] if asking else None, bool(view.get("winner"))]
 
 
+def is_reveal_beat(t):
+    """ORW-1766: a staged finale reveal beat (the engine's own `finaleView` stage is `reveal`, recorded as finale_sig[0]) is legitimately a short read-out of one jury vote: recognised by the stage field, never by length."""
+    sig = t.get("finale_sig")
+    return isinstance(sig, (list, tuple)) and bool(sig) and sig[0] == "reveal"
+
+
+def reveal_tally(view):
+    """ORW-1766: the jury votes revealed so far as sorted counts per finalist, highest first (e.g. [5, 1]); no name. None when there is no finale view."""
+    if not isinstance(view, dict):
+        return None
+    counts = {}
+    for r in view.get("reveals") or []:
+        v = (r.get("votedFor") if isinstance(r, dict) else None) or {}
+        k = v.get("id") or v.get("name") if isinstance(v, dict) else None
+        if k:
+            counts[k] = counts.get(k, 0) + 1
+    return sorted(counts.values(), reverse=True)
+
+
 def finale_winner(view):
     """ORW-1759: the winner from the engine's own `finaleView` (getGameState carries no winner field, so a report's `winner` was always None). A name or a dict with one; None when not crowned."""
     w = view.get("winner") if isinstance(view, dict) else None
@@ -777,7 +797,7 @@ def finale_winner(view):
 
 def finale_view_read(eng, st):
     """The raw finale view, read only while the engine is in the finale (a plain engine read); None elsewhere or on a failed read."""
-    if st.get("phase") not in ("finale", "final-eviction"):
+    if st.get("phase") not in ("finale", "final-eviction") and not st.get("finished"):  # ORW-1766: the view survives the flip to finished and carries the crowned winner; the phase is no longer a finale phase by then, so a phase-only gate dropped the winner from every report
         return None
     try:
         return eng.call("finaleView")
@@ -908,10 +928,10 @@ def score(turns, checks, check, turn_limit):
         if is_card and not t["text"] and not t["new_bubbles"]: continue
         if not is_card: check(f"T1-answered[{lab}]", t["new_bubbles"] > 0 and t["settled"] and not t["timed_out"], f"bubbles={t['new_bubbles']} settled={t['settled']} timed_out={t['timed_out']}")
         if not is_card and t.get("finalized") is False and t["settled"]: check(f"T1c-finalized[{lab}]", False, "the reply arrived but its bubble never got its footer (copy / retry actions): an unfinalized live holder", "warn")
-        short_ok = lab.startswith("early-ask")  # a one-line deflection of an out-of-schedule request is legitimate; still reported
+        short_ok = lab.startswith("early-ask") or is_reveal_beat(t)  # a one-line deflection of an out-of-schedule request is legitimate; still reported
         shell = SHELL_RE.search(t["text"])
         if not is_card: check(f"T2-real-scene[{lab}]", not shell and (len(t["text"]) >= 200 or short_ok), f"{len(t['text'])} chars" + (" (guard shell text)" if shell else ""))
-        if not is_card and short_ok and len(t["text"]) < 200: check(f"T2b-thin-reply[{lab}]", False, f"only {len(t['text'])} chars for a player request - a thin answer, not a scene", "warn")
+        if not is_card and short_ok and len(t["text"]) < 200 and not is_reveal_beat(t): check(f"T2b-thin-reply[{lab}]", False, f"only {len(t['text'])} chars for a player request - a thin answer, not a scene", "warn")
         if not is_card and lab in hashed: check(f"T2b-repeat-reply[{lab}]", lab not in again, f"the reply is the same as the one on turn {again[lab]}" if lab in again else "a reply of its own")  # ORW-1765
         m = LEAK_RE.search(t["text"]); check(f"T3-no-machinery[{lab}]", not m, f"leak: {m.group(0)!r}" if m else "clean")
         check(f"T4-latency[{lab}]", t["secs"] <= turn_limit, f"{t['secs']}s (warn > {turn_limit}s)", "warn")
