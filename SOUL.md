@@ -78,9 +78,11 @@ many parallel agents, not typing every edit myself.
    Read the failing job log, name the test, decide app-bug vs test-flake vs main-drift before
    touching your branch. Benign "cancelled" upstream jobs from supersede-pushes look like failures
    but aren't.
-6. **Run the WHOLE FE suite before pushing FE changes** (`cd frontend && .venv/bin/python -m pytest
-   tests/`). Many gates are source-pinned convention checks (g15 dispatcher, reasoning-scrub,
-   render contract) outside obvious keywords; a `-k` subset passes green while the real gate fails.
+6. **Run the WHOLE non-browser FE lane before pushing FE changes**: `python3
+   frontend/scripts/fe_prepush.py --run` (ORW-1763) runs it plus the browser files the change reaches,
+   in about 9 minutes on a runner. Many gates are source-pinned convention checks (g15 dispatcher,
+   reasoning-scrub, render contract) outside obvious keywords; a `-k` subset passes green while the
+   real gate fails. The whole browser lane is CI's fourteen legs, not a pre-push step.
    And **cwd matters**: relative-path tests (`static/`) require `cd frontend`, not `pytest
    frontend/tests`.
 7. **Don't stack chat.js changes on an unconfirmed base.** After a chat fix, get the owner to
