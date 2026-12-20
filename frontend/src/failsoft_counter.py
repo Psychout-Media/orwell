@@ -25,6 +25,7 @@ _last_class: Dict[str, str] = {}
 _WRITE_EVERY_S = 30.0
 _last_write = [0.0]
 _started = time.time()
+_MODE = 0o644      # readable by the doctor and the login panel run as another user (mkstemp alone makes it 0600)
 _MAX_SITES = 1000  # bounded: a bug that mints ids cannot grow this without limit
 
 
@@ -67,14 +68,24 @@ def ensure_file() -> bool:
                 return False
             # Its own temp name (never the one _write uses), and created with a hard link, which fails if the file exists by then: a live front end that
             # wrote its first counts between the check above and here keeps them (a rename would overwrite them with an empty map).
+            body = json.dumps({"since": int(_started), "sites": {}})
             fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".start.tmp", dir=os.path.dirname(path))
             try:
+                os.fchmod(fd, _MODE)
                 with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump({"since": int(_started), "sites": {}}, fh)
+                    fh.write(body)
                 try:
                     os.link(tmp, path)
                 except FileExistsError:
                     pass
+                except OSError:   # a filesystem without hard links: an exclusive create, which also never replaces a file that is there
+                    try:
+                        xfd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, _MODE)
+                    except FileExistsError:
+                        pass
+                    else:
+                        with os.fdopen(xfd, "w", encoding="utf-8") as fh:
+                            fh.write(body)
             finally:
                 os.remove(tmp)
         logger.info("[failsoft] counting swallowed failures in %s", os.path.basename(path))
@@ -96,6 +107,7 @@ def _write(now: float, *, force: bool) -> None:
             return
         fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path))   # unique per call: two threads never share one
         try:
+            os.fchmod(fd, _MODE)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump({"since": int(_started), "sites": snapshot()}, fh)
             os.replace(tmp, path)
