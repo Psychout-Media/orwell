@@ -2101,6 +2101,11 @@ export interface FinaleView {
   /** The votes revealed so far, in reveal order — each a (juror → finalist) pair by name. */
   reveals: Array<{ juror: NamedRef; votedFor: NamedRef }>;
   /**
+   * ORW-1768: the running count of the ballots read so far (one entry per finalist, in finalist order), with how many ballots have been read, the jury's size and the votes a finalist
+   * needs to clinch. Present only once the reveal stage opens; derived from `reveals` alone (the same public ballots), so it never carries an unread vote.
+   */
+  count?: { perFinalist: Array<{ finalist: NamedRef; ballots: number }>; ballotsRead: number; jurySize: number; toWin: number };
+  /**
    * The crowned winner (name only) — populated ONLY once the season is over (a Vault-free public
    * fact: the same `this.live.winner` broadcast on `AdvanceView`/`seasonRecap`/`gameStatus`).
    * `null` while the finale is still staging, so no pre-reveal winner can ever cross.

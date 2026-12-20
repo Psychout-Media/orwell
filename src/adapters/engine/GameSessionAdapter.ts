@@ -27077,13 +27077,21 @@ export class GameSessionAdapter implements GameSession {
         asking.bearing = bearingWord(grudge);
       }
     }
+    const order = finaleRevealOrder(f, this.traitorsFuryEnabled);
+    // A restored save may carry no ballots yet (votes unset): nothing is revealed then, and no count is shown.
+    const reveals = f.votes ? order.slice(0, f.revealIx).map((juror) => ({
+      juror: ref(juror), votedFor: ref(f.votes![juror]!),
+    })) : [];
     return {
       stage: f.stage,
       finalists: f.finalists.map(ref),
       asking,
-      reveals: finaleRevealOrder(f, this.traitorsFuryEnabled).slice(0, f.revealIx).map((juror) => ({
-        juror: ref(juror), votedFor: ref(f.votes![juror]!),
-      })),
+      reveals,
+      // ORW-1768: each reveal beat hands the narrator the running count too (only the ballots already read), so consecutive beats differ in the count, not just the one new ballot.
+      ...(f.stage === "reveal" && f.votes ? { count: {
+        perFinalist: f.finalists.map((id) => ({ finalist: ref(id), ballots: reveals.filter((r) => r.votedFor.id === id).length })),
+        ballotsRead: reveals.length, jurySize: order.length, toWin: Math.floor(f.jury.length / 2) + 1, // jurySize is the ballots the reveal reads (its own order); toWin is the same strict-majority rule the clinching vote uses
+      } } : {}),
       // The crowned winner is a PUBLIC fact only once the season is over — null while staging so the
       // pre-reveal winner never crosses (mirrors gameStatus/seasonRecap/AdvanceView post-finish).
       winner: this.live?.finished ? this.named(this.live.winner) : null,
