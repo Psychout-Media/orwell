@@ -1,0 +1,76 @@
+import importlib
+
+import pytest
+
+P = importlib.import_module("src.orwell_prewarm")
+USER = "orw1770-user"
+
+
+@pytest.fixture
+def cast(monkeypatch):
+    """A finished, authored 3-houseguest warm with no face on disk (no warm task runs, no model is called)."""
+    P._STATE.pop(P._key(USER), None)
+    st = P._state(USER)
+    st.author_started = True
+    st.author_done.set()
+    st.prompts = [{"houseguestId": f"hg{n}", "prompt": "p"} for n in range(3)]
+    for e in st.prompts:
+        st.npc_event(e["houseguestId"]).set()
+    monkeypatch.setattr(P, "_warm_failed", lambda user, st: False)
+    from src import orwell_portraits as portraits
+    monkeypatch.setattr(portraits, "portrait_file", lambda user, hid: None)
+    yield portraits
+    P._STATE.pop(P._key(USER), None)
+
+
+def test_photos_stage_is_skipped_when_images_are_off(cast, monkeypatch):
+    monkeypatch.setattr(cast, "image_generation_switched_off", lambda user: True)
+    out = P.cast_progress(USER)
+    assert out["faces"] == 0 and out["total"] == 3
+    assert out["phase"] == "ready"
+    assert "photos" not in out["readiness"]["pending"]
+    from src import stage_events
+    ev = stage_events.cast_stage(out)
+    assert ev["state"] == "done" and "n" not in ev
+
+
+def test_photos_stage_stays_owed_when_images_are_on(cast, monkeypatch):
+    monkeypatch.setattr(cast, "image_generation_switched_off", lambda user: False)
+    out = P.cast_progress(USER)
+    assert out["phase"] == "faces" and out["readiness"]["stage"] == "photos"
+
+
+def test_switched_off_reads_the_setting_and_the_kill_switch(monkeypatch):
+    from src import orwell_portraits as portraits
+    monkeypatch.setattr(portraits, "image_gen_disabled", lambda: False)
+    monkeypatch.setattr(portraits, "_image_settings", lambda user: (False, "", "medium"))
+    assert portraits.image_generation_switched_off("u") is True
+    monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "", "medium"))
+    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user: False)
+    assert portraits.image_generation_switched_off("u") is False
+    monkeypatch.setattr(portraits, "image_gen_disabled", lambda: True)
+    assert portraits.image_generation_switched_off("u") is True
+
+
+def test_no_image_endpoint_counts_as_off_and_is_cached(monkeypatch):
+    from src import orwell_portraits as portraits, ai_interaction
+    monkeypatch.setattr(portraits, "image_gen_disabled", lambda: False)
+    monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "", "medium"))
+    portraits._NO_ENDPOINT_CACHE.clear()
+    calls = []
+    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: calls.append(1) or False)
+    assert portraits.image_generation_switched_off("u") is True
+    assert portraits.image_generation_switched_off("u") is True
+    assert len(calls) == 1  # the second poll rides the cache
+    portraits._NO_ENDPOINT_CACHE.clear()
+    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: True)
+    assert portraits.image_generation_switched_off("u") is False
+    portraits._NO_ENDPOINT_CACHE.clear()
+
+
+def test_an_explicit_image_model_keeps_photos_owed_even_with_no_endpoint(monkeypatch):
+    from src import orwell_portraits as portraits
+    monkeypatch.setattr(portraits, "image_gen_disabled", lambda: False)
+    monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "some-image-model", "medium"))
+    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user: True)
+    assert portraits.image_generation_switched_off("u") is False

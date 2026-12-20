@@ -1447,6 +1447,44 @@ def image_generation_available(user: Optional[str]) -> bool:
         return False
 
 
+_NO_ENDPOINT_TTL_S = 30.0
+_NO_ENDPOINT_CACHE: dict = {}  # safe user -> (checked at, no image-capable endpoint is configured)
+
+
+def _no_image_endpoint(user: Optional[str]) -> bool:
+    """True when no enabled image-capable endpoint is configured (a pure DB read, no network). Cached for a couple of
+    minutes so a status poll never costs a read per call; an unreadable answer is never cached and never claims absence."""
+    key, now = _safe_user(user), time.monotonic()
+    hit = _NO_ENDPOINT_CACHE.get(key)
+    if hit is not None and now - hit[0] < _NO_ENDPOINT_TTL_S:
+        return hit[1]
+    try:
+        from src.ai_interaction import has_image_capable_endpoint
+        absent = not has_image_capable_endpoint(user or None)
+    except Exception:  # failsoft-ok: capability-probe (an unreadable endpoint list never claims absence)
+        return False
+    _NO_ENDPOINT_CACHE[key] = (now, absent)
+    return absent
+
+
+def image_generation_switched_off(user: Optional[str]) -> bool:
+    """ORW-1770: True when no face can ever come: photos are OFF by configuration (the env kill-switch or
+    ``image_gen_enabled`` false), or ON with no image-capable endpoint configured (the shipped default: photos on, and a
+    DeepSeek-only install has none). Cheap and deterministic: settings and DB reads only, never a catalog probe, so the
+    cast status can call it on every poll. A configured endpoint whose generation merely fails is NOT covered here."""
+    if image_gen_disabled():
+        return True
+    try:
+        enabled, model_spec, _ = _image_settings(user)
+    except Exception:  # failsoft-ok: capability-probe (an unreadable setting never claims photos are off)
+        return False
+    if not enabled:
+        return True
+    if model_spec:
+        return False  # an explicitly chosen image model (e.g. a fal.ai one) may not need a DB endpoint: leave it owed
+    return _no_image_endpoint(user)
+
+
 # ORW-1461: `image_generation_available` is synchronous: a DB read, and per candidate model a `/models` catalog probe
 # over HTTPS (up to 5 s each, plus a fresh TLS context). Called on the event loop it froze every request: measured, the
 # fifteen authored re-shoots that fire together when cast authoring ends blocked the loop for 42.7 s with an image model
