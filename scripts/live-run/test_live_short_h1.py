@@ -49,3 +49,8 @@ def test_comp_fields_reads_the_format_and_the_player_being_out():
     st = {"player": {"id": "p"}, "whereabouts": {"houseEvent": {"comp": {"format": "quiz"}}}, "ceremony": {"competition": {"stillIn": [], "out": [{"id": "p", "name": "x"}]}}}
     assert ls.comp_fields(st0, st) == {"comp_format": "quiz", "comp_you_out_start": False, "comp_you_out": True}
     assert ls.comp_fields({}, {}) == {}
+
+
+def test_an_out_player_standing_or_holding_something_else_is_not_kept_in_play():  # a fail check must not fire on "you are standing by the door"
+    res = ls.comp_findings([turn("hoh-2", "endurance", "You are standing by the door, holding a drink, as the last two hang on.", you_out=True)])
+    assert not ids(res, False)

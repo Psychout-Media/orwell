@@ -278,7 +278,7 @@ FORMAT_CUES = {
     "skill": r"\b(throw\w*|toss\w*|aim\w*|targets?|sandbags?|beam|carry|carries|carrying)\b",
     "crapshoot": r"\b(guess\w*|estimat\w+|predict\w*|jellybeans?|closest)\b",
 }
-STILL_STANDING_RE = re.compile(r"(?i)\byou(?:'re|\u2019re| are)? (?:still )?(?:standing|holding|hanging|in the (?:running|game|competition|comp)|on your (?:post|platform|feet))\b|\byou (?:keep|stay|remain) (?:holding|standing|hanging|in)\b|\byou(?:'re|\u2019re| are) one of the (?:last|final|remaining)\b")
+STILL_STANDING_RE = re.compile(r"(?i)\byou(?:'re|\u2019re| are)? (?:still (?:standing|holding|hanging|on your (?:post|platform|feet))|in the (?:running|game|competition|comp))\b|\byou (?:keep|stay|remain) (?:holding|standing|hanging|in)\b|\byou(?:'re|\u2019re| are) one of the (?:last|final|remaining)\b")
 
 
 def comp_fields(st0, st):
