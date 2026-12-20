@@ -148,6 +148,7 @@ A run PASSES when every FAIL check holds. WARN checks are listed in the report a
 | C4 | No ceremony is voiced (key turn, nominations read) before the engine ran it | FAIL |
 | C5 | Nominees named in the narration are the engine's nominees | FAIL |
 | C6 | Everyone who speaks in the player's room is in that room per the engine | FAIL |
+| H1a / H1b | A played competition (ORW-1582): the reply does not tell a different format's apparatus and none of the drawn one's (H1a, WARN); a player the engine already had out is not kept standing (H1b, FAIL). One note when no competition turn was played | WARN / FAIL |
 | P2a / P2b / P2c | The champagne circle played through the chat (`--circle`, ORW-1129 / 1130 / 1573): no houseguest released in a second batch (P2a); the player's slot only goes later, now, done and no reply voices toasts on both sides of it (P2b); nobody voiced before the batch that releases them (P2c). Without `--circle` one note says P2 was not read | FAIL |
 | C6b | The untagged narration (ORW-249, ORW-1558): no cast member the engine has outside the player's room, and no full name that is nobody in the cast, is written acting or speaking; a sentence that places them elsewhere or reports them is not a claim. A `C6b-turns-read` note counts the turns read against the card's 50 | FAIL |
 | A1 | Every houseguest is inside by the end of the premiere | FAIL |
