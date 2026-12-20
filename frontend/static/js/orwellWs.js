@@ -713,7 +713,11 @@
     var inflight = _rebinding ? _rebinding.then(function () {}, function () {}) : Promise.resolve();
     var work = inflight.then(function () {
       if (!needsSessionRebind()) return false;
-      return rebind().then(function () { return true; });
+      return rebind().then(function (ack) {
+        // ORW-1773: the chat id vanished between the check and the bind (rebind sent nothing): the turn must not go up as if re-bound.
+        if (ack === null) { var e = new Error("ws-not-open"); e.code = "ws-not-open"; e.reason = "no-chat-id"; throw e; }
+        return true;
+      });
     });
     return new Promise(function (resolve, reject) {
       var t = setTimeout(function () {
