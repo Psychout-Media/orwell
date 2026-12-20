@@ -1447,6 +1447,18 @@ def image_generation_available(user: Optional[str]) -> bool:
         return False
 
 
+def image_generation_switched_off(user: Optional[str]) -> bool:
+    """ORW-1770: True when photos are OFF by configuration (the env kill-switch or ``image_gen_enabled`` false). Cheap and
+    deterministic: a settings read, never a network probe, so the cast status can call it on every poll. A missing
+    endpoint is NOT covered here (that verdict needs the probe); only a deliberate off switch is."""
+    if image_gen_disabled():
+        return True
+    try:
+        return not _image_settings(user)[0]
+    except Exception:  # failsoft-ok: capability-probe (an unreadable setting never claims photos are off)
+        return False
+
+
 # ORW-1461: `image_generation_available` is synchronous: a DB read, and per candidate model a `/models` catalog probe
 # over HTTPS (up to 5 s each, plus a fresh TLS context). Called on the event loop it froze every request: measured, the
 # fifteen authored re-shoots that fire together when cast authoring ends blocked the loop for 42.7 s with an image model

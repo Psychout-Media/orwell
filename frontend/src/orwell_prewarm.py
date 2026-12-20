@@ -970,11 +970,17 @@ def cast_progress(user: Optional[str] = None, *, portraits=None) -> dict:
                 faces += 1
         except Exception:  # failsoft-ok: observability (a read hiccup counts as not ready)
             pass
+    # ORW-1770: with photos switched off by configuration no face is owed, so the photos stage can never stay pending.
+    photos_off = False
+    try:
+        photos_off = bool(portraits.image_generation_switched_off(user))
+    except Exception:  # failsoft-ok: observability (an unreadable switch leaves the photos stage as counted)
+        pass
     if not st.author_done.is_set():
         phase = "authoring"
     elif _warm_failed(user, st):
         phase = "retrying"
-    elif total and faces >= total:
+    elif total and (faces >= total or photos_off):
         phase = "ready"
     else:
         phase = "faces"
@@ -983,7 +989,7 @@ def cast_progress(user: Optional[str] = None, *, portraits=None) -> dict:
         out["facesRetrying"] = len(portraits.face_retry_pending(user))
     except Exception:  # failsoft-ok: observability
         pass
-    out["readiness"] = _readiness(user, st, phase, authored, faces, total, written)
+    out["readiness"] = _readiness(user, st, phase, authored, faces, total, written, photos_owed=not photos_off)
     return out
 
 
@@ -992,7 +998,7 @@ READINESS_STAGES = ("cast", "profiles", "checking", "photos", "world", "persona"
 
 
 def _readiness(user: Optional[str], st: "_Warm", phase: str, authored: int, faces: int, total: int,
-               written: Optional[int] = None) -> dict:
+               written: Optional[int] = None, photos_owed: bool = True) -> dict:
     """``{stage, done, total, pending}``: the first unfinished move-in stage and its own counts. ``cast`` is the
     skeleton, house and identity (steps of 3); ``profiles`` the deep authoring and ``photos`` the cast photos (per
     houseguest); ``world`` the move-in snapshot (1 item); ORW-1212: ``persona`` the producer persona (1 item) and
@@ -1014,7 +1020,7 @@ def _readiness(user: Optional[str], st: "_Warm", phase: str, authored: int, face
             pending.append(("profiles", min(written, total), total))
         else:
             pending.append(("checking", 0, 0))  # every card is written; the whole-cast passes (de-duplication, believability) run
-    if total and faces < total:
+    if total and faces < total and photos_owed:
         pending.append(("photos", faces, total))
     if _WORLD.get(_key(user)) == "running":
         pending.append(("world", 0, 1))
