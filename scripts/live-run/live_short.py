@@ -135,6 +135,8 @@ def disarm_wall_clock():
 def _get_json(url, timeout=10):
     try:
         return json.load(urllib.request.urlopen(url, timeout=timeout))
+    except WallClockExceeded:  # the one-shot alarm must reach the run, not be read as an unreadable probe
+        raise
     except Exception as e:  # noqa: BLE001 - a probe of a stuck run reports what it could not read
         return {"unreadable": type(e).__name__}
 
@@ -177,6 +179,7 @@ def _scalar(v):
 def cast_sample(raw, secs=None):
     """One compact cast-progress sample from the front end's /cast-progress answer: phase, faces, total, facesRetrying and the readiness stage/done/total/pending. Fields only, no names."""
     if not isinstance(raw, dict): return {"t": secs, "unreadable": True}
+    if raw.get("unreadable"): return {"t": secs, "unreadable": raw["unreadable"]}   # the endpoint could not be read: say so, not "nothing started"
     rd = raw.get("readiness") if isinstance(raw.get("readiness"), dict) else {}
     return {"t": secs, **{k: _scalar(raw.get(k)) for k in ("phase", "faces", "total", "facesRetrying")},
             "readiness": {k: _scalar(rd.get(k)) for k in ("stage", "done", "total", "pending")}}
@@ -747,15 +750,15 @@ def main():
             page = b.new_context(viewport={"width": 1440, "height": 900}).new_page()
             page.goto(a.fe + "/", wait_until="load", timeout=60000); page.wait_for_timeout(6000)
             chat = Chat(page, a.fe)
-            chat.sample_cast = True
+            chat.sample_cast = True   # sampled through the casting turns and the premiere mingle (the move-in wait)
             try:
                 for i, line in enumerate(CAST_LINES): play(f"cast-{i + 1}", line)
+                st = eng.call("getGameState")
+                check("G1-game-started", st.get("phase") not in (None, "setup"), f"phase after casting: {st.get('phase')}")
+                # (a) the premiere through the REAL chat path: every few messages another houseguest must walk in (ORW prod: arrivals froze at 9 of 16)
+                for i, line in enumerate(PREMIERE_MINGLE): play(f"premiere-{i + 1}", line)
             finally:
                 chat.sample_cast = False
-            st = eng.call("getGameState")
-            check("G1-game-started", st.get("phase") not in (None, "setup"), f"phase after casting: {st.get('phase')}")
-            # (a) the premiere through the REAL chat path: every few messages another houseguest must walk in (ORW prod: arrivals froze at 9 of 16)
-            for i, line in enumerate(PREMIERE_MINGLE): play(f"premiere-{i + 1}", line)
             if a.circle:
                 eng.entrances(stop_at="toast")
                 for i, line in enumerate(CIRCLE_LINES):

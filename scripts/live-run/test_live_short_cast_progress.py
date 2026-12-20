@@ -9,7 +9,7 @@ RAW = {"phase": "authoring", "faces": 3, "total": 15, "facesRetrying": 1, "autho
 def test_sample_keeps_fields_only():
     s = ls.cast_sample(RAW, 12)
     assert s == {"t": 12, "phase": "authoring", "faces": 3, "total": 15, "facesRetrying": 1, "readiness": {"stage": "faces", "done": 3, "total": 15, "pending": 2}}
-    assert ls.cast_sample({"unreadable": "URLError"}, 4)["phase"] is None and ls.cast_sample(None, 4)["unreadable"]
+    assert ls.cast_sample({"unreadable": "URLError"}, 4) == {"t": 4, "unreadable": "URLError"} and ls.cast_sample(None, 4)["unreadable"]
 
 
 def test_log_is_capped_and_last_kept():
