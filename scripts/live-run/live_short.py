@@ -290,6 +290,12 @@ def bubbles_since(pre, now):
     last = next((i for i in range(len(txt) - 1, -1, -1) if txt[i] == pre[-1]), None)
     if last is not None: return now[last + 1:]
     if txt and txt[0] == pre[0]: return now[len(pre):]   # the same view with an earlier bubble rewritten in place
+    # ORW-1760/1761: the last bubble seen before is gone (a card or notice that cleared, or a clock jump that re-rendered the chat), but earlier ones are still
+    # on screen: the new bubbles follow the last one that was there before. Falling through to "everything is new" here handed the scorer the whole scrollback
+    # (29k characters on a kit eviction turn), so every earlier reply was judged again.
+    seen = set(pre)
+    last = next((i for i in range(len(txt) - 1, -1, -1) if txt[i] in seen), None)
+    if last is not None: return now[last + 1:]
     return now
 
 
@@ -565,6 +571,17 @@ def _bar(a, turns, checks, budget, beats_played, error, capped):
 
 
 # T13: a clock time the player can read ("8:15", "8:15pm", "9 am", "nine o'clock", "noon"/"midnight" only in a time phrase: "at/by/until noon", "it's midnight", "noon sharp"; not "Midnight snack", "the midnight-blue dress" or "high noon"). Parts of the day are allowed.
+# ORW-1760 (Ryne's 12-06 ruling on ORW-1530): a loose part-of-day phrase is fine when it fits the time of day. "past/after midnight" names no clock reading, so it
+# is allowed in the small hours and a T13b finding (wrong part of day) otherwise; "at/by/until midnight" stays a clock point.
+PAST_MIDNIGHT_RE = re.compile(r"(?i)\b(?:past|after)\s+midnight\b")
+
+
+def small_hours(clock):
+    """True when a game clock like '4:14am, Day 5' is between midnight and 6am, False for any other readable clock, None when it cannot be read."""
+    h = clock_hour(clock)
+    return None if h is None else h < 6
+
+
 ZERO_CLOCK_RE = re.compile(r"(?i)\b\d{1,2}:\d{2}\b|\b\d{1,2}\s?(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,2})\s+o'?clock\b|\b(?:at|by|until|till|past|after|before|around)\s+(?:noon|midnight)\b|\bit(?:'s| is)\s+(?:almost |nearly |just |about )?(?:noon|midnight)\b|\b(?:noon|midnight)\s+sharp\b")
 NAP_MSG_RE = re.compile(r"(?i)\b(?:take|taking|have|grab) (?:a |an )?(?:nap|lie[- ]down|rest)\b")
 BED_MSG_RE = re.compile(r"(?i)\b(go(?:ing)? to (?:bed|sleep)|turn(?:ing)? in|head to my bunk|goodnight|good night)\b")
@@ -698,7 +715,29 @@ def finale_resolved_in(t):
     return t.get("phase_before") == "finale" and not t.get("finished_before") and bool(t.get("finished") or t.get("winner"))
 
 
+def newest_reply(text, earlier, min_len=40):
+    """ORW-1760/1761: a turn's text with every earlier turn's recorded reply removed, so a check scores the reply the player just got, never the scrollback
+    again (a cer-3 'past midnight' was failed a second time on evict-5, and evict-5's nominee check read the pre-veto nominations turns). Short texts (under
+    min_len) are not stripped: a one-line card text can legitimately repeat."""
+    out = text
+    for old in earlier:
+        if len(old) >= min_len and old in out: out = out.replace(old, "")
+    return out.strip() if out != text else text
+
+
+def own_replies(turns):
+    """ORW-1760/1761: the turns with each one's text cut to its own reply (earlier turns' recorded replies removed), for every check in score()."""
+    out, earlier = [], []
+    for t in turns:
+        text = t.get("text") or ""
+        own = newest_reply(text, earlier)
+        if text.strip(): earlier.append(text)
+        out.append(dict(t, text=own, scrollback_stripped=True) if own != text else t)
+    return out
+
+
 def score(turns, checks, check, turn_limit):
+    turns = own_replies(turns)
     sp = spectator_finale_turns(turns)
     if sp:
         check("F0-player-is-spectator", True, f"the player was a spectator ({sp[0]['spectator']}) when the finale was played: {SPECTATOR_FINALE_NOTE}", "note")
@@ -718,8 +757,11 @@ def score(turns, checks, check, turn_limit):
         # T13 zero clocks (Ryne, ORW-377): a reply names the part of the day, never a clock time. The bubble's own header stamp is stripped first (that is ORW-379's
         # territory, not the narration's).
         _zc_body = re.sub(r"\b\d{1,2}:\d{2}\s*[AP]M\b", " ", t["text"])
-        zc = ZERO_CLOCK_RE.search(_zc_body)
+        zc = next((m for m in ZERO_CLOCK_RE.finditer(_zc_body) if not PAST_MIDNIGHT_RE.fullmatch(m.group(0))), None)   # a part of the day, scored by T13b below
         check(f"T13-zero-clocks[{lab}]", not zc, f"clock time in the reply: {zc.group(0)!r}" if zc else "no clock time")
+        pm = PAST_MIDNIGHT_RE.search(_zc_body)
+        if pm and small_hours(t.get("clock")) is False:
+            check(f"T13b-part-of-day[{lab}]", False, f"{pm.group(0)!r} while the game clock reads {t.get('clock')}")
         # The bubble's own header stamp ("Production 03:57 PM") is the wall clock of the chat row, not a claim about the game: strip it before looking for a clock claim.
         body = re.sub(r"\b\d{1,2}:\d{2}\s*[AP]M\b", " ", t["text"], flags=re.I)
         eh = clock_hour(t.get("clock")); cm = re.search(r"\b(\d{1,2}):(\d{2})\b(?!\s*(?:am|pm))", body, flags=re.I) if eh is not None else None
