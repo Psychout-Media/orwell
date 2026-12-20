@@ -389,3 +389,27 @@ def test_off_path_the_setting_off_gives_identical_shown_stored_round_texts_and_l
     if os.environ.get("ORWELL_OC_DUMP"):  # one-off: the same test run on the base commit writes its own dump; the two files are diffed by hand
         with open(os.environ["ORWELL_OC_DUMP"], "w") as fh:
             json.dump(dump, fh, sort_keys=True, indent=1)
+
+
+def test_a_rejected_rewrite_logs_why_by_rule_name_only(monkeypatch, caplog):  # ORW-1737
+    import logging
+    _on(monkeypatch)
+    _rw(monkeypatch, 'Bo Lane says, "Still here." ' + _REDO)  # the rewrite still carries the phantom: the re-check finds it again
+    with caplog.at_level(logging.INFO):
+        _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}])
+    msgs = [r.getMessage() for r in caplog.records if "[one-check-diag] rewrite not taken" in r.getMessage()]
+    assert len(msgs) == 1 and msgs[0].startswith("[one-check-diag] rewrite not taken: why=recheck-findings:") and "Bo Lane" not in msgs[0] and "Still here" not in msgs[0]
+
+
+def test_an_empty_rewrite_is_logged_as_empty_and_a_taken_one_logs_nothing(monkeypatch, caplog):  # ORW-1737
+    import logging
+    _on(monkeypatch)
+    _rw(monkeypatch, "")
+    with caplog.at_level(logging.INFO):
+        _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}])
+    assert any("rewrite not taken: why=empty" in r.getMessage() for r in caplog.records)
+    caplog.clear()
+    _rw(monkeypatch, "Ana Reed looks around the room, just the two of you.")
+    with caplog.at_level(logging.INFO):
+        _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="oc-diag-ok")
+    assert not any("rewrite not taken" in r.getMessage() for r in caplog.records)
