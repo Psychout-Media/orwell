@@ -358,3 +358,62 @@ def test_a_rescore_keeps_the_live_only_checks_and_the_saved_error():
     assert [c["id"] for c in checks] == ["G1-game-started", "G2-reached-veto-morning", "P1-production-hold"]
     assert [c for c in checks if not c["ok"] and c["severity"] == "fail"], "the saved failures still fail the rescored run"
     keep = []; ls.keep_live_checks({}, keep); assert keep == []
+
+
+# ── ORW-1744: a reply that opens a new week chapter is not a timed-out turn ────────────────────────────────────────────
+class _Clock:
+    """A fake clock: the page's waits move it, so a 240 s wait runs in no real time."""
+    def __init__(self): self.now = 1000.0
+    def time(self): return self.now
+
+
+class _ChapterPage:
+    """The chat as the player sees it. Before the send: `before` week-1 bubbles. After `reply_at` seconds the reply lands; when it opens a NEW week chapter the
+    screen shows only that week (orwellChapters.js rowsFor), so the list of bubbles SHRINKS to the reply's own bubbles."""
+    def __init__(self, clock, before, reply, new_chapter, reply_at=6):
+        self.clock, self.before, self.reply, self.new_chapter, self.t0, self.reply_at = clock, before, reply, new_chapter, clock.now, reply_at
+        self.keyboard = self
+    def _bubbles(self):
+        old = [{"txt": t, "done": True} for t in self.before]
+        if self.clock.now - self.t0 < self.reply_at: return old
+        new = [{"txt": t, "done": True} for t in self.reply]
+        return new if self.new_chapter else old + new
+    def evaluate(self, js):
+        if js == ls.BUB: return self._bubbles()
+        if js == ls.BUSY_JS: return self.clock.now - self.t0 < self.reply_at
+        return "send"
+    def fill(self, *a): pass
+    def click(self, *a): pass
+    def press(self, *a): pass
+    def wait_for_timeout(self, ms): self.clock.now += ms / 1000.0
+
+
+@pytest.mark.parametrize("new_chapter", [False, True])
+def test_a_reply_is_settled_when_it_lands_even_if_it_opens_a_new_week_chapter(monkeypatch, new_chapter):
+    # the live finale turn: the forced walk jumped Week 1 -> Week 14, the reply was stored under Week 14, and the screen switched to that chapter (2 bubbles where 40 were).
+    # The server delivered in ~6 s; counting bubbles ("more than before") never saw it arrive and the turn was scored a 240 s timeout.
+    clock = _Clock(); monkeypatch.setattr(ls, "time", clock)
+    page = _ChapterPage(clock, [f"week one scene {i}" for i in range(40)], ["the finale scene", "the finale card prompt"], new_chapter)
+    r = ls.Chat(page, "http://fe").send("I listen to the finalists.")
+    assert not r["timed_out"] and r["secs"] < 30, r
+    assert r["new_bubbles"] == 2 and r["text"] == "the finale scene\nthe finale card prompt" and r["settled"] and r["finalized"]
+
+
+def test_a_reply_that_never_lands_still_times_out(monkeypatch):
+    clock = _Clock(); monkeypatch.setattr(ls, "time", clock)
+    page = _ChapterPage(clock, ["week one scene"], ["never"], False, reply_at=10_000)
+    r = ls.Chat(page, "http://fe").send("hello")
+    assert r["timed_out"] and r["new_bubbles"] == 0
+
+
+@pytest.mark.parametrize("pre,now,want", [
+    ([], ["a"], ["a"]),                                   # the first reply of a chat
+    (["a", "b"], ["a", "b", "c"], ["c"]),                 # the plain case: appended below
+    (["a", "b"], ["a", "b"], []),                         # nothing yet
+    (["a", "b"], ["x", "y"], ["x", "y"]),                 # a new week chapter replaced the view
+    (["a", "b", "c"], ["b", "c", "d"], ["d"]),            # a window that dropped the oldest bubble: after the last bubble seen before
+    (["a", "b"], ["a", "b2", "c"], ["c"]),                # an earlier bubble re-rendered in place (a guard rewrite): same view, the list grew
+])
+def test_the_new_bubbles_of_a_turn(pre, now, want):
+    got = ls.bubbles_since(pre, [{"txt": t, "done": True} for t in now])
+    assert [x["txt"] for x in got] == want
