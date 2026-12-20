@@ -590,6 +590,7 @@ def main():
                   "finalists": [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]})
         t.update(engine_reads(eng, st0, st, fin0, fin))
         t["spectator"] = spectator_mode(st)  # ORW-1759: a voted-out player who watches or skips is not a finale participant
+        t["reply_hash"] = reply_hash(t["text"])  # ORW-1765: a short hash of this turn's visible reply, so T2b can tell a repeated reply apart from a re-read without keeping any text
         t["winner"] = t.get("winner") or finale_winner(fin_view)
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
@@ -775,11 +776,25 @@ def finale_view_read(eng, st):
         return None
 
 
+FINALE_PHASES = ("finale", "final-eviction")
+
+
 def spectator_mode(st):
-    """ORW-1759: 'watch' | 'skip' when the player has been voted out and is only spectating (0133), else None. Read from the engine's player projection."""
+    """ORW-1759: why the player is not playing the finale as a participant, from the engine's player projection: 'watch' | 'skip' (a pre-jury evictee's chosen way to follow the season, 0133),
+    'jury' (a juror: out of the house, votes at the finale), 'evicted' (voted out pre-jury, no choice recorded), or 'not-finalist' (a finale phase whose finalists do not include the player);
+    else None. ORW-1759 follow-up: the first marker read only `spectator`, which a juror never carries, so a run whose player was out of the house at the finale was not marked."""
     p = st.get("player") if isinstance(st, dict) else None
-    m = p.get("spectator") if isinstance(p, dict) else None
-    return m if m in ("watch", "skip") else None
+    if not isinstance(p, dict):
+        return None
+    m = p.get("spectator")
+    if m in ("watch", "skip"):
+        return m
+    if p.get("status") in ("jury", "evicted"):
+        return p["status"]
+    fin = [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]
+    if st.get("phase") in FINALE_PHASES and fin and p.get("name") and p["name"] not in fin:
+        return "not-finalist"
+    return None
 
 
 def spectator_finale_turns(turns):
@@ -819,6 +834,31 @@ def finale_resolved_in(t):
     return t.get("phase_before") == "finale" and not t.get("finished_before") and bool(t.get("finished") or t.get("winner"))
 
 
+REPLY_HASH_MIN = 40  # ORW-1765: a reply under this many characters (an acknowledgement, a card line) is never hashed: it can legitimately repeat
+
+
+def reply_hash(text):
+    """ORW-1765: a 10-character hash of a turn's visible reply (markup and whitespace folded, case folded); None for an empty or short one. Recorded per turn so T2b can say two turns showed the same reply
+    without the run keeping the text in a check detail."""
+    norm = " ".join(re.sub(r"[*_`#>~|\\]+", " ", text or "").casefold().split())
+    return hashlib.sha1(norm.encode()).hexdigest()[:10] if len(norm) >= REPLY_HASH_MIN else None
+
+
+def repeated_replies(turns):
+    """ORW-1765: [(label, earlier label)] for every turn whose recorded reply hash equals an earlier turn's. The hash comes from the recorded text of the turn itself (`reply_hash`, or computed from `text`
+    for a saved turn without one)."""
+    seen, out = {}, []
+    for t in turns:
+        h = t.get("reply_hash") if "reply_hash" in t else reply_hash(t.get("text"))
+        if not h:
+            continue
+        if h in seen:
+            out.append((t["label"], seen[h]))
+        else:
+            seen[h] = t["label"]
+    return out
+
+
 def newest_reply(text, earlier, min_len=40):
     """ORW-1760/1761: a turn's text with every earlier turn's recorded reply removed, so a check scores the reply the player just got, never the scrollback
     again (a cer-3 'past midnight' was failed a second time on evict-5, and evict-5's nominee check read the pre-veto nominations turns). Short texts (under
@@ -841,6 +881,8 @@ def own_replies(turns):
 
 
 def score(turns, checks, check, turn_limit):
+    again = dict(repeated_replies(turns))  # ORW-1765: read from the recorded replies, before the scrollback is cut away from each turn's text
+    hashed = {t["label"] for t in turns if (t.get("reply_hash") if "reply_hash" in t else reply_hash(t.get("text")))}
     turns = own_replies(turns)
     sp = spectator_finale_turns(turns)
     if sp:
@@ -855,6 +897,7 @@ def score(turns, checks, check, turn_limit):
         shell = SHELL_RE.search(t["text"])
         if not is_card: check(f"T2-real-scene[{lab}]", not shell and (len(t["text"]) >= 200 or short_ok), f"{len(t['text'])} chars" + (" (guard shell text)" if shell else ""))
         if not is_card and short_ok and len(t["text"]) < 200: check(f"T2b-thin-reply[{lab}]", False, f"only {len(t['text'])} chars for a player request - a thin answer, not a scene", "warn")
+        if not is_card and lab in hashed: check(f"T2b-repeat-reply[{lab}]", lab not in again, f"the reply is the same as the one on turn {again[lab]}" if lab in again else "a reply of its own")  # ORW-1765
         m = LEAK_RE.search(t["text"]); check(f"T3-no-machinery[{lab}]", not m, f"leak: {m.group(0)!r}" if m else "clean")
         check(f"T4-latency[{lab}]", t["secs"] <= turn_limit, f"{t['secs']}s (warn > {turn_limit}s)", "warn")
         check(f"T5-latency-hard[{lab}]", t["secs"] <= 240, f"{t['secs']}s (fail > 240s)")
