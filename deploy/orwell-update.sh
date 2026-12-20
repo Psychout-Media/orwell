@@ -1226,14 +1226,17 @@ elif mode == "provatt":
     # GitHub names are case-insensitive, and the repository string here comes from the git remote URL of the box, so it is compared without case
     # (a clone URL in other casing must not read as a foreign workflow and raise a false alert).
     url = ("https://github.com/" + repo).lower()
-    wf = url + "/.github/workflows/ci.yml@refs/heads/main"
+    # The certificate must name this workflow: only the repository part ignores case; the path, the ref and the commit are exact.
+    wf_rx = re.compile(b"(?i:" + re.escape(url.encode()) + b")" + re.escape(b"/.github/workflows/ci.yml@refs/heads/main"))
     worst = "prov-subject-mismatch"
-    unreadable = False   # an attestation this code cannot read (no inline bundle, e.g. only a bundle_url; a shape it does not know) is no judgement
+    linked = False   # an attestation served with no inline bundle (only a bundle_url): this reader cannot judge it
+    judged = False   # an inline bundle was read and failed: that is a judgement, and one link-only entry beside it never hides it
     for at in atts:
         try:
             b = at.get("bundle") if isinstance(at, dict) else None
-            if not isinstance(b, dict):
-                unreadable = True; continue
+            if b is None and isinstance(at, dict) and at.get("bundle_url"):
+                linked = True; continue
+            judged = True
             st = json.loads(base64.b64decode(b["dsseEnvelope"]["payload"]))
             subj = st.get("subject") or []
             if st.get("predicateType") != "https://slsa.dev/provenance/v1" or not any(
@@ -1248,15 +1251,14 @@ elif mode == "provatt":
             vm = b.get("verificationMaterial") or {}
             raw = (vm.get("certificate") or {}).get("rawBytes") or (((vm.get("x509CertificateChain") or {}).get("certificates") or [{}])[0]).get("rawBytes")
             der = base64.b64decode(raw or "")
-            if wf.encode() not in der.lower() or sha.encode() not in der.lower():
+            if not wf_rx.search(der) or sha.encode() not in der:
                 worst = "prov-cert-mismatch"; continue
             sys.exit(0)
         except SystemExit:
             raise
         except Exception:
-            unreadable = True
-            continue
-    if unreadable:   # none of the readable ones held, but one could not be read: no judgement, no alert (the box builds as now)
+            continue   # a malformed inline bundle counts as failed (worst stands), as before
+    if linked and not judged:   # every attestation was link-only: no judgement, no alert (the box builds as now)
         print("prov-attestation-unreadable"); sys.exit(3)
     bad(worst)
 elif mode == "tgz":
