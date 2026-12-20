@@ -147,6 +147,7 @@ A run PASSES when every FAIL check holds. WARN checks are listed in the report a
 | C4 | No ceremony is voiced (key turn, nominations read) before the engine ran it | FAIL |
 | C5 | Nominees named in the narration are the engine's nominees | FAIL |
 | C6 | Everyone who speaks in the player's room is in that room per the engine | FAIL |
+| P2a / P2b / P2c | The champagne circle played through the chat (`--circle`, ORW-1129 / 1130 / 1573): no houseguest released in a second batch (P2a); the player's slot only goes later, now, done and no reply voices toasts on both sides of it (P2b); nobody voiced before the batch that releases them (P2c). Without `--circle` one note says P2 was not read | FAIL |
 | A1 | Every houseguest is inside by the end of the premiere | FAIL |
 | A2 | Arrivals keep progressing (no long flat stretch of the inside count) | FAIL |
 | D1 | Day one is not skipped: after the premiere the clock still reads Day 1 | FAIL |
