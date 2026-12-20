@@ -42,6 +42,36 @@ def _serve_release(self, tgz=None, sha_text=None, sha_status=None):
     (self.api / "relsha.body").write_text(sha_text if sha_text is not None else f"{_sha(tgz)}  {self.tgz_name}\n")
     if sha_status:
         (self.api / "relsha.code").write_text(sha_status)
+    # ORW-1728: the release's own record (the CI bot uploaded the asset) and the build-provenance attestation for its digest
+    (self.api / "relmeta.body").write_text(json.dumps(release_meta(self, tgz)))
+    (self.api / "attest.body").write_text(json.dumps(attestations(self, tgz)))
+
+
+REPO_SLUG = "owner/repo"   # the rig's ORWELL_CI_REPO
+
+
+def release_meta(rig, tgz, *, uploader="github-actions[bot]", kind="Bot", digest=None):
+    asset = {"name": rig.tgz_name, "uploader": {"login": uploader, "type": kind}, "digest": digest or "sha256:" + _sha(tgz), "state": "uploaded"}
+    side = {"name": rig.tgz_name + ".sha256", "uploader": {"login": "github-actions[bot]", "type": "Bot"}, "state": "uploaded"}
+    return {"tag_name": f"build-{rig.sha}", "assets": [asset, side]}
+
+
+def attestation(rig, tgz, *, subject=None, workflow=None, commit=None, cert=None):
+    import base64
+    url = f"https://github.com/{REPO_SLUG}"
+    stmt = {"_type": "https://in-toto.io/Statement/v1", "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [{"name": rig.tgz_name, "digest": {"sha256": subject or _sha(tgz)}}],
+            "predicate": {"buildDefinition": {
+                "externalParameters": {"workflow": workflow or {"ref": "refs/heads/main", "repository": url, "path": ".github/workflows/ci.yml"}},
+                "resolvedDependencies": [{"uri": f"git+{url}@refs/heads/main", "digest": {"gitCommit": commit or rig.sha}}]}}}
+    der = cert if cert is not None else (b"0\x82" + f"{url}/.github/workflows/ci.yml@refs/heads/main".encode() + b"\x06" + rig.sha.encode())
+    return {"repository_id": 4242, "bundle": {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+            "verificationMaterial": {"certificate": {"rawBytes": base64.b64encode(der).decode()}},
+            "dsseEnvelope": {"payload": base64.b64encode(json.dumps(stmt).encode()).decode(), "payloadType": "application/vnd.in-toto+json"}}}
+
+
+def attestations(rig, tgz, **kw):
+    return {"attestations": [attestation(rig, tgz, **kw)]}
 
 
 Rig.serve_release = _serve_release

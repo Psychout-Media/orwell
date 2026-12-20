@@ -26,8 +26,10 @@ def test_a_swallowed_failure_reaches_the_doctor_through_the_file_the_app_writes(
     assert "private line" not in path.read_text() + out
 
 
-def test_no_file_yet_says_none(tmp_path):
-    assert "none recorded" in _run("swallowed_failures_check", {"ORWELL_FAILSOFT_FILE": str(tmp_path / "x.json")})
+def test_no_file_says_the_app_cannot_write_it(tmp_path):
+    # The front end creates the file at start (ensure_file), so a missing file is not "nothing failed".
+    out = _run("swallowed_failures_check", {"ORWELL_FAILSOFT_FILE": str(tmp_path / "x.json")})
+    assert "no counts file (x.json)" in out and "cannot write" in out, out
 
 
 def test_the_turn_health_lines_name_the_belts_that_fired_stood_down_and_dropped(tmp_path):

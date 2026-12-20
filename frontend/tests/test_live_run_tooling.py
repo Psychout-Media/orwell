@@ -64,7 +64,7 @@ def test_the_veto_draw_allowance_needs_a_reply_that_voices_the_draw():
 
 
 @pytest.mark.parametrize("bad", ["By noon the kitchen is loud.", "At midnight the house goes quiet.", "It's noon and nobody has eaten.", "It is almost midnight.", "Lunch at noon sharp.",
-                                 "Nobody stays up past midnight.", "By 8:15 the kitchen is full."])
+                                 "By 8:15 the kitchen is full."])   # "past midnight" left this list (ORW-1760): a part of the day, test_orw1760_kit_newest_reply.py
 def test_a_noon_or_midnight_time_phrase_is_a_clock_time(bad):
     assert not _score([_turn("premiere-1", bad)])["T13-zero-clocks[premiere-1]"]["ok"], bad
 

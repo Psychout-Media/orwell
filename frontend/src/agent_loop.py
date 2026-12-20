@@ -10961,7 +10961,7 @@ async def _stream_agent_loop_impl(
                 _failsoft_note("agent_loop:ooc-edge-strip", _fs_exc)
         evts: list = []
         task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=tool_events, alt_state=_pre_bed_state,
-                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts) if _oc_owns_pd else None, tail=_oc_tail, player_msg=_pv_msg))
+                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts) if _oc_owns_pd else None, tail=_oc_tail, player_msg=_pv_msg, prior=_oc_prior))
         try:
             while not (await asyncio.wait({task}, timeout=_PD_BEAT_S))[0]:
                 yield _PD_KEEPALIVE
@@ -11029,6 +11029,11 @@ async def _stream_agent_loop_impl(
     # resolves no policy ⇒ byte-identical (no reasoning override on the general assistant).
     _call_class = "casting" if game_mode == "casting" else ("narration" if _is_live_game else None)
     _guard_cuts.take_turn_cuts(owner)  # ORW-1208: this turn starts with no remembered cut text
+    try:  # ORW-1765: the narrator's last replies in this conversation, read BEFORE this turn's own rounds join `messages`: the one check looks for an exact repeat of any of them
+        from src.one_check_turn import prior_replies as _oc_prior_replies
+        _oc_prior = _oc_prior_replies(messages)
+    except Exception as _fs_exc:  # failsoft-ok: no history, no repeat finding
+        _oc_prior = ()
     _guard_cuts.set_turn_context(owner, turn_id="-", round_no=0, session=session_id)  # ORW-1259: this turn's cut ledger lines belong to this (owner, session)
     _guard_cuts.take_question_cut(owner)  # ORW-1208: a stale question-cut flag from an earlier turn never triggers this turn's correction
     _TURN_IS_CASTING.set(game_mode == "casting")  # ORW-1208: the game-state text guards (zero-clock) stand down on the casting interview

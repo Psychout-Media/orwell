@@ -40,6 +40,9 @@ PREMIERE_MINGLE = [
     "I chat with the nearest person about who is still to come.", "I shake hands with the next arrival.", "I lean on the wall and watch the entrance.",
     "I compliment the latest arrival on their outfit.",
 ]
+# ORW-1129/1130/1573 (P2): the champagne circle played through the chat (`--circle`): listen, one unrelated message at the player's slot, then the player's own toast
+CIRCLE_LINES = ["I raise my glass and listen to the toasts.", "I ask the person beside me how long they have been in the house.", "I keep listening, glass in hand.",
+                "When my turn comes I give a short toast to the season ahead.", "I clap for the next toast.", "I listen to the last of the toasts."]
 # a nominations ceremony voiced before the engine committed one (ritual cues only - 'nominations' in general talk is fine)
 _PHANTOM_CER_CORE_RE = re.compile(r"(?i)\bnomination ceremony (?:begins|starts|opens|is (?:now )?(?:starting|beginning|under ?way))\b|turns? (?:a|the|his|her|their) key\b|\bkeys? (?:are|is) on the table\b|\bhas (?:nominated|put up)\b|\bnominated (?:you|me)\b|\b(?:are|is|were) (?:now )?on the block\b|\b(?:you|they|we)[\u2019']re (?:now )?on the block\b|\b(?:he|she|it)[\u2019']s (?:now )?on the block\b")
 # Review of #2332 (thread 4531397086): a plan, a question or a hypothetical ("If you were on the block, I would save you", "Would you be on the block?") voices no
@@ -211,14 +214,14 @@ class Engine:
             if ds.get("due") or (isinstance(ds.get("minutesUntil"), int) and ds["minutesUntil"] <= 5): return
             self.call("noteMessage", {"messageId": f"{tag}-{n}"}); n += 1
 
-    def entrances(self):
-        """Finish the premiere's staged entrances and the toast. ORW-1739: since ORW-1524 a played premiere runs on production timing: an advance never brings the next
+    def entrances(self, stop_at=None):
+        """(ORW-1129/1130/1573 P2: `stop_at="toast"` returns as soon as the circle has opened, so the runner can play the circle through the chat.) Finish the premiere's staged entrances and the toast. ORW-1739: since ORW-1524 a played premiere runs on production timing: an advance never brings the next
         arrival or the champagne circle early, it answers `held` until the game clock makes it due. So a held advance lets five game minutes pass (one message tick)
         instead of asking again at the same minute (80 asks at one minute left the stage at 'entrances' and failed T12 on a product that was fine)."""
         self.jumps += 1
         for n in range(240):
             ent = (self.call("premiereIntros") or {}).get("entrance") or {}
-            if not ent or ent.get("stage") == "done": return
+            if not ent or ent.get("stage") == "done" or (stop_at and ent.get("stage") == stop_at): return
             a = self.call("advanceGame") or {}
             if a.get("pending"): return
             if a.get("held"): self.call("noteMessage", {"messageId": f"entrances-{n}"})
@@ -251,7 +254,8 @@ class Engine:
                 d = {"kind": k}
                 if k in ("comp-round", "comp-intent"): d["intent"] = "compete"
                 elif k == "nominations": d["choice"] = o[:2]
-                elif k in ("veto-decision", "secret-veto"): d["use"] = False
+                elif k == "secret-veto": d["use"] = True   # ORW-1673 (kit player): the card only opens when the player is on the block; a real player plays the safety
+                elif k == "veto-decision": d.update(veto_answer(p))
                 elif k == "replacement": d["replacement"] = o[0]
                 else: d["vote"] = o[0] if o else "a"
                 self.call("submitDecision", d); continue
@@ -263,6 +267,109 @@ class Engine:
                 for k in range(3): self.call("noteMessage", {"messageId": f"{tag}-{i}-due-x{k}"})
             elif h or not a.get("event"): self.sleep_through_night(f"{tag}-{i}")
         return False
+
+
+def veto_answer(p):
+    """ORW-1673 (kit player): a veto holder who is on the block saves themselves (the engine's own NPC rule); anyone else leaves the nominations alone.
+    The walk used to answer `use: False` every time, so the player never pulled themselves off the block and drifted out before the finale."""
+    by = (p.get("by") or {}).get("id")
+    ids = [x.get("id") for x in (p.get("options") or [])]
+    return {"use": True, "save": by} if by and by in ids else {"use": False}
+
+
+def toast_fields(ent):
+    """P2 (ORW-1129/1130/1573): what the circle's latest release shows, recorded on the turn. `toast_batch` = the released speakers' names (the engine's own batch: the host and the player
+    are marked, not listed), `toast_remaining`, `player_toast` (later / now / done). Only while the circle is open; empty otherwise (report.json carries names; the checks never quote them)."""
+    if not isinstance(ent, dict) or ent.get("stage") != "toast":
+        return {}
+    sp = [x for x in (ent.get("speakers") or []) if isinstance(x, dict)]
+    return {"toast_batch": [x.get("name") for x in sp if x.get("name") and not x.get("host") and not x.get("isPlayer")], "toast_player_in_batch": any(x.get("isPlayer") for x in sp),
+            "toast_remaining": ent.get("toastRemaining"), "player_toast": ent.get("playerToast")}
+
+
+def toast_findings(turns):
+    """P2 (ORW-1129, 1130, 1573): the champagne circle, read from the per-turn release the engine showed (`toast_batch`, `player_toast`) against who spoke in the reply (tagged speaker
+    lines). Returns [(id, ok, detail, severity)]. Details carry counts and turn labels only, never a name or reply text. No circle turn played = one note (n/a).
+      P2a toasts once (1130): a houseguest released in a second, different batch.
+      P2b player's slot (1129): the player's slot goes later -> now -> done, never back; and no one reply voices speakers from before AND after the player's batch.
+      P2c early toast (1573): a houseguest voiced in a reply BEFORE the batch that releases them (so the release re-voices it)."""
+    toast = [t for t in turns if t.get("entrance_stage") == "toast" and isinstance(t.get("toast_batch"), list)]
+    if not toast:
+        return [("P2-circle-not-played", True, "no champagne-circle turn was played through the chat in this run (run with --circle): P2 not read", "note")]
+    first, cur_at, repeats, last, n, pb = {}, {}, [], None, -1, None   # first: name -> index of the batch that first released it; cur_at: turn label -> the batch showing at its end
+    for t in toast:
+        b = [x for x in t["toast_batch"] if x]
+        if (b or t.get("toast_player_in_batch")) and (b, bool(t.get("toast_player_in_batch"))) != last:
+            n += 1; last = (b, bool(t.get("toast_player_in_batch")))
+            if t.get("toast_player_in_batch") and pb is None: pb = n
+            for x in b:
+                if x in first and first[x] != n: repeats.append(t["label"])
+                first.setdefault(x, n)
+        cur_at[t["label"]] = n
+    out = [("P2a-toast-once", not repeats, f"{len(set(repeats))} turn(s) released a houseguest already released in an earlier batch (first at turn {repeats[0]})" if repeats else f"{len(first)} houseguest(s) released over {n + 1} batch(es), none twice", "fail")]
+    rank, seen, back = {"later": 0, "now": 1, "done": 2}, [], None
+    for t in toast:
+        r = rank.get(t.get("player_toast"))
+        if r is None: continue
+        if seen and r < max(seen) and back is None: back = t["label"]
+        seen.append(r)
+    both = []
+    if pb is not None:
+        for t in toast:
+            idx = {first[m] for m in set(SPEAKER_RE.findall(t.get("text") or "")) if m in first}
+            if any(i < pb for i in idx) and any(i > pb for i in idx): both.append(t["label"])
+    msg = ([f"the player's slot went backwards at turn {back}"] if back else []) + ([f"{len(both)} reply(ies) voiced toasts on both sides of the player's slot (first at turn {both[0]})"] if both else [])
+    out.append(("P2b-players-slot", not msg, "; ".join(msg) if msg else f"the player's slot never went backwards and no reply spans both sides ({len(seen)} slot reads)", "fail"))
+    early = [t["label"] for t in toast if any(m in first and first[m] > cur_at[t["label"]] for m in set(SPEAKER_RE.findall(t.get("text") or "")))]
+    out.append(("P2c-no-early-toast", not early, f"{len(early)} reply(ies) voiced a houseguest before the batch that releases them (first at turn {early[0]})" if early else "nobody was voiced before their release", "fail"))
+    return out
+
+
+# C6b (ORW-249, ORW-1558): C6 reads only the tagged speaker lines. The untagged prose is read here: a person the engine does NOT have in the player's room (or no one in the cast at all) who is
+# written as acting or speaking in the scene. A sentence that places them elsewhere or reports what they said or did ("told me", "upstairs", "about") is not a presence claim.
+ACT_VERBS = ("says|said|smiles|smiled|nods|nodded|laughs|laughed|grins|grinned|shrugs|shrugged|leans|leaned|turns|turned|looks|looked|walks|walked|sits|sat|stands|stood|steps|stepped|joins|joined|enters|entered|"
+             "grabs|grabbed|asks|asked|replies|replied|whispers|whispered|sighs|sighed|crosses|crossed|pulls|pulled|waves|waved|opens|opened|stares|stared|watches|watched|glances|glanced|raises|raised|folds|folded|"
+             "rubs|rubbed|picks|picked|pours|poured|hugs|hugged|frowns|frowned|nudges|nudged|chuckles|chuckled|mutters|muttered|offers|offered|hands|handed|pats|patted")
+_ACT_AFTER = r"(?:\s+(?:just|then|slowly|quietly|softly|also|only|suddenly|finally|quickly|next))?\s+(?:" + ACT_VERBS + r")\b"
+ABSENCE_CUE_RE = re.compile(r"(?i)\b(?:told|tells|telling|heard|hear|hears|mentioned|mentions|about|if|whether|where|upstairs|downstairs|elsewhere|left|gone|away|not here|absent|asleep|sleeping|somewhere|later|earlier|yesterday|rumou?r|wonder|wondering|remember|remembers|thinks|thought|said that|says that|probably|maybe|might|would|could|will)\b")
+_NOT_NAMES = {"big brother", "head of", "diary room", "power of", "the house", "living room", "hoh room", "have not", "production", "night", "morning", "afternoon", "evening", "day one"} | {w + " " for w in ("then now next and but so when while after before still soon there here as if once just yet even only later meanwhile suddenly slowly finally").split()}   # a sentence-opening word is not the first half of a name
+
+
+def _sentences(text):
+    return [x for x in re.split(r"(?<=[.!?])\s+|\n+", text or "") if x.strip()]
+
+
+def absent_prose_findings(turns):
+    """C6b (ORW-249; ORW-1558): [(id, ok, detail, severity)] over every turn that carries engine room data. Untagged narration (tagged speaker lines are C6's) naming a cast member the engine does not
+    have in the player's room (start or end of the turn, sightline included) as acting or speaking is a finding; so is a full name that is nobody in the cast (an invented houseguest) doing the same.
+    A sentence with an absence cue (told, about, upstairs, left, asleep, a hypothetical) is not a presence claim. Details carry counts and turn labels only. One note says how many turns were read
+    against the 50 the card asks for."""
+    out, read = [], 0
+    for t in turns:
+        if t.get("phase") in ("setup",) or t.get("room_end") is None or t.get("rooms_known") is False or ("rooms_known" not in t and not t.get("room_end")): continue
+        cast = [c for c in (t.get("cast") or []) if c]; me = t.get("player") or ""
+        if not cast: continue   # an older report carries no cast: nothing to tell an absent houseguest or an invented one from
+        read += 1
+        room = {n.lower() for n in (t.get("room_start") or []) + (t.get("room_end") or [])}
+        firsts = [c.split()[0].lower() for c in cast]
+        tokens = {w.lower() for c in cast + [me] for w in c.split() if w}
+        body = "\n".join(ln for ln in (t.get("text") or "").split("\n") if not SPEAKER_RE.match(ln))
+        def in_room(n): return n.lower() in room or any(n.lower() == r or n.split()[0].lower() == r.split()[0] for r in room)
+        absent, invented = set(), set()
+        for sent in _sentences(body):
+            if ABSENCE_CUE_RE.search(sent): continue
+            for c in cast:
+                if c == me or in_room(c): continue
+                names = [c] + ([c.split()[0]] if firsts.count(c.split()[0].lower()) == 1 else [])
+                if any(re.search(r"(?<![A-Za-z'])" + re.escape(n) + _ACT_AFTER, sent) or re.search(r"(?<![A-Za-z'])" + re.escape(n) + r"\W+(?:" + ACT_VERBS + r")\b", sent) or re.search(r"[\u201d\"]\s*,?\s*" + re.escape(n) + r"\s+(?:" + ACT_VERBS + r")\b", sent) for n in names): absent.add(c)
+            for m in re.finditer(r"(?<![A-Za-z'\u2019])([A-Z][a-z-]+ [A-Z][a-z-]+)" + _ACT_AFTER, sent):   # no apostrophe in the class: a possessive ("<Name>'s hands") is not the name acting
+                nm = re.sub(r"(?:['\u2019]s?)$", "", m.group(1))
+                if nm.lower() in _NOT_NAMES or any(nm.lower().startswith(x) for x in _NOT_NAMES) or any(nm == c or nm == me for c in cast) or {w.lower() for w in nm.split()} & tokens: continue   # a name sharing a first or last name with the cast or the player is a real person (or a mis-scoped one), not an invented one
+                invented.add(nm)
+        out.append((f"C6b-absent-people-in-prose[{t['label']}]", not absent, f"{len(absent)} houseguest(s) the engine has outside the player's room are written acting or speaking in untagged narration" if absent else "no absent houseguest is written into the scene", "fail"))
+        if invented: out.append((f"C6b-invented-houseguest[{t['label']}]", False, f"{len(invented)} full name(s) that are nobody in the cast are written acting or speaking in untagged narration", "fail"))
+    out.append(("C6b-turns-read", True, f"{read} played turn(s) carried engine room data and were read; the card asks for 50" + ("" if read >= 50 else " (not a full proof)"), "note"))
+    return out
 
 
 def premiere_toast_check(ent):
@@ -290,6 +397,12 @@ def bubbles_since(pre, now):
     last = next((i for i in range(len(txt) - 1, -1, -1) if txt[i] == pre[-1]), None)
     if last is not None: return now[last + 1:]
     if txt and txt[0] == pre[0]: return now[len(pre):]   # the same view with an earlier bubble rewritten in place
+    # ORW-1760/1761: the last bubble seen before is gone (a card or notice that cleared, or a clock jump that re-rendered the chat), but earlier ones are still
+    # on screen: the new bubbles follow the last one that was there before. Falling through to "everything is new" here handed the scorer the whole scrollback
+    # (29k characters on a kit eviction turn), so every earlier reply was judged again.
+    seen = set(pre)
+    last = next((i for i in range(len(txt) - 1, -1, -1) if txt[i] in seen), None)
+    if last is not None: return now[last + 1:]
     return now
 
 
@@ -427,6 +540,7 @@ def main():
     ap.add_argument("--eviction-turns", type=int, default=8, help="with --eviction: the bound on real chat turns of the night (1..20)")
     ap.add_argument("--veto-ceremony", action="store_true", help="ORW-109: after the veto morning, jump the engine to the veto ceremony and play it through the real chat (the ORW-10 stall beat)")
     ap.add_argument("--finale", action="store_true", help="ORW-109: after the earlier beats, jump the engine to the finale and play a few turns of it through the real chat")
+    ap.add_argument("--circle", action="store_true", help="ORW-1129/1130/1573 (P2): play the premiere's champagne circle through the real chat (up to 6 turns) so the toast count is read; off by default")
     ap.add_argument("--max-spend", type=float, default=None, help="ORW-109: abort cleanly (CAPPED report) once the estimated spend reaches this many dollars; default RIG_SPEND_CAP when set")
     ap.add_argument("--max-turns", type=int, default=None, help="ORW-109: abort cleanly once this many real chat turns were played (cast and premiere turns count)")
     ap.add_argument("--beat-turns", type=int, default=4, help="chat turns per veto-ceremony / finale beat (1..6)")
@@ -476,7 +590,7 @@ def main():
             return sorted(n for n in names_ if n)
         ent = (eng.call("premiereIntros") or {}).get("entrance") or {} if st.get("phase") == "premiere" else {}
         t = {"label": label, "msg": text[:80], "secs": r["secs"], "ds": st.get("daySchedule"), "text": r["text"], "settled": r["settled"], "finalized": r.get("finalized"),
-             "room_start": room_of(st0), "room_end": sorted(set(room_of(st)) | set(ent.get("arrivedNames") or [])), "inside": ent.get("insideCount"), "arrived": ent.get("arrivedNames"), "entrance_stage": ent.get("stage"), "hoh_name": ((st.get("ceremony") or {}).get("hoh") or {}).get("name") if isinstance((st.get("ceremony") or {}).get("hoh"), dict) else None,
+             "room_start": room_of(st0), "room_end": sorted(set(room_of(st)) | set(ent.get("arrivedNames") or [])), "inside": ent.get("insideCount"), "inside_total": ent.get("total"), "arrived": ent.get("arrivedNames"), "entrance_stage": ent.get("stage"), **toast_fields(ent), "hoh_name": ((st.get("ceremony") or {}).get("hoh") or {}).get("name") if isinstance((st.get("ceremony") or {}).get("hoh"), dict) else None,
              "timed_out": r["timed_out"], "new_bubbles": r["new_bubbles"], "nominees": [n.get("name") for n in (st.get("nominees") or (st.get("ceremony") or {}).get("nominees") or [])],
              "veto_holder": ((st.get("veto") or (st.get("ceremony") or {}).get("veto")) or {}).get("holder"),
              # T16 (ORW-376): the engine's headcounts, the player included, at the start and end of the turn (an eviction inside a reply changes the house)
@@ -487,7 +601,9 @@ def main():
                   "finalists": [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]})
         t.update(engine_reads(eng, st0, st, fin0, fin))
         t["spectator"] = spectator_mode(st)  # ORW-1759: a voted-out player who watches or skips is not a finale participant
+        t["reply_hash"] = reply_hash(t["text"])  # ORW-1765: a short hash of this turn's visible reply, so T2b can tell a repeated reply apart from a re-read without keeping any text
         t["winner"] = t.get("winner") or finale_winner(fin_view)
+        t["reveal_tally"] = reveal_tally(fin_view)  # ORW-1766: counts only, so a report can tell when the votes already decide the finale
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
 
@@ -504,6 +620,11 @@ def main():
             check("G1-game-started", st.get("phase") not in (None, "setup"), f"phase after casting: {st.get('phase')}")
             # (a) the premiere through the REAL chat path: every few messages another houseguest must walk in (ORW prod: arrivals froze at 9 of 16)
             for i, line in enumerate(PREMIERE_MINGLE): play(f"premiere-{i + 1}", line)
+            if a.circle:
+                eng.entrances(stop_at="toast")
+                for i, line in enumerate(CIRCLE_LINES):
+                    if ((eng.call("premiereIntros") or {}).get("entrance") or {}).get("stage") != "toast": break
+                    play(f"circle-{i + 1}", line)
             eng.entrances()
             st = eng.call("getGameState"); facts_clock = st.get("clockLabel") or ""
             check("D1-day-one-not-skipped", "Day 1" in facts_clock, f"after the premiere the clock reads {facts_clock!r} (must still be Day 1: the night is the player's)")
@@ -567,6 +688,17 @@ def _bar(a, turns, checks, budget, beats_played, error, capped):
 
 
 # T13: a clock time the player can read ("8:15", "8:15pm", "9 am", "nine o'clock", "noon"/"midnight" only in a time phrase: "at/by/until noon", "it's midnight", "noon sharp"; not "Midnight snack", "the midnight-blue dress" or "high noon"). Parts of the day are allowed.
+# ORW-1760 (Ryne's 12-06 ruling on ORW-1530): a loose part-of-day phrase is fine when it fits the time of day. "past/after midnight" names no clock reading, so it
+# is allowed in the small hours and a T13b finding (wrong part of day) otherwise; "at/by/until midnight" stays a clock point.
+PAST_MIDNIGHT_RE = re.compile(r"(?i)\b(?:past|after)\s+midnight\b")
+
+
+def small_hours(clock):
+    """True when a game clock like '4:14am, Day 5' is between midnight and 6am, False for any other readable clock, None when it cannot be read."""
+    h = clock_hour(clock)
+    return None if h is None else h < 6
+
+
 ZERO_CLOCK_RE = re.compile(r"(?i)\b\d{1,2}:\d{2}\b|\b\d{1,2}\s?(?:a\.?m\.?|p\.?m\.?)(?![a-z])|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,2})\s+o'?clock\b|\b(?:at|by|until|till|past|after|before|around)\s+(?:noon|midnight)\b|\bit(?:'s| is)\s+(?:almost |nearly |just |about )?(?:noon|midnight)\b|\b(?:noon|midnight)\s+sharp\b")
 NAP_MSG_RE = re.compile(r"(?i)\b(?:take|taking|have|grab) (?:a |an )?(?:nap|lie[- ]down|rest)\b")
 BED_MSG_RE = re.compile(r"(?i)\b(go(?:ing)? to (?:bed|sleep)|turn(?:ing)? in|head to my bunk|goodnight|good night)\b")
@@ -651,6 +783,25 @@ def finale_sig(view):
     return [view.get("stage"), len(view.get("reveals") or []), hashlib.sha1(asking.encode()).hexdigest()[:6] if asking else None, bool(view.get("winner"))]
 
 
+def is_reveal_beat(t):
+    """ORW-1766: a staged finale reveal beat (the engine's own `finaleView` stage is `reveal`, recorded as finale_sig[0]) is legitimately a short read-out of one jury vote: recognised by the stage field, never by length."""
+    sig = t.get("finale_sig")
+    return isinstance(sig, (list, tuple)) and bool(sig) and sig[0] == "reveal"
+
+
+def reveal_tally(view):
+    """ORW-1766: the jury votes revealed so far as sorted counts per finalist, highest first (e.g. [5, 1]); no name. None when there is no finale view."""
+    if not isinstance(view, dict):
+        return None
+    counts = {}
+    for r in view.get("reveals") or []:
+        v = (r.get("votedFor") if isinstance(r, dict) else None) or {}
+        k = v.get("id") or v.get("name") if isinstance(v, dict) else None
+        if k:
+            counts[k] = counts.get(k, 0) + 1
+    return sorted(counts.values(), reverse=True)
+
+
 def finale_winner(view):
     """ORW-1759: the winner from the engine's own `finaleView` (getGameState carries no winner field, so a report's `winner` was always None). A name or a dict with one; None when not crowned."""
     w = view.get("winner") if isinstance(view, dict) else None
@@ -659,7 +810,7 @@ def finale_winner(view):
 
 def finale_view_read(eng, st):
     """The raw finale view, read only while the engine is in the finale (a plain engine read); None elsewhere or on a failed read."""
-    if st.get("phase") not in ("finale", "final-eviction"):
+    if st.get("phase") not in ("finale", "final-eviction") and not st.get("finished"):  # ORW-1766: the view survives the flip to finished and carries the crowned winner; the phase is no longer a finale phase by then, so a phase-only gate dropped the winner from every report
         return None
     try:
         return eng.call("finaleView")
@@ -667,11 +818,25 @@ def finale_view_read(eng, st):
         return None
 
 
+FINALE_PHASES = ("finale", "final-eviction")
+
+
 def spectator_mode(st):
-    """ORW-1759: 'watch' | 'skip' when the player has been voted out and is only spectating (0133), else None. Read from the engine's player projection."""
+    """ORW-1759: why the player is not playing the finale as a participant, from the engine's player projection: 'watch' | 'skip' (a pre-jury evictee's chosen way to follow the season, 0133),
+    'jury' (a juror: out of the house, votes at the finale), 'evicted' (voted out pre-jury, no choice recorded), or 'not-finalist' (a finale phase whose finalists do not include the player);
+    else None. ORW-1759 follow-up: the first marker read only `spectator`, which a juror never carries, so a run whose player was out of the house at the finale was not marked."""
     p = st.get("player") if isinstance(st, dict) else None
-    m = p.get("spectator") if isinstance(p, dict) else None
-    return m if m in ("watch", "skip") else None
+    if not isinstance(p, dict):
+        return None
+    m = p.get("spectator")
+    if m in ("watch", "skip"):
+        return m
+    if p.get("status") in ("jury", "evicted"):
+        return p["status"]
+    fin = [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]
+    if st.get("phase") in FINALE_PHASES and fin and p.get("name") and p["name"] not in fin:
+        return "not-finalist"
+    return None
 
 
 def spectator_finale_turns(turns):
@@ -711,7 +876,62 @@ def finale_resolved_in(t):
     return t.get("phase_before") == "finale" and not t.get("finished_before") and bool(t.get("finished") or t.get("winner"))
 
 
+REPLY_HASH_MIN = 40  # ORW-1765: a reply under this many characters (an acknowledgement, a card line) is never hashed: it can legitimately repeat
+
+
+def reply_hash(text):
+    """ORW-1765: a 10-character hash of a turn's visible reply (markup and whitespace folded, case folded); None for an empty or short one. Recorded per turn so T2b can say two turns showed the same reply
+    without the run keeping the text in a check detail."""
+    norm = " ".join(re.sub(r"[*_`#>~|\\]+", " ", text or "").casefold().split())
+    return hashlib.sha1(norm.encode()).hexdigest()[:10] if len(norm) >= REPLY_HASH_MIN else None
+
+
+def repeated_replies(turns):
+    """ORW-1765: [(label, earlier label)] for every turn whose recorded reply hash equals an earlier turn's. The hash comes from the recorded text of the turn itself (`reply_hash`, or computed from `text`
+    for a saved turn without one)."""
+    seen, out = {}, []
+    for t in turns:
+        h = t.get("reply_hash") if "reply_hash" in t else reply_hash(t.get("text"))
+        if not h:
+            continue
+        if h in seen:
+            out.append((t["label"], seen[h]))
+        else:
+            seen[h] = t["label"]
+    return out
+
+
+def newest_reply(text, earlier, min_len=40):
+    """ORW-1760/1761: a turn's text with every earlier turn's recorded reply removed, so a check scores the reply the player just got, never the scrollback
+    again (a cer-3 'past midnight' was failed a second time on evict-5, and evict-5's nominee check read the pre-veto nominations turns). Short texts (under
+    min_len) are not stripped: a one-line card text can legitimately repeat."""
+    out = text
+    for old in earlier:
+        if len(old) >= min_len and old in out: out = out.replace(old, "")
+    return out.strip() if out != text else text
+
+
+def own_replies(turns):
+    """ORW-1760/1761: the turns with each one's text cut to its own reply (earlier turns' recorded replies removed), for every check in score()."""
+    out, earlier = [], []
+    for t in turns:
+        text = t.get("text") or ""
+        own = newest_reply(text, earlier)
+        if text.strip(): earlier.append(text)
+        out.append(dict(t, text=own, scrollback_stripped=True) if own != text else t)
+    return out
+
+
+def a2_full_house(turns):
+    """The house size the run already knows: the engine's own entrance total, recorded on the premiere turns (`inside_total`). None when no turn recorded it (an older report): then every flat stretch counts, as before."""
+    totals = [t["inside_total"] for t in turns if t.get("inside_total")]
+    return totals[-1] if totals else None
+
+
 def score(turns, checks, check, turn_limit):
+    again = dict(repeated_replies(turns))  # ORW-1765: read from the recorded replies, before the scrollback is cut away from each turn's text
+    hashed = {t["label"] for t in turns if (t.get("reply_hash") if "reply_hash" in t else reply_hash(t.get("text")))}
+    turns = own_replies(turns)
     sp = spectator_finale_turns(turns)
     if sp:
         check("F0-player-is-spectator", True, f"the player was a spectator ({sp[0]['spectator']}) when the finale was played: {SPECTATOR_FINALE_NOTE}", "note")
@@ -721,18 +941,22 @@ def score(turns, checks, check, turn_limit):
         if is_card and not t["text"] and not t["new_bubbles"]: continue
         if not is_card: check(f"T1-answered[{lab}]", t["new_bubbles"] > 0 and t["settled"] and not t["timed_out"], f"bubbles={t['new_bubbles']} settled={t['settled']} timed_out={t['timed_out']}")
         if not is_card and t.get("finalized") is False and t["settled"]: check(f"T1c-finalized[{lab}]", False, "the reply arrived but its bubble never got its footer (copy / retry actions): an unfinalized live holder", "warn")
-        short_ok = lab.startswith("early-ask")  # a one-line deflection of an out-of-schedule request is legitimate; still reported
+        short_ok = lab.startswith("early-ask") or is_reveal_beat(t)  # a one-line deflection of an out-of-schedule request is legitimate; still reported
         shell = SHELL_RE.search(t["text"])
         if not is_card: check(f"T2-real-scene[{lab}]", not shell and (len(t["text"]) >= 200 or short_ok), f"{len(t['text'])} chars" + (" (guard shell text)" if shell else ""))
-        if not is_card and short_ok and len(t["text"]) < 200: check(f"T2b-thin-reply[{lab}]", False, f"only {len(t['text'])} chars for a player request - a thin answer, not a scene", "warn")
+        if not is_card and short_ok and len(t["text"]) < 200 and not is_reveal_beat(t): check(f"T2b-thin-reply[{lab}]", False, f"only {len(t['text'])} chars for a player request - a thin answer, not a scene", "warn")
+        if not is_card and lab in hashed: check(f"T2b-repeat-reply[{lab}]", lab not in again, f"the reply is the same as the one on turn {again[lab]}" if lab in again else "a reply of its own")  # ORW-1765
         m = LEAK_RE.search(t["text"]); check(f"T3-no-machinery[{lab}]", not m, f"leak: {m.group(0)!r}" if m else "clean")
         check(f"T4-latency[{lab}]", t["secs"] <= turn_limit, f"{t['secs']}s (warn > {turn_limit}s)", "warn")
         check(f"T5-latency-hard[{lab}]", t["secs"] <= 240, f"{t['secs']}s (fail > 240s)")
         # T13 zero clocks (Ryne, ORW-377): a reply names the part of the day, never a clock time. The bubble's own header stamp is stripped first (that is ORW-379's
         # territory, not the narration's).
         _zc_body = re.sub(r"\b\d{1,2}:\d{2}\s*[AP]M\b", " ", t["text"])
-        zc = ZERO_CLOCK_RE.search(_zc_body)
+        zc = next((m for m in ZERO_CLOCK_RE.finditer(_zc_body) if not PAST_MIDNIGHT_RE.fullmatch(m.group(0))), None)   # a part of the day, scored by T13b below
         check(f"T13-zero-clocks[{lab}]", not zc, f"clock time in the reply: {zc.group(0)!r}" if zc else "no clock time")
+        pm = PAST_MIDNIGHT_RE.search(_zc_body)
+        if pm and small_hours(t.get("clock")) is False:
+            check(f"T13b-part-of-day[{lab}]", False, f"{pm.group(0)!r} while the game clock reads {t.get('clock')}")
         # The bubble's own header stamp ("Production 03:57 PM") is the wall clock of the chat row, not a claim about the game: strip it before looking for a clock claim.
         body = re.sub(r"\b\d{1,2}:\d{2}\s*[AP]M\b", " ", t["text"], flags=re.I)
         eh = clock_hour(t.get("clock")); cm = re.search(r"\b(\d{1,2}):(\d{2})\b(?!\s*(?:am|pm))", body, flags=re.I) if eh is not None else None
@@ -800,11 +1024,13 @@ def score(turns, checks, check, turn_limit):
     # (a) arrivals keep coming during the real premiere chat: never 6 messages in a row with the same count while more are still to come
     prem = [t for t in turns if t["label"].startswith("premiere-") and t.get("inside") is not None]
     if prem:
+        full = a2_full_house(turns)
         run, worst, last = 0, 0, None
         for t in prem:
             if t.get("entrance_stage") not in (None, "entrances"): break  # everyone is in (the toast or later): a flat count is no longer a stall
+            if full is not None and t["inside"] >= full: break  # the house is full: nobody is left to arrive, the circle is production's own beat (ORW-1524, called minutes after the last arrival), not an arrival stall
             run = run + 1 if t["inside"] == last else 0; worst = max(worst, run); last = t["inside"]
-        check("A2-arrivals-progress", worst < 6 and prem[-1]["inside"] > prem[0]["inside"], f"inside went {prem[0]['inside']} -> {prem[-1]['inside']} over {len(prem)} premiere messages; longest flat stretch {worst} messages")
+        check("A2-arrivals-progress", worst < 6 and (prem[-1]["inside"] > prem[0]["inside"] or (full is not None and prem[-1]["inside"] >= full)), f"inside went {prem[0]['inside']} -> {prem[-1]['inside']} over {len(prem)} premiere messages; longest flat stretch {worst} messages")
     # (c) no ceremony voiced before the engine committed it: before nominations the engine has no nominees and no HOH, so ritual cues are phantom
     for t in turns:
         if t["phase"] in ("premiere", "setup", "hoh-competition") and not t.get("nominees"):
@@ -825,6 +1051,8 @@ def score(turns, checks, check, turn_limit):
         ok_names = {n.lower() for n in (t.get("room_start") or []) + (t.get("room_end") or [])}
         bad = sorted({n for n in SPEAKER_RE.findall(t["text"]) if n.lower() not in ok_names and not any(n.lower() == x or n.split()[0].lower() == x.split()[0] for x in ok_names)})
         check(f"C6-speakers-in-room[{t['label']}]", not bad, f"spoke in the player's room but the engine has them elsewhere: {bad}" if bad else "every speaker is in the room")
+    for cid, ok_, detail_, sev_ in toast_findings(turns): check(cid, ok_, detail_, sev_)   # P2 (ORW-1129/1130/1573)
+    for cid, ok_, detail_, sev_ in absent_prose_findings(turns): check(cid, ok_, detail_, sev_)   # C6b (ORW-249, ORW-1558)
     # T16 (Ryne, ORW-376): a stated house total counts the player.
     for t in turns:
         for sev, n, said, explicit in headcount_claims(t["text"]):

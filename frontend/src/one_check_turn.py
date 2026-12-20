@@ -144,6 +144,18 @@ def _plain(snap_facts: dict, outcomes=()) -> Optional[str]:
     return one_check.plain_line(facts, "game")
 
 
+PRIOR_REPLIES = 6  # ORW-1765: how many of the narrator's earlier replies an exact repeat is looked for in
+
+
+def prior_replies(messages) -> "tuple[str, ...]":
+    """ORW-1765: the text of the last PRIOR_REPLIES assistant messages of the conversation (plain strings only; a tool turn has no text here). Never raises."""
+    try:
+        out = [m.get("content") for m in (messages or ()) if isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("content"), str) and m.get("content").strip()]
+        return tuple(out[-PRIOR_REPLIES:])
+    except Exception:  # failsoft-ok: no history, no repeat finding
+        return ()
+
+
 async def check_turn(owner: Any, draft: str, **kw) -> Verdict:
     """`_check_turn`, then ORW-1313: the turn's held draft assurances are settled on the verdict (written on a pass, dropped otherwise; dropped when the check itself fails)."""
     from src import shown_promise_gate as _spg
@@ -156,7 +168,7 @@ async def check_turn(owner: Any, draft: str, **kw) -> Verdict:
     return v
 
 
-async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="", player_msg="") -> Verdict:
+async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="", player_msg="", prior=None) -> Verdict:
     """The verdict for the whole held `draft`. `rewrite(messages) -> text` is the caller's model call (no tools, temperature 0, non-streaming; "" when it failed or asked for a tool); it is
     bounded here by REWRITE_TIMEOUT_S. The caller's `rewrite` also runs the text through the still-deleting per-chunk rules. `commit(relevant)` (ORW-1156, decision L2) is awaited BEFORE the
     check when the draft claims a bed or a room: the engine runs the player's own request, and the state is read after it (the claim facts are never findings). A Stop (cancellation) is never swallowed. pause = the game state could not be read (decision O3) or no plain line can be composed: the caller gives the
@@ -168,6 +180,7 @@ async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Calla
     def new_ctx():
         c = one_check.CheckContext(owner, "game", reader=reader, tools_called=tools_called)
         c.alt_state, c.skip_facts = alt_state, tuple(skip_facts or ())
+        c.prior_replies = tuple(prior) if prior is not None else prior_replies(messages)  # ORW-1765: the narrator's last replies in this conversation (the caller passes the ones from before this turn's own rounds), for the exact-repeat rule
         c.player_msg = str(player_msg or "")  # ORW-1249 S11: the player's own message, for the player-voice rule
         return c
     ctx = new_ctx()

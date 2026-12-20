@@ -287,6 +287,9 @@ describe("ci.yml wiring of the deploy artifact", () => {
     expect(yml.match(/contents: write/g)).toHaveLength(1);
     expect(publish).not.toContain("actions/checkout");
     expect(publish).toContain("sha256sum -c");
+    // ORW-1728: published only after its attestation exists (the updater checks the attestation before it uses the asset)
+    expect(publish).toContain("needs: [build-artifact, attest-build-artifact]");
+    expect(publish).toContain("&& needs.attest-build-artifact.result == 'success'");
     expect(publish).toContain("--prerelease");
     expect(publish).toContain('gh release create "$tag"');
   });
