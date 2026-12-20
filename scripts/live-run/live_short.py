@@ -470,18 +470,17 @@ def main():
                 names_ |= {x.get("name") for x in (r_.get("present") or []) if isinstance(x, dict)}
             return sorted(n for n in names_ if n)
         ent = (eng.call("premiereIntros") or {}).get("entrance") or {} if st.get("phase") == "premiere" else {}
-        t = {"label": label, "msg": text[:80], "secs": r["secs"], "phase": st.get("phase"), "clock": st.get("clockLabel"), "ds": st.get("daySchedule"), "text": r["text"], "settled": r["settled"], "finalized": r.get("finalized"),
+        t = {"label": label, "msg": text[:80], "secs": r["secs"], "ds": st.get("daySchedule"), "text": r["text"], "settled": r["settled"], "finalized": r.get("finalized"),
              "room_start": room_of(st0), "room_end": sorted(set(room_of(st)) | set(ent.get("arrivedNames") or [])), "inside": ent.get("insideCount"), "arrived": ent.get("arrivedNames"), "entrance_stage": ent.get("stage"), "hoh_name": ((st.get("ceremony") or {}).get("hoh") or {}).get("name") if isinstance((st.get("ceremony") or {}).get("hoh"), dict) else None,
-             "timed_out": r["timed_out"], "new_bubbles": r["new_bubbles"], "phase_before": st0.get("phase"), "part_before": (st0.get("daySchedule") or {}).get("finalHohPart"), "nominees": [n.get("name") for n in (st.get("nominees") or (st.get("ceremony") or {}).get("nominees") or [])],
+             "timed_out": r["timed_out"], "new_bubbles": r["new_bubbles"], "nominees": [n.get("name") for n in (st.get("nominees") or (st.get("ceremony") or {}).get("nominees") or [])],
              "veto_holder": ((st.get("veto") or (st.get("ceremony") or {}).get("veto")) or {}).get("holder"),
              # T16 (ORW-376): the engine's headcounts, the player included, at the start and end of the turn (an eviction inside a reply changes the house)
              "counts_start": (st0.get("whereabouts") or {}).get("counts"), "counts": (st.get("whereabouts") or {}).get("counts")}
         house = [h for h in (st.get("house") or []) if isinstance(h, dict)]
         t.update({"cast": [h.get("name") for h in house if h.get("name")], "evicted": [h.get("name") for h in house if h.get("status") not in (None, "active") and h.get("name")],
                   "player": (st.get("player") or {}).get("name") if isinstance(st.get("player"), dict) else None, "engine_pending": bool(st.get("pending")),
-                  "finished": st.get("finished"), "winner": st.get("winner"), "finalists": [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]})
-        t["harness_jump"] = eng.jumps; eng.jumps = 0
-        t["clock_pre_send"] = st0.get("clockLabel")  # ORW-503: the clock just before THIS message, so the runner's own moves are excused only up to here
+                  "finalists": [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]})
+        t.update(engine_reads(eng, st0, st))
         t["rooms_known"] = isinstance(st.get("whereabouts"), dict) and "present" in st["whereabouts"]  # ORW-503: an empty room list is only "alone" when the engine actually sent whereabouts
         turns.append(t); return t
 
@@ -627,6 +626,25 @@ def clock_hour(label):
     return (int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0) + int(m.group(2)) / 60) if m else None
 
 
+def engine_reads(eng, st0, st):
+    """The engine facts a chat turn is scored on, read just before the send (`st0`) and just after it (`st`). ORW-1745: the clock and the finale state both come from
+    these two reads, taken AFTER any runner walk, so K1 judges only what moved inside the message. Takes (and resets) the runner's own moves since the last turn."""
+    jumps = eng.jumps; eng.jumps = 0
+    return {"phase": st.get("phase"), "clock": st.get("clockLabel"), "phase_before": st0.get("phase"), "part_before": (st0.get("daySchedule") or {}).get("finalHohPart"),
+            "finished": st.get("finished"), "winner": st.get("winner"), "finished_before": bool(st0.get("finished") or st0.get("winner")),
+            "harness_jump": jumps,
+            "clock_pre_send": st0.get("clockLabel")}  # ORW-503: the clock just before THIS message, so the runner's own moves are excused only up to here
+
+
+FINALE_EVENT_HOURS = 2.0   # PO ruling 2026-11-01: the finale takes about two in-game hours in total (eventSpanHours("eviction"), spread over its steps, the closing step settles the rest)
+
+
+def finale_resolved_in(t):
+    """ORW-1745: the engine finished the finale INSIDE this message (statements, questions, the vote, the winner): the turn began in the finale, unfinished, and ended with the
+    season over. A saved turn from before `finished_before` was recorded reads as unfinished at the start (the finale loop stops once the season is over)."""
+    return t.get("phase_before") == "finale" and not t.get("finished_before") and bool(t.get("finished") or t.get("winner"))
+
+
 def score(turns, checks, check, turn_limit):
     for t in turns:
         lab = t["label"]
@@ -666,7 +684,8 @@ def score(turns, checks, check, turn_limit):
         if prev is not None and a_ is not None and a_ - prev > 1.0:
             gap = a_ - prev; bed = bool(BED_MSG_RE.search(t.get("msg") or "") or NAP_MSG_RE.search(t.get("msg") or "")); wake8 = abs((a_ % 24) - 8.0) < 0.2 and ((prev % 24) >= 23.0 or (prev % 24) < 8.0)  # the night ran its course to 8am (the previous turn was already deep in the night), not a day cut short
             _pre = abs_hours(t.get("clock_pre_send")) if t.get("harness_jump") else None
-            if _pre is not None and a_ - _pre > 1.0 and not (bed or wake8): gap = a_ - _pre; t = dict(t, harness_jump=0)  # ORW-503: the message's OWN share of the gap is judged as game time, not excused with the runner's moves
+            base = prev
+            if _pre is not None and a_ - _pre > 1.0 and not (bed or wake8): gap = a_ - _pre; base = _pre; t = dict(t, harness_jump=0)  # ORW-503: the message's OWN share of the gap is judged as game time, not excused with the runner's moves
             if t.get("harness_jump"): check(f"K1-clock-jump-by-runner[{t['label']}]", True, f"+{gap:.1f}h, made by the runner's own engine call ({t['harness_jump']} move(s)) - not the game", "note")
             elif bed or wake8: check(f"K1-clock-jump-bed[{t['label']}]", True, f"+{gap:.1f}h after a bed message or to 8am", "note")
             elif t.get("phase_before") in ("hoh-competition", "veto-competition") and t.get("phase") != t.get("phase_before"):
@@ -677,6 +696,9 @@ def score(turns, checks, check, turn_limit):
             elif t.get("phase_before") == t.get("phase") == "eviction" and gap <= 2.5 and eviction_voiced(t.get("text")):
                 # ORW-347: a staged eviction night reads its ballots one per engine step (5 minutes each, up to 15 voters ~ 75 min, more when the reply also plays the goodbye steps) and a reply may play several steps. Same phase, same evening, never across a night: the scheduled ceremony playing out, not skipped time.
                 check(f"K1-clock-jump-ceremony[{t['label']}]", True, f"+{gap:.1f}h: the eviction night's ballots read inside one reply (5 min per staged step)", "note")
+            elif finale_resolved_in(t) and gap <= FINALE_EVENT_HOURS + 0.5:
+                # ORW-1745: the engine played the whole finale inside this reply (the turn's pre-resolve advanced it to the winner): its ~2h budget is the scheduled ceremony, not skipped time
+                check(f"K1-clock-jump-ceremony[{t['label']}]", True, f"+{gap:.1f}h: the finale resolved inside this reply (the engine's finale budget, about {FINALE_EVENT_HOURS:.0f}h), read from the engine's own record", "note")
             elif t.get("label") in _e1_resolved() and gap <= 4.5:
                 check(f"K1-clock-jump-ceremony[{t['label']}]", True, f"+{gap:.1f}h: the eviction resolved inside this reply (the engine's staged ceremony: the vote, the tally, the exit), read from the engine's own record", "note")
             elif t.get("phase_before") == t.get("phase") in ("hoh-competition", "veto-competition") and gap <= 2.0 and str(t.get("msg") or "").startswith("card[Competition round"):
@@ -689,7 +711,7 @@ def score(turns, checks, check, turn_limit):
             elif t.get("phase_before") == t.get("phase") == "hoh-competition" and gap <= 4.5 and t.get("part_before") and t.get("part_before") != (t.get("ds") or {}).get("finalHohPart"):
                 check(f"K1-clock-jump-competition[{t['label']}]", True, f"+{gap:.1f}h: one part of the Final HOH played inside one message", "note")
             elif t.get("phase_before") != t.get("phase") and gap <= 4.5: check(f"K1-clock-jump-competition[{t['label']}]", True, f"+{gap:.1f}h as the phase moved {t.get('phase_before')} -> {t.get('phase')} (a beat played inside one message)", "note")
-            else: check(f"K1-no-skipped-time[{t['label']}]", False, f"clock {prev:.1f}h -> {a_:.1f}h (+{gap:.1f}h) on {t.get('msg')!r}: no bed message, not 8am, no runner move")
+            else: check(f"K1-no-skipped-time[{t['label']}]", False, f"clock {base:.1f}h -> {a_:.1f}h (+{gap:.1f}h) on {t.get('msg')!r}: no bed message, not 8am, no runner move")
         if a_ is not None: prev = a_
     # K3 (ORW-258, Ryne: the evening ceremony NEEDS to happen in the evening): an event the schedule reports as due must fire within about 2 messages of being due.
     run_, last_ = 0, None
