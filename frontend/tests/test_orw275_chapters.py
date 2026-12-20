@@ -369,3 +369,26 @@ def test_orw161_a_long_chat_renders_its_newest_rows_and_reveals_earlier_ones_on_
         page.wait_for_function("() => document.querySelectorAll('#chat-history .msg').length >= 110", timeout=15000)
         assert count() == 110 and "line090" in page.inner_text("#chat-history")
         browser.close()
+
+
+def test_orw1748_the_players_own_message_that_crosses_a_week_boundary_stays_visible():
+    # storage order of a turn that crosses the boundary: the player's row is saved FIRST (unstamped), then the turn-in saves the week-chapter row, then the reply (stamped with the new week)
+    h = [_row("assistant", "w1 a", week=1),
+         _row("user", "my last words of the week"),
+         _row("assistant", "Week 2. Out: X.", kind="week-chapter", week=2, recap={"evicted": ["X"], "hoh": None, "standing": ""}),
+         _row("assistant", "w2 reply", week=2)]
+    out = _node(f"const h={json.dumps(h)};process.stdout.write(JSON.stringify({{cur:c.sliceForView(h,'current').map(m=>m.content),w1:c.sliceForView(h,1).map(m=>m.content),rows:c.rowsFor('s1748',h).map(m=>m.content)}}));")
+    assert out["cur"] == ["my last words of the week", "Week 2. Out: X.", "w2 reply"]
+    assert out["rows"] == out["cur"]            # the chat the player is looking at shows their own send
+    assert out["w1"] == ["w1 a"]
+
+
+def test_orw1748_a_user_row_with_no_boundary_after_it_keeps_its_week():
+    h = [_row("assistant", "w1 a", week=1),
+         _row("user", "mid week"),
+         _row("assistant", "w1 reply", week=1),
+         _row("assistant", "Week 2. Out: X.", kind="week-chapter", week=2, recap={}),
+         _row("user", "w2 a"),
+         _row("assistant", "w2 reply", week=2)]
+    out = _node(f"const h={json.dumps(h)};process.stdout.write(JSON.stringify(c.chapterIndex(h).rowWeek));")
+    assert out == [1, 1, 1, 2, 2, 2]
