@@ -291,8 +291,9 @@ describe("ci.yml wiring of the deploy artifact", () => {
     expect(publish).toContain('gh release create "$tag"');
   });
 
-  it("is not (yet) one of the jobs ci-gate waits for (ORW-1700 slice 4)", () => {
+  it("is one of the jobs ci-gate waits for, and its result is read (ORW-1700 slice 4)", () => {
     const gate = yml.slice(yml.indexOf("\n  ci-gate:\n"), yml.indexOf("\n    if: always()", yml.indexOf("\n  ci-gate:\n")));
-    expect(gate).not.toContain("build-artifact");
+    expect(gate).toContain("      - build-artifact");
+    expect(yml).toContain("build-artifact=${{ needs.build-artifact.result }}");
   });
 });

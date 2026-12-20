@@ -18,7 +18,7 @@ const lines = yml.slice(start).split("\n");
 const end = lines.findIndex((l) => l.trim() !== "" && !l.startsWith(" ".repeat(10)));
 const script = (end < 0 ? lines : lines.slice(0, end)).map((l) => l.replace(/^ {10}/, "")).join("\n");
 
-const JOBS = ["changes", "backlog-whole", "fast-checks", "test", "bdd", "test-unit", "coverage", "smoke", "fe-unit", "fe-coverage", "fe-perf-report", "fe-browser-tests", "fe-browser", "fe-responsive", "mirror-parity", "heavy-sims", "season-mix-shard", "season-mix", "fe-web"];
+const JOBS = ["changes", "backlog-whole", "fast-checks", "test", "bdd", "test-unit", "coverage", "smoke", "fe-unit", "fe-coverage", "fe-perf-report", "fe-browser-tests", "fe-browser", "fe-responsive", "mirror-parity", "heavy-sims", "season-mix-shard", "season-mix", "fe-web", "build-artifact"];
 const HEAVY_TIER = ["bdd", "coverage", "smoke", "fe-browser-tests", "fe-browser", "fe-responsive", "mirror-parity", "heavy-sims", "season-mix-shard", "season-mix", "fe-web"];
 
 function gate(full: boolean, results: Record<string, string>, filters: Record<string, string> = {}): { rc: number; out: string } {
@@ -32,11 +32,14 @@ function gate(full: boolean, results: Record<string, string>, filters: Record<st
   return { rc: r.status ?? -1, out: `${r.stdout}${r.stderr}` };
 }
 const skipHeavy = Object.fromEntries(HEAVY_TIER.map((j) => [j, "skipped"]));
+// ORW-1700 slice 4: build-artifact has no path filter either (every commit gets an artifact; only a reused proof skips it), so a docs-only PR runs it too.
 // ORW-758: backlog-whole has no path filter and is never reused, so it is never skipped: it runs (and passes) even on a docs-only PR.
-const skipAll = Object.fromEntries(JOBS.filter((j) => j !== "changes" && j !== "backlog-whole").map((j) => [j, "skipped"]));
+const skipAll = Object.fromEntries(JOBS.filter((j) => j !== "changes" && j !== "backlog-whole" && j !== "build-artifact").map((j) => [j, "skipped"]));
 
 describe("ci-gate (two-tier CI)", () => {
   it("passes a full run where everything succeeded", () => expect(gate(true, {}).rc).toBe(0));
+  it("fails a full run whose build-artifact job failed (ORW-1700 slice 4)", () => expect(gate(true, { "build-artifact": "failure" }).rc).toBe(1));
+  it("fails a full run whose build-artifact job was skipped without a reused proof (ORW-1700 slice 4)", () => expect(gate(true, { "build-artifact": "skipped" }).rc).toBe(1));
   it("fails a full run with a failed job", () => expect(gate(true, { "mirror-parity": "failure" }).rc).toBe(1));
   it("fails a full run with a cancelled job", () => expect(gate(true, { "fe-unit": "cancelled" }).rc).toBe(1));
   it("fails a full run where an applicable job was skipped (skipped must not count as a pass)", () =>
