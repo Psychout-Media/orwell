@@ -400,13 +400,14 @@ def bubbles_since(pre, now):
     # on screen: the new bubbles follow the last one that was there before. Falling through to "everything is new" here handed the scorer the whole scrollback
     # (29k characters on a kit eviction turn), so every earlier reply was judged again.
     # The anchor must be the same bubble, not one with the same text: a recurring line ("Locked in.") or a repeated reply can appear again among the new ones.
-    # So walk back from the newest bubble seen before, and anchor on the FIRST on-screen position where it stands after the same bubbles it followed in `pre`
-    # (the longest such run, up to three, then shorter): new bubbles only come after the old ones, so a later match is a repeat among them.
+    # So walk back from the newest bubble seen before. A run of two or three (it and the bubbles before it in `pre`, in order) anchors at its FIRST place on
+    # screen: new bubbles only come after the old ones, so a later match is a repeat among them. A lone text (no run on screen, e.g. a neighbour re-rendered)
+    # anchors at its LAST place, as before (text alone cannot tell an old copy from a new one; this keeps the ORW-1760 behaviour for that case).
     if txt and txt[0] == pre[0]: return now[len(pre):]   # the same view with an earlier bubble rewritten in place
     for j in range(len(pre) - 1, -1, -1):
         for k in range(min(j + 1, 3), 0, -1):
             hits = [i for i in range(k - 1, len(txt)) if txt[i - k + 1:i + 1] == list(pre[j - k + 1:j + 1])]
-            if hits: return now[hits[0] + 1:]
+            if hits: return now[(hits[0] if k > 1 else hits[-1]) + 1:]
     return now
 
 
@@ -893,24 +894,29 @@ def repeated_replies(turns):
 
 
 def newest_reply(text, earlier, min_len=40):
-    """ORW-1760/1761: a turn's text with every earlier turn's recorded reply removed, so a check scores the reply the player just got, never the scrollback
+    """ORW-1760/1761: a turn's text with every earlier turn's recorded text removed, so a check scores the reply the player just got, never the scrollback
     again (a cer-3 'past midnight' was failed a second time on evict-5, and evict-5's nominee check read the pre-veto nominations turns). Short texts (under
-    min_len) are not stripped: a one-line card text can legitimately repeat. Longest first, so a reply that contains a shorter earlier one is taken whole.
-    A text that is nothing but earlier replies is kept whole: it is the reply the player got (a repeat, which T2b-repeat-reply reports), not an empty one."""
+    min_len) are not stripped: a one-line card text can legitimately repeat. Longest first, so a text that contains a shorter earlier one is taken whole.
+    Empty when nothing new is left (own_replies decides whether that was a repeated reply)."""
     out = text
     for old in sorted({o for o in earlier if len(o) >= min_len}, key=len, reverse=True):
         if old in out: out = out.replace(old, "")
-    if out == text: return text
-    return out.strip() or text
+    return out.strip() if out != text else text
 
 
 def own_replies(turns):
-    """ORW-1760/1761: the turns with each one's text cut to its own reply (earlier turns' recorded replies removed), for every check in score()."""
+    """ORW-1760/1761: the turns with each one's text cut to its own reply, for every check in score(). Both each earlier turn's WHOLE recorded text and its
+    own reply are removed (longest first): the whole text covers a short own reply that sits inside it, the own reply covers a later scrollback that no
+    longer starts where that turn's did (three or more turns of scrollback). A turn left with nothing new keeps its text only when it showed new bubbles
+    (a reply the same as an earlier one: T2b-repeat-reply reports it); otherwise (a card that drew no narration) it is empty, as before."""
     out, earlier = [], []
     for t in turns:
         text = t.get("text") or ""
         own = newest_reply(text, earlier)
-        if own.strip(): earlier.append(own)   # the turn's OWN reply: a later turn's scrollback holds each reply once, so each is stripped in turn
+        if not own and text.strip() and t.get("new_bubbles"):
+            own = text
+        if text.strip(): earlier.append(text)
+        if own.strip() and own != text: earlier.append(own)
         out.append(dict(t, text=own, scrollback_stripped=True) if own != text else t)
     return out
 

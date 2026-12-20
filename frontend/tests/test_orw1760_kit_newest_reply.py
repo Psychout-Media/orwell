@@ -97,6 +97,17 @@ def test_three_turns_of_scrollback_strip_every_earlier_reply():
 
 def test_a_reply_that_is_only_an_earlier_reply_is_kept_not_emptied():
     first = "The whole house gathers in the kitchen and the talk turns to the vote." + PAD
-    assert ls.newest_reply(first, [first]) == first
     turns = ls.own_replies([_turn("t-1", first), _turn("t-2", first)])
     assert turns[1]["text"] == first
+    card = ls.own_replies([_turn("t-1", first), _turn("t-2-card", first, new_bubbles=0)])
+    assert card[1]["text"] == "", "a card that drew no narration is not scored on the scrollback"
+
+
+def test_a_short_own_reply_goes_with_its_turn_and_a_rerendered_neighbour_keeps_the_last_anchor():
+    a = _turn("t-1", "The ceremony room is quiet and the chairs are set out in a row." + PAD)
+    b = _turn("t-2", a["text"] + "\nIt is 2:15am, lights out.")
+    c = _turn("t-3", b["text"] + "\nThe living room fills up for the vote." + PAD)
+    got = ls.own_replies([a, b, c])
+    assert "2:15" not in got[2]["text"]
+    pre = ["x", "a", "L", "b", "L", "card"]
+    assert [x["txt"] for x in ls.bubbles_since(pre, [{"txt": t, "done": True} for t in ["a", "L", "b2", "L", "r"]])] == ["r"]
