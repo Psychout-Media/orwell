@@ -20,7 +20,7 @@ points TMPDIR at the runner's disk, so the SQLite, update-script and fresh-start
 
 Usage (from the repo root or frontend/):
   python3 frontend/scripts/fe_prepush.py                 # print the plan against origin/main
-  python3 frontend/scripts/fe_prepush.py --run           # run it (on a runner: /home/ryne/orwell-locks/remote 'python3 frontend/scripts/fe_prepush.py --run')
+  python3 frontend/scripts/fe_prepush.py --run           # run it (on a runner, pass --changed <paths>: the runner copy has no .git)
   python3 frontend/scripts/fe_prepush.py --base HEAD~3 --workers 8 --log /path/to/log
   python3 frontend/scripts/fe_prepush.py --changed $(git diff --name-only origin/main...)   # where there is no .git (the remote script syncs without it)
 Stdlib only."""
