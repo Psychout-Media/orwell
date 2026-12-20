@@ -218,11 +218,47 @@ def test_an_edited_reply_is_digested_from_its_new_content_not_a_remembered_one()
     assert reply_digest(REPLY) not in now and reply_digest(REPLY + " Another beat lands in the quiet kitchen.") in now
 
 
-def test_a_late_season_save_reads_in_a_few_milliseconds_once_remembered():
-    import time
+def test_a_late_season_save_digests_each_reply_once_then_reads_the_memo(monkeypatch):
     from routes.chat_routes import season_reply_digests_of
-    sess = _sess(*[f"Reply number {i} fills the kitchen with the sound of rain on the glass and the kettle going quiet." * 5 for i in range(2200)], sid="s1765big")
+    from src.one_check_rules import repeat_reply as rr
+    sess = _sess(*[f"Reply number {i} fills the kitchen with the sound of rain on the glass and the kettle going quiet." * 5 for i in range(300)], sid="s1765big")
+    calls = []
+    real = rr.reply_digest
+    monkeypatch.setattr(rr, "reply_digest", lambda t: calls.append(1) or real(t))
     first = season_reply_digests_of(sess, True)
-    t = time.perf_counter()
+    n = len(calls)
     again = season_reply_digests_of(sess, True)
-    assert again == first and len(first) == 2200 and time.perf_counter() - t < 0.5  # generous bound (a loaded runner); the measured figure is on the PR
+    assert again == first and len(first) == 300 and n == 300 and len(calls) == n, "the second read made no digest calls: every row's memo was used"
+
+
+def test_the_memo_never_leaves_through_a_row_or_a_save():
+    from routes.chat_routes import season_reply_digests_of
+    sess = _sess(REPLY)
+    season_reply_digests_of(sess, True)
+    assert hasattr(sess.history[1], "_reply_digest")
+    assert "_reply_digest" not in str(sess.history[1].to_dict()) and sess.history[1].to_dict() == {"role": "assistant", "content": REPLY, "metadata": {"phase": "game"}}
+
+
+@pytest.mark.parametrize("with_game_row", [True, False])
+def test_the_digests_cover_exactly_the_rows_the_narrators_prompt_gets(with_game_row):
+    """Parity with `get_context_messages` on a mixed history: casting, slash, an unstamped pre-game row, an earlier season, a live season, and a save with no live row at all."""
+    from core.models import ChatMessage, Session
+    from src.one_check_rules.repeat_reply import reply_digest
+    from src.one_check_turn import session_reply_digests
+
+    def row(role, text, **md):
+        return ChatMessage(role=role, content=text, metadata=md or None)
+    texts = [f"{k} beat, the kitchen goes quiet while the rain keeps tapping the glass over and over." for k in ("old", "cast", "slash", "unstamped", "live", "late", "tool")]
+    hist = [row("assistant", texts[0]), row("user", "go", season_start=True), row("assistant", texts[1], phase="casting"), row("assistant", texts[2], source="slash"),
+            row("assistant", texts[3])]
+    if with_game_row:
+        hist += [row("user", "play", phase="game"), row("assistant", texts[4], phase="game")]
+    else:
+        hist += [row("assistant", texts[4])]
+    hist += [row("assistant", None, tool_calls=[]), row("assistant", texts[5], **({"phase": "game"} if with_game_row else {})), row("tool", texts[6])]
+    sess = Session(id="s1765p", name="n", endpoint_url="http://x", model="m", history=hist)
+    prompt = sess.get_context_messages(exclude_phases={"casting"}, exclude_pre_game=True, current_season_only=True)
+    want = {reply_digest(m["content"]) for m in prompt if m["role"] == "assistant"} - {None}
+    assert session_reply_digests(sess) == frozenset(want)
+    assert reply_digest(texts[0]) not in want and reply_digest(texts[1]) not in want and reply_digest(texts[2]) not in want and reply_digest(texts[6]) not in want
+    assert reply_digest(texts[4]) in want and reply_digest(texts[5]) in want and (reply_digest(texts[3]) in want) == (not with_game_row)
