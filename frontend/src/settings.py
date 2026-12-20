@@ -721,6 +721,17 @@ def prose_toolless_enabled() -> bool:
     return world_first_enabled() and reading_call_enabled()
 
 
+def card_turn_toolless_enabled() -> bool:
+    """ORW-1491 (the first cut of the prompt-size work): a turn a card owns (an open player decision, no message for the reading to read) sends the storyteller without the tools the reading would own: they are 22 of the 43 tools and
+    about 10k tokens on those calls, and the card, not the storyteller, moves the game there. ON by default; ``ORWELL_CARD_TURN_TOOLLESS=0`` is the rollback (read per call), and ``ORWELL_FLAGS_OFF=1`` forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    raw = os.getenv("ORWELL_CARD_TURN_TOOLLESS")
+    if raw is not None and raw.strip().lower() in _GAME_BUILD_FALSEY:
+        return False
+    return prose_toolless_enabled()
+
+
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
 _FELT_MINUTES_SENTENCE = re.compile(r"Always set `feltMinutes` [^.]*\. ")  # the one prose sentence that asks for it
 
