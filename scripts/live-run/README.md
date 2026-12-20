@@ -160,7 +160,8 @@ A run PASSES when every FAIL check holds. WARN checks are listed in the report a
 | N7, N8 | The Nightfall card lists who is awake; the Whereabouts card shows no sleeper with the player. A missing card is recorded as `N7-widget-missing[<moment>]` / `N8-widget-missing[<moment>]` (for example `N7-widget-missing[morning]`) | FAIL / WARN when the card is missing |
 | W2, W3, W10 | Only with `RIG_CROSSOVER=1`: a Week recap card after the bed, the HOH next in the afternoon, the bubble header shows the new week | FAIL |
 | X0 | Only with `RIG_CROSSOVER=1`: eviction night is reached and Week 2 begins with no HOH | FAIL |
-| T1c, T2b | A settled reply's bubble has its footer (T1c); a player request gets a scene, not a thin answer (T2b) | WARN |
+| T1c, T2b | A settled reply's bubble has its footer (T1c); a player request gets a scene, not a thin answer (T2b-thin-reply, WARN) | WARN |
+| T2b-repeat-reply | No turn's reply equals an earlier turn's (a short hash of each turn's visible reply is recorded as `reply_hash`; names and text never in the detail; replies under 40 characters and card turns are not judged) | FAIL |
 
 ## Deliberately not covered yet
 
