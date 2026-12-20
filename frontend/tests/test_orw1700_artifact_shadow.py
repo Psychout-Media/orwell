@@ -58,6 +58,19 @@ if route == "reltgz" and os.path.exists(os.path.join(d, "reltgz.after")):   # OR
     if n <= int(open(os.path.join(d, "reltgz.after")).read()):
         open(os.path.join(d, "reltgz.late"), "w").write("")
         route = "reltgz404"
+_n = os.path.join(d, route + ".n")   # ORW-1700: a route may answer its Nth call differently: <route>.<N>.body and/or <route>.<N>.code (a state read that fails once, a run not yet listed)
+_k = int(open(_n).read()) + 1 if os.path.exists(_n) else 1
+open(_n, "w").write(str(_k))
+_seq = os.path.join(d, "%s.%d" % (route, _k))
+if os.path.exists(_seq + ".body") or os.path.exists(_seq + ".code"):
+    code = open(_seq + ".code").read().strip() if os.path.exists(_seq + ".code") else "200"
+    body = open(_seq + ".body", "rb").read() if os.path.exists(_seq + ".body") else b"{}"
+    if out:
+        open(out, "wb").write(body)
+    else:
+        sys.stdout.buffer.write(body)
+    sys.stdout.write(fmt.replace("%{http_code}", code))
+    sys.exit(0)
 if os.path.exists(os.path.join(d, route + ".timeout")):
     sys.exit(28)
 code = (open(os.path.join(d, route + ".code")).read().strip() if os.path.exists(os.path.join(d, route + ".code"))
@@ -203,6 +216,7 @@ class Rig:
         full = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.root), "LANG": "C.UTF-8", "CURL_LOG": str(self.curl_log),
                 "FAKE_API": str(self.api), "ORWELL_CI_API": "https://api.example.invalid", "ORWELL_CI_REPO": "owner/repo",
                 "GIT_TOKEN": TOKEN, "ORWELL_ARTIFACT_STATE_DIR": str(self.state), "ORWELL_UPDATE_LOWPRIO": "0",
+                "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "0",   # a test that never serves the CI state must not sit out the real 60 s grace
                 "GIT_CONFIG_GLOBAL": "/dev/null"}
         full.update(env or {})
         script = (f"set -euo pipefail; APP_DIR='{self.app}'; PLAY_DIR='{web}'; PLAY_DIST='{web}/dist'; PLAY_NEXT='{web}/dist.next'; "
