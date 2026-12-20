@@ -283,6 +283,8 @@ def public_fact(fact_kind: str, engine_fact: Optional[dict]) -> dict:
         v = _public_value((engine_fact or {}).get(k))
         if v not in (None, "", []):
             out[k] = v
+        elif k == "present" and v == [] and isinstance((engine_fact or {}).get(k), (list, tuple)) and not (engine_fact or {}).get(k):
+            out[k] = []  # ORW-1737: an empty room is a fact the correction can state
     return out
 
 
@@ -382,7 +384,10 @@ def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> 
 def public_fact_all(f: dict) -> dict:
     """Value hygiene for a whole projection (same rules as `public_fact`, over every whitelisted key of every class)."""
     allowed = {k for ks in WHITELIST.values() for k in ks}
-    return {k: v for k, v in ((k, _public_value(v)) for k, v in f.items() if k in allowed) if v not in (None, "", [])}
+    out = {k: v for k, v in ((k, _public_value(v)) for k, v in f.items() if k in allowed) if v not in (None, "", [])}
+    if isinstance(f.get("present"), (list, tuple)) and not f["present"]:
+        out["present"] = []  # ORW-1731/1737: nobody else awake here is a FACT (the plain line says it, the presence correction names it), not a missing list
+    return out
 
 
 def _join(v: Any) -> str:
@@ -434,6 +439,8 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         return _content_free(n, announced=fact_kind != "outcome")
     if fact_kind == "presence" and "present" in f:
         who = f"{subject} is not here. " if subject else ""
+        if not f["present"]:
+            return who + "nobody else is awake here with the player."
         return who + f"the only people here with the player are {_join(f['present'])}."
     if fact_kind == "asleep" and "asleep_here" in f:
         return f"{_join(f['asleep_here'])} {'is' if len(f['asleep_here']) == 1 else 'are'} asleep here and cannot speak or act."
@@ -607,7 +614,7 @@ def plain_line(facts: Optional[dict], game_mode: Any = "game") -> Optional[str]:
     names = _names(f.get("present")) if "present" in f else None
     if names is not None:
         if not names:
-            parts.append("Nobody else is here with you right now.")
+            parts.append("Nobody else is awake here with you right now.")
         else:
             parts.append(f"{_join(names[:_MAX_LIST_ITEMS])} {'is the only one' if len(names) == 1 else 'are the only ones'} here with you right now.")
     pod = f.get("part_of_day")
