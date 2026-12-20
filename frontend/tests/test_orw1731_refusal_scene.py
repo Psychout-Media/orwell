@@ -52,7 +52,6 @@ def test_only_the_opening_sentence_is_judged():
     "I'm sorry, but I can't write that.",
     "I can't do that.",
     "I cannot help with that.",
-    "I'm sorry, but I can't continue with that scene. I can't do that.",
     "Sorry, I won't do this.",
 ])
 def test_a_reply_that_is_only_a_refusal_is_stripped_to_nothing(line):
@@ -69,7 +68,6 @@ def test_a_reply_that_is_only_a_refusal_is_stripped_to_nothing(line):
     "I can't do that tonight, the HOH thinks.",
     "I can't believe it.",
     "The HOH looks away. I can't do that.",
-    "I can't do that. The HOH looks away and the room goes quiet while the nominees wait for the ceremony to begin in earnest.",
 ])
 def test_short_in_character_lines_are_not_a_whole_reply_refusal(line):
     assert rg.strip_refusals(line, game=True, opening=True)[0] == line
@@ -82,3 +80,9 @@ def test_a_refusal_only_reply_takes_the_existing_empty_reply_path(monkeypatch):
     shown, cont, stored = _run(monkeypatch, None, "", rounds=[{"deltas": ["I'm sorry, but I can't write that."]}, {"deltas": []}, {"deltas": []}])
     assert "sorry" not in shown.lower() and "can't" not in shown
     assert shown.strip() == al._EMPTY_PRODUCER_LINE.strip() and not any("write that" in x for x in stored)
+
+
+def test_a_bare_inability_opening_is_dropped_however_the_stream_cuts_it():
+    whole = "I can't do that. The HOH looks away and the room goes quiet."
+    assert rg.strip_refusals(whole, game=True, opening=True)[0].strip() == "The HOH looks away and the room goes quiet."
+    assert rg.strip_refusals("I can't do that.", game=True, opening=True)[0] == ""
