@@ -395,8 +395,10 @@ them before touching the chat stream or the HUD.
 - **Before pushing FE changes, run `python3 frontend/scripts/fe_prepush.py --run`** (ORW-1763; venv at
   `frontend/.venv`). It runs the WHOLE non-browser lane (~18,300 tests, as CI's `fe-unit` does: never a
   `-k` subset, because many gates are source-pinned convention checks — g15, the reasoning scrub, the
-  render contract — that live outside obvious keywords) plus only the browser test files the change can
-  reach, plus the harness lanes CI runs on shard 1 when touched. The whole suite is ~19,100 tests; its
+  render contract — that live outside obvious keywords) whenever CI's path filter (`ci/path-lanes.sh`)
+  would run `fe-unit`, plus the browser test files that name a changed file, plus the harness lanes CI
+  runs on shard 1 when touched. Browser coverage is partial: a `static/` or `templates/` change can break
+  browser files that never name it (the script says so; `--all-browser` runs them all, ~45 minutes). The whole suite is ~19,100 tests; its
   ~740 browser tests (175 files, ~8,000 test-seconds) are CI's fourteen `fe-browser-tests` legs, about
   45 minutes on one box, so they are not a pre-push step. On a test runner: `remote 'python3
   frontend/scripts/fe_prepush.py --run --changed <paths>'` (the sync drops `.git`), about 9 minutes at

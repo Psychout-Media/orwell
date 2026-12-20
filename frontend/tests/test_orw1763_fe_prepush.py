@@ -27,16 +27,67 @@ def _flat(step):
     return " ".join(step)
 
 
+YES = lambda changed: True   # noqa: E731  stand-ins for CI's path filter, so the selection tests do not depend on it
+NO = lambda changed: False   # noqa: E731
+
+
 def test_no_front_end_change_runs_nothing():
-    p = P.plan(["src/engine/liveSeason.ts"], 8)
-    assert p["steps"] == [] and p["browser"] == []
+    p = P.plan(["LICENSE", "README.md"], 8)
+    assert p["steps"] == [] and p["browser"] == [] and not p["frontend"]
+
+
+def test_the_lane_decision_is_ci_path_filter_not_the_frontend_folder():
+    """CI's fe-unit also runs for the engine files, deploy scripts and harness scripts the FE tests read (ci/path-lanes.sh); the plan asks that script."""
+    assert P.ci_frontend_lane(["frontend/app.py"]) is True
+    assert P.ci_frontend_lane(["src/engine/momentPrompts.ts"]) is True
+    assert P.ci_frontend_lane(["deploy/orwell-backup.sh"]) is True
+    assert P.ci_frontend_lane(["LICENSE"]) is False and P.ci_frontend_lane([]) is False
+    p = P.plan(["deploy/orwell-backup.sh"], 8)
+    assert p["frontend"] and "not browser" in _flat(p["steps"][0])
+
+
+def test_an_unrunnable_path_filter_runs_the_lane(monkeypatch):
+    monkeypatch.setattr(P, "ROOT", "/nonexistent-root-for-the-test")
+    assert P.ci_frontend_lane(["LICENSE"]) is True
+
+
+def test_a_git_error_is_never_an_empty_change(monkeypatch, capsys):
+    def boom(base):
+        raise P.GitError("git merge-base failed")
+    monkeypatch.setattr(P, "changed_files", boom)
+    assert P.main(["--base", "no-such-ref"]) == 2
+    assert "nothing is claimed green" in capsys.readouterr().out
+    assert P.main(["--changed", "frontend/app.py"]) == 0   # an explicit list never asks git
+
+
+def test_a_changed_shared_helper_or_conftest_picks_the_browser_files_that_use_it(monkeypatch):
+    fake = {"test_role_a_browser.py": "sync_playwright\nfrom _role_turn_driver import drive\n",
+            "test_role_b_browser.py": "sync_playwright  # no helper\n"}
+    monkeypatch.setattr(P, "browser_files", lambda: fake)
+    assert P.plan(["frontend/tests/_role_turn_driver.py"], 8, lane=YES)["browser"] == ["test_role_a_browser.py"]
+    assert P.plan(["frontend/tests/conftest.py"], 8, lane=YES)["browser"] == sorted(fake)
+    assert P.plan(["frontend/app.py"], 8, all_browser=True, lane=YES)["browser"] == sorted(fake)
+
+
+def test_a_page_change_is_flagged_as_partial_browser_coverage(monkeypatch, capsys):
+    monkeypatch.setattr(P, "browser_files", lambda: {"test_role_a_browser.py": "sync_playwright", "test_role_b_browser.py": "sync_playwright"})
+    assert P.plan(["frontend/static/js/roleWidget.js"], 8, lane=YES)["uiChanged"]
+    assert not P.plan(["frontend/src/role_module.py"], 8, lane=YES)["uiChanged"]
+    P.main(["--changed", "frontend/static/js/roleWidget.js"])
+    assert "--all-browser" in capsys.readouterr().out
+
+
+def test_steps_run_under_the_interpreter_that_runs_the_script():
+    import sys
+    for step in P.plan(["frontend/app.py", "scripts/live-run/l3_read.py"], 8, lane=YES)["steps"]:
+        assert step[0] == sys.executable
 
 
 def test_any_front_end_change_runs_the_whole_non_browser_lane_never_a_subset():
     p = P.plan(["frontend/src/orwell_accuracy_report.py"], 8)
     first = p["steps"][0]
     assert first[first.index("pytest") + 1] == "tests/" and "not browser" in first and "-n" in first and first[first.index("-n") + 1] == "8"
-    assert all(a.startswith("-") or a in ("tests/", "not browser", "8", "no:cacheprovider", "python3", "pytest") for a in first[2:])
+    assert all(a.startswith("-") or a in ("tests/", "not browser", "8", "no:cacheprovider", "pytest") for a in first[1:])
 
 
 def test_a_changed_browser_test_and_the_browser_tests_naming_a_changed_file_are_picked(monkeypatch):
@@ -44,23 +95,23 @@ def test_a_changed_browser_test_and_the_browser_tests_naming_a_changed_file_are_
             "test_role_b_browser.py": "sync_playwright  # static/js/orwellPanel.js is driven here\n",
             "test_role_c_browser.py": "sync_playwright  # nothing changed here\n"}
     monkeypatch.setattr(P, "browser_files", lambda: fake)
-    p = P.plan(["frontend/src/orwell_widget.py", "frontend/static/js/orwellPanel.js"], 8)
+    p = P.plan(["frontend/src/orwell_widget.py", "frontend/static/js/orwellPanel.js"], 8, lane=YES)
     assert p["browser"] == ["test_role_a_browser.py", "test_role_b_browser.py"]
     br = p["steps"][1]
     assert "tests/test_role_a_browser.py" in br and br[br.index("-n") + 1] == "3" and "loadgroup" in br and "--reruns" in br
-    p = P.plan(["frontend/tests/test_role_c_browser.py"], 8)
+    p = P.plan(["frontend/tests/test_role_c_browser.py"], 8, lane=YES)
     assert p["browser"] == ["test_role_c_browser.py"]
 
 
 def test_a_short_file_name_does_not_pull_in_every_browser_file(monkeypatch):
     monkeypatch.setattr(P, "browser_files", lambda: {"test_role_a_browser.py": "sync_playwright app ui"})
-    assert P._needles("frontend/ui.py") == ["ui.py"] and P.plan(["frontend/ui.py"], 8)["browser"] == []
+    assert P._needles("frontend/ui.py") == ["ui.py"] and P.plan(["frontend/ui.py"], 8, lane=YES)["browser"] == []
 
 
 def test_the_harness_lanes_ci_runs_on_shard_one_run_when_touched():
-    p = P.plan(["scripts/live-run/l3_read.py"], 8)
+    p = P.plan(["scripts/live-run/l3_read.py"], 8, lane=NO)
     assert p["harness"] == ["../scripts/live-run"] and not p["frontend"] and len(p["steps"]) == 1
-    p = P.plan(["frontend/gateway/server.py"], 8)
+    p = P.plan(["frontend/gateway/server.py"], 8, lane=YES)
     assert "gateway/tests" in p["harness"]
 
 
@@ -94,7 +145,7 @@ def test_temp_files_go_to_shm_only_with_room(monkeypatch, tmp_path):
 
 
 def test_changed_paths_can_be_given_where_there_is_no_git(capsys):
-    assert P.main(["--changed", "src/engine/liveSeason.ts"]) == 0
-    assert "no front-end change" in capsys.readouterr().out
+    assert P.main(["--changed", "LICENSE"]) == 0
+    assert "nothing to run" in capsys.readouterr().out
     assert P.main(["--changed", "frontend/app.py"]) == 0
     assert "not browser" in capsys.readouterr().out

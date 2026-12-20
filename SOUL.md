@@ -79,7 +79,7 @@ many parallel agents, not typing every edit myself.
    touching your branch. Benign "cancelled" upstream jobs from supersede-pushes look like failures
    but aren't.
 6. **Run the WHOLE non-browser FE lane before pushing FE changes**: `python3
-   frontend/scripts/fe_prepush.py --run` (ORW-1763) runs it plus the browser files the change reaches,
+   frontend/scripts/fe_prepush.py --run` (ORW-1763) runs it plus the browser files that name the change,
    in about 9 minutes on a runner. Many gates are source-pinned convention checks (g15 dispatcher,
    reasoning-scrub, render contract) outside obvious keywords; a `-k` subset passes green while the
    real gate fails. The whole browser lane is CI's fourteen legs, not a pre-push step.
