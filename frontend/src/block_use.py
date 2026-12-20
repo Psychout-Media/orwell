@@ -30,6 +30,7 @@ USE_RUN = 4
 _WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
 _LOCK = threading.Lock()
 _SERVED: Dict[str, Dict[str, List[str]]] = {}
+_MAX_SERVED = 256   # live (user, session) turns waiting for their post-turn count; far above the concurrent turns of one front end
 
 
 def _key(user, session_id=None) -> str:
@@ -77,16 +78,33 @@ _THREAD = re.compile(r"^a (promise) you owe (.+?):|^a (deal) with (.+?):")
 _THREAD_WORDS = {"promise": ("promise", "promised", "owe", "owed"), "deal": ("deal", "arrangement", "agreement", "pact", "bargain")}
 
 
-def _payload(item: str) -> str:
-    """The part of an item a reply would actually use: the quoted words of an OPEN BETWEEN line (not its "you heard <Name> say (kind)" frame), the
-    statement of a "<Name>: ..." CANON line. The engine's frame is shared with any reply that merely names the person, so it is never matched."""
-    q = [a or b for a, b in _QUOTED.findall(item or "")]
-    if q:
-        return " ".join(q)
-    m = _LEAD.match(item or "")
+def _fragments(item: str, block: Optional[str]) -> List[str]:
+    """The parts of an item a reply would actually use, each matched on its own (a run never spans two quotes):
+    OPEN BETWEEN: the said text, its first quote (not the "you heard <Name> say (kind)" frame, not a status note in a later quote);
+    ALREADY USED: each quoted shape it lists;
+    CANON: the statement of a "<Name>: ..." biography line, or the whole room detail;
+    anything else: the whole item."""
+    item = item or ""
+    q = [a or b for a, b in _QUOTED.findall(item)]
+    if block == "open" and q:
+        return q[:1]
+    if block == "used" and q:
+        return q
+    m = _LEAD.match(item) if block == "canon" else None
     if m and len(m.group(1).split()) <= 4:
-        return m.group(2)
-    return item or ""
+        return [m.group(2)]
+    return [item]
+
+
+def _fragment_used(frag: str, reply_words: List[str], have: set, run: int) -> bool:
+    """A fragment of `run` words or more: one of its runs is in the reply. A shorter one: all of it, in order, is in the reply."""
+    w = _words(frag)
+    if not w:
+        return False
+    if len(w) >= run:
+        return bool(_runs(w, run) & have)
+    n = len(w)
+    return any(reply_words[i:i + n] == w for i in range(len(reply_words) - n + 1))
 
 
 def _thread_used(item: str, reply_lower: str, reply_words: set) -> bool:
@@ -97,7 +115,7 @@ def _thread_used(item: str, reply_lower: str, reply_words: set) -> bool:
         return False
     kind = m.group(1) or m.group(3)
     who = (m.group(2) or m.group(4) or "").lower()
-    names = [w for w in _WORD.findall(who) if len(w) >= 3]
+    names = [w for w in _WORD.findall(who) if len(w) >= 2]   # first names can be two letters, and the narrator uses first names
     return bool(names) and any(n in reply_words for n in names) and any(k in reply_words for k in _THREAD_WORDS[kind])
 
 
@@ -107,15 +125,13 @@ def _runs(words: List[str], n: int) -> set:
 
 def items_used(items: List[str], reply: str, run: int = USE_RUN, block: Optional[str] = None) -> int:
     """How many items the reply used. OPEN THREADS (`block="threads"`): the counterpart and the kind of tie are named. Every other block: the item's
-    payload (`_payload`) shares `run` consecutive words with the reply (first and second person compare as one word)."""
+    fragments (`_fragments`) shares `run` consecutive words with the reply (a shorter fragment: all of it) (first and second person compare as one word)."""
     words = _words(reply)
     if block == "threads":
         ws = set(words)
         return sum(1 for it in items if _thread_used(it, (reply or "").lower(), ws))
     have = _runs(words, run)
-    if not have:
-        return 0
-    return sum(1 for it in items if _runs(_words(_payload(it)), run) & have)
+    return sum(1 for it in items if any(_fragment_used(f, words, have, run) for f in _fragments(it, block)))
 
 
 def note_served(user, text: Optional[str], *, reset: bool = False, session_id=None) -> None:
@@ -127,10 +143,11 @@ def note_served(user, text: Optional[str], *, reset: bool = False, session_id=No
             cur = {} if reset else _SERVED.get(k, {})
             for bid, items in found.items():
                 cur.setdefault(bid, []).extend(items)
+            _SERVED.pop(k, None)   # re-inserted last, so the oldest entry is first
             if cur:
                 _SERVED[k] = cur
-            else:
-                _SERVED.pop(k, None)
+                while len(_SERVED) > _MAX_SERVED:   # a session whose turn never reached the post-turn check must not stay forever
+                    _SERVED.pop(next(iter(_SERVED)))
     except Exception:  # noqa: BLE001 - failsoft-ok: a measurement must never touch the turn
         pass
 
