@@ -70,6 +70,8 @@ def cast_stage(progress: Optional[dict]) -> Optional[dict]:
     total = int(progress.get("total") or 0)
     r = progress.get("readiness")  # ORW-1205: the first pending move-in stage, with its own counts
     if phase == "ready" and not (isinstance(r, dict) and r.get("stage") in ("world", "persona", "habits")):
+        if progress.get("photosOff"):  # ORW-1770: photos are off by configuration; done, with no photo count claimed
+            return stage_event("cast", "faces", state="done")
         return stage_event("cast", "faces", n=total, of=total, state="done") if total else stage_event("cast", "faces", state="done")
     if phase in (None, "none") or total <= 0:
         return None
