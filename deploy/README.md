@@ -451,6 +451,18 @@ builds exactly as before. A commit whose release is not there YET is waited for 
 turns the whole fetch off; `ORWELL_ARTIFACT_TIMEOUT` (default 180 s per download); `ORWELL_ARTIFACT_STATE_DIR` (default `/var/lib/orwell`, where the last verified commit is
 recorded: an artifact that FAILS verification raises an alert only on a box that has verified one before). `ORWELL_UPDATE_LOWPRIO=0` (ORW-1475) runs the update's heavy steps at normal priority.
 
+**Who made the release asset (ORW-1728).** The checks above prove the download is intact and is for this commit; they do not prove who built it (anyone who can
+edit a release could replace the tarball, its checksum file and a consistent manifest together). So before a release asset is used, the updater makes two public
+reads with no token, each with a hard limit (`ORWELL_ARTIFACT_PROVENANCE_TIMEOUT`, default 10 s, at most 60; 5 s to connect): the release's record must show the
+asset uploaded by the CI bot (`github-actions[bot]`) with the digest that was downloaded, and GitHub must hold a build-provenance attestation for that digest stating
+that `.github/workflows/ci.yml` on `refs/heads/main` of this repository built it at this commit, with a certificate naming the same workflow and commit. CI
+publishes the release only after the attest job has succeeded, so the attestation is there first. **Limit:** this checks what the attestation bundle *claims*; it
+does not verify its Sigstore signature chain (that needs a verifier on the box, which is not installed: a separate decision for the owner). It stops a tarball
+swapped by hand; it does not stop a forged bundle. A provenance failure logs `not used (provenance <code>)` (`prov-uploader-not-ci`, `prov-asset-digest-mismatch`,
+`prov-asset-missing`, `prov-no-attestation`, `prov-subject-mismatch`, `prov-workflow-mismatch`, `prov-commit-mismatch`, `prov-cert-mismatch`) and alerts like a bad
+checksum; an API that cannot answer (`prov-timeout`, `prov-rate-limited`, `prov-api-error`, `prov-release-unreadable`, `prov-attestation-unreadable`) logs the
+same line with no alert. Either way the box builds exactly as before; the update is never blocked or skipped. `ORWELL_ARTIFACT_PROVENANCE=0` skips the two reads.
+
 **The gap update (ORW-1475).** `orwell-update.sh --gap` (or `ORWELL_UPDATE_GAP=1`, forwarded over the
 host bridge) drops the "quiet for N minutes" wait. In a running game the swap goes in the gap between
 turns at once: new turns are held, the turn in flight finishes, the services restart, the new build

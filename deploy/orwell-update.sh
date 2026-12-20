@@ -1192,6 +1192,65 @@ elif mode == "wait":
     if b.get("conclusion") != "success":
         sys.exit(1)
     sys.exit(1 if pub is not None and pub.get("status") == "completed" else 0)
+elif mode == "provrel":
+    # ORW-1728: the release that serves the tarball, read with NO token. Its asset of this name must have been uploaded by the CI bot (a hand
+    # upload by anyone who can edit releases shows their own login), and the digest GitHub records for it must be the one downloaded.
+    # Exit 0 ok; 2 + a code: a provenance failure; 3 + a code: the answer is unreadable (no judgement made).
+    name, hexd = args
+    try:
+        rel = json.load(sys.stdin)
+    except Exception:
+        print("prov-release-unreadable"); sys.exit(3)
+    assets = [a for a in (rel.get("assets") or []) if isinstance(a, dict) and a.get("name") == name] if isinstance(rel, dict) else []
+    if len(assets) != 1:
+        bad("prov-asset-missing")
+    a = assets[0]
+    up = a.get("uploader") or {}
+    if up.get("login") != "github-actions[bot]" or up.get("type") != "Bot":
+        bad("prov-uploader-not-ci")
+    if a.get("digest") is not None and a.get("digest") != "sha256:" + hexd:
+        bad("prov-asset-digest-mismatch")
+elif mode == "provatt":
+    # ORW-1728: the build-provenance attestations GitHub holds for this digest, read with NO token. One must state that the repository
+    # .github/workflows/ci.yml, on refs/heads/main, at the target commit, built exactly this tarball, and its signing certificate must name the
+    # same workflow and commit. LIMIT (stated in deploy/README.md): this checks what the bundle CLAIMS; it does not verify the Sigstore
+    # signature chain (no verifier on the box). It stops a tarball swapped by hand; it does not stop a forged bundle.
+    import base64
+    name, hexd, sha, repo = args
+    try:
+        atts = json.load(sys.stdin).get("attestations")
+    except Exception:
+        print("prov-attestation-unreadable"); sys.exit(3)
+    if not isinstance(atts, list) or not atts:
+        bad("prov-no-attestation")
+    url = "https://github.com/" + repo
+    wf = url + "/.github/workflows/ci.yml@refs/heads/main"
+    worst = "prov-subject-mismatch"
+    for at in atts:
+        try:
+            b = at["bundle"]
+            st = json.loads(base64.b64decode(b["dsseEnvelope"]["payload"]))
+            subj = st.get("subject") or []
+            if st.get("predicateType") != "https://slsa.dev/provenance/v1" or not any(
+                    s.get("name") == name and (s.get("digest") or {}).get("sha256") == hexd for s in subj):
+                continue
+            bd = (st.get("predicate") or {}).get("buildDefinition") or {}
+            w = (bd.get("externalParameters") or {}).get("workflow") or {}
+            if (w.get("repository"), w.get("path"), w.get("ref")) != (url, ".github/workflows/ci.yml", "refs/heads/main"):
+                worst = "prov-workflow-mismatch"; continue
+            if not any((d.get("digest") or {}).get("gitCommit") == sha for d in (bd.get("resolvedDependencies") or [])):
+                worst = "prov-commit-mismatch"; continue
+            vm = b.get("verificationMaterial") or {}
+            raw = (vm.get("certificate") or {}).get("rawBytes") or (((vm.get("x509CertificateChain") or {}).get("certificates") or [{}])[0]).get("rawBytes")
+            der = base64.b64decode(raw or "")
+            if wf.encode() not in der or sha.encode() not in der:
+                worst = "prov-cert-mismatch"; continue
+            sys.exit(0)
+        except SystemExit:
+            raise
+        except Exception:
+            continue
+    bad(worst)
 elif mode == "tgz":
     # ORW-1700: the release-asset form: the tarball and its .sha256 file, downloaded as they are (no zip around them).
     tp, sp, want = args
@@ -1347,11 +1406,46 @@ build_artifact_fetch_release() {
   if [[ $rc -ne 0 || "$code" != 200 ]]; then build_artifact_not_used "the release has no checksum file (HTTP ${code:-none}, curl ${rc})"; return 0; fi
   why="$(lowprio python3 -I -c "$_ART_PY" tgz "${ART_TMP}/pkg/${name}" "${ART_TMP}/pkg/${name}.sha256" "$ART_SHA" 2>/dev/null)" \
     || { build_artifact_not_used "${why:-the release download is unreadable}" 1; return 0; }
+  rc=0; why="$(_art_provenance "$name" "$(_fp_sum < "${ART_TMP}/pkg/${name}")" "$repo")" || rc=$?
+  if [[ $rc -eq 2 ]]; then build_artifact_not_used "provenance ${why}" 1; return 0; fi
+  if [[ $rc -ne 0 ]]; then build_artifact_not_used "provenance ${why:-prov-api-error}"; return 0; fi
   lowprio tar -xzf "${ART_TMP}/pkg/${name}" --no-same-owner --no-same-permissions -C "${ART_TMP}/x" 2>/dev/null \
     || { build_artifact_not_used "the tarball does not unpack" 1; return 0; }
   why="$(lowprio python3 -I -c "$_ART_PY" files "${ART_TMP}/x" "$ART_SHA" 2>/dev/null)" \
     || { build_artifact_not_used "${why:-the manifest cannot be checked}" 1; return 0; }
   ART_DIR="${ART_TMP}/x"
+  return 0
+}
+# ORW-1728: who made the release asset. Two public reads with NO token (the repository is public), each with a hard short limit
+# (ORWELL_ARTIFACT_PROVENANCE_TIMEOUT, default 10 s; 5 s to connect), so the live-game guard and the artifact wait are not stretched: the
+# release's asset must be uploaded by the CI bot with the downloaded digest, and an attestation for that digest must state that ci.yml on
+# main at this commit built it (provatt in _ART_PY). Returns 0 when both hold; else prints one code and returns 2 (a provenance failure:
+# the caller alerts as for a bad checksum) or 3 (an API error, timeout, rate limit or unreadable answer: no judgement, no alert). Either
+# way the caller builds on the box exactly as when there is no artifact. LIMIT: claims only, no Sigstore signature-chain check (see
+# deploy/README.md). ORWELL_ARTIFACT_PROVENANCE=0 skips it (the ORW-1700 checks alone).
+_art_api_public() {   # $1 url · $2 output file. Prints the HTTP code.
+  local t="${ORWELL_ARTIFACT_PROVENANCE_TIMEOUT:-10}"
+  [[ "$t" =~ ^[0-9]+$ && "$t" -ge 1 && "$t" -le 60 ]] || t=10
+  curl -sS -L --connect-timeout 5 --max-time "$t" --max-filesize 4194304 -o "$2" -w '%{http_code}' \
+    -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$1" 2>/dev/null
+}
+_art_provenance() {   # $1 the tarball's file name · $2 its sha256 (hex) · $3 the repository (owner/name)
+  local api code rc=0 out why
+  [[ "${ORWELL_ARTIFACT_PROVENANCE:-1}" != 0 ]] || return 0
+  api="${ORWELL_CI_API:-https://api.github.com}"
+  out="${ART_TMP}/prov.json"
+  code="$(_art_api_public "${api}/repos/${3}/releases/tags/build-${ART_SHA}" "$out")" || rc=$?
+  if [[ $rc -eq 28 ]]; then echo "prov-timeout"; return 3; fi
+  if [[ "$code" == 403 || "$code" == 429 ]]; then echo "prov-rate-limited"; return 3; fi
+  if [[ $rc -ne 0 || "$code" != 200 ]]; then echo "prov-api-error"; return 3; fi
+  why="$(python3 -I -c "$_ART_PY" provrel "$1" "$2" < "$out" 2>/dev/null)" || { rc=$?; echo "${why:-prov-release-unreadable}"; [[ $rc -eq 2 ]] && return 2; return 3; }
+  rc=0
+  code="$(_art_api_public "${api}/repos/${3}/attestations/sha256:${2}" "$out")" || rc=$?
+  if [[ $rc -eq 28 ]]; then echo "prov-timeout"; return 3; fi
+  if [[ "$code" == 403 || "$code" == 429 ]]; then echo "prov-rate-limited"; return 3; fi
+  if [[ $rc -eq 0 && "$code" == 404 ]]; then echo "prov-no-attestation"; return 2; fi
+  if [[ $rc -ne 0 || "$code" != 200 ]]; then echo "prov-api-error"; return 3; fi
+  why="$(python3 -I -c "$_ART_PY" provatt "$1" "$2" "$ART_SHA" "$3" < "$out" 2>/dev/null)" || { rc=$?; echo "${why:-prov-attestation-unreadable}"; [[ $rc -eq 2 ]] && return 2; return 3; }
   return 0
 }
 # Before the reset: find, download and verify the artifact of $1 (the target commit). Never fails; sets ART_DIR when verified.
