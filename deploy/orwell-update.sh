@@ -554,12 +554,25 @@ install_frontend_deps() {   # cwd = frontend/
 # ORW-1459 — the CI gate. ci_gate_state <sha> prints green | running | failed:<conclusion> | none | unknown:<why>. Only `green` (the newest
 # `ci-gate` check run on that commit completed with conclusion success) lets a commit deploy; every other word, including an API error or
 # a token that may not read checks (HTTP 403/404), means NOT green. The token goes to curl on stdin (never argv, never printed).
+# ORW-1700: one line per GitHub REST call, named by the phase that made it (API_PHASE), so the update log can say where the anonymous 60 an hour goes.
+# The file is named by the main shell's pid ($$ is the same inside $(...)), so the calls made in subshells count too.
+_api_note() {
+  [[ -z "${API_PHASE:-}" ]] || printf '%s\n' "$API_PHASE" >> "${TMPDIR:-/tmp}/orwell-api-calls.$$" 2>/dev/null || true
+}
+_api_calls_summary() {
+  local f="${TMPDIR:-/tmp}/orwell-api-calls.$$" p out=""
+  [[ -s "$f" ]] || { rm -f "$f"; return 0; }
+  for p in ci-gate wait provenance fallback; do out+="${out:+, }${p} $(grep -cx "$p" "$f" 2>/dev/null || true)"; done
+  echo "==> GitHub API calls this update: ${out}"
+  rm -f "$f"
+}
 ci_gate_api() {   # <path> -> the body on stdout; on any HTTP/network failure returns 1 and prints "ERR <what>" instead
   local tok="${GIT_TOKEN:-}" out rc code body anon=0
   [[ -n "$tok" ]] || tok="$(sed -n 's/^GIT_TOKEN=//p' "${APP_DIR}/data/.env" 2>/dev/null | tail -1)"
   [[ -n "$tok" ]] || anon=1          # no token: go anonymous at once (the repo is public)
   while :; do
     if [[ $anon -eq 1 ]]; then tok=""; fi
+    _api_note
     out="$( { [[ -z "$tok" ]] || printf 'header = "Authorization: Bearer %s"\n' "$tok"; } | curl -sS -K - --max-time 20 \
         -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -w '\n%{http_code}' \
         "${ORWELL_CI_API:-https://api.github.com}$1" 2>/dev/null)"; rc=$?
@@ -604,10 +617,12 @@ else:
 ci_gate_refuse() { UPDATE_REFUSED="refusing to update: $1"; echo "ERROR: ${UPDATE_REFUSED}" >&2; }
 ci_gate_pick() {
   local repo list sha st tip="" tip_st="" depth="${ORWELL_CI_GATE_DEPTH:-15}" seen=0
+  API_PHASE=ci-gate
   if [[ -n "${CI_GATE_PICKED:-}" ]]; then   # the early already-live check picked it; do not spend more API calls
     git -C "$APP_DIR" fetch --depth 1 origin "$CI_GATE_PICKED" || { echo "ERROR: cannot fetch the green commit ${CI_GATE_PICKED}" >&2; return 1; }
     TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"; [[ -n "$TARGET" ]]; return
   fi
+  rm -f "${TMPDIR:-/tmp}/orwell-api-calls.$$"   # this update's first count: never inherit a file a dead update with the same pid left
   repo="$(ci_gate_repo)"
   if list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
     list="$(printf '%s' "$list" | python3 -c 'import json,sys
@@ -1384,21 +1399,25 @@ _art_download_public() {   # $1 url · $2 output file
 # Returns 1 when the commit has no release (nothing printed: the caller tries the Actions artifact next), 0 when it dealt with it: ART_DIR set
 # when the tarball verified (its checksum file, plain files with safe names, MANIFEST.json for this commit, every file's sha256), else the one
 # "not used" line (an alert for a checksum or manifest failure on a box that verified before).
-# ORW-1700: is this commit's CI build or publish job still to finish (so a missing release asset is "not yet", not "never")? Three answers, never one "no" for any doubt: 0 = still to
-# come (the build is queued or running, or the publish has not finished), 1 = finished with no asset coming (a failed build, a finished publish), 2 = unknown (the CI API refused or failed, the run is
-# not listed yet: it is created seconds after the merge, and the anonymous API limit is 60 an hour). The wait goes on while it is 0, and for a bounded grace while it is 2 (an unknown answer used to end
-# the wait and send the updater to the Actions-zip fallback, which needs a token, while the build was still running).
+# ORW-1700: is this commit's CI build or publish job still to finish (so a missing release asset is "not yet", not "never")? Four answers, never one "no" for any doubt:
+#   0 = still to come (the build is queued or running, or the publish has not finished)
+#   1 = finished with no asset coming (a failed build, a finished publish)
+#   2 = unknown (the CI API refused or failed, the run is not listed yet: it is created seconds after the merge); the wait goes on for a bounded grace
+#   3 = the anonymous API limit (60 an hour) is spent: it says nothing about the build, so the wait keeps polling the free asset URL for its whole bound
+# The wait goes on while it is 0. An unknown answer used to end the wait and send the updater to the Actions-zip fallback, which needs a token, while the build was still running.
+# The first read comes only after ORWELL_ARTIFACT_FIRST_STATE_READ (120) seconds of 404, so a build that failed early is noticed then, not at once: the price of two fewer API calls per update.
 _art_build_state() {
   local repo body rid rc
   repo="$(ci_gate_repo)"
-  body="$(ci_gate_api "/repos/${repo}/actions/runs?head_sha=${ART_SHA}&event=push&per_page=100")" || return 2
+  body="$(ci_gate_api "/repos/${repo}/actions/runs?head_sha=${ART_SHA}&event=push&per_page=100")" || { [[ "$body" == *"rate limit is exhausted"* ]] && return 3; return 2; }
   rid="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" runid "$ART_SHA" 2>/dev/null)" && [[ "$rid" =~ ^[0-9]+$ ]] || return 2
-  body="$(ci_gate_api "/repos/${repo}/actions/runs/${rid}/jobs?filter=latest&per_page=100")" || return 2
+  body="$(ci_gate_api "/repos/${repo}/actions/runs/${rid}/jobs?filter=latest&per_page=100")" || { [[ "$body" == *"rate limit is exhausted"* ]] && return 3; return 2; }
   printf '%s' "$body" | python3 -I -c "$_ART_PY" wait 2>/dev/null; rc=$?   # wait: 0 still to come, 1 finished with no asset coming, anything else (2, a crash) unknown
   case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
 }
 build_artifact_fetch_release() {
   local repo base name code rc=0 why waited=0 max step announced=0
+  API_PHASE=wait
   max="${ORWELL_ARTIFACT_WAIT_SECONDS:-900}"; step="${ORWELL_ARTIFACT_POLL_SECONDS:-20}"
   [[ "$max" =~ ^[0-9]+$ ]] || max=900
   [[ "$step" =~ ^[0-9]+$ && "$step" -ge 1 ]] || step=20
@@ -1411,14 +1430,15 @@ build_artifact_fetch_release() {
   code="$(_art_download_public "${base}/${name}" "${ART_TMP}/pkg/${name}")" || rc=$?
   if [[ $rc -eq 28 ]]; then build_artifact_not_used "the release download timed out"; return 0; fi
   # The asset is polled every $step s; the CI state is read only every $recheck s (each read is two anonymous API calls) and carried between reads.
-  local recheck="${ORWELL_ARTIFACT_STATE_RECHECK:-60}" grace="${ORWELL_ARTIFACT_UNKNOWN_SECONDS:-60}" last=-1 unknown_since=-1 st=0
+  local recheck="${ORWELL_ARTIFACT_STATE_RECHECK:-60}" grace="${ORWELL_ARTIFACT_UNKNOWN_SECONDS:-60}" first="${ORWELL_ARTIFACT_FIRST_STATE_READ:-120}" last=-1 unknown_since=-1 st=0
+  [[ "$first" =~ ^[0-9]+$ ]] || first=120
   [[ "$recheck" =~ ^[0-9]+$ && "$recheck" -ge 1 ]] || recheck=60
   [[ "$grace" =~ ^[0-9]+$ ]] || grace=60
   while [[ $rc -eq 0 && "$code" == 404 && $waited -lt $max ]]; do
-    if [[ $last -lt 0 || $((waited - last)) -ge $recheck ]]; then
+    if [[ $waited -ge $first && ( $last -lt 0 || $((waited - last)) -ge $recheck ) ]]; then   # the asset URL is free: the CI state (API calls) is read only after $first s of 404
       st=0; _art_build_state || st=$?
       last=$waited
-      if [[ $st -eq 2 ]]; then [[ $unknown_since -ge 0 ]] || unknown_since=$waited; else unknown_since=-1; fi
+      if [[ $st -eq 2 ]]; then [[ $unknown_since -ge 0 ]] || unknown_since=$waited; else unknown_since=-1; fi   # 3 = the API limit is spent: it says nothing about the build, keep polling the free URL for the whole wait
     fi
     [[ $st -eq 1 ]] && break                                                  # the build is finished and no asset came: the Actions artifact is next
     [[ $st -eq 2 && $((waited - unknown_since)) -ge $grace ]] && break      # the state stayed unknown past the grace: stop waiting
@@ -1457,11 +1477,13 @@ build_artifact_fetch_release() {
 _art_api_public() {   # $1 url · $2 output file. Prints the HTTP code.
   local t="${ORWELL_ARTIFACT_PROVENANCE_TIMEOUT:-10}"
   [[ "$t" =~ ^[0-9]+$ && "$t" -ge 1 && "$t" -le 60 ]] || t=10
+  _api_note
   curl -sS -L --connect-timeout 5 --max-time "$t" --max-filesize 4194304 -o "$2" -w '%{http_code}' \
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$1" 2>/dev/null
 }
 _art_provenance() {   # $1 the tarball's file name · $2 its sha256 (hex) · $3 the repository (owner/name)
   local api code rc=0 out why
+  API_PHASE=provenance
   [[ "${ORWELL_ARTIFACT_PROVENANCE:-1}" != 0 ]] || return 0
   api="${ORWELL_CI_API:-https://api.github.com}"
   out="${ART_TMP}/prov.json"
@@ -1480,7 +1502,8 @@ _art_provenance() {   # $1 the tarball's file name · $2 its sha256 (hex) · $3 
   return 0
 }
 # Before the reset: find, download and verify the artifact of $1 (the target commit). Never fails; sets ART_DIR when verified.
-build_artifact_fetch() {
+build_artifact_fetch() { _build_artifact_fetch "$@"; _api_calls_summary; return 0; }
+_build_artifact_fetch() {
   local repo body id digest run code rc=0 zip out why
   ART_DIR=""; ART_TMP=""; ART_SHA="${1:-}"; ART_USE=0; ART_ENGINE_USED=0; ART_PLAY_USED=0
   if [[ "${ORWELL_UPDATE_ARTIFACT_SHADOW:-1}" == 0 ]]; then echo "==> build artifact: not used (the shadow check is off)"; return 0; fi
@@ -1489,6 +1512,7 @@ build_artifact_fetch() {
   repo="$(ci_gate_repo)"
   [[ -n "$repo" ]] || { build_artifact_not_used "no repository"; return 0; }
   if build_artifact_fetch_release; then return 0; fi
+  API_PHASE=fallback
   body="$(ci_gate_api "/repos/${repo}/actions/artifacts?name=orwell-build-${ART_SHA}&per_page=10")" \
     || { build_artifact_not_used "cannot list the artifacts: ${body#ERR }"; return 0; }
   out="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" pick "orwell-build-${ART_SHA}" "$ART_SHA" 2>/dev/null)" \
