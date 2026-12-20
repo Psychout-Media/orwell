@@ -45,6 +45,18 @@ kill "$WATCH" 2>/dev/null
 _kill_ours "$RUN/spend.pid" spend_guard
 python3 "$KIT/spend_guard.py" "$LLMIO" "$CAP" "$RUN" --once >/dev/null 2>&1   # a final spend.json
 (cd "$KIT" && python3 rig_stats.py "$LLMIO" "$RUN" >/dev/null 2>&1)
+# ORW-1274 (TC-0.15 criterion 3): have the still-running front end classify this week's shown replies (the same ops flag the admin page drops), then keep the result and the lines in the run folder so
+# l3_read can show the recorded share. Bounded: 300 replies at most (ORWELL_NEWFACTS_MAX_REPLIES), a utility-model call each, and it waits at most NF_WAIT seconds. RIG_NEWFACTS=0 skips it.
+NF_DIR="$WT/frontend/data/ops"
+if [ "${RIG_NEWFACTS:-1}" != 0 ] && [ -d "$WT/frontend/data" ]; then
+  mkdir -p "$NF_DIR"; rm -f "$NF_DIR/newfacts-result.json"; : > "$NF_DIR/newfacts-requested"
+  NF_WAIT=${RIG_NEWFACTS_WAIT:-600}; nf=0
+  while [ ! -s "$NF_DIR/newfacts-result.json" ] && [ "$nf" -lt "$NF_WAIT" ]; do sleep 5; nf=$((nf + 5)); done
+  [ -s "$NF_DIR/newfacts-result.json" ] && cp "$NF_DIR/newfacts-result.json" "$RUN/newfacts-result.json" 2>/dev/null
+  [ -f "$WT/frontend/data/ttfw.jsonl" ] && cp "$WT/frontend/data/ttfw.jsonl" "$RUN/ttfw.jsonl" 2>/dev/null   # the report finds newfacts.jsonl beside the timing file
+  [ -f "$WT/frontend/data/newfacts.jsonl" ] && cp "$WT/frontend/data/newfacts.jsonl" "$RUN/newfacts.jsonl" 2>/dev/null
+  [ -s "$RUN/newfacts-result.json" ] || echo "newfacts: no result after ${NF_WAIT}s" >> "$RUN/newfacts-missing.txt"
+fi
 # ORW-1737: the one-check capture and the call archive live in the slot's data dir, which the NEXT stage on this slot wipes: keep them in the run folder (the 13:00 week's capture was gone by the time it was read)
 for f in one-check-capture.jsonl llm-io.jsonl; do [ -f "$WT/frontend/data/$f" ] && cp "$WT/frontend/data/$f" "$RUN/$f" 2>/dev/null; done
 "$KIT/stop.sh" >/dev/null 2>&1

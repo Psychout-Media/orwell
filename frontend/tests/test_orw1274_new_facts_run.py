@@ -151,3 +151,11 @@ def test_the_ops_flag_is_consumed_and_the_result_written_without_game_text(tmp_p
 def test_the_watcher_is_started_by_the_app():
     here = os.path.dirname(os.path.dirname(__file__))
     assert "newfacts_run.watch_ops_flag()" in open(os.path.join(here, "app.py"), encoding="utf-8").read()
+
+
+def test_the_kit_week_script_drops_the_same_flag_and_reads_the_same_result():
+    # ORW-1274: scripts/live-run/week.sh asks the running front end to classify the week's replies; if either name drifts the kit would wait for nothing
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[2] / "scripts" / "live-run" / "week.sh").read_text()
+    assert nf.REQUEST_FLAG in text and nf.RESULT_FILE in text
+    assert "newfacts.jsonl" in text and "RIG_NEWFACTS" in text
