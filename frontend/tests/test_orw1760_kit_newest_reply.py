@@ -97,6 +97,30 @@ def test_three_turns_of_scrollback_strip_every_earlier_reply():
 
 def test_a_reply_that_is_only_an_earlier_reply_is_kept_not_emptied():
     first = "The whole house gathers in the kitchen and the talk turns to the vote." + PAD
-    assert ls.newest_reply(first, [first]) == first
     turns = ls.own_replies([_turn("t-1", first), _turn("t-2", first)])
     assert turns[1]["text"] == first
+    card = ls.own_replies([_turn("t-1", first), _turn("t-2-card", first, new_bubbles=0)])
+    assert card[1]["text"] == "", "a card that drew no narration is not scored on the scrollback"
+
+
+def test_a_short_own_reply_goes_with_its_turn_and_a_rerendered_neighbour_keeps_the_last_anchor():
+    a = _turn("t-1", "The ceremony room is quiet and the chairs are set out in a row." + PAD)
+    b = _turn("t-2", a["text"] + "\nIt is 2:15am, lights out.")
+    c = _turn("t-3", b["text"] + "\nThe living room fills up for the vote." + PAD)
+    got = ls.own_replies([a, b, c])
+    assert "2:15" not in got[2]["text"]
+    short = _turn("t-2b", "It is 2:15am, lights out.")
+    d = _turn("t-3b", short["text"] + "\nThe living room fills up for the vote." + PAD)
+    got = ls.own_replies([a, short, d])
+    assert "2:15" not in got[2]["text"], "a short reply captured alone is stripped from the start of the next turn"
+    # a recurring line among the new bubbles never swallows the reply (old bubbles captured too are stripped by content instead)
+    got = ls.bubbles_since(["x", "a", "L", "card"], [{"txt": t, "done": True} for t in ["a2", "L", "r", "L"]])
+    assert [x["txt"] for x in got] == ["r", "L"]
+
+
+def test_a_card_on_a_new_view_with_nothing_new_is_not_scored_on_the_scrollback():
+    first = "The nominees are on the block and the whole house is watching them." + PAD
+    second = "The veto meeting is called and the house files into the living room." + PAD
+    card = _turn("cer-card", first + "\n" + second, new_bubbles=27)
+    got = ls.own_replies([_turn("t-1", first), _turn("t-2", second), card])
+    assert got[2]["text"] == ""

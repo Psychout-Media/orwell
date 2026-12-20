@@ -1181,8 +1181,12 @@ elif mode == "runid":
         sys.exit(1)
     print(max(runs, key=lambda r: (r.get("run_number") or 0, r.get("id") or 0)).get("id") or "")
 elif mode == "wait":
-    # Is the release asset still to come? Yes (exit 0) while the build job is not finished or has succeeded and the publish job has not finished.
-    jobs = json.load(sys.stdin).get("jobs") or []
+    # Is the release asset still to come? Yes (exit 0; 2 = unreadable, unknown) while the build job is not finished or has succeeded and the publish job has not finished.
+    try:
+        jobs = json.load(sys.stdin).get("jobs") or []
+        jobs = [j for j in jobs if isinstance(j, dict)]
+    except Exception:
+        sys.exit(2)   # unreadable or an unexpected shape: unknown, never "finished"
     def last(n):
         c = [j for j in jobs if j.get("name") == n]
         return max(c, key=lambda j: (j.get("run_attempt") or 0, j.get("id") or 0)) if c else None
@@ -1376,14 +1380,18 @@ _art_download_public() {   # $1 url · $2 output file
 # Returns 1 when the commit has no release (nothing printed: the caller tries the Actions artifact next), 0 when it dealt with it: ART_DIR set
 # when the tarball verified (its checksum file, plain files with safe names, MANIFEST.json for this commit, every file's sha256), else the one
 # "not used" line (an alert for a checksum or manifest failure on a box that verified before).
-# ORW-1700: is this commit's CI build or publish job still to finish (so a missing release asset is "not yet", not "never")? Any doubt: no.
-_art_build_pending() {
-  local repo body rid
+# ORW-1700: is this commit's CI build or publish job still to finish (so a missing release asset is "not yet", not "never")? Three answers, never one "no" for any doubt: 0 = still to
+# come (the build is queued or running, or the publish has not finished), 1 = finished with no asset coming (a failed build, a finished publish), 2 = unknown (the CI API refused or failed, the run is
+# not listed yet: it is created seconds after the merge, and the anonymous API limit is 60 an hour). The wait goes on while it is 0, and for a bounded grace while it is 2 (an unknown answer used to end
+# the wait and send the updater to the Actions-zip fallback, which needs a token, while the build was still running).
+_art_build_state() {
+  local repo body rid rc
   repo="$(ci_gate_repo)"
-  body="$(ci_gate_api "/repos/${repo}/actions/runs?head_sha=${ART_SHA}&event=push&per_page=10")" || return 1
-  rid="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" runid "$ART_SHA" 2>/dev/null)" && [[ "$rid" =~ ^[0-9]+$ ]] || return 1
-  body="$(ci_gate_api "/repos/${repo}/actions/runs/${rid}/jobs?filter=latest&per_page=100")" || return 1
-  printf '%s' "$body" | python3 -I -c "$_ART_PY" wait 2>/dev/null
+  body="$(ci_gate_api "/repos/${repo}/actions/runs?head_sha=${ART_SHA}&event=push&per_page=100")" || return 2
+  rid="$(printf '%s' "$body" | python3 -I -c "$_ART_PY" runid "$ART_SHA" 2>/dev/null)" && [[ "$rid" =~ ^[0-9]+$ ]] || return 2
+  body="$(ci_gate_api "/repos/${repo}/actions/runs/${rid}/jobs?filter=latest&per_page=100")" || return 2
+  printf '%s' "$body" | python3 -I -c "$_ART_PY" wait 2>/dev/null; rc=$?   # wait: 0 still to come, 1 finished with no asset coming, anything else (2, a crash) unknown
+  case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
 }
 build_artifact_fetch_release() {
   local repo base name code rc=0 why waited=0 max step announced=0
@@ -1398,7 +1406,18 @@ build_artifact_fetch_release() {
   mkdir -p "${ART_TMP}/pkg" "${ART_TMP}/x"
   code="$(_art_download_public "${base}/${name}" "${ART_TMP}/pkg/${name}")" || rc=$?
   if [[ $rc -eq 28 ]]; then build_artifact_not_used "the release download timed out"; return 0; fi
-  while [[ $rc -eq 0 && "$code" == 404 && $waited -lt $max ]] && _art_build_pending; do
+  # The asset is polled every $step s; the CI state is read only every $recheck s (each read is two anonymous API calls) and carried between reads.
+  local recheck="${ORWELL_ARTIFACT_STATE_RECHECK:-60}" grace="${ORWELL_ARTIFACT_UNKNOWN_SECONDS:-60}" last=-1 unknown_since=-1 st=0
+  [[ "$recheck" =~ ^[0-9]+$ && "$recheck" -ge 1 ]] || recheck=60
+  [[ "$grace" =~ ^[0-9]+$ ]] || grace=60
+  while [[ $rc -eq 0 && "$code" == 404 && $waited -lt $max ]]; do
+    if [[ $last -lt 0 || $((waited - last)) -ge $recheck ]]; then
+      st=0; _art_build_state || st=$?
+      last=$waited
+      if [[ $st -eq 2 ]]; then [[ $unknown_since -ge 0 ]] || unknown_since=$waited; else unknown_since=-1; fi
+    fi
+    [[ $st -eq 1 ]] && break                                                  # the build is finished and no asset came: the Actions artifact is next
+    [[ $st -eq 2 && $((waited - unknown_since)) -ge $grace ]] && break      # the state stayed unknown past the grace: stop waiting
     if [[ $announced -eq 0 ]]; then
       echo "==> waiting for the CI build of ${ART_SHA:0:12} to publish its artifact (up to $((max / 60)) min, checking every ${step} s); the box builds if it does not"
       announced=1
