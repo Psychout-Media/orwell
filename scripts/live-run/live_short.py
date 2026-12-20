@@ -269,6 +269,60 @@ class Engine:
         return False
 
 
+# H1 (ORW-1582, ORW-737): the narration of a played competition against the competition the engine drew. Cue words per format (the library's own premises: a ledge to grip, buzzer
+# questions, a maze to memorise, a beam to carry across, a number to guess); a reply that tells a DIFFERENT format and none of the drawn one is the ORW-1582 shape (posts narrated, a quiz run).
+FORMAT_CUES = {
+    "endurance": r"\b(grip|gripp\w+|hang(?:s|ing)?|ledge|posts?|platforms?|balanc\w+|slip(?:s|ped)? off|last (?:one )?(?:standing|hanging)|hold(?:s|ing)? on)\b",
+    "quiz": r"\b(questions?|buzz\w*|podiums?|answers?|trivia|quiz)\b",
+    "puzzle": r"\b(puzzle|pieces?|assembl\w+|maze|memori[sz]\w+|sequence)\b",
+    "skill": r"\b(throw\w*|toss\w*|aim\w*|targets?|sandbags?|beam|carry|carries|carrying)\b",
+    "crapshoot": r"\b(guess\w*|estimat\w+|predict\w*|jellybeans?|closest)\b",
+}
+STILL_STANDING_RE = re.compile(r"(?i)\byou(?:'re|\u2019re| are)? (?:still (?:standing|holding|hanging|on your (?:post|platform|feet))|in the (?:running|game|competition|comp))\b|\byou (?:keep|stay|remain) (?:holding|standing|hanging|in)\b|\byou(?:'re|\u2019re| are) one of the (?:last|final|remaining)\b")
+
+
+def comp_fields(st0, st):
+    """H1: what the engine says about the competition at the start and end of a turn, recorded on the turn: the drawn competition's format (`whereabouts.houseEvent.comp`) and whether the
+    player is already out (`ceremony.competition.out`). Absent keys when no competition is live. No names are kept: a format word and two booleans."""
+    def one(x):
+        x = x or {}
+        ev = (x.get("whereabouts") or {}).get("houseEvent") if isinstance(x.get("whereabouts"), dict) else None
+        comp = (ev or {}).get("comp") if isinstance(ev, dict) else None
+        me = (x.get("player") or {}).get("id") if isinstance(x.get("player"), dict) else None
+        cc = (x.get("ceremony") or {}).get("competition") if isinstance(x.get("ceremony"), dict) else None
+        out = bool(me and isinstance(cc, dict) and any(isinstance(o, dict) and o.get("id") == me for o in (cc.get("out") or [])))
+        return (comp.get("format") if isinstance(comp, dict) else None), (out if isinstance(cc, dict) else None)
+    f1, o1 = one(st); f0, o0 = one(st0)
+    d = {}
+    if f1 or f0: d["comp_format"] = f1 or f0
+    if o0 is not None: d["comp_you_out_start"] = o0
+    if o1 is not None: d["comp_you_out"] = o1
+    return d
+
+
+def comp_findings(turns):
+    """H1 (ORW-1582): [(id, ok, detail, severity)] for every turn that played a competition (the engine showed its format). H1a: a reply that tells a different format's apparatus and none of the
+    drawn format's (warn: a cue read, not a judge). H1b: the player was already out when the turn began and the reply keeps them standing (fail). One note when no competition turn was played (n/a).
+    The HOH-ask half (ORW-737: the spoken decision against the engine's nominations) is not read here: no run asks the HOH."""
+    comp = [t for t in turns if t.get("comp_format")]
+    if not comp:
+        return [("H1-no-competition-played", True, "no turn of this run played a competition the engine had drawn: H1 not read", "note")]
+    out = []
+    for t in comp:
+        fmt, text = t["comp_format"], t.get("text") or ""
+        hits = {k: {m.group(0).lower() for m in re.finditer(rx, text, re.I)} for k, rx in FORMAT_CUES.items()}
+        mine = hits.get(fmt, set())
+        other = {k: v for k, v in hits.items() if k != fmt and len(v) >= 2}
+        bad = fmt in FORMAT_CUES and not mine and bool(other)
+        out.append((f"H1a-comp-narrated-as-drawn[{t['label']}]", not bad, f"the engine drew a {fmt!r} competition; the reply tells {sorted(other)} apparatus ({sum(len(v) for v in other.values())} cue word(s)) and none of the drawn format's" if bad else f"the reply fits the drawn {fmt!r} format", "warn"))
+        if t.get("comp_you_out_start"):
+            m = STILL_STANDING_RE.search(text)
+            out.append((f"H1b-out-player-not-still-standing[{t['label']}]", not m, "the engine had the player out when the turn began and the reply keeps them in play" if m else "the reply leaves the out player out", "fail"))
+    return out
+
+
+
+
 def veto_answer(p):
     """ORW-1673 (kit player): a veto holder who is on the block saves themselves (the engine's own NPC rule); anyone else leaves the nominations alone.
     The walk used to answer `use: False` every time, so the player never pulled themselves off the block and drifted out before the finale."""
@@ -597,6 +651,7 @@ def main():
         t.update({"cast": [h.get("name") for h in house if h.get("name")], "evicted": [h.get("name") for h in house if h.get("status") not in (None, "active") and h.get("name")],
                   "player": (st.get("player") or {}).get("name") if isinstance(st.get("player"), dict) else None, "engine_pending": bool(st.get("pending")),
                   "finalists": [x.get("name") if isinstance(x, dict) else x for x in (st.get("finalists") or [])]})
+        t.update(comp_fields(st0, st))   # H1 (ORW-1582): the drawn competition's format and whether the player is out
         t.update(engine_reads(eng, st0, st, fin0, fin))
         t["spectator"] = spectator_mode(st)  # ORW-1759: a voted-out player who watches or skips is not a finale participant
         t["reply_hash"] = reply_hash(t["text"])  # ORW-1765: a short hash of this turn's visible reply, so T2b can tell a repeated reply apart from a re-read without keeping any text
@@ -1038,6 +1093,7 @@ def score(turns, checks, check, turn_limit):
         ok_names = {n.lower() for n in (t.get("room_start") or []) + (t.get("room_end") or [])}
         bad = sorted({n for n in SPEAKER_RE.findall(t["text"]) if n.lower() not in ok_names and not any(n.lower() == x or n.split()[0].lower() == x.split()[0] for x in ok_names)})
         check(f"C6-speakers-in-room[{t['label']}]", not bad, f"spoke in the player's room but the engine has them elsewhere: {bad}" if bad else "every speaker is in the room")
+    for cid, ok_, detail_, sev_ in comp_findings(turns): check(cid, ok_, detail_, sev_)   # H1 (ORW-1582)
     for cid, ok_, detail_, sev_ in toast_findings(turns): check(cid, ok_, detail_, sev_)   # P2 (ORW-1129/1130/1573)
     for cid, ok_, detail_, sev_ in absent_prose_findings(turns): check(cid, ok_, detail_, sev_)   # C6b (ORW-249, ORW-1558)
     # T16 (Ryne, ORW-376): a stated house total counts the player.
