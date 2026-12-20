@@ -622,6 +622,19 @@ _LONG_CAREER = re.compile(
     r"\b(thirty|forty|fifty|sixty|seventy)\b[\s-]+years?\b|\b([3-9]\d)\s*[\s-]*years?\b", re.I)
 
 
+def _mask_pinned_age(text: str, age) -> str:
+    """ORW-1754: blank out the houseguest's OWN pinned age ("34-year-old", "34 years old", "thirty years old" for 30) before the
+    multi-decade-career scan. A houseguest aged 30-34 states their own age in exactly the shape `_LONG_CAREER` reads as a career span
+    (the 34-year-old woman whose biography was dropped four times in a row); the pinned age is the engine's fact, never a career."""
+    if not text or isinstance(age, bool) or not isinstance(age, (int, float)):
+        return text
+    n = int(age)
+    out = re.sub(rf"\b{n}\b[\s-]*years?\b", " ", text, flags=re.I)
+    if n == 30:
+        out = re.sub(r"\bthirty\b[\s-]*years?\b", " ", out, flags=re.I)
+    return out
+
+
 def _gender_flip(text: str, pin: str) -> bool:
     """True iff `text` self-refers ONLY in the OPPOSITE gender to the pinned `genderPresentation`
     (the opposite pronoun present AND the pinned-gender pronoun absent). Conservative to avoid a
@@ -878,7 +891,7 @@ def coherence_conflicts(profile: dict, npc: dict) -> list[str]:
         # ORW-356: a houseguest whose PINNED vocation is itself "retired ..." (the engine's own fact, e.g. a 24-year-old retired firefighter-paramedic after an injury) must be
         # allowed to say so in the biography; the elder life-stage rule is for a retirement the engine did NOT pin. The multi-decade career span still applies.
         _pinned_retired = bool(_ELDER_LIFE_STAGE.search(str((npc or {}).get("vocation") or "")))
-        if bio and (((not _pinned_retired) and _ELDER_LIFE_STAGE.search(bio)) or _LONG_CAREER.search(bio)):
+        if bio and (((not _pinned_retired) and _ELDER_LIFE_STAGE.search(bio)) or _LONG_CAREER.search(_mask_pinned_age(bio, age))):
             drop.add("biography")
 
     # E1 (#1733): the authored voice fingerprint — script garble, a degenerate dial ("none"/"n/a"), or
