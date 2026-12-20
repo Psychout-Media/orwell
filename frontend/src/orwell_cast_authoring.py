@@ -3676,6 +3676,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                         p.pop(k, None)
                         codes[k] = "identity-incoherence"
                     coherence_stripped += 1
+                    _LAST_AUTHORING_FAULT[(_safe_user(user), str(hid))] = "identity-incoherence:" + "+".join(dropped)
                     note = voice_note if "voice" in dropped else ""
                     logger.warning(
                         f"[cast-authoring] authored dossier for {hid} contradicts the pinned identity "
@@ -4744,6 +4745,7 @@ _LAST_AUTHORING_BACKFILL_AT: dict = {}
 
 # ORW-1224: ONE authoring run per houseguest per user in flight. The main run (`kickoff_authoring`) and a straggler backfill used to author the same houseguests in parallel (about 26 deep calls for a
 # 15-person cast, last writer wins). Ids a run is authoring are claimed here; a backfill skips what is claimed and a straggler it leaves is picked up by the next poll once the run has ended.
+_LAST_AUTHORING_FAULT: dict = {}  # ORW-1754: (user key, houseguest id) -> the dossier fields the identity lint last dropped (field names only)
 _AUTHORING_INFLIGHT: dict = {}  # user -> {houseguest id -> time claimed}
 _AUTHORING_CLAIM_TTL_S = 240.0  # a claim older than this is stale (a hung run never released it): a backfill may take the id over
 
@@ -5351,6 +5353,7 @@ def record_house_entry_gate_block(user: Optional[str], info: dict) -> None:
 def clear_house_entry_gate_block(user: Optional[str]) -> None:
     """Clear the holding/refused marker once the cast is ready / the game genuinely starts."""
     _HOUSE_ENTRY_GATE_BLOCKS.pop(_safe_user(user), None)
+    _GATE_STRAGGLER.pop(_safe_user(user), None)
     _checklist_hold(user, False)
 
 
@@ -5532,7 +5535,42 @@ async def _kick_backfill_for_stragglers(owner: Optional[str]) -> None:
     except Exception:
         missing_ids = []
     if missing_ids:
-        kickoff_authoring_backfill(missing_ids, owner)
+        _gate_straggler_kick(owner, missing_ids)
+
+
+# ORW-1754: while the house-entry gate HOLDS the season, a straggler is asked again on a short bounded cadence instead of waiting out
+# the 10-minute roster-poll debounce (a 20-minute hold in a live run: the player got no reply for five turns). Each ask is a full,
+# lint-checked authoring pass; a card that never passes is never written (strict policy: no floor fallback). After the attempt bound
+# the gate stays held and says why, loudly and once.
+_GATE_STRAGGLER_RETRY_S = _env_float("ORWELL_GATE_STRAGGLER_RETRY_S", 20.0)
+_GATE_STRAGGLER_MAX_ATTEMPTS = int(_env_float("ORWELL_GATE_STRAGGLER_MAX_ATTEMPTS", 6))
+_GATE_STRAGGLER: dict = {}  # user key -> {"at": last kick time, "n": {houseguest id: attempts}, "told": bool}
+
+
+def _gate_straggler_kick(owner: Optional[str], missing_ids: list) -> bool:
+    """Kick the backfill for the held gate's stragglers when the short cadence has elapsed and the attempt bound allows. True when kicked."""
+    k = _safe_user(owner)
+    st = _GATE_STRAGGLER.setdefault(k, {"at": None, "n": {}, "told": False})
+    now = time.time()
+    if st["at"] is not None and now - st["at"] < _GATE_STRAGGLER_RETRY_S:
+        return False
+    live = [h for h in missing_ids if st["n"].get(str(h), 0) < _GATE_STRAGGLER_MAX_ATTEMPTS]
+    if not live:
+        if not st["told"]:
+            st["told"] = True
+            logger.error(
+                f"[house-entry-gate] straggler retries exhausted for {k}: {', '.join(sorted(str(h) for h in missing_ids))} "
+                f"still not authored after {_GATE_STRAGGLER_MAX_ATTEMPTS} gate retries (last fault: "
+                f"{', '.join(f'{h}={_LAST_AUTHORING_FAULT.get((k, str(h)), 'unknown')}' for h in sorted(str(h) for h in missing_ids))}); "
+                "house entry stays held, no floor start")
+        return False
+    st["at"] = now
+    for h in live:
+        st["n"][str(h)] = st["n"].get(str(h), 0) + 1
+    logger.info(
+        f"[house-entry-gate] retrying {', '.join(sorted(str(h) for h in live))} for {k} "
+        f"(attempt {max(st['n'][str(h)] for h in live)} of {_GATE_STRAGGLER_MAX_ATTEMPTS})")
+    return kickoff_authoring_backfill(live, owner, force=True)
 
 
 async def _redo_look_card(owner, hid, payload) -> None:
