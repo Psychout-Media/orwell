@@ -593,6 +593,13 @@ jobs:
         # --durations=0: every test's time is in the log, so frontend/tests/_ci_refresh_durations.py can refresh the shard table from any green run
         # ORW-1108: --timeout=120 (pyproject default 300): a hung test must fail itself, with its stack, before the job's 10-minute limit cancels the whole leg without naming it.
         run: cd frontend && python3 -m pytest tests/ -m "not browser" -n 4 --cov --cov-report= --reruns 1 -q -rs --timeout=120 --durations=0
+      # ORW-1746: the harness tests beside the live-run and rehearsal-kit scripts (headless: no rig, key, engine or browser; ~117 tests, ~4 s). A change under
+      # scripts/live-run/ or scripts/rehearsal-kit/ already runs this job (FE_READS_REPO_RE in ci/path-lanes.sh), but nothing ran these tests, so harness edits merged
+      # unproven. A SEPARATE invocation from frontend/tests (their basenames would collide in one rootdir), on shard 1 only. frontend/tests/test_ci_scripts_pytest_lane.py
+      # fails when a scripts/ folder with test_*.py files is missing here or from the lane filter.
+      - name: pytest — scripts/ harness tests (live-run, rehearsal-kit)
+        if: matrix.shard == 1
+        run: cd frontend && python3 -m pytest ../scripts/live-run ../scripts/rehearsal-kit -p no:cacheprovider --reruns 1 -q -rs --timeout=120
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fe-coverage-data-${{ matrix.shard }}

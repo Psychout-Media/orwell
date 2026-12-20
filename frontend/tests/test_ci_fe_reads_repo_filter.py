@@ -40,7 +40,8 @@ def _paths_read_by_fe_tests() -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
     top_alt = "|".join(map(re.escape, _TOPS))
     for t in (REPO / "frontend" / "tests").glob("*.py"):
-        if t.name in (Path(__file__).name, "test_ci_fe_reads_engine_filter.py"):
+        # ORW-1746: test_ci_scripts_pytest_lane.py walks all of scripts/ to find test folders; a new scripts/ folder matches no lane set, so it already runs every lane.
+        if t.name in (Path(__file__).name, "test_ci_fe_reads_engine_filter.py", "test_ci_scripts_pytest_lane.py"):
             continue
         code = _code_only(t.read_text(encoding="utf-8", errors="ignore"))
         for m in re.finditer(rf"[\"']((?:{top_alt})/[A-Za-z0-9_./-]*[A-Za-z0-9_-])", code):

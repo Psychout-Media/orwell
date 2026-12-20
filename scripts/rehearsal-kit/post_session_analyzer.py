@@ -268,6 +268,25 @@ GUARD_LINES = (
     ('faith-guard-down arm-escalation skipped', 'faith-guard-down arm-escalation skipped', 'skipped'),
     ('beatLog unavailable; dropped-fold alarm unchanged', 'beatLog unavailable; dropped-fold alarm unchanged', 'fired'),
     ('faith-guard-down reground-check skipped', 'faith-guard-down reground-check skipped', 'skipped'),
+    # ORW-1746: the guard lines the front end gained while this drift test ran in no CI lane
+    ('was voiced by the model and cut by a guard', 'ceremony beat voiced early and cut by a guard', 'fired'),
+    ('pre-emission guard HELD an unbacked-sleep claim', 'pre-emission guard HELD an unbacked-sleep claim', 'fired'),
+    ('pre-emission unbacked-sleep guard skipped', 'pre-emission unbacked-sleep guard skipped', 'skipped'),
+    ('premiere arrival release held', 'premiere arrival release held (last arrival not yet voiced)', 'fired'),
+    ('pre-emission guard HELD a pre-dawn morning claim', 'pre-emission guard HELD a pre-dawn morning claim', 'fired'),
+    ('re-ground withheld', 're-ground withheld', 'fired'),
+    ('extraction validator dropped a proposal', 'extraction validator dropped a proposal', 'fired'),
+    ('refusal-only round withheld', 'refusal-only round withheld', 'fired'),
+    ('fourth-wall sentence dropped', 'fourth-wall sentence dropped', 'fired'),
+    ('recital fragment stripped', 'recital fragment stripped', 'fired'),
+    ('speaker line for someone not in the cast withheld', 'speaker line for someone not in the cast withheld', 'fired'),
+    ('auto-record: alliance kind downgraded to strategy', 'auto-record downgraded an alliance to strategy', 'fired'),
+    ('a guard cut a question to the player', 'a guard cut a question to the player (in-turn correction)', 'fired'),
+    ('dropped from the scene record', 'ids dropped from the scene record (engine zone, seen not heard)', 'fired'),
+    ('S1b not armed:', 'S1b not armed', 'fired'),
+    ('advance belts stand down:', 'advance belts stand down', 'fired'),
+    ('S1b force withheld', 'S1b force withheld', 'fired'),
+    ('casting finalize held:', 'casting finalize held (player age or look not on file)', 'fired'),
 )
 GUARD_CLASS_TAG = re.compile(r"class=([A-Za-z0-9+\-]+)")  # A77: the class tag now on the pre-emission and desync lines
 
