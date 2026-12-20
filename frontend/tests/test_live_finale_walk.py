@@ -94,3 +94,84 @@ def test_f1_names_the_walks_verdict():
     eng, got = SeasonEngine(weeks=15, per_phase=7, stuck_at=(14, "eviction")), []
     beats.run_finale(eng, lambda *a: None, lambda cid, ok, d, sev="fail": got.append((cid, ok, d)), _Chat())
     assert got == [("F1-reached-finale", False, got[0][2])] and "ENGINE STALL" in got[0][2] and "week 14" in got[0][2]
+
+
+# --- ORW-1753: the finale is played to its end, and a healthy finale is never a stall ---------------------------------------------------------------------
+import live_compare as _lc  # noqa: E402
+
+
+def _fin(i, clock_pre, clock, phase="finale", pending=False):
+    return {"label": f"finale-{i}", "msg": "I listen.", "text": f"beat {i}", "phase": phase, "phase_before": "finale", "clock_pre_send": clock_pre, "clock": clock,
+            "ds": {"due": True, "next": "finale"}, "engine_pending": pending, "harness_jump": 0}
+
+
+def test_four_finale_turns_that_move_the_clock_are_not_a_stall():
+    turns = [_fin(1, "6:00pm, Day 9", "6:29pm, Day 9"), _fin(2, "6:29pm, Day 9", "6:58pm, Day 9"),
+             _fin(3, "6:58pm, Day 9", "7:27pm, Day 9"), _fin(4, "7:27pm, Day 9", "7:56pm, Day 9")]
+    assert _lc.detect_stall(turns) == []
+
+
+def test_a_finale_that_moves_neither_clock_nor_phase_is_still_a_stall():
+    turns = [_fin(i, "6:00pm, Day 9", "6:00pm, Day 9") for i in range(1, 5)]
+    assert [f["id"] for f in _lc.detect_stall(turns)] == ["S1-stall[finale-4]"]
+
+
+def test_a_message_tick_does_not_excuse_a_stall_outside_the_finale():
+    turns = [dict(_fin(i, "6:00pm, Day 9", "6:05pm, Day 9", phase="veto-ceremony"), phase_before="veto-ceremony", ds={"due": True, "next": "veto-ceremony"}) for i in range(1, 5)]
+    assert _lc.detect_stall(turns)
+
+
+def test_b5_catches_a_winner_announced_mid_finale_before_the_engine_has_one():
+    cast = ["Aa Bb", "Cc Dd"]
+    for text in ("Aa Bb wins the season!", "And the winner is Aa Bb.", "Aa Bb is the winner of the whole game."):
+        t = {"label": "f", "text": text, "phase": "finale", "phase_before": "finale", "cast": cast, "finished": False, "winner": None}
+        assert any(c["id"].startswith("B5-winner") and not c["ok"] for c in _lc.compare_turn(t)), text
+
+
+class FinaleEngine(ls.Engine):
+    """The finale state as the engine serves it: finished once `finish_at` chat turns were played (None = never)."""
+
+    def __init__(self, finish_at=None):
+        super().__init__("http://fake", "t")
+        self.finish_at, self.turns = finish_at, 0
+
+    def play_pendings_until(self, *a, **k):
+        pass
+
+    def call(self, name, args=None):
+        if name == "getGameState":
+            done = self.finish_at is not None and self.turns >= self.finish_at
+            return {"phase": "complete" if done else "finale", "finished": done, "winner": "x" if done else None}
+        return {}
+
+
+class _Page:
+    def evaluate(self, *_):
+        return False
+
+
+class _Chat:
+    page, base = _Page(), "http://fake"
+
+
+def _play_finale(eng, turns=beats.FINALE_MAX_TURNS):
+    lines, checks = [], []
+
+    def play(label, line):
+        eng.turns += 1; lines.append(line)
+
+    beats.run_finale(eng, play, lambda i, ok, d, sev="fail": checks.append((i, ok, d)), _Chat(), turns)
+    return lines, checks
+
+
+def test_run_finale_plays_until_the_engine_says_the_season_is_over():
+    lines, checks = _play_finale(FinaleEngine(finish_at=9))
+    assert len(lines) == 9 and all(a != b for a, b in zip(lines, lines[1:]))
+    assert "the season finished" in dict((i, d) for i, _, d in checks)["F2-finale-engine-consistent"]
+
+
+def test_run_finale_stops_at_the_cap_and_says_the_season_did_not_finish():
+    lines, checks = _play_finale(FinaleEngine(finish_at=None), turns=12)
+    assert len(lines) == 12
+    detail = dict((i, d) for i, _, d in checks)["F2-finale-engine-consistent"]
+    assert "cap of 12" in detail and "NOT finished" in detail

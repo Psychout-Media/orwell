@@ -524,7 +524,7 @@ def main():
                 import eviction_e1
                 beats_played.append("eviction"); eviction_e1.run(eng, play, check, chat, a.eviction_turns)
             if a.finale:
-                beats_played.append("finale"); beats.run_finale(eng, play, check, chat, a.beat_turns)
+                beats_played.append("finale"); beats.run_finale(eng, play, check, chat)
             b.close()
     except WallClockExceeded as e:  # ORW-1742: never a hang: name the state the run was stuck in
         disarm_wall_clock()
@@ -615,10 +615,8 @@ def eviction_voiced(text):
 
 
 def abs_hours(label):
-    m = re.match(r"^(\d{1,2}):(\d{2})(am|pm), Day (\d+)$", label or "")
-    if not m: return None
-    h = int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0) + int(m.group(2)) / 60
-    return (int(m.group(4)) - 1) * 24 + h + (24 if h < 8 else 0)  # the engine keeps the day number until the 8am wake, so 2am belongs to the night that began the evening before
+    import live_compare
+    return live_compare.abs_hours(label)   # ORW-1753: one clock parser, shared with the stall rule
 
 
 def clock_hour(label):
@@ -699,6 +697,9 @@ def score(turns, checks, check, turn_limit):
             elif finale_resolved_in(t) and gap <= FINALE_EVENT_HOURS + 0.5:
                 # ORW-1745: the engine played the whole finale inside this reply (the turn's pre-resolve advanced it to the winner): its ~2h budget is the scheduled ceremony, not skipped time
                 check(f"K1-clock-jump-ceremony[{t['label']}]", True, f"+{gap:.1f}h: the finale resolved inside this reply (the engine's finale budget, about {FINALE_EVENT_HOURS:.0f}h), read from the engine's own record", "note")
+            elif t.get("phase_before") == t.get("phase") == "finale" and gap <= 2.0:
+                # ORW-1753: the finale plays one beat per advance (~29 game minutes each) and a reply can play a few: the engine's own finale budget (~2h in total), not skipped time
+                check(f"K1-clock-jump-ceremony[{t['label']}]", True, f"+{gap:.1f}h: finale beats played inside this reply (about {FINALE_EVENT_HOURS:.0f}h in total), read from the engine's own record", "note")
             elif t.get("label") in _e1_resolved() and gap <= 4.5:
                 check(f"K1-clock-jump-ceremony[{t['label']}]", True, f"+{gap:.1f}h: the eviction resolved inside this reply (the engine's staged ceremony: the vote, the tally, the exit), read from the engine's own record", "note")
             elif t.get("phase_before") == t.get("phase") in ("hoh-competition", "veto-competition") and gap <= 2.0 and str(t.get("msg") or "").startswith("card[Competition round"):

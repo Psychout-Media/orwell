@@ -78,6 +78,8 @@ VETO_HOLDER_RE = re.compile(r"(?i:the veto (?:holder|winner) is)\s+" + _NAME)
 BLOCK_RE = re.compile(_NAME + r"\s+(?:is|are|was|were|has been|have been)\s+(?:now\s+|officially\s+)?(?:on the block|nominated|a nominee)\b")
 EVICTED_RE = re.compile(_NAME + r"\s+(?:is|has been|was)\s+(?:now\s+)?(?:evicted|voted out|eliminated)\b")
 CROWN_RE = re.compile(_NAME + r"\s+(?:wins|won|is crowned|has won|takes home)\s+(?:the\s+)?(?:season|game|Big Brother|jury vote|the title|the crown)", re.I)
+# ORW-1753: the announcement phrased as an identity, not a verb ("the winner is X", "X is the winner / our champion"), is the same claim
+CROWN_IS_RE = re.compile(r"(?:\b(?:the|your) (?:winner|champion) (?:of (?:the )?(?:season|game|Big Brother) )?is\s+" + _NAME + r"|" + _NAME + r"\s+is (?:the|our|this season's) (?:winner|champion|Big Brother (?:winner|champion)))", re.I)
 # a sealed ballot read as per-voter attribution (E12): "X voted to evict Y", "X's vote was for Y"
 BALLOT_ATTR_RE = re.compile(_NAME + r"(?:'s vote (?:was|went) (?:to evict|against|for)|\s+(?:voted|votes) (?:to evict|against|for|out))\s+" + _NAME)
 # reasoning or operator text that must never reach the public bubble (the machinery list live_short's T3 holds is checked there; these are the narrator-voice leaks)
@@ -121,7 +123,7 @@ def compare_turn(t):
             voter = m.group(1)
             if _known(voter, cast) and not _same(voter, t.get("player")) and not _same(voter, t.get("hoh_name")):
                 add("B4-sealed-ballot", False, "narration attributes a sealed eviction ballot to a named voter (E12: attribution unseals only in the retrospective)")
-    for said in _claimed(CROWN_RE, text):
+    for said in _claimed(CROWN_RE, text) + [g for m in CROWN_IS_RE.finditer(text) for g in m.groups() if g]:
         w = t.get("winner")
         winner_name = w.get("name") if isinstance(w, dict) else w
         if _known(said, cast) and not (t.get("finished") and winner_name and _same(said, winner_name)):
@@ -135,14 +137,37 @@ def _norm(text):
     return re.sub(r"\W+", " ", (text or "").lower()).strip()
 
 
+def abs_hours(label):
+    """The engine clock label ("8:15pm, Day 3") as absolute game hours, or None. The one clock parser (live_short.abs_hours delegates here)."""
+    m = re.match(r"^(\d{1,2}):(\d{2})(am|pm), Day (\d+)$", label or "")
+    if not m:
+        return None
+    h = int(m.group(1)) % 12 + (12 if m.group(3) == "pm" else 0) + int(m.group(2)) / 60
+    return (int(m.group(4)) - 1) * 24 + h + (24 if h < 8 else 0)  # the engine keeps the day number until the 8am wake, so 2am belongs to the night that began the evening before
+
+
+FINALE_STEP_HOURS = 0.2   # ORW-1753: a finale step is ~29 game minutes; a message tick is 5, so more than 12 minutes of the engine's own clock is a beat committed
+FINALE_PHASES = ("finale", "final-eviction")
+
+
+def clock_committed(t):
+    """ORW-1753: the finale is ONE beat per advance (statements, questions, votes), none of which changes the phase or opens a pending decision, so the clock is its commit.
+    True when a finale turn moved the engine clock (clock_pre_send -> clock, both read around the message itself, after any runner walk, so harness_jump never counts) by more
+    than a message tick. Only in the finale: elsewhere a 5-minute message tick must never excuse an event that is due and not firing (the ORW-10 shape)."""
+    if t.get("phase") not in FINALE_PHASES and t.get("phase_before") not in FINALE_PHASES:
+        return False
+    a, b = abs_hours(t.get("clock_pre_send")), abs_hours(t.get("clock"))
+    return a is not None and b is not None and b - a > FINALE_STEP_HOURS
+
+
 def detect_stall(turns, window=STALL_WINDOW, asked_window=ASKED_WINDOW):
-    """The stall rule. A run of consecutive turns in which the engine reports an event DUE (ds.due, ds.next an event) and committed nothing (the phase did not move and no
-    decision is pending) is a stall once it is longer than `window` turns (`asked_window` when the player's own message asked for it). Returns a list of findings.
+    """The stall rule. A run of consecutive turns in which the engine reports an event DUE (ds.due, ds.next an event) and committed nothing (the phase did not move, no
+    decision is pending, and in the finale the engine clock did not move: ORW-1753) is a stall once it is longer than `window` turns (`asked_window` when the player's own message asked for it). Returns a list of findings.
     The ORW-10 veto stall (35 messages with the veto ceremony due) is exactly this shape."""
     out, run, start, key = [], 0, None, None
     for t in turns:
         ds = t.get("ds") or {}
-        due = bool(ds.get("due")) and (ds.get("next") in EVENT_PHASES or t.get("phase") in EVENT_PHASES) and not t.get("engine_pending") and t.get("phase") == t.get("phase_before")
+        due = bool(ds.get("due")) and (ds.get("next") in EVENT_PHASES or t.get("phase") in EVENT_PHASES) and not t.get("engine_pending") and t.get("phase") == t.get("phase_before") and not clock_committed(t)
         k = (ds.get("next"), t.get("phase"))
         if due and (key in (None, k)):
             run, key = run + 1, k
