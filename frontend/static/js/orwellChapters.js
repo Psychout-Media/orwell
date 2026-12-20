@@ -53,6 +53,19 @@ export function seasonStart(history) {
   return start;
 }
 
+/** ORW-1748: the week of a week-chapter boundary row that follows row `i` with no other user row between, else null. */
+function _boundaryAfter(rows, i) {
+  for (let j = i + 1; j < rows.length; j++) {
+    const r = rows[j];
+    if (!r) continue;
+    if (r.role === 'user') return null;
+    const md = r.metadata;
+    if (md && md.kind === 'week-chapter' && Number.isInteger(md.week) && md.week >= 0) return md.week;
+    if (_hasNumericWeek(r)) return null;       // a stamped reply of the same week closes the turn first: the user row is mid-week
+  }
+  return null;
+}
+
 export function chapterIndex(history) {
   const rows = Array.isArray(history) ? history : [];
   const raw = rows.map(chapterOfMessage);
@@ -66,7 +79,10 @@ export function chapterIndex(history) {
       if (max === null || w > max) max = w;
     } else {
       if (w !== null && (max === null || w > max)) max = w;
-      rowWeek.push(max);
+      // ORW-1748: the player's own row is saved BEFORE the turn that crosses a week boundary writes its week-chapter row, and carries no stamp. It belongs to the chapter that
+      // turn opens, else the send vanishes from the view the player is looking at. Only an unstamped user row, and only when the boundary row follows before another user row.
+      const boundary = (w === null && rows[i] && rows[i].role === 'user') ? _boundaryAfter(rows, i) : null;
+      rowWeek.push(boundary !== null && (max === null || boundary > max) ? boundary : max);
     }
   }
   const weeks = Array.from(new Set(rowWeek.filter((w) => w !== null))).sort((a, b) => a - b);
