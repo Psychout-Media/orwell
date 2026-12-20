@@ -622,6 +622,7 @@ ci_gate_pick() {
     git -C "$APP_DIR" fetch --depth 1 origin "$CI_GATE_PICKED" || { echo "ERROR: cannot fetch the green commit ${CI_GATE_PICKED}" >&2; return 1; }
     TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"; [[ -n "$TARGET" ]]; return
   fi
+  rm -f "${TMPDIR:-/tmp}/orwell-api-calls.$$"   # this update's first count: never inherit a file a dead update with the same pid left
   repo="$(ci_gate_repo)"
   if list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
     list="$(printf '%s' "$list" | python3 -c 'import json,sys
@@ -1398,10 +1399,13 @@ _art_download_public() {   # $1 url · $2 output file
 # Returns 1 when the commit has no release (nothing printed: the caller tries the Actions artifact next), 0 when it dealt with it: ART_DIR set
 # when the tarball verified (its checksum file, plain files with safe names, MANIFEST.json for this commit, every file's sha256), else the one
 # "not used" line (an alert for a checksum or manifest failure on a box that verified before).
-# ORW-1700: is this commit's CI build or publish job still to finish (so a missing release asset is "not yet", not "never")? Three answers, never one "no" for any doubt: 0 = still to
-# come (the build is queued or running, or the publish has not finished), 1 = finished with no asset coming (a failed build, a finished publish), 2 = unknown, and 3 = the anonymous API limit is spent (it says nothing about the build: the wait keeps polling the free asset URL) (the CI API refused or failed, the run is
-# not listed yet: it is created seconds after the merge, and the anonymous API limit is 60 an hour). The wait goes on while it is 0, and for a bounded grace while it is 2 (an unknown answer used to end
-# the wait and send the updater to the Actions-zip fallback, which needs a token, while the build was still running).
+# ORW-1700: is this commit's CI build or publish job still to finish (so a missing release asset is "not yet", not "never")? Four answers, never one "no" for any doubt:
+#   0 = still to come (the build is queued or running, or the publish has not finished)
+#   1 = finished with no asset coming (a failed build, a finished publish)
+#   2 = unknown (the CI API refused or failed, the run is not listed yet: it is created seconds after the merge); the wait goes on for a bounded grace
+#   3 = the anonymous API limit (60 an hour) is spent: it says nothing about the build, so the wait keeps polling the free asset URL for its whole bound
+# The wait goes on while it is 0. An unknown answer used to end the wait and send the updater to the Actions-zip fallback, which needs a token, while the build was still running.
+# The first read comes only after ORWELL_ARTIFACT_FIRST_STATE_READ (120) seconds of 404, so a build that failed early is noticed then, not at once: the price of two fewer API calls per update.
 _art_build_state() {
   local repo body rid rc
   repo="$(ci_gate_repo)"

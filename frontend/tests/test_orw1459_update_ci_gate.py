@@ -20,7 +20,7 @@ def _fn(name):
     return re.search(rf"^{name}\(\) \{{.*?^\}}\n", UPDATE, re.S | re.M).group(0)
 
 
-FUNCS = "\n".join(_fn(n) for n in ("ci_gate_api", "ci_gate_repo", "ci_gate_state", "ci_gate_refuse", "ci_gate_pick", "fetch_target"))
+FUNCS = "\n".join(_fn(n) for n in ("_api_note", "ci_gate_api", "ci_gate_repo", "ci_gate_state", "ci_gate_refuse", "ci_gate_pick", "fetch_target"))
 _EARLY = re.search(r"^# ORW-1459: the CI gate runs BEFORE.*?^fi\n", UPDATE, re.S | re.M).group(0)
 
 
