@@ -41,3 +41,33 @@ def test_veto_holder_not_on_the_block_leaves_it():
 def test_secret_veto_is_played_and_comps_are_competed():
     assert _play({"kind": "secret-veto", "options": [{"id": "a"}, {"id": "b"}]})["use"] is True
     assert _play({"kind": "comp-intent", "options": []})["intent"] == "compete"
+
+
+def _st(week, hoh, nominees, me="me", veto=None):
+    return {"week": week, "phase": "x", "player": {"id": me}, "ceremony": {"hoh": {"id": hoh}, "nominees": [{"id": n} for n in nominees], "veto": veto or {}}}
+
+
+def test_eviction_vote_goes_against_the_houseguest_who_targeted_the_player_and_spares_the_saver():
+    e = Eng(None)
+    e.note_standing(_st(1, "hoh1", ["me", "n1"]))  # hoh1 put the player up
+    e.note_standing(_st(1, "hoh1", ["me", "n1"], veto={"holder": {"id": "saver"}, "decision": {"made": True, "used": True, "saved": {"id": "me"}}}))
+    assert e.foes == {"hoh1": 1} and e.friends == {"saver": 1}  # a repeat read of the same week counts once
+    assert e.rank_against(["saver", "other", "hoh1"]) == ["hoh1", "other", "saver"]
+    assert e.rank_against(["a", "b"]) == ["a", "b"]  # no signal: engine order
+
+
+def test_walk_votes_and_nominates_by_standing():
+    def go(pending, setup):
+        e = Eng(pending); setup(e); e.play_pendings_until("veto-competition", "t", max_steps=5); return e.sent[0]
+    def setup(e): e.foes, e.friends = {"foe": 1}, {"fr": 1}
+    opts = [{"id": "fr"}, {"id": "mid"}, {"id": "foe"}]
+    assert go({"kind": "eviction-vote", "options": opts[::2]}, setup)["vote"] == "foe"
+    assert go({"kind": "nominations", "options": opts}, setup)["choice"] == ["foe", "mid"]
+    assert go({"kind": "tie-break", "options": opts[::2]}, setup)["vote"] == "foe"
+    assert go({"kind": "eviction-vote", "options": [{"id": "x"}, {"id": "y"}]}, lambda e: None)["vote"] == "x"
+
+
+def test_a_veto_holder_who_did_not_save_the_player_is_no_friend():
+    e = Eng(None)
+    e.note_standing(_st(2, "h", ["me", "n"], veto={"holder": {"id": "v"}, "decision": {"made": True, "used": False}}))
+    assert e.friends == {}

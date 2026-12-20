@@ -161,6 +161,7 @@ def stuck_line(state):
 
 class Engine:
     def __init__(self, base, token):
+        self.foes, self.friends, self._seen = {}, {}, set()  # ORW-1767: who has targeted / saved the player, read only from the player's own game state
         self.jumps = 0  # runner-made clock moves (night sleeps, tick-to-due, entrance advances) since the last turn was recorded
         self.base, self.h = base, {"content-type": "application/json", "authorization": f"Bearer {token}"}
 
@@ -226,6 +227,23 @@ class Engine:
             if a.get("pending"): return
             if a.get("held"): self.call("noteMessage", {"messageId": f"entrances-{n}"})
 
+    def note_standing(self, st):
+        """ORW-1767 (kit player): remember, from the player's own game state, who has TARGETED the player (the HOH the week the player is on the block) and who has SAVED them (the veto
+        holder who used the veto and took the player off). The eviction ballots are secret in play (per-voter attribution unseals only after the season), so "who voted with me" is NOT
+        a signal the player has and none is invented here. Each (week, role, person) counts once."""
+        me = (st.get("player") or {}).get("id"); cer = st.get("ceremony") or {}
+        if not me: return
+        hoh = (cer.get("hoh") or {}).get("id")
+        if hoh and hoh != me and any(n.get("id") == me for n in (cer.get("nominees") or [])) and (st.get("week"), "foe", hoh) not in self._seen:
+            self._seen.add((st.get("week"), "foe", hoh)); self.foes[hoh] = self.foes.get(hoh, 0) + 1
+        v = cer.get("veto") or {}; d = v.get("decision") or {}; holder = (v.get("holder") or {}).get("id")
+        if holder and holder != me and d.get("used") and (d.get("saved") or {}).get("id") == me and (st.get("week"), "friend", holder) not in self._seen:
+            self._seen.add((st.get("week"), "friend", holder)); self.friends[holder] = self.friends.get(holder, 0) + 1
+
+    def rank_against(self, ids):
+        """ORW-1767: the option ids, most-to-target first: those who targeted the player, then the unknown (engine order kept), then those who saved the player."""
+        return sorted(ids, key=lambda i: self.friends.get(i, 0) - self.foes.get(i, 0))
+
     def play_pendings_until(self, phase, tag, max_steps=40, stall_steps=None):
         """Drive the closed-set loop with the simplest legal answers until `phase` is reached (never past it).
 
@@ -247,16 +265,18 @@ class Engine:
                 self.walk["stalled"] = True
                 return False
             self.walk["steps"] = i + 1
+            self.note_standing(st)
             a = self.call("advanceGame"); p = a.get("pending")
             if p:
                 k, o = p.get("kind"), [x.get("id") for x in (p.get("options") or [])]
                 if k == "ceremony-step": self.call("advanceGame"); continue  # a staged ceremony's watch step is advanced, never answered
                 d = {"kind": k}
                 if k in ("comp-round", "comp-intent"): d["intent"] = "compete"
-                elif k == "nominations": d["choice"] = o[:2]
+                elif k == "nominations": d["choice"] = self.rank_against(o)[:2]  # ORW-1767
                 elif k == "secret-veto": d["use"] = True   # ORW-1673 (kit player): the card only opens when the player is on the block; a real player plays the safety
                 elif k == "veto-decision": d.update(veto_answer(p))
-                elif k == "replacement": d["replacement"] = o[0]
+                elif k == "replacement": d["replacement"] = self.rank_against(o)[0]
+                elif k in ("eviction-vote", "tie-break", "final-eviction"): d["vote"] = self.rank_against(o)[0] if o else "a"  # ORW-1767: against who targeted the player, away from who saved them
                 else: d["vote"] = o[0] if o else "a"
                 self.call("submitDecision", d); continue
             h = a.get("held")
