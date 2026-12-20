@@ -42,7 +42,7 @@ sed -i "s#\$WT#$WT#g" $RUN/last.sh; chmod +x $RUN/*.sh
   nohup node dist/main.js > $RUN/engine.log 2>&1 & echo $! > $RUN/engine.pid
   cd frontend
   [ "$RIG_SLOT" = 1 ] || export PYTHONDONTWRITEBYTECODE=1   # a shared venv is never written to
-  export AUTH_ENABLED=false ORWELL_ENGINE_MCP_URL=$RIG_ENGINE_URL ORWELL_ENGINE_TOKEN=rehlocal ORWELL_GAME_BUILD=1
+  export AUTH_ENABLED=false ORWELL_ENGINE_MCP_URL=$RIG_ENGINE_URL ORWELL_ENGINE_TOKEN=rehlocal ORWELL_GAME_BUILD=1 ORWELL_KIT_RUN=1   # ORW-1737: only a kit run may write the one-check capture (the process env, which no admin setting can set)
   nohup .venv/bin/python3 -m uvicorn app:app --host 127.0.0.1 --port $RIG_FE_PORT > $RUN/fe.log 2>&1 & echo $! > $RUN/fe.pid )
 ready=0; for i in $(seq 1 40); do curl -sf -o /dev/null --max-time 10 $RIG_BASE/api/orwell/status && { ready=1; break; }; sleep 2; done   # -f: a 502 while the front end starts is not ready
 [ "$ready" = 1 ] || { echo "FATAL: front end never became ready - see $RUN/fe.log; not driving" >&2; exit 1; }

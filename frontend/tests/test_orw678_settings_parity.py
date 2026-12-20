@@ -19,6 +19,7 @@ _HERE = os.path.dirname(__file__)
 _OFF_ON_PURPOSE = {
     "act_first_enabled": "ORW-1014 PR 2: the act-first round, off until measured",
     "teacher_enabled": "ORW-1529: inherited workspace only; its test checks it does nothing in the game build",
+    "game_one_check_capture": "ORW-1737: a kit-only diagnostic (week.sh turns it on); its tests turn it on to read the file it writes",
 }
 
 
@@ -50,6 +51,7 @@ _NOT_A_FEATURE = {
     "ORWELL_IMAGE_GEN_NEW_ACCOUNTS": "ops: non-prod image spend guard",
     "ORWELL_OVERSEER": "legacy override; the overseer's own default is active",
     "ORWELL_OVERSEER_EXPLAIN": "diagnostic: model text for the admin log (ORW-1238)",
+    "ORWELL_KIT_RUN": "ORW-1737: set only by the rehearsal kit's stage script; the one-check capture is a diagnostic that writes only in a kit run",
 }
 _MARKED_ELSEWHERE: dict = {}
 
