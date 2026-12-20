@@ -203,7 +203,7 @@ def test_casting_runs_nothing():
 def test_correction_values_come_from_the_snapshot_not_from_the_rule():
     oc.register_rule("p", "presence", lambda t, s, c: [_hit("present", "Bo Kestrel")], mode="finding")
     f = _check(CheckContext("u", "game", _reader([]))).findings[0]
-    assert f.engine_fact == {"present": ["Wren Alder", "Bo Kestrel"]} and "Bo Kestrel is not here" in f.correction and "Wren Alder" in f.correction
+    assert f.engine_fact == {"present": ["Wren Alder", "Bo Kestrel"]} and "Bo Kestrel is not here" not in f.correction and "Wren Alder" in f.correction   # ORW-1737: a subject listed present is not called absent
     # a subject that is not in the sentence is ignored
     oc.register_rule("p", "presence", lambda t, s, c: [_hit("present", HIDDEN[0])], mode="finding")
     assert HIDDEN[0] not in _check(CheckContext("u", "game", _reader([]))).findings[0].correction

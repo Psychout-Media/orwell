@@ -445,7 +445,8 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         return (f"{subject} is at the far end of the room, out of earshot of the player: what they say cannot be heard, so leave their words out"
                 + (f" (the people here who can be heard are {_join(near)})." if near else "."))
     if fact_kind == "presence" and "present" in f:
-        who = f"{subject} is not here. " if subject else ""
+        # ORW-1737: never "X is not here" next to a list that holds X (the 12-20 kit capture: two corrections that told the rewriter both at once); say only who is in the room
+        who = f"{subject} is not here. " if (subject and subject not in (f.get("present") or [])) else ""
         if not f["present"]:
             return who + "nobody else is awake here with the player."
         return who + f"the only people here with the player are {_join(f['present'])}."
