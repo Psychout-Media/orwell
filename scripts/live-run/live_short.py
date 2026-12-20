@@ -320,7 +320,7 @@ ACT_VERBS = ("says|said|smiles|smiled|nods|nodded|laughs|laughed|grins|grinned|s
              "rubs|rubbed|picks|picked|pours|poured|hugs|hugged|frowns|frowned|nudges|nudged|chuckles|chuckled|mutters|muttered|offers|offered|hands|handed|pats|patted")
 _ACT_AFTER = r"(?:\s+(?:just|then|slowly|quietly|softly|also|only|suddenly|finally|quickly|next))?\s+(?:" + ACT_VERBS + r")\b"
 ABSENCE_CUE_RE = re.compile(r"(?i)\b(?:told|tells|telling|heard|hear|hears|mentioned|mentions|about|if|whether|where|upstairs|downstairs|elsewhere|left|gone|away|not here|absent|asleep|sleeping|somewhere|later|earlier|yesterday|rumou?r|wonder|wondering|remember|remembers|thinks|thought|said that|says that|probably|maybe|might|would|could|will)\b")
-_NOT_NAMES = {"big brother", "head of", "diary room", "power of", "the house", "living room", "hoh room", "have not", "production", "night", "morning", "afternoon", "evening", "day one"}
+_NOT_NAMES = {"big brother", "head of", "diary room", "power of", "the house", "living room", "hoh room", "have not", "production", "night", "morning", "afternoon", "evening", "day one"} | {w + " " for w in ("then now next and but so when while after before still soon there here as if once just yet even only later meanwhile suddenly slowly finally").split()}   # a sentence-opening word is not the first half of a name
 
 
 def _sentences(text):
@@ -340,6 +340,7 @@ def absent_prose_findings(turns):
         read += 1
         room = {n.lower() for n in (t.get("room_start") or []) + (t.get("room_end") or [])}
         firsts = [c.split()[0].lower() for c in cast]
+        tokens = {w.lower() for c in cast + [me] for w in c.split() if w}
         body = "\n".join(ln for ln in (t.get("text") or "").split("\n") if not SPEAKER_RE.match(ln))
         def in_room(n): return n.lower() in room or any(n.lower() == r or n.split()[0].lower() == r.split()[0] for r in room)
         absent, invented = set(), set()
@@ -351,7 +352,7 @@ def absent_prose_findings(turns):
                 if any(re.search(r"(?<![A-Za-z'])" + re.escape(n) + _ACT_AFTER, sent) or re.search(r"(?<![A-Za-z'])" + re.escape(n) + r"\W+(?:" + ACT_VERBS + r")\b", sent) or re.search(r"[\u201d\"]\s*,?\s*" + re.escape(n) + r"\s+(?:" + ACT_VERBS + r")\b", sent) for n in names): absent.add(c)
             for m in re.finditer(r"(?<![A-Za-z'\u2019])([A-Z][a-z-]+ [A-Z][a-z-]+)" + _ACT_AFTER, sent):   # no apostrophe in the class: a possessive ("<Name>'s hands") is not the name acting
                 nm = re.sub(r"(?:['\u2019]s?)$", "", m.group(1))
-                if nm.lower() in _NOT_NAMES or any(nm.lower().startswith(x) for x in _NOT_NAMES) or any(nm == c or nm == me or nm.split()[0] == (me.split() or [""])[0] for c in cast): continue
+                if nm.lower() in _NOT_NAMES or any(nm.lower().startswith(x) for x in _NOT_NAMES) or any(nm == c or nm == me for c in cast) or {w.lower() for w in nm.split()} & tokens: continue   # a name sharing a first or last name with the cast or the player is a real person (or a mis-scoped one), not an invented one
                 invented.add(nm)
         out.append((f"C6b-absent-people-in-prose[{t['label']}]", not absent, f"{len(absent)} houseguest(s) the engine has outside the player's room are written acting or speaking in untagged narration" if absent else "no absent houseguest is written into the scene", "fail"))
         if invented: out.append((f"C6b-invented-houseguest[{t['label']}]", False, f"{len(invented)} full name(s) that are nobody in the cast are written acting or speaking in untagged narration", "fail"))

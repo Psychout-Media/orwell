@@ -55,3 +55,13 @@ def test_a_possessive_is_not_the_name_acting():
     assert not bad([turn("Alpha Role's hands fold in her lap. Bravo Role’s hands tremble.")])   # a real cast member's possessive is not an invented houseguest
     assert not bad([turn("Delta Role's hands fold in her lap.")])   # absent but only possessed, not acting
     assert [x[0] for x in bad([turn("Zeta Nobody walks over. Zeta Nobody's hands shake.")])] == ["C6b-invented-houseguest[t1]"]   # a non-cast full name acting is still invented
+
+
+def test_a_sentence_opener_plus_a_cast_first_name_is_not_an_invented_name():
+    assert not bad([turn("Then Alpha steps down from the stairs. Now Bravo nods. Finally Delta walks in.", room=("Alpha Role", "Bravo Role", "Delta Role"))])
+    assert not bad([turn("Then Zeta steps down from the stairs.")])   # an opener plus a word that is no cast name is not a full name either
+
+
+def test_a_two_word_name_sharing_nothing_with_the_cast_and_acting_is_still_invented():
+    assert [x[0] for x in bad([turn("Yankee Nobody steps down from the stairs.")])] == ["C6b-invented-houseguest[t1]"]
+    assert not bad([turn("Alpha Nobody steps down.")])   # shares a first name with the cast: not called invented
