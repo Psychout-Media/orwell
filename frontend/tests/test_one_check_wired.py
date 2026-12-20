@@ -467,6 +467,7 @@ def test_a_clean_first_rewrite_makes_no_second_call(monkeypatch):
 def _capture_dir(monkeypatch, tmp_path, on):
     from src import llm_trace, settings as st
     monkeypatch.setattr(llm_trace, "_data_dir", lambda: str(tmp_path))
+    monkeypatch.setenv("ORWELL_KIT_RUN", "1")
     real = st.get_setting
     monkeypatch.setattr(st, "get_setting", lambda k, d=None: on if k == "game_one_check_capture" else real(k, d))
     return tmp_path / "one-check-capture.jsonl"
@@ -503,3 +504,15 @@ def test_the_capture_also_records_what_the_recheck_found_in_a_rejected_rewrite(m
     _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="oc-cap-re")
     rows = [json.loads(x) for x in f.read_text().splitlines()]
     assert [r["attempt"] for r in rows][:2] == [0, 1] and "Still here" in rows[1]["findings"][0]["sentence"]
+
+
+def test_the_capture_never_writes_outside_a_kit_run_even_with_the_setting_on(monkeypatch, tmp_path):
+    _on(monkeypatch)
+    f = _capture_dir(monkeypatch, tmp_path, True)
+    monkeypatch.delenv("ORWELL_KIT_RUN", raising=False)  # a prod process: the setting is saved on, the kit's env var is absent
+    _rw(monkeypatch, _REDO)
+    _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="oc-cap-prod")
+    assert not f.exists()
+    monkeypatch.setenv("ORWELL_KIT_RUN", "0")
+    _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="oc-cap-prod2")
+    assert not f.exists()

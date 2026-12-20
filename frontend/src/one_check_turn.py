@@ -107,11 +107,13 @@ def _capture_findings(res, snap_raw, snap_facts, attempt: int = 0) -> None:
     """ORW-1737: kit-only (setting `game_one_check_capture`, off by default): one line per checked reply with findings, in `one-check-capture.jsonl` in the data dir, so a rejected rewrite can be read
     offline: each finding's rule, sentence and correction, the room and who was present. Never raises; never changes the reply."""
     try:
+        import json
+        import os
+        if os.environ.get("ORWELL_KIT_RUN") != "1":  # the capture writes the reply's own text to disk: a kit run only (the kit's stage script sets this in the process env), never a prod install, whatever the saved setting says
+            return
         from src import settings as _st
         if not _st.get_setting("game_one_check_capture", False):
             return
-        import json
-        import os
         from src import llm_trace
         wh = snap_raw.get("whereabouts") if isinstance(snap_raw, dict) and isinstance(snap_raw.get("whereabouts"), dict) else {}
         row = {"ts": int(time.time() * 1000), "attempt": attempt, "room": wh.get("room"), "present": list(snap_facts.get("present") or []), "part_of_day": snap_facts.get("part_of_day"),

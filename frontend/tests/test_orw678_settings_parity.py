@@ -51,6 +51,7 @@ _NOT_A_FEATURE = {
     "ORWELL_IMAGE_GEN_NEW_ACCOUNTS": "ops: non-prod image spend guard",
     "ORWELL_OVERSEER": "legacy override; the overseer's own default is active",
     "ORWELL_OVERSEER_EXPLAIN": "diagnostic: model text for the admin log (ORW-1238)",
+    "ORWELL_KIT_RUN": "ORW-1737: set only by the rehearsal kit's stage script; the one-check capture is a diagnostic that writes only in a kit run",
 }
 _MARKED_ELSEWHERE: dict = {}
 
