@@ -57,6 +57,30 @@ def strict_count(v: Any) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
+#: ORW-1330 (TC-7.6): the kept data blocks counted per turn by ``src/block_use.py`` (same ids, pinned by test_orw1330_block_use.py). ALREADY USED ("used") lists
+#: what the narration should vary, so a "use" there is a repeat and its rates read the other way.
+BLOCK_USE_IDS = ("canon", "threads", "open", "used", "learned")
+BLOCK_USE_REPEAT = ("used",)
+
+
+def season_block_use(rows) -> dict:
+    """ORW-1330: per data block, the turns it was served, the turns whose shown reply used it, the items served and used, and both rates (counts only)."""
+    acc: dict = {}
+    for e in rows or []:
+        cs = e.get("counters") if isinstance(e, dict) and isinstance(e.get("counters"), dict) else {}
+        for bid in BLOCK_USE_IDS:
+            sent = strict_count(cs.get("block-sent:" + bid))
+            if not sent:
+                continue
+            used = min(strict_count(cs.get("block-used:" + bid)) or 0, sent)
+            a = acc.setdefault(bid, {"turns": 0, "turnsUsed": 0, "items": 0, "itemsUsed": 0})
+            a["turns"] += 1
+            a["turnsUsed"] += 1 if used else 0
+            a["items"] += sent
+            a["itemsUsed"] += used
+    return {bid: {**a, "turnRate": round(a["turnsUsed"] / a["turns"], 3), "itemRate": round(a["itemsUsed"] / a["items"], 3),
+                  "reads": "repeat (lower is better)" if bid in BLOCK_USE_REPEAT else "use"} for bid, a in acc.items()}
+
 def move_shares_by_day(rows: list) -> list[dict]:
     """ORW-1282 (TC-2.5): engine moves by reason category per finished game day, from the ``move-day:<day>:<category>`` counters. A finished day is noted on every later turn,
     so each count is read once (the largest), never summed. ``held`` is the wanders the share bound kept back."""
@@ -253,6 +277,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "voicedEventsHanded": evh, "voicedNote": "arrivals, exits, waking and falling asleep (same turn) and open pitches and offers (within a few replies)",
             "arrivalsHanded": arr, "arrivalsUnvoiced": aru, "sleepEventsHanded": slp, "sleepEventsUnvoiced": slu,
             "offersOpened": ofo, "offersVoiced": ofv, "offersUnvoiced": ofu, "offersUnvoicedByKind": ofk, "offersVoicedRate": round(ofv / (ofv + ofu), 3) if (ofv + ofu) else None,
+            "blockUse": season_block_use(rows),  # ORW-1330 (TC-7.6): per data block, turns and items served and used (ALREADY USED reads as repeats)
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
             "shadowTurns": sh_turns, "shadowMiss": shadow_miss, "overseerWouldPull": ov_would, "judgeSlips": judge_slips, "judgeUncaught": judge_unc,
@@ -469,7 +494,14 @@ def format_line(user: str, season: str, r: dict) -> str:
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
     whole += (" (hold added p50 %dms p90 %dms, %d turns)" % (r["heldAddedP50Ms"], r["heldAddedP90Ms"], r.get("heldAddedN") or 0)  # ORW-1306
               if r.get("heldAddedP50Ms") is not None else " (hold added n/a)")
-    return _format_base(user, season, r) + ", " + whole + ", " + _newfacts_line(r) + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r) + _judge_line(r)
+    return _format_base(user, season, r) + ", " + whole + ", " + _newfacts_line(r) + ", " + _move_line(r.get("moveSharesByDay") or []) + _shadow_line(r) + _stitch_gate_line(r) + _overseer_line(r) + _judge_line(r) + _block_line(r)
+
+
+def _block_line(r: dict) -> str:
+    """ORW-1330: ", block use (turns the reply used it / served): canon 3/10, ..., used 1/12 repeats"; nothing when no block was counted."""
+    bu = r.get("blockUse") or {}
+    parts = ["%s %d/%d%s" % (b, bu[b]["turnsUsed"], bu[b]["turns"], " repeats" if b in BLOCK_USE_REPEAT else "") for b in BLOCK_USE_IDS if b in bu]
+    return (", block use (turns used/served): " + ", ".join(parts)) if parts else ""
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:

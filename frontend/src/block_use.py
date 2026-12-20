@@ -1,0 +1,117 @@
+"""ORW-1330 (TC-7.6): how much of each per-turn data block the narrator's shown reply used, as counts for the season accuracy report
+(``orwell_accuracy_report.season_block_use`` sums them; it is loaded by file path, so the block ids are kept in step by a test, not an import).
+
+The card keeps a data block only if measured use justifies it, and Overseer A picks ORW-1328's cuts by this evidence. Counts only: no text leaves this module.
+A block is found in what the narrator was served this turn (the moment's system prompt and the Show Brief) by its header, and its items are its "- " lines
+up to the next blank line. An item counts as used when the shown reply shares USE_RUN consecutive words with it (lower-cased; punctuation dropped; I/you, my/your and
+the like compare as one word, since a line said back flips them), which
+catches a quoted promise, a fact restated or a canon detail repeated, and ignores a lone name or a common word. For ALREADY USED a "use" is a repeat of
+something the block asked the narrator to vary, so its rate reads the other way (lower is better); the report says so.
+
+Per turn, per block served: ``block-sent:<id>`` (items served) and ``block-used:<id>`` (items the reply used; absent when none). Never raises.
+"""
+from __future__ import annotations
+
+import re
+import threading
+from typing import Dict, List, Optional
+
+#: (id, header prefix). Ids are short so two counters per block stay well under the turn row's name cap.
+BLOCKS = (
+    ("canon", "4. CANON"),
+    ("threads", "5. OPEN THREADS"),
+    ("open", "6. OPEN BETWEEN"),
+    ("used", "7. ALREADY USED"),
+    ("learned", "WHAT YOU'VE LEARNED"),
+)
+#: words in a row an item and the reply must share for the item to count as used
+USE_RUN = 4
+
+_WORD = re.compile(r"[a-z0-9]+(?:'[a-z]+)?")
+_LOCK = threading.Lock()
+_SERVED: Dict[str, Dict[str, List[str]]] = {}
+
+
+def _key(user) -> str:
+    return str(user or "default")
+
+
+def parse_blocks(text: Optional[str]) -> Dict[str, List[str]]:
+    """The kept blocks in one served text: {id: [item text, ...]}, only blocks with at least one item."""
+    out: Dict[str, List[str]] = {}
+    if not isinstance(text, str) or not text:
+        return out
+    lines = text.split("\n")
+    for i, raw in enumerate(lines):
+        head = raw.strip()
+        bid = next((b for b, prefix in BLOCKS if head.startswith(prefix)), None)
+        if not bid:
+            continue
+        items: List[str] = []
+        for nxt in lines[i + 1:]:
+            s = nxt.strip()
+            if not s:
+                break
+            if any(s.startswith(p) for _, p in BLOCKS):
+                break
+            if s.startswith("- "):
+                items.append(s[2:].strip())
+        if items:
+            out.setdefault(bid, []).extend(items)
+    return out
+
+
+#: first and second person flip when a line is said back ("I will keep your name" -> "you will keep my name"), so they compare as one word
+_PERSON = {"i", "me", "my", "mine", "myself", "you", "your", "yours", "yourself", "we", "us", "our", "ours", "i'm", "you're", "i'll", "you'll", "i've", "you've", "i'd", "you'd"}
+
+
+def _words(text: str) -> List[str]:
+    return ["~" if w in _PERSON else w for w in _WORD.findall((text or "").lower())]
+
+
+def _runs(words: List[str], n: int) -> set:
+    return {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
+
+
+def items_used(items: List[str], reply: str, run: int = USE_RUN) -> int:
+    """How many items share `run` consecutive words with the reply (first and second person compare as one word)."""
+    have = _runs(_words(reply), run)
+    if not have:
+        return 0
+    return sum(1 for it in items if _runs(_words(it), run) & have)
+
+
+def note_served(user, text: Optional[str], *, reset: bool = False) -> None:
+    """Remember the kept blocks served to the narrator this turn. `reset` starts the turn (the moment prompt); later texts (the brief) add to it."""
+    try:
+        found = parse_blocks(text)
+        with _LOCK:
+            k = _key(user)
+            cur = {} if reset else _SERVED.get(k, {})
+            for bid, items in found.items():
+                cur.setdefault(bid, []).extend(items)
+            if cur:
+                _SERVED[k] = cur
+            else:
+                _SERVED.pop(k, None)
+    except Exception:  # noqa: BLE001 - failsoft-ok: a measurement must never touch the turn
+        pass
+
+
+def count_turn(user, reply: Optional[str], note) -> Dict[str, Dict[str, int]]:
+    """Post-turn: count each served block's items and how many the shown reply used, through `note(user, name, n)`; forget the turn. Returns the counts."""
+    out: Dict[str, Dict[str, int]] = {}
+    try:
+        with _LOCK:
+            served = _SERVED.pop(_key(user), None)
+        if not served or not reply:
+            return out
+        for bid, items in served.items():
+            used = items_used(items, reply)
+            out[bid] = {"sent": len(items), "used": used}
+            note(user, "block-sent:" + bid, len(items))
+            note(user, "block-used:" + bid, used)
+    except Exception:  # noqa: BLE001 - failsoft-ok: a measurement must never touch the turn
+        pass
+    return out
+
