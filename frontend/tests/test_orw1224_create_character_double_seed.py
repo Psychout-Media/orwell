@@ -44,14 +44,21 @@ def test_a_cast_not_yet_seeded_is_seeded_once(eng, run, monkeypatch):
 
 
 def test_with_no_author_warm_the_holding_card_does_not_wait_the_inline_grace(eng, run, monkeypatch):
+    """ORW-1729: measured by what the turn ASKS to wait (the budget handed to the in-turn readiness poll), not by wall seconds: a loaded machine made the whole turn take longer than a fixed bound without any wait at all."""
     _count(monkeypatch)
     monkeypatch.setattr(cid, "applied_for", lambda owner, seed: False)
     monkeypatch.setattr(ca, "_HOUSE_READY_INLINE_S", 4.0)
-    t0 = time.time()
+    asked = []  # asked[0] is the in-turn poll; later entries belong to the background gate-clear watch
+    real_wait = ca.await_house_ready
+
+    async def spy_wait(owner, *a, **k):
+        asked.append(k.get("timeout"))
+        return await real_wait(owner, *a, **k)
+
+    monkeypatch.setattr(ca, "await_house_ready", spy_wait)
     first = run(_start())
-    took = time.time() - t0
     assert first["started"] is False and first["castingHouse"]["state"] == "authoring"
-    assert took < 2.0, f"the holding card waited {took:.1f}s for an inline grace that cannot be met"
+    assert asked and asked[0] == 0.0, f"the turn asked its inline readiness poll to wait {asked[:1]} for an inline grace that cannot be met"
 
 
 def test_identity_and_authoring_get_the_whole_cast_not_the_arrived_view(eng, run, monkeypatch):
