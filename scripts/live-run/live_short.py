@@ -232,7 +232,7 @@ class Engine:
         holder who used the veto and took the player off). The eviction ballots are secret in play (per-voter attribution unseals only after the season), so "who voted with me" is NOT
         a signal the player has and none is invented here. Each (week, role, person) counts once."""
         me = (st.get("player") or {}).get("id"); cer = st.get("ceremony") or {}
-        if not me: return
+        if not me or st.get("week") is None: return  # no week = no stable key to count each week once; record nothing
         hoh = (cer.get("hoh") or {}).get("id")
         if hoh and hoh != me and any(n.get("id") == me for n in (cer.get("nominees") or [])) and (st.get("week"), "foe", hoh) not in self._seen:
             self._seen.add((st.get("week"), "foe", hoh)); self.foes[hoh] = self.foes.get(hoh, 0) + 1
@@ -241,8 +241,9 @@ class Engine:
             self._seen.add((st.get("week"), "friend", holder)); self.friends[holder] = self.friends.get(holder, 0) + 1
 
     def rank_against(self, ids):
-        """ORW-1767: the option ids, most-to-target first: those who targeted the player, then the unknown (engine order kept), then those who saved the player."""
-        return sorted(ids, key=lambda i: self.friends.get(i, 0) - self.foes.get(i, 0))
+        """ORW-1767: the option ids, most-to-target first: those who targeted the player (most first), then the unknown (engine order kept), then those who saved the player."""
+        # Separate weights, never a subtraction: a saver never ranks below an unknown, and someone who both targeted and saved the player ranks by their foe count.
+        return sorted(ids, key=lambda i: (-self.foes.get(i, 0), self.friends.get(i, 0) > 0, self.friends.get(i, 0)))
 
     def play_pendings_until(self, phase, tag, max_steps=40, stall_steps=None):
         """Drive the closed-set loop with the simplest legal answers until `phase` is reached (never past it).
@@ -256,6 +257,7 @@ class Engine:
             here = (st.get("week"), st.get("phase"))
             self.walk["at"] = {"week": here[0], "phase": here[1]}
             if st.get("phase") == phase:
+                self.note_standing(st)
                 self.walk["reached"] = True
                 return True
             still = still + 1 if here == last else 0
@@ -275,10 +277,12 @@ class Engine:
                 elif k == "nominations": d["choice"] = self.rank_against(o)[:2]  # ORW-1767
                 elif k == "secret-veto": d["use"] = True   # ORW-1673 (kit player): the card only opens when the player is on the block; a real player plays the safety
                 elif k == "veto-decision": d.update(veto_answer(p))
-                elif k == "replacement": d["replacement"] = self.rank_against(o)[0]
+                elif k == "replacement": d["replacement"] = self.rank_against(o)[0] if o else "a"
                 elif k in ("eviction-vote", "tie-break", "final-eviction"): d["vote"] = self.rank_against(o)[0] if o else "a"  # ORW-1767: against who targeted the player, away from who saved them
                 else: d["vote"] = o[0] if o else "a"
-                self.call("submitDecision", d); continue
+                self.call("submitDecision", d)
+                if k == "veto-decision": self.note_standing(self.call("getGameState"))  # the decision is published once committed
+                continue
             h = a.get("held")
             # A DAYTIME "not due yet" hold names the event and the minutes until it: let that time pass (sleeping instead skipped the event's day, night after
             # night - a live run sat in the premiere until Day 43). Anything else (a night hold, nothing happening) is a bed, as before.
