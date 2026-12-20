@@ -129,5 +129,21 @@ def run(eng, play, check, chat, turns=DEFAULT_TURNS):
     st = eng.call("getGameState"); now = evicted_names(eng.call("seasonRecap"))
     resolved = resolved or night_resolved(st, before, wk0, now)
     check("E2-eviction-resolved", resolved, f"evicted before {len(before)}, after {len(now)}; week {wk0} -> {st.get('week')}; {played} chat turns and {cards} cards (bound {turns} turns)")
-    stuck = chat.page.evaluate(CARD) is not None or bool(st.get("pending"))
-    check("E3-no-stuck-card", not stuck, "no decision card on screen and nothing pending at the end of the night" if not stuck else f"a card or pending is still open (pending {((st.get('pending') or {}) or {}).get('kind') if isinstance(st.get('pending'), dict) else st.get('pending')!r})")
+    from live_week import first_name_evicted
+    pending = st.get("pending"); out = first_name_evicted((st.get("player") or {}).get("name"), now)
+    stuck = night_card_is_stuck(chat.page.evaluate(CARD), pending, out)
+    kind = pending.get("kind") if isinstance(pending, dict) else pending
+    ok_line = "no decision card on screen and nothing pending at the end of the night" if not (pending or kind) else f"the voted-out player's own {kind} card is open: the game waits for their answer, the night's end (ORW-1743)"
+    check("E3-no-stuck-card", not stuck, ok_line if not stuck else f"a card or pending is still open (pending {kind!r})")
+
+
+def night_card_is_stuck(screen_card, pending, player_out):
+    """ORW-1743: is a card still open at the end of eviction night a STUCK one? The same rule as the live-week check (live_week.card_is_stuck, ORW-109): when the player was the
+    one voted out, the night's last step opens THEIR OWN exit interview (then the spectator choice): a player decision the game rightly waits for (feature 0130; never engine-authored),
+    not a card left open across player turns. The card on screen then IS that pending (the front end renders the engine's one pending), so it is not counted twice. Any other open
+    card, or the same card when the player is still in the house, still fails."""
+    from live_week import END_OF_RUN_CARDS, card_is_stuck
+    kind = pending.get("kind") if isinstance(pending, dict) else (pending or None)
+    if player_out and kind in END_OF_RUN_CARDS:
+        screen_card = None
+    return card_is_stuck(screen_card, pending, player_out)
