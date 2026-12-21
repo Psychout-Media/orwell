@@ -193,7 +193,7 @@ def save_now(prepared: "tuple | None" = None) -> bool:
 def save_now_off_loop() -> None:
     """ORW-1461: `save_now` for a synchronous caller that may be on the event loop (a season-reset listener). On a loop the snapshot is
     taken HERE, on the loop (as `prepare_save` requires), and only the fsync'd write goes to a worker thread; the sequence guard in
-    `save_now` keeps an older snapshot from landing over a newer one. With no running loop it is plain `save_now`. Never raises."""
+    `save_now` keeps an older snapshot from landing over a newer one. With no running loop it is plain `save_now`. A process kill in the few ms before the worker runs loses that snapshot, as a crash mid-write always could. Never raises."""
     import asyncio
     try:
         loop = asyncio.get_running_loop()

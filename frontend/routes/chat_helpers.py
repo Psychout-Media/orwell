@@ -1398,7 +1398,7 @@ def _note_premiere_narration(user, narration: str, *, save: bool):
         if save:
             premiere_shown.save(key, named, _ARRIVALS_SHOWN.get(key), _TOAST_BATCH_NAMED.get(key))  # ORW-1574
             return None
-        return (key, named, _ARRIVALS_SHOWN.get(key), _TOAST_BATCH_NAMED.get(key))
+        return (key, tuple(sorted(named)), tuple(sorted(_ARRIVALS_SHOWN.get(key) or ())), tuple(_TOAST_BATCH_NAMED.get(key) or ()))  # snapshots: nothing live crosses an await
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:note_premiere_narration:1", _fs_exc)
         pass
