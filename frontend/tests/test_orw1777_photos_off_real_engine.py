@@ -127,23 +127,25 @@ def _assert_moves_in(base, raw, shown, ready, shots):
     assert st.get("started") is True
 
 
-def test_a_deepseek_only_install_casts_and_moves_in_with_no_photos_stage(engine, monkeypatch):
-    base, shots = engine
-    monkeypatch.delenv("ORWELL_DISABLE_IMAGE_GEN", raising=False)
+from contextlib import contextmanager  # noqa: E402
+
+
+@contextmanager
+def _only_endpoint(base_url):
+    """The install's one enabled endpoint is `base_url` (rows another test left are switched off for the test and back on after)."""
     from core.database import SessionLocal, ModelEndpoint
-    ep = "orw1777-deepseek"
+    ep = "orw1777-endpoint"
     db = SessionLocal()
-    try:   # a DeepSeek-only install: the one enabled endpoint is DeepSeek's own API (rows another test left are switched off for this test and back on after)
+    try:
         others = [r.id for r in db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True).all()]  # noqa: E712
         db.query(ModelEndpoint).filter(ModelEndpoint.id.in_(others)).update({"is_enabled": False}, synchronize_session=False)
-        db.add(ModelEndpoint(id=ep, name="DeepSeek", base_url="https://api.deepseek.com", api_key="sk-test-orw1777", is_enabled=True, model_type="llm"))
+        db.add(ModelEndpoint(id=ep, name="Probe", base_url=base_url, api_key="sk-test-orw1777", is_enabled=True, model_type="llm"))
         db.commit()
     finally:
         db.close()
+    PO._NO_ENDPOINT_CACHE.clear()
     try:
-        assert PO.image_generation_switched_off(USER) is True, "a DeepSeek-only install read as able to make photos"
-        raw, shown, ready = _warm_and_read()
-        _assert_moves_in(base, raw, shown, ready, shots)
+        yield
     finally:
         db = SessionLocal()
         try:
@@ -153,6 +155,66 @@ def test_a_deepseek_only_install_casts_and_moves_in_with_no_photos_stage(engine,
         finally:
             db.close()
         PO._NO_ENDPOINT_CACHE.clear()
+
+
+def test_a_deepseek_only_install_casts_and_moves_in_with_no_photos_stage(engine, monkeypatch):
+    base, shots = engine
+    monkeypatch.delenv("ORWELL_DISABLE_IMAGE_GEN", raising=False)
+    with _only_endpoint("https://api.deepseek.com"):
+        assert PO.image_generation_switched_off(USER) is True, "a DeepSeek-only install read as able to make photos"
+        assert PO.image_generation_available(USER) is False   # the generator reads the same rule
+        raw, shown, ready = _warm_and_read()
+        _assert_moves_in(base, raw, shown, ready, shots)
+
+
+def test_where_the_generator_can_run_the_photos_stay_owed(engine, monkeypatch):
+    """The Coordinator's check on the ORW-1777 fix: the owed rule is the generator's own first gate, so where the generator can run (an OpenRouter
+    endpoint with the shipped default image model, the route prod uses) the photos are owed, the cast status waits for them, and the generator tries."""
+    import httpx
+    base, shots = engine
+    monkeypatch.delenv("ORWELL_DISABLE_IMAGE_GEN", raising=False)
+    outbound = []
+    real_send, real_asend = httpx.Client.send, httpx.AsyncClient.send
+
+    def _send(self, request, *a, **k):
+        if request.url.host not in ("127.0.0.1", "localhost"):
+            outbound.append(request.url.host)
+            raise httpx.ConnectError("blocked in the test")
+        return real_send(self, request, *a, **k)
+
+    async def _asend(self, request, *a, **k):
+        if request.url.host not in ("127.0.0.1", "localhost"):
+            outbound.append(request.url.host)
+            raise httpx.ConnectError("blocked in the test")
+        return await real_asend(self, request, *a, **k)
+    monkeypatch.setattr(httpx.Client, "send", _send)
+    monkeypatch.setattr(httpx.AsyncClient, "send", _asend)
+
+    async def _tries(*a, **k):  # the generator ran: record it, make no photo
+        shots.append(1)
+        raise RuntimeError("no photo in the test")
+    monkeypatch.setattr(PO, "_generate_one_inner", _tries)
+    with _only_endpoint("https://openrouter.ai/api/v1"):
+        assert PO.image_generation_switched_off(USER) is False
+        assert PO.image_generation_available(USER) is True   # the real gate, the default model, no catalog call
+        loop = asyncio.new_event_loop()   # one loop: the portrait run the warm starts lives on it
+        try:
+            res = loop.run_until_complete(P.prewarm_cast(USER, authoring=_Authoring(), identity=_Identity(), genesis=_Genesis()))
+            assert res.get("warmed") is True
+            loop.run_until_complete(P.warm_portraits(USER))
+            for _ in range(200):
+                if shots:
+                    break
+                loop.run_until_complete(asyncio.sleep(0.05))
+            raw = P.cast_progress(USER)
+        finally:
+            for t in asyncio.all_tasks(loop):
+                t.cancel()
+            loop.run_until_complete(asyncio.sleep(0))
+            loop.close()
+        assert raw["phase"] == "faces" and "photosOff" not in raw
+        assert "photos" in raw["readiness"]["pending"] and raw["readiness"]["stage"] != "ready"
+        assert shots, "the generator never tried, though its gate says it can run"
 
 
 def test_the_env_kill_switch_casts_and_moves_in_with_no_photos_stage(engine, monkeypatch):

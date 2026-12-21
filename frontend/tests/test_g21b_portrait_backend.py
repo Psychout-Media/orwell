@@ -72,6 +72,7 @@ def test_available_false_when_only_a_chat_model_resolves(monkeypatch):
 
 
 def test_available_true_when_a_real_image_model_is_configured(monkeypatch):
+    monkeypatch.setattr(orwell_portraits, "_no_image_endpoint", lambda user, fresh=False: False)  # ORW-1777: a model resolves only through an endpoint row
     monkeypatch.setattr(orwell_portraits, "_image_settings",
                         lambda user: (True, "black-forest-labs/flux.1.1-pro", "medium"))
     _patch_resolver(monkeypatch, resolves=["flux"])
@@ -79,6 +80,7 @@ def test_available_true_when_a_real_image_model_is_configured(monkeypatch):
 
 
 def test_available_true_via_autodetect_when_unset(monkeypatch):
+    monkeypatch.setattr(orwell_portraits, "_no_image_endpoint", lambda user, fresh=False: False)  # ORW-1777: a model resolves only through an endpoint row
     monkeypatch.setattr(orwell_portraits, "_image_settings",
                         lambda user: (True, "", "medium"))
     _patch_resolver(monkeypatch, resolves=["dall-e-3"])

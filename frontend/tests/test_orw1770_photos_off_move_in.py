@@ -24,7 +24,7 @@ def cast(monkeypatch):
 
 
 def test_photos_stage_is_skipped_when_images_are_off(cast, monkeypatch):
-    monkeypatch.setattr(cast, "image_generation_switched_off", lambda user: True)
+    monkeypatch.setattr(cast, "image_generation_switched_off", lambda user, **k: True)
     out = P.cast_progress(USER)
     assert out["faces"] == 0 and out["total"] == 3
     assert out["phase"] == "ready"
@@ -35,7 +35,7 @@ def test_photos_stage_is_skipped_when_images_are_off(cast, monkeypatch):
 
 
 def test_photos_stage_stays_owed_when_images_are_on(cast, monkeypatch):
-    monkeypatch.setattr(cast, "image_generation_switched_off", lambda user: False)
+    monkeypatch.setattr(cast, "image_generation_switched_off", lambda user, **k: False)
     out = P.cast_progress(USER)
     assert out["phase"] == "faces" and out["readiness"]["stage"] == "photos"
 
@@ -46,7 +46,7 @@ def test_switched_off_reads_the_setting_and_the_kill_switch(monkeypatch):
     monkeypatch.setattr(portraits, "_image_settings", lambda user: (False, "", "medium"))
     assert portraits.image_generation_switched_off("u") is True
     monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "", "medium"))
-    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user: False)
+    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user, fresh=False: False)
     assert portraits.image_generation_switched_off("u") is False
     monkeypatch.setattr(portraits, "image_gen_disabled", lambda: True)
     assert portraits.image_generation_switched_off("u") is True
@@ -74,7 +74,7 @@ def test_a_chosen_image_model_with_no_endpoint_still_counts_as_off(monkeypatch):
     from src import orwell_portraits as portraits
     monkeypatch.setattr(portraits, "image_gen_disabled", lambda: False)
     monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "some-image-model", "medium"))
-    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user: True)
+    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user, fresh=False: True)
     assert portraits.image_generation_switched_off("u") is True
-    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user: False)
+    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user, fresh=False: False)
     assert portraits.image_generation_switched_off("u") is False

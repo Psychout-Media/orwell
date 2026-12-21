@@ -101,7 +101,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(PO, "PORTRAIT_LOG_PATH", tmp_path / "log.jsonl")
     monkeypatch.setattr(PO, "image_generation_available", lambda user: True)
     monkeypatch.setattr(PO, "image_gen_disabled", lambda: False)
-    monkeypatch.setattr(PO, "_no_image_endpoint", lambda user: False)  # ORW-1770: this world has an image endpoint
+    monkeypatch.setattr(PO, "_no_image_endpoint", lambda user, fresh=False: False)  # ORW-1770: this world has an image endpoint
     monkeypatch.setattr(PO, "portrait_parallel", lambda user=None: 3)
     monkeypatch.setenv("ORWELL_IMAGE_SPEND_FILE", str(tmp_path / "image-spend.json"))
 
