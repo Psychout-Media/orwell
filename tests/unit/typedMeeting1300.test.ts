@@ -12,7 +12,7 @@ async function game() {
   const s = reg.sandboxFor("meet1300").session as any;
   s.live.playedGame = true; // a person is playing
   const npcs = s.getGameState().house.filter((h: { id: string }) => h.id !== "player").map((h: { id: string }) => h.id);
-  return { call, s, npcs };
+  return { call, s, npcs, reg };
 }
 
 describe("resolvePlayerMove `meeting` at the MCP boundary", () => {
@@ -36,5 +36,15 @@ describe("resolvePlayerMove `meeting` at the MCP boundary", () => {
       await expect(g.call("resolvePlayerMove", { text: "x", meeting })).rejects.toThrow(/meeting/);
     }
     expect(g.s.live.houseMeetings ?? []).toHaveLength(0);
+  });
+
+  it("ORW-57: {table: true, accused} lays the one secret the player holds about them on the table; a bare accused or a claim beside the table is refused", async () => {
+    const g = await game();
+    g.reg.sandboxFor("meet1300").engine.knowledge.seedBelief("player", { content: "a held fact", factId: "fact:mcp57", subject: g.npcs[0], distortion: 0, confidence: 1 }, "witnessed");
+    await g.call("resolvePlayerMove", { text: "x", meeting: { table: true, accused: g.npcs[0] } });
+    expect(g.s.live.housePleas?.[0]?.tabledAbout).toBe(g.npcs[0]);
+    for (const meeting of [{ table: true }, { table: true, accused: g.npcs[0], claim: "going-after" }, { table: "yes", accused: g.npcs[0] }]) {
+      await expect(g.call("resolvePlayerMove", { text: "x", meeting })).rejects.toThrow(/meeting/);
+    }
   });
 });

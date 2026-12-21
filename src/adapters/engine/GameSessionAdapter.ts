@@ -464,7 +464,7 @@ import { answerFold, decideAsk, readAnswer, trueSourceOf, type AnswerRead } from
 import { askableClaims, claimPhrase, decideCover, decideSourceAnswer, ECHO_LIE_MAX, pickAskedClaim, COVER, heldBeliefFor, namedInText, namedSourceContent, noRecordNote, sourceNote } from "../../engine/claimSource";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
-import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, PLEA, pleaImpact, pleaOutcome, type HousePlea, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal, meetingPrice } from "../../engine/houseMeeting";
+import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, PLEA, TABLE, tableBelief, pleaImpact, pleaOutcome, type HousePlea, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal, meetingPrice } from "../../engine/houseMeeting";
 import { decideTellToPlayer, newsWorthBringing, presentedBand, sayable, tellChance, toPlayerKey, type SayableBelief } from "../../engine/claimsToPlayer";
 import { COUPLE_TOLD, coupleContent, coupleFactId, couplePair, passableCouples, retold, writeCouple } from "../../engine/coupleTold"; // ORW-767
 import { HIDE, HIDDEN_TYPES, hideChance } from "../../engine/fakedDistance";
@@ -3719,6 +3719,43 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /**
+   * ORW-57: the player lays a secret they hold about `about` on the table in front of the whole house. The fact must be one the player LEGITIMATELY HOLDS (a Diary Room note never counts, a spent one never again) and
+   * exactly one such fact must fit the houseguest, else nothing is held and nothing is invented (the player can name the one they mean). Everyone awake hears it with the player as the source, and each listener believes it as
+   * far as they trust the player (their own bounded draw), the houseguest it is about takes a small hit toward the player, and the meeting costs what any other plea costs and uses the week's one meeting. The fact then
+   * counts as spent into the house (never re-wielded as a trade). Vault-free: only what the player already holds crosses.
+   */
+  holdHouseTable(about: EntityId): HousePlea | undefined {
+    const live = this.live;
+    if (!live || !this.house || !this.npcBeliefsEnabled || !this.houseMeetingsEnabled || live.playedGame !== true || !this.isActiveNpc(about) || this.pleaRefusal(PLAYER) !== undefined) return undefined;
+    const held = (this.playerKnowledgeReader?.() ?? []).filter((f) => f.pathway !== "diary-room" && f.subject === about && (f.factId ?? f.id) !== undefined && this.secretUsedAs[f.factId ?? f.id] === undefined);
+    const ids = [...new Set(held.map((f) => f.factId ?? f.id))];
+    if (ids.length !== 1) return undefined;
+    const factId = ids[0]!;
+    const resolved = this.resolveWieldedSecret({ factId });
+    if (!resolved || resolved.subject !== about) return undefined;
+    const content = this.factContentFor(factId) ?? `${this.nameOf(PLAYER)} laid out a secret about ${this.nameOf(about)}`;
+    const awake = this.awakeNow();
+    const attendees = this.livingIds().filter((id) => !awake || awake.has(id));
+    const day = live.dayNumber ?? 1;
+    const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:house-table:${live.week}:${day}:${factId}`));
+    for (const l of attendees) {
+      if (l === PLAYER) continue;
+      const e = this.rel.edge(l, PLAYER);
+      const roll = rng.next();
+      this.rel.applyImpactDirected(l, PLAYER, pleaImpact(pleaOutcome(e.trust, e.affinity, roll), this.agendaCharacterOf(l)?.archetype), { next: () => 0.5 } as RandomnessSource);
+      if (l === about || this.recipientKnowsSecret(l, factId)) continue;
+      this.onSurfaceToHouseguest?.(l, content, about, `told-by:${PLAYER}`, tableBelief(e.trust), this.rumorSubjectsEnabledNow() ? factId : undefined);
+    }
+    if (attendees.includes(about)) this.rel.applyImpactDirected(about, PLAYER, TABLE.subjectFold, { next: () => 0.5 } as RandomnessSource);
+    if (this.npcMemoryWritersEnabled && attendees.includes(about)) this.remember(about, PLAYER, "secret-exposed", Math.min(1, 0.3 + 0.3 * resolved.severity));
+    this.secretUsedAs[factId] = "traded";
+    const plea: HousePlea = { week: live.week, day, caller: PLAYER, attendees, playerPresent: !this.napAsleep, tabledAbout: about };
+    (live.housePleas ??= []).push(plea);
+    this.persist();
+    return plea;
+  }
+
+  /**
    * ORW-57: a meeting that accuses nobody. Everyone awake gathers; each listener comes out won over, turned off or unmoved from how they already read the caller (their own keyed draw), and the move
    * is hidden. No vote is decided here: the ballot reads the same relationships it always does.
    */
@@ -3764,7 +3801,7 @@ export class GameSessionAdapter implements GameSession {
     if (live.housePleaShown && live.housePleaShown.id === id && live.housePleaShown.msg !== msg) return undefined;
     live.housePleaShown = { id, ...(msg !== undefined ? { msg } : {}) };
     this.backgroundPersist();
-    return { caller: this.nameOf(p.caller), ...(p.caller === PLAYER ? { byPlayer: true as const } : {}) };
+    return { caller: this.nameOf(p.caller), ...(p.caller === PLAYER ? { byPlayer: true as const } : {}), ...(p.tabledAbout ? { tabledAbout: this.nameOf(p.tabledAbout) } : {}) };
   }
   private candorOf(id: EntityId): number {
     const c = this.agendaCharacterOf(id);
@@ -11790,6 +11827,11 @@ export class GameSessionAdapter implements GameSession {
   private resolvePlayerMeetingCall(call: ResolvePlayerMoveReq["meeting"]): boolean {
     this.playerMeetingRefusal = null;
     if (!call || !this.house || this.live?.finished || this.live?.playedGame !== true || this.napAsleep || !canCallMeeting("player")) return false;
+    if (call.table === true) { // ORW-57: the player puts a secret they hold about `accused` on the table: the engine picks the one fact, and holds nothing when it is not exactly one
+      const why = this.pleaRefusal(PLAYER);
+      if (why !== undefined) { this.playerMeetingRefusal = why; return false; }
+      return call.accused !== undefined && this.holdHouseTable(call.accused as EntityId) !== undefined;
+    }
     if (!call.claim || !call.accused) { // ORW-57: the house is called together and nobody is accused: the player speaks for themselves
       const why = this.pleaRefusal(PLAYER);
       if (why !== undefined) { this.playerMeetingRefusal = why; return false; }
