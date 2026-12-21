@@ -33,7 +33,7 @@ describe("the confront misfire wording follows ORWELL_GOSSIP_CONSEQUENCE", () =>
     expect(p).toContain(LEVER);
     expect(p).not.toContain(MISFIRE);
     expect(p).not.toContain(MISFIRED);
-    expect(p).toContain("accuseTie — when the player presses a suspicion");
+    expect(p).toContain("accuseTie — accuseTie({ aId, bId }): the player's suspicion");
     expect(p).toContain("you never invent it");
   });
 });
