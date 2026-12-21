@@ -268,6 +268,13 @@ export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }
   const hh = (live as { heardHunches?: { made: number; used: number } } | undefined)?.heardHunches;
   add("overheard-hunch", hh?.made ?? 0); // ORW-1656: overheard facts a houseguest holds with a heardAbout tag
   add("overheard-hunch-used", hh?.used ?? 0); // ORW-1656: secret breaks whose subject that tag named
+  // ORW-1611: feud formation and where each subject came from; counts only, never the pair key or the subject text
+  const feuds = Object.values((live as { choreFeuds?: Record<string, { fromHistory?: true; startedWith?: string }> } | undefined)?.choreFeuds ?? {});
+  const fromClash = feuds.filter((f) => f.fromHistory).length;
+  add("feud-formed", feuds.length);
+  add("feud-from-clash", fromClash);
+  add("feud-from-routine", feuds.length - fromClash);
+  add("feud-reaimed", feuds.filter((f) => f.startedWith).length);
   add("phrase-echo", (live as { phraseEchoed?: string[] } | undefined)?.phraseEchoed?.length ?? 0);
   add("echo-lie", (live as { echoLies?: unknown[] } | undefined)?.echoLies?.length ?? 0);
   return rows;
