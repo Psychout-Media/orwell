@@ -13952,6 +13952,13 @@ def accumulate_token_usage(session_id: str, metrics: dict):
         db.close()
 
 
+async def accumulate_token_usage_off_loop(session_id: str, metrics: dict) -> None:
+    """ORW-1536: the same totals write as :func:`accumulate_token_usage`, run on a worker thread so the commit's disk
+    wait never holds the event loop. The sync function opens its OWN short-lived session, so no session crosses threads;
+    the caller awaits it, so the rows are committed before anything after it runs."""
+    await asyncio.to_thread(accumulate_token_usage, session_id, metrics)
+
+
 def _normalize_thinking(text: str) -> str:
     """Wrap inline thinking patterns in <think> tags so they persist on reload.
 
@@ -14672,6 +14679,7 @@ def run_post_response_tasks(
     owner: str = None,
     extract_skills: bool = True,
     allow_background_extraction: bool = True,
+    usage_accumulated: bool = False,
 ):
     """Fire background tasks after a completed response: memory extraction, webhooks, auto-name, skill extraction."""
     # Memory extraction — only every 4th message pair to avoid excess LLM calls
@@ -14745,7 +14753,8 @@ def run_post_response_tasks(
             ))
 
     # Token accumulation
-    if last_metrics:
+    # ORW-1536: an async caller has already committed this off the event loop (accumulate_token_usage_off_loop) and says so.
+    if last_metrics and not usage_accumulated:
         accumulate_token_usage(session_id, last_metrics)
 
     # Webhook

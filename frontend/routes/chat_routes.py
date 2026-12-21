@@ -40,6 +40,7 @@ from routes.chat_helpers import (
     build_chat_context,
     save_assistant_response,
     run_post_response_tasks,
+    accumulate_token_usage_off_loop,
     clean_thinking_for_save,
     save_stopped_partial,
     _enforce_chat_privileges,
@@ -1875,9 +1876,12 @@ def setup_chat_routes(
                                     # M2-6: `moment` rides along so the LIVE bubble (and mirror windows)
                                     # show the in-world stamp immediately, matching the reload render.
                                     yield f'data: {json.dumps({"type": "message_saved", "id": _saved_id, "ts": _last_message_ts(sess), "moment": _game_moment})}\n\n'
+                                if last_metrics:
+                                    await accumulate_token_usage_off_loop(session, last_metrics)  # ORW-1536: the commit off the loop
                                 run_post_response_tasks(
                                     sess, session_manager, session, message, full_response,
                                     last_metrics, ctx.uprefs, memory_manager, memory_vector, webhook_manager,
+                                    usage_accumulated=True,
                                     incognito=incognito, compare_mode=compare_mode,
                                     character_name=ctx.preset.character_name,
                                     owner=_user,
@@ -2207,9 +2211,12 @@ def setup_chat_routes(
                                     # save above) so all windows render the identical time string.
                                     # M2-6: `moment` rides along for the live/mirror in-world stamp.
                                     yield f'data: {json.dumps({"type": "message_saved", "id": _saved_id, "ts": _last_message_ts(sess), "moment": _game_moment})}\n\n'
+                                if last_metrics:
+                                    await accumulate_token_usage_off_loop(session, last_metrics)  # ORW-1536: the commit off the loop
                                 run_post_response_tasks(
                                     sess, session_manager, session, message, full_response,
                                     last_metrics, ctx.uprefs, memory_manager, memory_vector, webhook_manager,
+                                    usage_accumulated=True,
                                     incognito=incognito, compare_mode=compare_mode,
                                     character_name=ctx.preset.character_name,
                                                             agent_rounds=_agent_rounds,
