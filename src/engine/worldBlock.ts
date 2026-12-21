@@ -12,6 +12,7 @@ import type { AskTopic } from "../ports/GameSession";
 import { FEELING_PHRASES, type FeelingWord } from "./askAnswer";
 import type { HeldVoicing } from "./heldVoicing";
 import type { DodgeApproach } from "./dodging";
+import { EARSHOT_MAX_ITEMS } from "./earshot";
 import { worldBlockCue, pluralCue, type WorldBlockCueCause, type WorldBlockCueFn } from "./worldBlockCues";
 
 /** The block never renders more than this many characters (a 15-person room). */
@@ -84,6 +85,8 @@ export interface WorldBlock {
   upcoming?: string;
   /** ORW-1492: how pairs here get on, from public records only (closed words, names). */
   pairs?: Array<{ a: string; b: string; word: string }>;
+  /** ORW-1320: what can be heard from next door, at most three short items, nameless (see `earshot.ts`). */
+  earshot?: string[];
   rule: string;
 }
 
@@ -117,6 +120,8 @@ export interface WorldBlockInput {
   upcoming?: string;
   /** ORW-1492: pairs among `here` with a public-record footing word (see pairFooting.ts), named. */
   pairs?: Array<{ a: string; b: string; word: string }>;
+  /** ORW-1320: earshot items already built from engine activity (`earshotItems`). */
+  earshot?: readonly string[];
   /** Slice S3 plugs its table in through `worldBlockCues.ts`; a caller may also pass one. */
   cue?: WorldBlockCueFn;
 }
@@ -183,6 +188,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     ...(input.privateTalk ? { privateTalk: { with: clean(input.privateTalk.with, 60), ...(input.privateTalk.others?.length ? { others: input.privateTalk.others.map((n) => clean(n, 60)) } : {}), ...(input.privateTalk.asked?.length ? { asked: input.privateTalk.asked.map((a) => ({ name: clean(a.name, 60), left: a.left })) } : {}), ...(input.privateTalk.drawnIn?.length ? { drawnIn: input.privateTalk.drawnIn.map((n) => clean(n, 60)) } : {}) } } : {}),
     ...(input.upcoming ? { upcoming: clean(input.upcoming, 200) } : {}),
     ...(input.pairs?.length ? { pairs: input.pairs.map((p) => ({ a: clean(p.a, 60), b: clean(p.b, 60), word: clean(p.word, 20) })) } : {}),
+    ...(input.earshot?.length ? { earshot: input.earshot.slice(0, EARSHOT_MAX_ITEMS).map((e) => clean(e, 80)) } : {}),
     rule: WORLD_BLOCK_RULE,
   };
 }
@@ -308,6 +314,7 @@ export function renderWorldBlock(b: WorldBlock): string {
       return `${v.roomName}: ${names}${mv}`;
     });
     if (view.length) L.push(`In view (noticeable, not required): ${view.join("; ")}.`);
+    if (b.earshot?.length) L.push(`Within earshot (noticeable, not required): ${b.earshot.join("; ")}.`);
     if (opts.beds && b.beds) L.push(`Beds: ${b.beds}`);
     if (opts.upcoming && b.upcoming) L.push(`Coming up: ${b.upcoming}`);
     L.push(`Rule: ${b.rule}`);

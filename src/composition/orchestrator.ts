@@ -994,6 +994,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // 0087: the directed pairs that folded a scene THIS tick keep their freshly-built momentum; every other
   // tracked arc decays toward steady afterwards (the neglect cadence). Empty + unused when the layer is off.
   const touchedTrajectories = new Set<string>();
+  const heardNextDoor: Array<{ initiator: EntityId; partner: EntityId; scene: Parameters<typeof sandbox.session.overheardSound>[0] }> = []; // ORW-1320
   for (const s of scenes) {
     // 0066 Phase-2: a tired INITIATOR sways the partner LESS (reduced effectiveness, never a personality
     // change). Scale is 1 when the clock is off ⇒ the fold is byte-identical to the calibration spine for
@@ -1032,6 +1033,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     // may catch a piece of it. A successful roll is a real, traceable `overheard:` pathway (0002),
     // partial and lower-confidence: eavesdropping is information-gathering, never narrative vibes.
     const room = occupancy?.get(s.initiator);
+    heardNextDoor.push({ initiator: s.initiator, partner: s.partner, scene: s.event });
     if (occupancy && room) {
       const overhearers = rollOverhears({
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
@@ -1043,6 +1045,8 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
       for (const who of overhearers) if (who !== PLAYER) sandbox.session.noteHeardHunch(); // ORW-1656: the tag a houseguest holds (the player's own overheard fact is not read by the secret-break pass)
     }
   }
+  // ORW-1320: what the player could hear next door this tick (a room and a tone word, no speaker, no words); replaces the last tick's
+  sandbox.session.noteEarshotFromTick(heardNextDoor);
   // 0087: decay every directed arc NOT fed this tick toward steady (the neglect cadence, mirroring 0026's
   // edge decay) — an unfed arc reverts to flat. Pure + no rng; a no-op when the trajectory layer is off.
   sandbox.session.decayUntouchedTrajectories(touchedTrajectories);
