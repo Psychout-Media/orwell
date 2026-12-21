@@ -22,9 +22,10 @@ def _history(lengths):
     return msgs
 
 
-def test_the_default_is_1200_characters_and_on():
-    assert DEFAULT_SETTINGS["history_row_chars"] == 1200
-    assert hw.DEFAULT_ROW_CHARS == 1200
+def test_the_default_is_off_until_a_kit_week_passes():
+    assert DEFAULT_SETTINGS["history_row_chars"] == 0
+    assert hw.DEFAULT_ROW_CHARS == 0
+    assert 'get_setting("history_row_chars", 0)' in inspect.getsource(agent_loop)
 
 
 def test_older_replies_are_cut_at_a_sentence_and_marked_and_the_newest_two_stay_whole():
