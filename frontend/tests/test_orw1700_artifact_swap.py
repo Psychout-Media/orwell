@@ -64,7 +64,10 @@ def attestation(rig, tgz, *, subject=None, workflow=None, commit=None, cert=None
             "predicate": {"buildDefinition": {
                 "externalParameters": {"workflow": workflow or {"ref": "refs/heads/main", "repository": url, "path": ".github/workflows/ci.yml"}},
                 "resolvedDependencies": [{"uri": f"git+{url}@refs/heads/main", "digest": {"gitCommit": commit or rig.sha}}]}}}
-    der = cert if cert is not None else (b"0\x82" + f"{url}/.github/workflows/ci.yml@refs/heads/main".encode() + b"\x06" + rig.sha.encode())
+    # The real Fulcio certificate's shape (read from a release attestation, 12-20): the identity URI is a DER string with its length byte in front, and
+    # the next DER item starts right after it with a SEQUENCE tag, 0x30, which is the digit "0" (the anchor that read it as part of the ref broke prod).
+    uri = f"{url}/.github/workflows/ci.yml@refs/heads/main".encode()
+    der = cert if cert is not None else (b"0\x82\x01\x00\x86" + bytes([len(uri)]) + uri + b"09\x06\n+\x06\x01\x04\x01\x83\xbf0\x01\x0c\x04\x0c(" + rig.sha.encode())
     return {"repository_id": 4242, "bundle": {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
             "verificationMaterial": {"certificate": {"rawBytes": base64.b64encode(der).decode()}},
             "dsseEnvelope": {"payload": base64.b64encode(json.dumps(stmt).encode()).decode(), "payloadType": "application/vnd.in-toto+json"}}}
