@@ -259,7 +259,11 @@ When("a juror has fresh news or a pick to lobby for", function (this: W) {
         const pickName = sb.session.getGameState().house.find((h) => h.id === a.pick)!.name;
         assert.ok(line.includes(`to say they're backing ${pickName} to win`), "the line names the pick, as the juror's claim");
         assert.ok(!/\d/.test(line.replace(/npc:\d+/g, "")), "no number crosses to the narrator");
-        assert.ok(sb.engine.knowledge.knownTo(PLAYER).some((f) => f.pathway === `told-by:${a.who}` && f.content.includes(`backing ${pickName}`) && (f.confidence ?? 1) < 1), "the player holds it as the juror's claim");
+        const told = (): boolean => sb.engine.knowledge.knownTo(PLAYER).some((f) => f.pathway === `told-by:${a.who}` && f.content.includes(`backing ${pickName}`) && (f.confidence ?? 1) < 1);
+        assert.ok(!told(), "a read tells nothing: the claim waits for the turn that voices it");
+        const v = sb.session.advanceGame();
+        if (v.pending && v.pending.kind !== "juror-vote") answer(sb, v.pending);
+        assert.ok(told(), "once the turn commits, the player holds it as the juror's claim");
       }
       this.jhApproach = { line, juror };
       return;

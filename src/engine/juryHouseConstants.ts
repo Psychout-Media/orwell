@@ -142,9 +142,9 @@ export const JURY_HOUSE_PACING = {
   digestLines: 8,
   /**
    * ORW-1782 (0129: "a juror lobbying for their pick"; Coordinator ruling 12-21): a juror is backing the houseguest still in the game they lean to most - bond ((trust + affinity) / 2) at
-   * least `pickBond` (the stranger's baseline, 0.25), kept while within `pickLead` of the top - never one who nominated or evicted them. Told to the player as a CLAIM at `pickClaimConfidence`.
+   * least `pickBond` (clear of the untouched 0.25 baseline), no dead heat at the top, kept while within `pickLead` of the top - never one who nominated or evicted them. Told to the player as a CLAIM at `pickClaimConfidence`.
    */
-  pickBond: 0.25,
+  pickBond: 0.3, // above the untouched baseline (0.25): a lean, not a drifted-back edge
   pickLead: 0.05,
   pickClaimConfidence: 0.7,
 } as const;

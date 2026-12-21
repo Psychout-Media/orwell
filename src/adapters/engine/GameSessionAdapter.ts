@@ -4821,6 +4821,7 @@ export class GameSessionAdapter implements GameSession {
    */
   bumpBeatSeq(): void {
     this.beatSeq++;
+    this.tellJurorClaim(); // ORW-1782: before the candidate is exported, so the claim is saved with the commit
     // ORW-439 - DIAGNOSTIC ONLY: name the tool whose call caused this bump (tool name, counter value, timestamp - nothing else).
     // In memory, never persisted, never read by game logic; it cannot change the counter, the snapshot or any result.
     this.beatLogRing.push({ seq: this.beatSeq, tool: currentBeatCause(), at: Date.now() });
@@ -22385,11 +22386,7 @@ export class GameSessionAdapter implements GameSession {
       if (reason) {
         a = pacing.approach = { day, seq, who: reason.who, why: reason.why, ...(reason.pick ? { pick: reason.pick } : {}), ...(reason.why === "news" ? { news: this.juryNewsBrought(reason.who) } : {}) };
         if (reason.why === "news") (pacing.newsCame ??= []).push(reason.who);
-        else {
-          (pacing.lobbied ??= {})[reason.who] = reason.pick!;
-          // Told, not read: the juror's claim becomes the player's knowledge through the told-by pathway (a claim held with a source and less than full confidence).
-          this.onConfide?.(reason.who, `${this.nameOf(reason.who)} says they're backing ${this.nameOf(reason.pick!)} to win.`, JURY_HOUSE_PACING.pickClaimConfidence);
-        }
+        else (pacing.lobbied ??= {})[reason.who] = reason.pick!; // the claim itself is recorded when the turn that voiced it commits (`tellJurorClaim`)
       } else a = pacing.approach = { day, seq, who: friendly[Math.floor(roll * friendly.length)]!.id };
     }
     if (a.seq !== seq) return undefined;
@@ -22415,6 +22412,18 @@ export class GameSessionAdapter implements GameSession {
     if (!lobbying.length) return undefined;
     const l = lobbying[Math.floor(roll * lobbying.length)]!;
     return { who: l.who, why: "lobby", pick: l.pick };
+  }
+
+  /**
+   * ORW-1782: told, not read. A juror who came over to say who they're backing tells the player on the first COMMIT after the beat that showed it (the turn that voiced it), never on the
+   * read itself: a prompt that was built but never played tells nothing, and the claim is saved with the commit. It reaches the player's knowledge through the told-by pathway (a claim held
+   * with a source at `pickClaimConfidence`, not a truth); once per approach.
+   */
+  private tellJurorClaim(): void {
+    const a = this.live?.juryPacing?.approach;
+    if (!a || a.why !== "lobby" || !a.pick || a.told || a.seq >= this.beatSeq) return;
+    a.told = true;
+    this.onConfide?.(a.who, `${this.nameOf(a.who)} says they're backing ${this.nameOf(a.pick)} to win.`, JURY_HOUSE_PACING.pickClaimConfidence);
   }
 
   /** ORW-1782: what a newcomer brings over - their week and the PUBLIC broadcast lines that name them. Not ORW-745's arrival line: the arrival itself was news once, on its own beat. */
@@ -22474,7 +22483,8 @@ export class GameSessionAdapter implements GameSession {
     // Sticky: a juror keeps backing who they last said while that houseguest stays within `pickLead` of their top (no daily flip between two near-equal favourites).
     const said = live.juryPacing?.lobbied?.[juror];
     const saidBond = said !== undefined ? seen.get(said) : undefined;
-    return saidBond !== undefined && saidBond >= JURY_HOUSE_PACING.pickBond && top[1] - saidBond <= JURY_HOUSE_PACING.pickLead ? said : top[0];
+    if (saidBond !== undefined && saidBond >= JURY_HOUSE_PACING.pickBond && top[1] - saidBond <= JURY_HOUSE_PACING.pickLead) return said;
+    return top[1] - (ranked[1]?.[1] ?? 0) > 1e-9 ? top[0] : undefined; // a dead heat at the top is no lean (never settled by id order)
   }
 
   /** ORW-1782: who comes over has a reason first (`ORWELL_JURY_APPROACH_REASONS`, default ON; `=0` = ORW-1390's daily pick only, byte-identical). */
