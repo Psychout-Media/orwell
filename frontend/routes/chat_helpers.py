@@ -5380,7 +5380,8 @@ _COPULA_NAME_RE = re.compile(
 )
 
 
-@functools.lru_cache(maxsize=128)
+# ORW-1783: one process serves many users, each cast of ~16 names (plus first-name forms): 1024 keeps several seasons of names resident, so a busy process does not evict and recompile on the loop.
+@functools.lru_cache(maxsize=1024)
 def _owned_place_pattern(name: str):
     """ORW-1783: the owned-place pattern for one name, compiled once (bounded cache) instead of rebuilt per call on the event loop."""
     return re.compile(rf"\b{re.escape(name)}(?:['’]s)\s+(?:{_PLACE_MODIFIER}\s+){{0,2}}(?:{_PLACE_OWNED_ALT})\b", re.IGNORECASE)
@@ -5391,19 +5392,19 @@ def _mask_owned_places(text: str, name: str) -> str:
     return _owned_place_pattern(name).sub(" ", text or "")
 
 
-@functools.lru_cache(maxsize=128)
+@functools.lru_cache(maxsize=1024)
 def _inanimate_owned_pattern(name: str):
     """ORW-1783: the NARR-4 possessive-inanimate mask for one name, compiled once (bounded cache)."""
     return re.compile(rf"\b{re.escape(name)}(?:['’]s)\s+(?:\w+\s+)?(?:{_INANIMATE_OWNED_ALT})\b", re.IGNORECASE)
 
 
-@functools.lru_cache(maxsize=128)
+@functools.lru_cache(maxsize=1024)
 def _staging_verb_pattern(name: str):
     """ORW-1783: the name-then-staging-verb pattern for one name, compiled once (bounded cache)."""
     return re.compile(rf"\b{re.escape(name)}(?:['’]s)?\b(?:\s+\w+){{0,2}}\s+(?:{_VERB_ALT})\b", re.IGNORECASE)
 
 
-@functools.lru_cache(maxsize=128)
+@functools.lru_cache(maxsize=1024)
 def _staging_quote_pattern(name: str):
     """ORW-1783: the name-then-quoted-line pattern for one name (ORW-263 speaker line), compiled once (bounded cache)."""
     return re.compile(rf"\b{re.escape(name)}(?:['’]s)?\b\]?\s*[:—-]?\s*[\"“]", re.IGNORECASE)
@@ -5626,7 +5627,7 @@ _HOUSE_AREA_WORDS = ("room", "rooms", "kitchen", "yard", "backyard", "pool", "gy
                      "garden", "stairs", "upstairs", "downstairs", "house", "suite", "porch", "studio", "office")
 
 
-@functools.lru_cache(maxsize=128)
+@functools.lru_cache(maxsize=1024)
 def _contraction_placed_pattern(name: str):
     """ORW-1783: the "<Name>'s near the X" pattern for one name, compiled once (bounded cache)."""
     return re.compile(rf"\b{re.escape(name)}['’]s\s+(?:{_CONTRACTION_NEAR_ALT})\s+(?:the|a|an|his|her|their|its|your)\s+(\w+)(?:\s+(\w+))?", re.IGNORECASE)
@@ -5646,7 +5647,7 @@ _BODY_PARTS_ALT = r"hand|hands|finger|fingers|palm|palms|arm|arms|elbow|knee|kne
 _NOT_A_VERB = r"(?:in|on|at|of|from|to|with|by|over|under|across|against|behind|beside|near|and|or|but|that|which|the|a|an)\b"
 
 
-@functools.lru_cache(maxsize=128)
+@functools.lru_cache(maxsize=1024)
 def _body_part_pattern(name: str):
     """ORW-1783: the possessive-body-part-on-the-player pattern for one name, compiled once (bounded cache)."""
     return re.compile(rf"\b{re.escape(name)}['’]s\s+(?:{_BODY_PARTS_ALT})\s+(?!{_NOT_A_VERB})[a-z]+(?:\s+[\w'’]+){0,3}?\s+(?:you|your)\b", re.IGNORECASE)
@@ -5662,7 +5663,7 @@ def _body_part_on_player(sentence: str, name: str) -> bool:
 _PLACED_PREP_ALT = r"by|on|at|near|beside|against|behind|across\s+from|next\s+to|in\s+front\s+of|leaning\s+on|sprawled\s+on|seated\s+on|in"
 
 
-@functools.lru_cache(maxsize=128)
+@functools.lru_cache(maxsize=1024)
 def _placed_pattern(name: str):
     """ORW-1783: the name-then-place-phrase pattern for one name, compiled once (bounded cache)."""
     return re.compile(rf"\b{re.escape(name)}\b,?\s+(?:{_PLACED_PREP_ALT})\s+(?:the|a|an|his|her|their|its)\s+\w+", re.IGNORECASE)
