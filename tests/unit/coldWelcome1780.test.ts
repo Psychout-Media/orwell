@@ -1,0 +1,94 @@
+import { describe, it, expect } from "vitest";
+import { COLD_WELCOME, coldWelcome } from "../../src/engine/coldWelcome";
+import { playMixGame } from "../support/houseMixDriver";
+import { markerRows } from "../support/whatFired/player";
+
+/**
+ * ORW-1780 (Ryne 12-08, top-10 idea 6): a fresh grudge or betrayal turns a welcome cold. A holder's warm scenes with someone they hold a grievance against move their feelings less,
+ * by the ONE grievance the engine keeps (ORW-607) and the holder's nature, fading as that grievance fades; exactly nothing changes with no grievance. Roles only.
+ */
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const LEAK = /coldWelcome|cold-welcome/i;
+
+describe("the rule (pure)", () => {
+  it("no grievance: the scene lands in full, for anyone", () => {
+    expect(coldWelcome(0, false)).toBe(1);
+    expect(coldWelcome(0, true)).toBe(1);
+    expect(coldWelcome(Number.NaN, true), "a missing read is no grievance").toBe(1);
+    expect(coldWelcome(-0.2, true)).toBe(1);
+  });
+  it("a gradient, not a switch: more grievance, colder; a grudge-keeper colder than a typical holder; never below the floor", () => {
+    const steps = [0.05, 0.2, 0.4, 0.6, 0.8, 1];
+    for (const keeper of [false, true]) {
+      let prev = 1;
+      for (const g of steps) { const s = coldWelcome(g, keeper); expect(s).toBeLessThan(prev); prev = s; }
+    }
+    for (const g of steps) expect(coldWelcome(g, true)).toBeLessThan(coldWelcome(g, false));
+    expect(coldWelcome(1, true)).toBeGreaterThanOrEqual(COLD_WELCOME.floor);
+    expect(coldWelcome(5, true)).toBe(coldWelcome(1, true));
+    expect(coldWelcome(0.05, false), "a small grievance barely shows").toBeGreaterThan(0.95);
+  });
+});
+
+describe("what-fired counts it", () => {
+  it("the engine's own tally becomes two kind rows, never an event", () => {
+    expect(markerRows([], { coldWelcome: { scenes: 7, toPlayer: 2 } })).toEqual({ "cold-welcome": 7, "cold-welcome-player": 2 });
+    expect(markerRows([], {})).toEqual({});
+  });
+});
+
+describe("a played season (ORW-1780)", () => {
+  it("fresh grievances cool warm scenes in play, toward the player and between houseguests alike; switching it off folds them in full; nothing of it leaks", async () => {
+    let sess: Any;
+    const leaks: string[] = [];
+    const acts = { bonding: 0, conflict: 0 };
+    await playMixGame(3, 900, {
+      advanceEvery: 6, stopAtWeek: 3,
+      onStep: (s) => { sess ??= s; },
+      onMessage: async (call, i) => {
+        // the player keeps company with the house (their own acts): a friendly word with whoever is first in the room, every few messages
+        // and now and then they pick a fight with someone (a grievance the player earned, nothing written by hand)
+        if (i % 5 === 2) {
+          const wa = (await call("whereabouts", {}).catch(() => null)) as { present?: Array<{ id: string }> } | null;
+          const id = (wa?.present ?? []).map((x) => x.id).find((x) => x !== "player");
+          const kind = i % 45 === 2 ? "conflict" : "bonding";
+          if (id) { const r = (await call("recordInteraction", { initiator: "player", witnessSet: ["player", id], kind, content: kind === "conflict" ? "a sharp argument, voices raised" : "a long easy talk, warm and open" }).catch(() => null)); if (r) acts[kind]++; }
+        }
+        if (i % 40 !== 0) return;
+        for (const tool of ["getGameState", "getMomentPrompt", "getVisibleStateFor"]) {
+          const m = JSON.stringify(await call(tool, {})).match(LEAK);
+          if (m) leaks.push(`${tool}: ${m[0]}`);
+        }
+      },
+    });
+    const cw = sess.live.coldWelcome as { scenes: number; toPlayer: number } | undefined;
+    console.log(`COLD-WELCOME ${JSON.stringify(cw ?? null)} week=${sess.live.week} acts=${JSON.stringify(acts)}`);
+    expect(cw?.scenes, "a fresh grievance cooled warm scenes in a played season").toBeGreaterThan(0);
+    expect(cw!.toPlayer, "toward the player, after the player's own fights").toBeGreaterThan(0);
+    expect(cw!.scenes - cw!.toPlayer, "between houseguests too (parity)").toBeGreaterThan(0);
+
+    // On the state the season actually reached: for every directed pair the house holds, the share with the switch on is at most the share with it off, and strictly less
+    // exactly where the holder carries a grievance. (Read-only: the scale is computed, nothing is folded.)
+    sess.foldAtCommit();
+    const store = sess.live.bonds as Record<string, unknown>;
+    const ids = [sess.house.player.id, ...sess.house.npcs.map((n: Any) => n.id)].filter((id: string) => !sess.live.evictionOrder.includes(id));
+    const on = sess.bondSceneScale(store);
+    sess.setColdWelcomeEnabled(false);
+    const off = sess.bondSceneScale(store);
+    sess.setColdWelcomeEnabled(true);
+    let cooled = 0, cooledToPlayer = 0, checked = 0;
+    for (const h of ids) for (const o of ids) {
+      if (h === o || h === sess.house.player.id) continue;
+      const g = sess.grievanceOf(h, o) as number;
+      const a = on(h, o, "bonding") as number, b = off(h, o, "bonding") as number;
+      checked++;
+      if (g > 0) { expect(a, `${h}->${o} holds a grievance`).toBeLessThan(b); cooled++; if (o === sess.house.player.id) cooledToPlayer++; }
+      else expect(a).toBe(b);
+      expect(on(h, o, "conflict"), "a fight is not a welcome: unchanged").toBe(off(h, o, "conflict"));
+    }
+    console.log(`COLD-WELCOME pairs checked=${checked} cooled=${cooled} toPlayer=${cooledToPlayer}`);
+    expect(cooled).toBeGreaterThan(0);
+    expect(cooledToPlayer, "a houseguest the player fought with is cooler to the player's next warm scene").toBeGreaterThan(0);
+    expect(leaks).toEqual([]);
+  }, 900_000);
+});

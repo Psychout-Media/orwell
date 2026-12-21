@@ -111,6 +111,7 @@
 #   ORWELL_GRUDGES              0182 / ORW-569 slice 5 PR 1: the grudge book - who holds a grudge against whom and why, fading but never zero (hidden; nothing decides from it yet; a played game only; needs ORWELL_BOND_RECORD). ON 2026-11-17.
 #   ORWELL_BOND_FEELINGS        0181 / ORW-568 slice 4 (part 1): a real feeling for someone holds a houseguest back from cutting them (bounded vote / nomination / alliance-break term) and shakes them after they do (the existing mood, scaled; needs ORWELL_BOND_RECORD; a played game only). ON 2026-11-17.
 #   ORWELL_BOND_RATES           ORW-605: a scene moves one person's feelings by their own warm or guarded lean, how well the pair already know each other and the house's bonding dial (bounded 0.6..1.5); `=0` restores the flat rate. Played games only.
+#   ORWELL_COLD_WELCOME         ORW-1780: a fresh grudge or betrayal turns a welcome cold - a houseguest's warm scenes with someone they hold a grievance against move their feelings less, by the grievance and their nature (a grudge-keeper more), fading as it fades; `=0` = byte-identical. Played games only.
 #   ORWELL_DEAL_EXPOSURE        0186 / ORW-552 slice 14: a partner who learns their final two is not the only one loses trust in the double-dealer; a partner's HOH win or a double eviction reopens open deals on new terms (a played game only; =0 opts out). ON 2026-11-17.
 #   ORWELL_DECLARED_STANCE      ORW-737: the engine decides what a houseguest DECLARES to the player about a future vote, nomination or veto (will-keep or wont-commit) and the narrator voices only that; the eviction-night list of who promised to keep the player comes from the real assurance ledger
 #   ORWELL_HOUSE_MEETINGS       0156 / ORW-330 slice 7a: house meetings - an accusation in front of the house, the accused answers, listeners decide who to believe; NPCs call at most one a week. ON (house-mix and late guards pass).
@@ -196,6 +197,7 @@ ORWELL_CATCH_MISDIRECTION=1
 ORWELL_CEREMONY_FACTS=1
 ORWELL_CLAIMS_TO_PLAYER=1
 ORWELL_CLAIMS_TO_PLAYER=1
+ORWELL_COLD_WELCOME=1
 ORWELL_COMING_CLEAN=1
 ORWELL_COMP_INTENT=1
 ORWELL_COMP_MECHANICS_PLUS=1

@@ -50,6 +50,7 @@ import { GRUDGES, REPAIR, combineSalience, easeGrudge, easedShareOf, freshness a
 import { breakDivisor, feelingKeep, feelsGuilt, guiltKey, guiltScale, markFeeling } from "../../engine/bondFeelings";
 import { HEART, heartAgainstGame, keepAfterHeart, romancePairKey, sentimentOf, shakenKey, type HeartOutcome } from "../../engine/heartAgainstGame";
 import { npcDrawnToPlayer, playerInShowmanceWith } from "../../engine/playerShowmance";
+import { coldWelcome } from "../../engine/coldWelcome";
 import { chooseTellReaction, addExploit, decayExploit, TELL_REACTION, moodVetoTerm, moodApproachTerm, moodDealTerm, moodUnsteady } from "../../engine/tellReactions";
 import type { VoiceProfile } from "../../domain/voiceProfile";
 import { NO_NPC_PATHWAY, beatForMoment, producerPrompt, playerDiaryStrategy } from "../../engine/diaryRoom";
@@ -388,7 +389,7 @@ import { rolesFromGraph, type NetworkRoles } from "../../engine/networkSpread";
 import { edgeBondReader, recordBondReader, type BondReader, type DebtSource } from "../../engine/bonds";
 import { CREDIBILITY } from "../../engine/credibilityConstants";
 import { REPUTATION, standing, composeWithCredibility, dealWillingnessShift, type HeardWrong } from "../../engine/reputation";
-import { SCENE_FOLDS, bondKey, bondOf, commitmentFor, emptyBond, foldBreak, foldBreakup, foldKept, foldRepair, foldSave, foldScene, foldShaken, kindOf, nightPasses, recordedSceneRoles, sceneRoles, sceneScale, strandsOf, type BondStore, type BookWrong, type SceneFold } from "../../engine/bondRecord";
+import { SCENE_FOLDS, bondKey, bondOf, commitmentFor, emptyBond, foldBreak, grievanceOf as recordGrievance, foldBreakup, foldKept, foldRepair, foldSave, foldScene, foldShaken, kindOf, nightPasses, recordedSceneRoles, sceneRoles, sceneScale, strandsOf, type BondStore, type BookWrong, type SceneFold } from "../../engine/bondRecord";
 import { TRIADS, SWING } from "../../engine/triadsConstants";
 import { commonFriendNudges, kingmakerOf, priceTier, sharedEnemyNudges, strainedTriads, swingRead, triadPairKey, type TriadView } from "../../engine/triads";
 import { deriveDailyHouseGraph, type DailyHouseGraph, type HouseGraph } from "../../engine/houseGraph";
@@ -8761,12 +8762,27 @@ export class GameSessionAdapter implements GameSession {
   setBondRecordEnabled(on: boolean): void { this.bondRecordEnabled = on; }
   /** ORW-605 (played games only): one scene weighs differently for each holder: their own warmth-proneness, the pair's history, the house's bonding lean, a keyed seeded jitter per holder and other, a steady quirk not a per-scene roll (no shared rng). */
   private bondSceneScale(store: BondStore): ((holder: EntityId, other: EntityId, kind: SceneFold) => number) | undefined {
-    if (this.live?.playedGame !== true || !this.bondRatesEnabled) return undefined;
+    const live = this.live;
+    if (live?.playedGame !== true) return undefined;
+    const rates = this.bondRatesEnabled, cold = this.coldWelcomeEnabled;
+    if (!rates && !cold) return undefined;
     const jitterSeed = hashSeed(`bond-scene:${this.gameSeed ?? ""}`);
-    return (holder, other, kind) => sceneScale(kind === "conflict" ? "souring" : "warming", {
-      lean: this.warmLeanOf(holder, other), pair: { history: bondOf(store, holder, other).history }, dial: this.cultureMult("bonding"), jitter: agendaRoll(jitterSeed, holder, `bond-scene:${other}`),
-    });
+    return (holder, other, kind) => {
+      const base = rates ? sceneScale(kind === "conflict" ? "souring" : "warming", {
+        lean: this.warmLeanOf(holder, other), pair: { history: bondOf(store, holder, other).history }, dial: this.cultureMult("bonding"), jitter: agendaRoll(jitterSeed, holder, `bond-scene:${other}`),
+      }) : 1;
+      if (!cold || kind === "conflict" || holder === PLAYER) return base;
+      // ORW-1780: a fresh grievance turns a welcome cold. The ONE grievance (ORW-607, as the record stands at this scene) and the holder's nature; exactly 1 with none.
+      const grievance = recordGrievance(bondOf(store, holder, other), this.grudgesOn() ? this.bookWrongOf(holder, other) : undefined);
+      if (!(grievance > 0)) return base;
+      const share = coldWelcome(grievance, this.grudgeKeeper(holder, other));
+      if (share < 1) { const c = (live.coldWelcome ??= { scenes: 0, toPlayer: 0 }); c.scenes++; if (other === PLAYER) c.toPlayer++; }
+      return base * share;
+    };
   }
+  /** ORW-1780 (Ryne 12-08, top-10 idea 6): a fresh grudge or betrayal turns a welcome cold (`ORWELL_COLD_WELCOME`, default ON; `=0` = byte-identical). Played games only. */
+  private coldWelcomeEnabled = flagDefaultOn("ORWELL_COLD_WELCOME");
+  setColdWelcomeEnabled(on: boolean): void { this.coldWelcomeEnabled = on; }
   /**
    * 0175: fold what happened since the last fold into the bond record. Deterministic, no rng, idempotent (an event cursor and a seen-list of deal / save
    * marks): scenes the pair shared (house-life and recorded interactions of a folding kind), deals kept and broken (`brokenBy`), a veto save, the commitment
