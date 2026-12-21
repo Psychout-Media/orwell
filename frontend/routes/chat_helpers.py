@@ -5391,27 +5391,42 @@ def _mask_owned_places(text: str, name: str) -> str:
     return _owned_place_pattern(name).sub(" ", text or "")
 
 
+@functools.lru_cache(maxsize=128)
+def _inanimate_owned_pattern(name: str):
+    """ORW-1783: the NARR-4 possessive-inanimate mask for one name, compiled once (bounded cache)."""
+    return re.compile(rf"\b{re.escape(name)}(?:['’]s)\s+(?:\w+\s+)?(?:{_INANIMATE_OWNED_ALT})\b", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=128)
+def _staging_verb_pattern(name: str):
+    """ORW-1783: the name-then-staging-verb pattern for one name, compiled once (bounded cache)."""
+    return re.compile(rf"\b{re.escape(name)}(?:['’]s)?\b(?:\s+\w+){{0,2}}\s+(?:{_VERB_ALT})\b", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=128)
+def _staging_quote_pattern(name: str):
+    """ORW-1783: the name-then-quoted-line pattern for one name (ORW-263 speaker line), compiled once (bounded cache)."""
+    return re.compile(rf"\b{re.escape(name)}(?:['’]s)?\b\]?\s*[:—-]?\s*[\"“]", re.IGNORECASE)
+
+
 def _stages_in_scene(narration: str, name: str) -> bool:
     """True if `name` is STAGED as acting in the scene — their name (optionally possessive), then
     within a word or two an in-scene verb, OR their name immediately before a quoted line. A whole-
     token match, so a name is never caught as a substring. Conservative: a bare MENTION ("I heard
     Maria won") never matches (no staging verb / no adjacent quote)."""
-    n = re.escape(name)
     # NARR-4 — mask a "<Name>'s <inanimate-object>" span first so a photo/shadow/portrait bearing the
     # name (which then "watches"/"leans"/etc.) can't satisfy the staging match below. Only the
     # possessive-inanimate span is removed; a real "<Name>'s hand trembles" or a separate staging of
     # the same name elsewhere in the sentence is untouched (the name token itself is only consumed
     # where it directly precedes an inanimate-object noun).
-    inanimate_pat = rf"\b{n}(?:['’]s)\s+(?:\w+\s+)?(?:{_INANIMATE_OWNED_ALT})\b"
-    scanned = re.sub(inanimate_pat, " ", narration, flags=re.IGNORECASE)
+    scanned = _inanimate_owned_pattern(name).sub(" ", narration)
     scanned = _mask_owned_places(scanned, name)  # ORW-1512: "<Name>'s HOH room stands open" is the room, not the person
     # "Nia perched", "Kendall pauses", "Ana's leaning", "Connor's been leaning" (≤2 filler words).
-    verb_pat = rf"\b{n}(?:['’]s)?\b(?:\s+\w+){{0,2}}\s+(?:{_VERB_ALT})\b"
-    if re.search(verb_pat, scanned, re.IGNORECASE):
+    if _staging_verb_pattern(name).search(scanned):
         return True
     # "Nia: 'I called this.'" / 'Ana "what is this?"' — a quoted line right after the name.
-    quote_pat = rf"\b{n}(?:['’]s)?\b\]?\s*[:—-]?\s*[\"“]"  # ORW-263: the narrator's speaker line is `@[Name] — "..."` (the closing bracket sat between the name and the dash, so the line was never read as staging)
-    return bool(re.search(quote_pat, scanned, re.IGNORECASE))
+    # ORW-263: the narrator's speaker line is `@[Name] — "..."` (the closing bracket sat between the name and the dash, so the line was never read as staging)
+    return bool(_staging_quote_pattern(name).search(scanned))
 
 
 def _presence_facts(state: dict, user=None) -> Optional[dict]:
@@ -5611,9 +5626,15 @@ _HOUSE_AREA_WORDS = ("room", "rooms", "kitchen", "yard", "backyard", "pool", "gy
                      "garden", "stairs", "upstairs", "downstairs", "house", "suite", "porch", "studio", "office")
 
 
+@functools.lru_cache(maxsize=128)
+def _contraction_placed_pattern(name: str):
+    """ORW-1783: the "<Name>'s near the X" pattern for one name, compiled once (bounded cache)."""
+    return re.compile(rf"\b{re.escape(name)}['’]s\s+(?:{_CONTRACTION_NEAR_ALT})\s+(?:the|a|an|his|her|their|its|your)\s+(\w+)(?:\s+(\w+))?", re.IGNORECASE)
+
+
 def _contraction_placed(sentence: str, name: str) -> bool:
     narr = _narration_only(sentence or "", False)[0]  # quoted speech blanked, including a quote the sentence splitter left open
-    for m in re.finditer(rf"\b{re.escape(name)}['’]s\s+(?:{_CONTRACTION_NEAR_ALT})\s+(?:the|a|an|his|her|their|its|your)\s+(\w+)(?:\s+(\w+))?", narr, re.IGNORECASE):
+    for m in _contraction_placed_pattern(name).finditer(narr):
         if not ({(m.group(1) or "").lower(), (m.group(2) or "").lower()} & set(_HOUSE_AREA_WORDS)):
             return True
     return False
@@ -5625,9 +5646,15 @@ _BODY_PARTS_ALT = r"hand|hands|finger|fingers|palm|palms|arm|arms|elbow|knee|kne
 _NOT_A_VERB = r"(?:in|on|at|of|from|to|with|by|over|under|across|against|behind|beside|near|and|or|but|that|which|the|a|an)\b"
 
 
+@functools.lru_cache(maxsize=128)
+def _body_part_pattern(name: str):
+    """ORW-1783: the possessive-body-part-on-the-player pattern for one name, compiled once (bounded cache)."""
+    return re.compile(rf"\b{re.escape(name)}['’]s\s+(?:{_BODY_PARTS_ALT})\s+(?!{_NOT_A_VERB})[a-z]+(?:\s+[\w'’]+){0,3}?\s+(?:you|your)\b", re.IGNORECASE)
+
+
 def _body_part_on_player(sentence: str, name: str) -> bool:
     narr = _narration_only(sentence or "", False)[0]  # quoted speech blanked, including a quote the sentence splitter left open
-    return bool(re.search(rf"\b{re.escape(name)}['’]s\s+(?:{_BODY_PARTS_ALT})\s+(?!{_NOT_A_VERB})[a-z]+(?:\s+[\w'’]+){0,3}?\s+(?:you|your)\b", narr, re.IGNORECASE))  # "you" within four words, never across a comma
+    return bool(_body_part_pattern(name).search(narr))  # "you" within four words, never across a comma
 
 
 # ORW-1183: a houseguest PLACED in the scene with no verb ("Jace by the crates", "Valerie, on the bench") is as much a placement as one who acts. The name must be directly followed (optional comma)
@@ -5635,9 +5662,15 @@ def _body_part_on_player(sentence: str, name: str) -> bool:
 _PLACED_PREP_ALT = r"by|on|at|near|beside|against|behind|across\s+from|next\s+to|in\s+front\s+of|leaning\s+on|sprawled\s+on|seated\s+on|in"
 
 
+@functools.lru_cache(maxsize=128)
+def _placed_pattern(name: str):
+    """ORW-1783: the name-then-place-phrase pattern for one name, compiled once (bounded cache)."""
+    return re.compile(rf"\b{re.escape(name)}\b,?\s+(?:{_PLACED_PREP_ALT})\s+(?:the|a|an|his|her|their|its)\s+\w+", re.IGNORECASE)
+
+
 def _placed_in_scene(sentence: str, name: str) -> bool:
     narr = re.sub(r'"[^"]*"|\u201c[^\u201d]*\u201d', " ", sentence or "")
-    return bool(re.search(rf"\b{re.escape(name)}\b,?\s+(?:{_PLACED_PREP_ALT})\s+(?:the|a|an|his|her|their|its)\s+\w+", narr, re.IGNORECASE))
+    return bool(_placed_pattern(name).search(narr))
 
 
 def _presence_desync_directive(narration: str, facts: dict) -> Optional[str]:
