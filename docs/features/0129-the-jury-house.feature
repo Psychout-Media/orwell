@@ -29,7 +29,7 @@ Feature: The jury house (living with the evicted)
     Then that juror approaches the player unprompted
 
   # STATUS: BUILT (ORW-1782, `ORWELL_JURY_APPROACH_REASONS`, default ON): who comes over has a reason first. A newcomer who joined after
-  # the player brings their news; else a juror with a clear pick among those still playing comes to lobby for them. Same once a day,
+  # the player brings their news; else a juror says who they're backing among those still playing (their claim). Same once a day,
   # same talks, same warm-or-even gate. tests/unit/juryApproach1782.test.ts plays it to the crown.
   Scenario: A juror with fresh news or a pick to lobby for approaches the player
     Given the player has been evicted into the jury

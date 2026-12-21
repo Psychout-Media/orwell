@@ -2,9 +2,8 @@ import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import type { AdvanceView, SubmitDecisionReq } from "../../src/ports/GameSession";
-import { JURY_HOUSE_PACING, JURY_PICK_SCENES, JURY_PICK_BREAKS } from "../../src/engine/juryHouseConstants";
+import { JURY_HOUSE_PACING } from "../../src/engine/juryHouseConstants";
 import { PLAYER } from "../../src/domain/ids";
-import { sceneKindOf, sceneOnlookers, scenePeople } from "../../src/domain/event";
 import { playMixGame } from "../support/houseMixDriver";
 
 /**
@@ -27,24 +26,21 @@ function resolve(s: GameSessionAdapter, p: NonNullable<AdvanceView["pending"]>):
   else if (p.kind === "finale-interview") submit({ kind: "finale-interview", vote: "gracious" });
   else submit({ kind: p.kind, vote: p.options[0]!.id } as never);
 }
-/** The test's own recount of a juror's pick evidence: warm scenes (by scene kind) the player witnessed, the people IN them only; never a houseguest who nominated the juror. */
-function pickEvidence(events: readonly { hidden: boolean; type: string; interactionKind?: string; witnessSet: string[]; sceneParties?: string[]; houseLife?: { seenBy?: string[] }; initiator?: string }[], juror: string, field: string[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const e of events) {
-    const kind = sceneKindOf(e);
-    const warm = JURY_PICK_SCENES.has(kind);
-    if (e.hidden || (!warm && !JURY_PICK_BREAKS.has(kind)) || !e.witnessSet.includes(PLAYER)) continue;
-    const look = new Set(sceneOnlookers(e));
-    const cast = new Set([...scenePeople(e), ...(e.initiator ? [e.initiator] : [])].filter((id) => !look.has(id)));
-    if (cast.has(juror)) for (const id of cast) if (field.includes(id)) counts.set(id, warm ? (counts.get(id) ?? 0) + 1 : 0);
-  }
-  return counts;
+/** The test's own recount of a juror's lean: their bond ((trust + affinity) / 2) toward each houseguest in the field. Engine-side truth the test may read; the player never sees it. */
+type Edges = { rel: { edge(a: string, b: string): { trust: number; affinity: number } } };
+function leanOf(session: unknown, juror: string, field: string[]): Map<string, number> {
+  const rel = (session as Edges).rel;
+  return new Map(field.map((id) => { const e = rel.edge(juror, id); return [id, (e.trust + e.affinity) / 2]; }));
+}
+/** The claim the juror told the player, as the player's knowledge holds it (told-by the juror), or undefined. */
+function claimHeld(sb: { engine: { knowledge: { knownTo(id: string): readonly { content: string; pathway?: string; confidence: number }[] } } }, juror: string, pickName: string) {
+  return sb.engine.knowledge.knownTo(PLAYER).find((f) => f.pathway === `told-by:${juror}` && f.content.includes(`backing ${pickName}`));
 }
 const nominatorsOf = (digests: readonly { hoh: string | null; nominees: string[]; replacement?: string; saved?: string; evictee: string | null }[] | undefined, juror: string): Set<string> =>
   new Set((digests ?? []).filter((d) => d.hoh && (d.nominees.includes(juror) || d.replacement === juror || d.saved === juror || d.evictee === juror)).map((d) => d.hoh!));
 
 const LINE = "- A JUROR COMES OVER";
-interface Seen { arrivalInSamePrompt?: boolean; finalThree?: boolean; day: number; who: string; why?: string; pick?: string; line: string; bearing: string; after: boolean; newcomersToday: string[]; field: string[]; pickSeen?: number; nextSeen?: number }
+interface Seen { claim?: { content: string; confidence: number }; arrivalInSamePrompt?: boolean; finalThree?: boolean; day: number; who: string; why?: string; pick?: string; line: string; bearing: string; after: boolean; newcomersToday: string[]; field: string[]; pickSeen?: number; nextSeen?: number }
 
 /** One season to the crown; every approach the narrator was handed, with the state it was handed in. */
 function play(seed: number, reasons: boolean): { seen: Seen[]; seated: boolean } {
@@ -68,12 +64,14 @@ function play(seed: number, reasons: boolean): { seen: Seen[]; seated: boolean }
         const after = new Set(order.slice(order.lastIndexOf(PLAYER) + 1));
         const friendly = jurors.filter((j) => j.bearing === "warm" || j.bearing === "even");
         const field = (live.finale?.finalists ?? live.active).filter((id) => id !== PLAYER && id !== a.who);
-        // The pick, recounted here from the record: warm scenes the PLAYER witnessed with the juror in them.
+        // The pick, recounted here: the juror's own lean, never toward a houseguest who nominated them.
         const noms = nominatorsOf(live.weekDigests, a.who);
-        const counts = pickEvidence(sb.engine.events.queryAll() as never, a.who, field.filter((id) => !noms.has(id)));
+        const counts = leanOf(sb.session, a.who, field.filter((id) => !noms.has(id)));
+        const pickName = a.pick ? st.house.find((h) => h.id === a.pick)!.name : "";
+        const held = a.pick ? claimHeld(sb as never, a.who, pickName) : undefined;
         if (a.pick) expect(noms.has(a.pick), "never a houseguest who nominated the juror").toBe(false);
         const others = [...counts].filter(([id]) => id !== a.pick).map(([, c]) => c);
-        seen.push({ arrivalInSamePrompt: promptText.includes(`${st.house.find((h) => h.id === a.who)?.name ?? "\u0000"} has just joined the jury house`), ...(a.why === "news" && !(live.voteRecord ?? []).some((r) => r.evictee === a.who) ? { finalThree: true } : {}), day: a.day, who: a.who, ...(a.why ? { why: a.why } : {}), ...(a.pick ? { pick: a.pick } : {}), line, bearing: jurors.find((j) => j.id === a.who)!.bearing, after: after.has(a.who),
+        seen.push({ ...(held ? { claim: { content: held.content, confidence: held.confidence } } : {}), arrivalInSamePrompt: promptText.includes(`${st.house.find((h) => h.id === a.who)?.name ?? "\u0000"} has just joined the jury house`), ...(a.why === "news" && !(live.voteRecord ?? []).some((r) => r.evictee === a.who) ? { finalThree: true } : {}), day: a.day, who: a.who, ...(a.why ? { why: a.why } : {}), ...(a.pick ? { pick: a.pick } : {}), line, bearing: jurors.find((j) => j.id === a.who)!.bearing, after: after.has(a.who),
           newcomersToday: friendly.filter((j) => after.has(j.id) && !(before.newsCame ?? []).includes(j.id) && live.juryPacing?.seen?.[j.id] !== undefined && ((live.weekDigests ?? []).filter((d) => d.evictee === j.id).at(-1)?.week ?? live.week) >= live.week - 1).map((j) => j.id), field,
           ...(a.pick ? { pickSeen: counts.get(a.pick) ?? 0, nextSeen: Math.max(0, ...others) } : {}) });
       }
@@ -111,29 +109,31 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
           lobby++;
           expect(x.field, "the pick is still in the game (a finalist, once there are finalists)").toContain(x.pick);
           expect(x.pick).not.toBe(PLAYER);
-          expect(x.pickSeen!, "the player has seen them warm together").toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickScenes);
-          expect(x.pickSeen! - x.nextSeen!, "clearly ahead of anyone else the player saw them with").toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickLead);
-          expect(x.line).toMatch(/to talk up .+, the houseguest the player has seen them closest with \(an opinion they voice, never a vote\)/);
-          expect(x.line).not.toMatch(/\d\.\d/);
+          expect(x.pickSeen!, "the juror leans to them").toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickBond);
+          expect(x.nextSeen! - x.pickSeen!, "their top, or within the stickiness margin of it").toBeLessThanOrEqual(JURY_HOUSE_PACING.pickLead + 1e-9);
+          expect(x.line).toMatch(/to say they're backing .+ to win \(their own claim, told to the player; voice it as theirs, never as the outcome or their vote\)/);
+          expect(x.line, "the narrator is handed the claim, never a number").not.toMatch(/(?<!npc:)\b\d/);
+          expect(x.claim, "the claim is the player's knowledge, told by the juror").toBeDefined();
+          expect(x.claim!.confidence, "held as a claim, not a truth").toBeLessThan(1);
+          expect(x.claim!.content).not.toMatch(/(?<!npc:)\b\d/);
         } else {
           plain++;
-          expect(x.line).not.toMatch(/fresh from the house|to talk up/);
+          expect(x.line).not.toMatch(/fresh from the house|backing/);
         }
       }
     }
     console.log(`JURY-APPROACH seeds=${SEEDS.length} seatedGames=${seatedGames} news=${news} (no-ballot evictees ${f3news}) lobby=${lobby} plain=${plain}`);
     expect(seatedGames).toBeGreaterThan(0);
     expect(news, "a newcomer comes over with news in play").toBeGreaterThan(0);
-    // No lobbying is required here: these seasons give the player no social scenes, so the player has seen no juror be warm with anyone (the played seasons below do).
+    expect(lobby, "a juror says who they're backing").toBeGreaterThan(0);
   }, 900_000);
 
-  it("in a played season (the player in the house's rooms, NPC scenes around them), a juror comes over to lobby for the houseguest the player has seen them warmest with", async () => {
+  it("in a played season (the player in the house's rooms, NPC scenes around them), a juror comes over to say who they're backing, in about 1 approach in 5 or more", async () => {
     let lobby = 0, approaches = 0;
     for (const seed of [3, 4]) {
       const days = new Set<number>();
       await playMixGame(seed, 6000, { advanceEvery: 6, stopWhenFinished: true, onStep: (raw) => {
         const s = raw as GameSessionAdapter;
-        const record = (raw as never as { record: { events(): { hidden: boolean; type: string; witnessSet: string[]; initiator?: string }[] } }).record;
         if (s.getGameState().player?.status !== "jury") return;
         const line = s.getMomentPrompt({}).systemPrompt.split("\n").find((l) => l.startsWith(LINE));
         const live = s.snapshot().live!;
@@ -146,15 +146,16 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
         const noms = nominatorsOf(live.weekDigests, a.who);
         expect(noms.has(a.pick!), "never a houseguest who nominated the juror").toBe(false);
         const field = (live.finale?.finalists ?? live.active).filter((id) => id !== PLAYER && id !== a.who && !noms.has(id));
-        const counts = pickEvidence(record.events() as never, a.who, field);
+        const counts = leanOf(s, a.who, field);
         const mine = counts.get(a.pick!) ?? 0;
-        expect(mine).toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickScenes);
-        for (const [id, c] of counts) if (id !== a.pick) expect(mine - c).toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickLead);
-        expect(line).toContain(`to talk up ${s.getGameState().house.find((h) => h.id === a.pick)!.name}, the houseguest the player has seen them closest with`);
+        expect(mine).toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickBond);
+        for (const [id, c] of counts) if (id !== a.pick) expect(c - mine).toBeLessThanOrEqual(JURY_HOUSE_PACING.pickLead + 1e-9);
+        expect(line).toContain(`to say they're backing ${s.getGameState().house.find((h) => h.id === a.pick)!.name} to win`);
+        expect(line).not.toMatch(/(?<!npc:)\b\d/);
       } });
     }
     console.log(`JURY-APPROACH played: approaches=${approaches} lobby=${lobby}`);
-    expect(lobby, "a juror comes over to lobby for their pick in play").toBeGreaterThan(0);
+    expect(lobby / approaches, "about 1 approach in 5 or more says who they're backing").toBeGreaterThanOrEqual(0.2);
   }, 1_800_000);
 
   it("a newcomer with no ballot record (the Final 3 HOH's lone eviction) still brings their news: the week comes from the public weekly record", () => {
@@ -190,58 +191,71 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
       const { seen } = play(seed, false);
       for (const x of seen) {
         expect(x.why).toBeUndefined();
-        expect(x.line).not.toMatch(/fresh from the house|to talk up/);
+        expect(x.line).not.toMatch(/fresh from the house|backing/);
       }
     }
   }, 900_000);
 
-  it("the pick is the player's own knowledge: a hidden warm scene between a juror and a houseguest never makes them the pick", () => {
-    // Plant only HIDDEN warm scenes between each juror and one houseguest still in the game: off-screen, the player not a witness. No juror may lobby for that houseguest on their strength.
+  it("the pick is the juror's own lean, told as a claim: no number reaches the narrator or the player, and never a houseguest who nominated or evicted them", () => {
     let sb = new GameSessionRegistry().sandboxFor(`ja${n++}`);
     for (let seed = 1; seed <= 40; seed++) {
       sb = new GameSessionRegistry().sandboxFor(`ja${n++}`);
       sb.session.createCharacter({ playerName: "P", seed });
       for (let i = 0; i < 9000 && sb.session.getGameState().player?.status !== "jury"; i++) { const v = sb.session.advanceGame(); if (v.pending) resolve(sb.session, v.pending); if (v.finished) break; }
-      if (sb.session.getGameState().player?.status === "jury" && sb.session.snapshot().live!.active.length > 0) break;
+      if (sb.session.getGameState().player?.status === "jury" && sb.session.snapshot().live!.active.length >= 3) break;
     }
     const st = sb.session.getGameState();
     expect(st.player?.status).toBe("jury");
     const live = sb.session.snapshot().live!;
-    const target = live.active[0]!;
     const adapter = sb.session as never as { jurorPick(j: string): string | undefined };
-    const before = new Map(st.juryHouse!.jurors.map((j) => [j.id, adapter.jurorPick(j.id)]));
-    let k = 0;
-    for (const j of st.juryHouse!.jurors) for (let r = 0; r < 6; r++) sb.engine.events.record({ id: `zz-hidden-${k++}`, type: "bonding", initiator: j.id, witnessSet: [j.id, target], hidden: true, content: "off-screen" } as never);
-    for (const j of st.juryHouse!.jurors) expect(adapter.jurorPick(j.id), "hidden scenes change no pick").toBe(before.get(j.id));
-
-    // The player's own recorded scenes count (a conversation whose kind is bonding), by the people IN them: a bystander who only heard gets nothing.
+    const rel = (sb.session as never as Edges).rel;
+    const set = (a: string, b: string, v: number): void => { Object.assign(rel.edge(a, b), { trust: v, affinity: v }); };
     const juror = st.juryHouse!.jurors[0]!.id;
     const noms = nominatorsOf(live.weekDigests, juror);
-    const pool = live.active.filter((id) => !noms.has(id));
+    const pool = live.active.filter((id) => !noms.has(id) && id !== live.hoh);
     expect(pool.length).toBeGreaterThanOrEqual(2);
     const [friend, bystander] = [pool[0]!, pool[1]!];
-    for (let r = 0; r < 30; r++) sb.engine.events.record({ id: `zz-seen-${k++}`, type: "conversation", interactionKind: "bonding", initiator: PLAYER, witnessSet: [PLAYER, juror, friend, bystander], sceneParties: [PLAYER, juror, friend], hidden: false, content: "a warm talk" } as never);
-    expect(adapter.jurorPick(juror), "the player's own recorded scenes count").toBe(friend);
-    const ev = pickEvidence(sb.engine.events.queryAll() as never, juror, pool);
-    expect(ev.get(bystander) ?? 0, "a bystander is not one of the people in the scene").toBeLessThan(ev.get(friend)!);
+    for (const id of live.active) set(juror, id, 0.2);
+    expect(adapter.jurorPick(juror), "no lean, no pick").toBeUndefined();
+    set(juror, friend, 0.6);
+    expect(adapter.jurorPick(juror), "the houseguest they lean to most").toBe(friend);
+    // Sticky: once they have said the friend, a near-equal rival does not flip it; a clear new favourite does.
+    const cS = sb.session.snapshot(); cS.live!.juryPacing = { ...(cS.live!.juryPacing ?? {}), lobbied: { [juror]: friend } }; sb.session.restore(cS);
+    set(juror, bystander, 0.63);
+    expect(adapter.jurorPick(juror), "a near-equal rival does not flip who they back").toBe(friend);
+    set(juror, bystander, 0.7);
+    expect(adapter.jurorPick(juror), "a clear new favourite does").toBe(bystander);
+    set(juror, bystander, 0.2);
+    const cS2 = sb.session.snapshot(); delete cS2.live!.juryPacing!.lobbied; sb.session.restore(cS2);
+    const hoh = pool.find((id) => id !== friend && id !== bystander) ?? live.active.find((id) => id !== friend && id !== bystander)!;
+    for (const id of live.active) set(juror, id, 0.2);
+    set(juror, hoh, 0.9);
+    expect(adapter.jurorPick(juror)).toBe(hoh);
 
-    // A falling-out the player saw resets it: after a witnessed betrayal by the friend, the friend is no longer the pick.
-    sb.engine.events.record({ id: `zz-break-${k++}`, type: "conversation", interactionKind: "betrayal", initiator: friend, witnessSet: [PLAYER, juror, friend], sceneParties: [juror, friend], hidden: false, content: "a betrayal" } as never);
-    expect(adapter.jurorPick(juror), "a betrayal the player saw resets the count").not.toBe(friend);
-    // ...a hidden betrayal (the player not there) changes nothing they know.
-    const j2 = st.juryHouse!.jurors.find((x) => x.id !== juror);
-    if (j2) {
-      const p2 = adapter.jurorPick(j2.id);
-      if (p2) { sb.engine.events.record({ id: `zz-hbreak-${k++}`, type: "conversation", interactionKind: "betrayal", initiator: p2, witnessSet: [j2.id, p2], hidden: true, content: "off-screen" } as never); expect(adapter.jurorPick(j2.id)).toBe(p2); }
-    }
+    // Told, not read: when the juror comes over to say it, the player holds it as the juror's claim, and the narrator's line carries the name only.
+    const cA = sb.session.snapshot();
+    cA.live!.juryPacing = { seen: Object.fromEntries(st.juryHouse!.jurors.map((j) => [j.id, 0])), newsCame: st.juryHouse!.jurors.map((j) => j.id) };
+    cA.live!.mannerByEvictee = { ...(cA.live!.mannerByEvictee ?? {}), [juror]: { [PLAYER]: { respected: true } } as never }; // warm toward the player
+    sb.session.restore(cA);
+    for (const j of st.juryHouse!.jurors) if (j.id !== juror) for (const id of live.active) set(j.id, id, 0.2);
+    const line = sb.session.getMomentPrompt({}).systemPrompt.split("\n").find((l) => l.startsWith(LINE));
+    const a = sb.session.snapshot().live!.juryPacing?.approach;
+    expect(a?.who).toBe(juror);
+    expect(a?.why).toBe("lobby");
+    const hohName = st.house.find((h) => h.id === hoh)!.name;
+    expect(line).toContain(`to say they're backing ${hohName} to win`);
+    expect(line!.replace(/npc:\d+/g, ""), "no number crosses").not.toMatch(/\d/);
+    const held = claimHeld(sb as never, juror, hohName);
+    expect(held, "the player's journal holds the juror's claim").toBeDefined();
+    expect(held!.confidence).toBeLessThan(1);
+    expect(held!.content).not.toMatch(/\d|trust|affinity/);
+    // The engine-wide Vault-wall check: no edge value is in the claim or the player's view.
+    expect(JSON.stringify(sb.session.getGameState())).not.toMatch(/"(trust|affinity|threat)"/);
 
     // Never a houseguest who nominated the juror, however often the player saw them warm together: plant the public nomination record (that week's HOH named the juror).
-    const hoh = pool.find((id) => id !== friend && id !== bystander)!;
     const core = sb.session.snapshot();
     core.live!.weekDigests = [...(core.live!.weekDigests ?? []), { week: 99, hoh, nominees: [juror, bystander], vetoHolder: null, vetoUsed: false, evictee: null, juryCount: 0 }];
     sb.session.restore(core);
-    for (let r = 0; r < 90; r++) sb.engine.events.record({ id: `zz-nom-${k++}`, type: "conversation", interactionKind: "alliance", initiator: PLAYER, witnessSet: [PLAYER, juror, hoh], sceneParties: [PLAYER, juror, hoh], hidden: false, content: "a warm talk" } as never);
-    expect(pickEvidence(sb.engine.events.queryAll() as never, juror, [hoh]).get(hoh), "seen far more often than anyone").toBeGreaterThan(60);
     expect(adapter.jurorPick(juror), "the HOH who nominated them is never their pick").not.toBe(hoh);
     // This week's HOH, before the week rolls onto the record: put the juror on the live block.
     const c1 = sb.session.snapshot();
@@ -256,7 +270,7 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
     cN.live!.weekDigests = [...(cN.live!.weekDigests ?? []), { week: 98, hoh: null, nominees: [], vetoHolder: null, vetoUsed: false, evictee: juror, juryCount: 0 }];
     cN.live!.hoh = hoh;
     sb.session.restore(cN);
-    expect(adapter.jurorPick(juror), "a new week's HOH, seen warm with the juror, is a fair pick").toBe(hoh);
+    expect(adapter.jurorPick(juror), "a new week's HOH the juror leans to is a fair pick").toBe(hoh);
     const cM = sb.session.snapshot(); cM.live!.weekDigests = (cM.live!.weekDigests ?? []).filter((d) => d.week !== 98); cM.live!.hoh = undefined; cM.live!.evictee = undefined; sb.session.restore(cM);
     // The Final 4 lone voter who evicted them, in public.
     const cV = sb.session.snapshot();

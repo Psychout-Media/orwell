@@ -256,7 +256,10 @@ When("a juror has fresh news or a pick to lobby for", function (this: W) {
       } else {
         const field = live.finale?.finalists ?? live.active;
         assert.ok(a.pick && field.includes(a.pick) && a.pick !== PLAYER, "the pick is a houseguest still in the game, never the player");
-        assert.ok(line.includes(`to talk up ${sb.session.getGameState().house.find((h) => h.id === a.pick)!.name}, the houseguest the player has seen them closest with`), "the line names the pick");
+        const pickName = sb.session.getGameState().house.find((h) => h.id === a.pick)!.name;
+        assert.ok(line.includes(`to say they're backing ${pickName} to win`), "the line names the pick, as the juror's claim");
+        assert.ok(!/\d/.test(line.replace(/npc:\d+/g, "")), "no number crosses to the narrator");
+        assert.ok(sb.engine.knowledge.knownTo(PLAYER).some((f) => f.pathway === `told-by:${a.who}` && f.content.includes(`backing ${pickName}`) && (f.confidence ?? 1) < 1), "the player holds it as the juror's claim");
       }
       this.jhApproach = { line, juror };
       return;
