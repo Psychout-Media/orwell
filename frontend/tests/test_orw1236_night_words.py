@@ -20,7 +20,7 @@ def _judge(monkeypatch):
     one_check.reset_registry()
     nt.reset_stats()
     nt.register()
-    _settings(monkeypatch, game_one_check=True)
+    _settings(monkeypatch, game_one_check=True, game_one_check_go_live_rules=[nt.RULE])  # ORW-1531: the rule is count-only by default; these pin how it reads when named live
     yield
     one_check.reset_registry()
     nt.reset_stats()

@@ -15,7 +15,7 @@ def _live(monkeypatch):
     one_check.reset_registry()
     nt.reset_stats()
     nt.register()
-    _settings(monkeypatch, game_one_check=True)
+    _settings(monkeypatch, game_one_check=True, game_one_check_go_live_rules=[nt.RULE])  # ORW-1531: count-only by default; these pin it when named live
     yield
     one_check.reset_registry()
     nt.reset_stats()
