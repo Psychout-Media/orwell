@@ -111,7 +111,8 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
           expect(x.pick).not.toBe(PLAYER);
           expect(x.pickSeen!, "the juror leans to them").toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickBond);
           expect(x.nextSeen! - x.pickSeen!, "their top, or within the stickiness margin of it").toBeLessThanOrEqual(JURY_HOUSE_PACING.pickLead + 1e-9);
-          expect(x.line).toMatch(/to say they're backing .+ to win \(their own claim: voice it as theirs, never as the outcome or their vote; askJuror with them hands it back as backing\)/);
+          expect(x.line).toMatch(/wanting to tell the player who they're backing to win \(name nobody yet/);
+          expect(x.line, "the pick is never named on the approach: only the talk hands it over, when it is recorded").not.toContain(x.pickName!);
           expect(x.line, "the narrator is handed the claim, never a number").not.toMatch(/(?<!npc:)\b\d/);
           expect(x.claim, "the advance-only driver never talks with a juror: no claim is recorded").toBeUndefined();
         } else {
@@ -148,7 +149,8 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
         const mine = counts.get(a.pick!) ?? 0;
         expect(mine).toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickBond);
         for (const [id, c] of counts) if (id !== a.pick) expect(c - mine).toBeLessThanOrEqual(JURY_HOUSE_PACING.pickLead + 1e-9);
-        expect(line).toContain(`to say they're backing ${s.getGameState().house.find((h) => h.id === a.pick)!.name} to win`);
+        expect(line).toMatch(/wanting to tell the player who they're backing to win \(name nobody yet/);
+        expect(line).not.toContain(s.getGameState().house.find((h) => h.id === a.pick)!.name);
         expect(line).not.toMatch(/(?<!npc:)\b\d/);
       } });
     }
@@ -243,7 +245,8 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
     expect(a?.who).toBe(juror);
     expect(a?.why).toBe("lobby");
     const hohName = st.house.find((h) => h.id === hoh)!.name;
-    expect(line).toContain(`to say they're backing ${hohName} to win`);
+    expect(line).toMatch(/wanting to tell the player who they're backing to win \(name nobody yet/);
+    expect(line, "the pick is never named before the talk records it").not.toContain(hohName);
     expect(line!.replace(/npc:\d+/g, ""), "no number crosses").not.toMatch(/\d/);
     expect(claimHeld(sb as never, juror, hohName), "a read tells nothing: a prompt built but never played leaves no claim").toBeUndefined();
     sb.session.getMomentPrompt({});

@@ -257,12 +257,14 @@ When("a juror has fresh news or a pick to lobby for", function (this: W) {
         const field = live.finale?.finalists ?? live.active;
         assert.ok(a.pick && field.includes(a.pick) && a.pick !== PLAYER, "the pick is a houseguest still in the game, never the player");
         const pickName = sb.session.getGameState().house.find((h) => h.id === a.pick)!.name;
-        assert.ok(line.includes(`to say they're backing ${pickName} to win`), "the line names the pick, as the juror's claim");
+        assert.ok(line.includes("wanting to tell the player who they're backing to win") && !line.includes(pickName), "the line says why they come, never the name: only the talk hands it over, when it is recorded");
         assert.ok(!/\d/.test(line.replace(/npc:\d+/g, "")), "no number crosses to the narrator");
         const told = (): boolean => sb.engine.knowledge.knownTo(PLAYER).some((f) => f.pathway === `told-by:${a.who}` && f.content.includes(`backing ${pickName}`) && (f.confidence ?? 1) < 1);
         assert.ok(!told(), "a read tells nothing: the claim waits for the talk");
-        sb.session.askJuror(a.who);
-        assert.ok(told(), "once the player talks with them, the player holds it as the juror's claim");
+        const before = sb.session.snapshot();
+        const res = sb.session.askJuror(a.who);
+        assert.ok(told() && res?.backing?.includes(pickName), "once the player talks with them, the talk hands the name over and the player holds it as the juror's claim");
+        sb.session.restore(before); // the shared Then counts the day's talks from an unused day
       }
       this.jhApproach = { line, juror };
       return;
