@@ -3974,7 +3974,7 @@ function advanceFinale(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource
       const appeal = bestAppeal(edgeAsJuryRel(s, q.juror, q.finalist, ctx), mannerFor(s, q.juror, q.finalist));
       recordAppeal(f, q.finalist, q.juror, appeal);
       f.questionIx += 1;
-      return { beat: "finale", content: `${q.finalist} answers ${q.juror}`, participants: [q.finalist, q.juror] };
+      return { beat: "finale", content: `${q.finalist} answers ${q.juror} (${appeal})`, participants: [q.finalist, q.juror] };
     }
     case "vote": {
       // If the player is a juror and hasn't voted yet, stop for their own vote first.
@@ -4868,7 +4868,7 @@ export function applyDecision(
       recordAppeal(f, p.by, p.juror, input.appeal);
       s.pending = undefined;
       f.questionIx += 1;
-      return { beat: "finale", content: `${p.by} answers ${p.juror}`, participants: [p.by, p.juror] };
+      return { beat: "finale", content: `${p.by} answers ${p.juror} (${input.appeal})`, participants: [p.by, p.juror] };
     }
     case "juror-question": {
       // E37: the player-juror's question is SCORELESS flavor — recording it changes no tally;
@@ -4880,7 +4880,7 @@ export function applyDecision(
       const appeal = bestAppeal(edgeAsJuryRel(s, p.by, p.finalist, ctx), mannerFor(s, p.by, p.finalist));
       recordAppeal(f, p.finalist, p.by, appeal);
       f.questionIx += 1;
-      return { beat: "finale", content: `${p.by} questions ${p.finalist}; ${p.finalist} answers`, participants: [p.finalist, p.by] };
+      return { beat: "finale", content: `${p.by} questions ${p.finalist}; ${p.finalist} answers (${appeal})`, participants: [p.finalist, p.by] };
     }
     case "juror-vote": {
       const f = s.finale!;

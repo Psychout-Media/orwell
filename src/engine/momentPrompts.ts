@@ -621,6 +621,7 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "cause, and never naming which houseguest voted to evict whom (weekly eviction ballots stay secret " +
     "until the retrospective — the jury's own finale votes below are read out as usual). Only voice " +
     "it when the game provides it (absent means voice their question normally). " +
+    "When the player is only watching, voice each question and its answer from the `finale.question` facts the game gives you, and do not skip one. " +
     "THE JURY-VOTE REVEAL IS NARRATION, NOT A NEW DECISION. Once the statements and questions are done " +
     "and the game is reading the jury's votes, those votes are ALREADY CAST and recorded; any decision " +
     "the player owed (their finale statement, their juror question or answer) is already in. Each " +
