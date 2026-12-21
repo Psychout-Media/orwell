@@ -1,6 +1,6 @@
 # 0129 — The jury house (living with the evicted: perspectives, Q&A, and an informed vote)
 
-> **Status:** 🏗️ **Partially built: slices 1–6** (roster projection, jurors voiced from their own knowledge, the `askJuror` lever, the informed `juror-vote` card — slice 4 confirmed as built, no regard shown (coordinator 2026-12-13, ORW-1609) — jury gossip and the jury roundtable, ORW-1609) — see §9; the daily jurors-approach BDD scenario runs (ORW-1390's build, wired ORW-1781), and the news-or-lobby approach stays `@pending` (ORW-1782). Authored during the 0046 PO review (2026-07-13) (PO: "write
+> **Status:** 🏗️ **Partially built: slices 1–6** (roster projection, jurors voiced from their own knowledge, the `askJuror` lever, the informed `juror-vote` card — slice 4 confirmed as built, no regard shown (coordinator 2026-12-13, ORW-1609) — jury gossip and the jury roundtable, ORW-1609) — see §9; both jurors-approach BDD scenarios run: the daily approach (ORW-1390's build, wired ORW-1781) and the news-or-lobby approach (ORW-1782). Authored during the 0046 PO review (2026-07-13) (PO: "write
 > the spec for this and build later again"). **Expands 0046** (player eviction & the juror's seat) and pairs
 > with its **ceremonies-as-broadcast** knowledge model. Today an evicted player on the jury watches a paced,
 > Vault-safe **broadcast** of the remaining weeks — *alone*. This spec adds the **jury house**: the other
@@ -182,3 +182,21 @@ read-only determinism). The existing 0100 `juryHouse.ts` is the grudge book (a d
 **HELD for Ryne (not built, default chosen):** whether a juror-player may skip/watch through the jury house or leave it (ORW-763)
 early. Default per his rulings: jurors are sequestered through the finale; there is no skip/watch for jurors.
 
+
+
+**ORW-1782 (2026-12-21): a juror with fresh news or a pick to lobby for comes over.** `ORWELL_JURY_APPROACH_REASONS`, default ON; `=0` keeps ORW-1390's daily pick only.
+- **Who comes over has a reason first.** A newcomer (seated after the player's last eviction, evicted this week or last by the public weekly record, which every eviction path writes, the Final 3 HOH's lone eviction included; not yet come over with news) comes over and brings their news, from the next day on (never on the beat ORW-745 shows their arrival, so the arrival stays news on one beat only). The narrator is handed the week they were evicted ("was evicted in week N": true for a vote and for the Final 3 HOH's lone eviction) and the public broadcast lines that name them, worded as news they bring, never re-announced as "just joined", and nothing else. A double eviction's second newcomer comes the next day. A battle-back returnee brings news once, on their first seat, the same as ORW-745's arrival line (both are keyed by the houseguest). Failing that, a juror with a pick to talk up comes over for it, once per pick. Otherwise ORW-1390's daily pick stands.
+- **Same bounds as ORW-1390.** Once a day, within the day's few talks, and only a juror who is warm or even toward the player. What they share is still `askJuror`'s decision.
+- **A pick is the player's own knowledge.** It is the houseguest still in the game (a finalist, once there are finalists) the player has SEEN the juror be warm with most:
+  - bonding, alliance or showmance scenes the player witnessed, the player's own recorded scenes included (read by `sceneKindOf`); strategy talk does not count, since it is often scheming;
+  - only the people IN each scene count, not its onlookers;
+  - counted from the last conflict or betrayal the player saw between the two, so a falling-out resets it;
+  - at least 2 such scenes, and at least 1 more than with anyone else;
+  - never a houseguest who publicly nominated or evicted that juror (that week's HOH: on the block, the replacement, saved by the veto, or the Final 3 HOH's lone eviction, this week's HOH before the week rolls onto the record (a battle-back returnee's old digest does not stand for a new eviction), and the Final 4 lone voter, whose single ballot is read out with its voter; the weekly digest now records the veto-saved nominee as `saved` for this);
+  - never read off a hidden edge or an off-screen scene (ORW-583 already holds a third party's read back from the narrator).
+
+  The narrator gets it as "to talk up X, the houseguest the player has seen them closest with (an opinion they voice, never a vote)".
+- **Measured.**
+  - 16 seasons driven by advanceGame alone (11 seated the player): 75 approaches, of which 10 were newcomers with news, 0 lobbied (the player sees no scenes in these seasons), and 65 were plain.
+  - 2 played seasons that seat the player: 27 approaches, 1 of them lobbying. Lobbying is rare by design: it needs a warm bond the player watched, unbroken, with someone still in the game who never nominated the juror.
+- **Gate:** `tests/unit/juryApproach1782.test.ts` plays on the real path, reading every moment prompt once the player is seated. The 0129 scenario "A juror with fresh news or a pick to lobby for approaches the player" also runs.

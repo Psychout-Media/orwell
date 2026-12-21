@@ -4,7 +4,7 @@
 # askJuror lever, the informed juror-vote card (slice 4 confirmed as built, no regard shown; ORW-1609), jury gossip (slice 5,
 # ORW-1609: a newcomer tells the seated jurors the public results they missed, and their own reads spread juror to juror), and the
 # jury roundtable (slice 6, ORW-1609).
-# The daily jurors-approach scenario runs against ORW-1390's build (wired ORW-1781); the news-or-lobby approach stays @pending (ORW-1782). The roundtable (ORWELL_JURY_ROUNDTABLE, ORW-1609) is built and ON.
+# Both jurors-approach scenarios run: the daily approach (ORW-1390, wired ORW-1781) and the news-or-lobby approach (ORW-1782). The roundtable (ORWELL_JURY_ROUNDTABLE, ORW-1609) is built and ON.
 # Spec authored 2026-07-13 during the 0046 PO review; wired ORW-385.
 
 Feature: The jury house (living with the evicted)
@@ -28,8 +28,9 @@ Feature: The jury house (living with the evicted)
     When a new jury-house day finds a juror warm or even toward the player, with a talk left
     Then that juror approaches the player unprompted
 
-  # Unbuilt (ORW-1782): the approach keyed on a juror's fresh news or a pick to lobby for (0129.md section 9).
-  @pending
+  # STATUS: BUILT (ORW-1782, `ORWELL_JURY_APPROACH_REASONS`, default ON): who comes over has a reason first. A newcomer who joined after
+  # the player brings their news; else a juror with a clear pick among those still playing comes to lobby for them. Same once a day,
+  # same talks, same warm-or-even gate. tests/unit/juryApproach1782.test.ts plays it to the crown.
   Scenario: A juror with fresh news or a pick to lobby for approaches the player
     Given the player has been evicted into the jury
     When a juror has fresh news or a pick to lobby for

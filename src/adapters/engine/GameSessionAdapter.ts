@@ -76,7 +76,7 @@ import { whisperScarce, whisperConspicuousPairings, whisperLongDiaryStay, type D
 import { issueNightBatch, publicTraits, validateAllianceName, normName, type TraitTable } from "../../engine/allianceNaming";
 import { pairKey, isClosePair, inDebriefWindow, habitRoom, nicknameOf, allianceNameFromHouse, noteIdentity, noteWords, validateGroupIdentity, GROUP_IDENTITY, type PairCloseness } from "../../engine/groupIdentity";
 import { runJuryHouseStretch, bearingWord, mannerGrudge } from "../../engine/juryHouse";
-import { JURY_HOUSE, JURY_LIFE, JURY_HOUSE_PACING, JURY_GOSSIP, JURY_NEWS_PREFIX } from "../../engine/juryHouseConstants";
+import { JURY_HOUSE, JURY_LIFE, JURY_HOUSE_PACING, JURY_GOSSIP, JURY_NEWS_PREFIX, JURY_PICK_SCENES, JURY_PICK_BREAKS } from "../../engine/juryHouseConstants";
 import { juryFadeRate, juryEaseFactor, juryPersonalityMult, type JuryPersonality } from "../../engine/juryFade";
 import { planJuryNotes } from "../../engine/juryNotes";
 import type { KnowledgeService } from "../../ports/KnowledgeService";
@@ -22336,18 +22336,15 @@ export class GameSessionAdapter implements GameSession {
     const jurorIds = new Set(this.jurorsNow());
     const seen = pacing.seen ??= {};
     const news: string[] = [];
+    const day = this.juryPacingDay();
     for (const id of order.slice(at + 1)) {
       if (!jurorIds.has(id) || id === PLAYER) continue;
       if (seen[id] === undefined) seen[id] = seq;
       if (seen[id] !== seq) continue;
-      const name = this.nameOf(id);
-      const week = live.voteRecord?.filter((r) => r.evictee === id).at(-1)?.week; // a returnee's LAST eviction
-      const said = this.publicSeasonLines(live.juryFromEvent).filter((l) => l.includes(name)).slice(-JURY_HOUSE_PACING.arrivalLines);
-      news.push(`${name} has just joined the jury house${week !== undefined ? `, voted out in week ${week}` : ""}.${said.length ? ` The broadcast showed: ${said.join(" ")}` : ""}`);
+      news.push(this.juryArrivalLine(id));
     }
     if (Object.keys(seen).length === 0) delete pacing.seen;
     let catchUp: string[] | undefined;
-    const day = this.juryPacingDay();
     const d = pacing.digest;
     if (d && d.seq === seq) catchUp = this.publicSeasonLines(d.from, d.to).slice(-JURY_HOUSE_PACING.digestLines);
     else if (!d || d.day !== day) {
@@ -22361,21 +22358,122 @@ export class GameSessionAdapter implements GameSession {
     return news.length || catchUp?.length || approach ? { ...(news.length ? { news } : {}), ...(catchUp?.length ? { catchUp } : {}), ...(approach ? { approach } : {}) } : undefined;
   }
 
+  /** ORW-745: one juror's arrival line - who, the week, and the PUBLIC ceremony lines that name them. ORW-1782 hands the same line with a newcomer's approach. */
+  private juryArrivalLine(id: EntityId): string {
+    const live = this.live!;
+    const name = this.nameOf(id);
+    const week = live.voteRecord?.filter((r) => r.evictee === id).at(-1)?.week; // a returnee's LAST eviction
+    const said = live.juryFromEvent === undefined ? [] : this.publicSeasonLines(live.juryFromEvent).filter((l) => l.includes(name)).slice(-JURY_HOUSE_PACING.arrivalLines);
+    return `${name} has just joined the jury house${week !== undefined ? `, voted out in week ${week}` : ""}.${said.length ? ` The broadcast showed: ${said.join(" ")}` : ""}`;
+  }
+
   /**
    * ORW-1390 (0129): once a day a fellow juror comes over to the juror-player on their own - only while the day has a talk left, and only one who is warm or even toward them. Shown to the
    * narrator once (by beat, like the news); what the juror then shares is still `askJuror`'s decision and counts against the same few talks. Its own keyed pick; no shared rng; a name only.
+   * ORW-1782 (0129 "a new arrival with fresh news, a juror lobbying for their pick"; `ORWELL_JURY_APPROACH_REASONS`, default ON): WHO comes over has a reason first. A newcomer, at the
+   * first approach after their arrival, brings their news (handed with it: their PUBLIC arrival line, so the narrator has the news to voice); else a juror with a pick comes to lobby for it (once per
+   * pick); else ORW-1390's daily pick. Same once a day, same talks, same warm-or-even gate. The pick is read off scenes the PLAYER witnessed (their own knowledge), never a hidden edge.
    */
-  private juryApproachNow(pacing: NonNullable<LiveSeasonState["juryPacing"]>, day: number, seq: number): NamedRef | undefined {
+  private juryApproachNow(pacing: NonNullable<LiveSeasonState["juryPacing"]>, day: number, seq: number): (NamedRef & { why?: "news" | "lobby"; pick?: NamedRef; news?: string }) | undefined {
     let a = pacing.approach;
     if (!a || a.day !== day) {
       if (pacing.talkDay === day && (pacing.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return undefined;
       const friendly = (this.juryHouseView()?.jurors ?? []).filter((j) => j.bearing === "warm" || j.bearing === "even");
       if (!friendly.length) return undefined;
       const roll = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:jury-approach:${day}`)).next();
-      a = pacing.approach = { day, seq, who: friendly[Math.floor(roll * friendly.length)]!.id };
+      const reason = this.juryApproachReasonsEnabled ? this.juryApproachReason(pacing, friendly.map((j) => j.id), roll) : undefined;
+      if (reason) {
+        a = pacing.approach = { day, seq, who: reason.who, why: reason.why, ...(reason.pick ? { pick: reason.pick } : {}), ...(reason.why === "news" ? { news: this.juryNewsBrought(reason.who) } : {}) };
+        if (reason.why === "news") (pacing.newsCame ??= []).push(reason.who);
+        else (pacing.lobbied ??= {})[reason.who] = reason.pick!;
+      } else a = pacing.approach = { day, seq, who: friendly[Math.floor(roll * friendly.length)]!.id };
     }
-    return a.seq === seq ? { id: a.who, name: this.nameOf(a.who) } : undefined;
+    if (a.seq !== seq) return undefined;
+    return { id: a.who, name: this.nameOf(a.who), ...(a.why ? { why: a.why } : {}), ...(a.pick ? { pick: { id: a.pick, name: this.nameOf(a.pick) } } : {}), ...(a.news ? { news: a.news } : {}) };
   }
+
+  /**
+   * ORW-1782: the day's reason to come over, among the warm-or-even jurors (in roster order). A newcomer - seated after the player's LAST eviction, arrival shown, evicted this week or last (the
+   * eviction rolls straight into the next week; news stays fresh that long, so a double eviction's second newcomer comes the next day), not yet come over with news; else a juror with a fresh pick.
+   */
+  private juryApproachReason(pacing: NonNullable<LiveSeasonState["juryPacing"]>, friendly: EntityId[], roll: number, seq = this.beatSeq): { who: EntityId; why: "news" | "lobby"; pick?: EntityId } | undefined {
+    const order = this.live!.evictionOrder;
+    const after = new Set(order.slice(order.lastIndexOf(PLAYER) + 1));
+    const came = new Set(pacing.newsCame ?? []);
+    const week = this.live!.week;
+    // Not on the beat their arrival is shown (that prompt already carries it, ORW-745): they come over from the next day.
+    const newcomer = friendly.find((id) => after.has(id) && !came.has(id) && pacing.seen?.[id] !== undefined && pacing.seen[id] !== seq && this.evictedWeek(id) >= week - 1);
+    if (newcomer) return { who: newcomer, why: "news" };
+    const lobbying = friendly.flatMap((id) => { const pick = this.jurorPick(id); return pick && pacing.lobbied?.[id] !== pick ? [{ who: id, pick }] : []; });
+    if (!lobbying.length) return undefined;
+    const l = lobbying[Math.floor(roll * lobbying.length)]!;
+    return { who: l.who, why: "lobby", pick: l.pick };
+  }
+
+  /** ORW-1782: what a newcomer brings over - their week and the PUBLIC broadcast lines that name them. Not ORW-745's arrival line: the arrival itself was news once, on its own beat. */
+  private juryNewsBrought(id: EntityId): string {
+    const live = this.live!;
+    const name = this.nameOf(id);
+    const said = live.juryFromEvent === undefined ? [] : this.publicSeasonLines(live.juryFromEvent).filter((l) => l.includes(name)).slice(-JURY_HOUSE_PACING.arrivalLines);
+    return `${name} was evicted in week ${this.evictedWeek(id)}.${said.length ? ` The broadcast showed: ${said.join(" ")}` : ""}`;
+  }
+
+  /** ORW-1782: the week a juror was last evicted, from the PUBLIC weekly record every eviction path writes (the Final 3 HOH's lone eviction has no ballots); not yet rolled => this week. */
+  private evictedWeek(id: EntityId): number {
+    const live = this.live!;
+    return this.latestEvictionDigested(id) ? (live.weekDigests ?? []).filter((d) => d.evictee === id).at(-1)!.week : live.week;
+  }
+  /**
+   * ORW-1782: the juror's LATEST eviction is on the weekly record. While the live evictee is them and the newest digest is not theirs, this eviction has not rolled yet (a staged eviction
+   * seats them beats before the roll), so an older digest of theirs - a battle-back returnee's first eviction - does not stand for it.
+   */
+  private latestEvictionDigested(id: EntityId): boolean {
+    const live = this.live!;
+    const digests = live.weekDigests ?? [];
+    if (live.evictee === id && digests.at(-1)?.evictee !== id) return false;
+    return digests.some((d) => d.evictee === id);
+  }
+
+  /**
+   * ORW-1782: a juror's pick, as the PLAYER knows it - the houseguest still in the game (a finalist, once there are finalists) the player has SEEN that juror be warm with most: bonding,
+   * alliance, showmance or strategy scenes (`sceneKindOf`, so the player's own recorded scenes count too) the player witnessed, never hidden, counting only the people IN each scene, not
+   * its onlookers; counted from the last conflict or betrayal the player saw between the two (a falling-out resets it); at least `pickScenes` of them and `pickLead` ahead of the next.
+   * Never a houseguest who publicly nominated or evicted that juror (the week's HOH, on the public record). The player's
+   * own knowledge, so nothing hidden crosses (no edge, no off-screen scene, no ballot); voiced as the juror's opinion, not their vote. Pure read; no rng.
+   */
+  private jurorPick(juror: EntityId): EntityId | undefined {
+    const live = this.live!;
+    // The HOH of any week the juror sat on the block (named, named as the replacement, saved by the veto) or was evicted (the Final 3 HOH evicts alone, with no nominees).
+    const nominatedThem = new Set((live.weekDigests ?? []).filter((d) => d.hoh && (d.nominees.includes(juror) || d.replacement === juror || d.saved === juror || d.evictee === juror)).map((d) => d.hoh!));
+    // ...and this week's, before it rolls onto the record (a staged eviction seats the evictee several beats before the week's digest is written).
+    // `evictee` is not cleared when the week rolls: it is this week's only while no digest carries it yet (else the new HOH would read as last week's evictee's nominator).
+    const evicteeNow = live.evictee !== undefined && !this.latestEvictionDigested(live.evictee) ? live.evictee : undefined;
+    const block = [...((live.nominees ?? []) as readonly EntityId[]), ...((live.finalNominees ?? []) as readonly EntityId[]), live.saved, live.replacement, evicteeNow];
+    if (live.hoh && block.includes(juror)) nominatedThem.add(live.hoh);
+    // ...and a lone voter who evicted them (Final 4: the one ballot is read out with its voter).
+    for (const r of live.voteRecord ?? []) { const voters = Object.keys(r.voteOf); if (r.evictee === juror && voters.length === 1) nominatedThem.add(voters[0]!); }
+    const field = new Set((live.finale?.finalists ?? live.active).filter((id) => id !== PLAYER && id !== juror && !nominatedThem.has(id)));
+    if (field.size === 0) return undefined;
+    const seen = new Map<EntityId, number>();
+    for (const e of this.record?.events() ?? []) {
+      if (e.hidden || !e.witnessSet.includes(PLAYER)) continue;
+      const kind = sceneKindOf(e);
+      const warm = JURY_PICK_SCENES.has(kind);
+      if (!warm && !JURY_PICK_BREAKS.has(kind)) continue;
+      const onlookers = new Set(sceneOnlookers(e));
+      const cast = new Set([...scenePeople(e), ...(e.initiator ? [e.initiator] : [])].filter((id) => !onlookers.has(id)));
+      if (!cast.has(juror)) continue;
+      for (const id of cast) if (field.has(id)) seen.set(id, warm ? (seen.get(id) ?? 0) + 1 : 0);
+    }
+    const ranked = [...seen].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+    const top = ranked[0];
+    if (!top) return undefined;
+    return top[1] >= JURY_HOUSE_PACING.pickScenes && top[1] - (ranked[1]?.[1] ?? 0) >= JURY_HOUSE_PACING.pickLead ? top[0] : undefined;
+  }
+
+  /** ORW-1782: who comes over has a reason first (`ORWELL_JURY_APPROACH_REASONS`, default ON; `=0` = ORW-1390's daily pick only, byte-identical). */
+  private juryApproachReasonsEnabled = flagDefaultOn("ORWELL_JURY_APPROACH_REASONS");
+  setJuryApproachReasonsEnabled(on: boolean): void { this.juryApproachReasonsEnabled = on; }
 
   /** ORW-650: watching from the couch (`ORWELL_COUCH_WATCH`, default ON; `=0` = the 0133 skeleton digests only). */
   private couchWatchEnabled = flagDefaultOn("ORWELL_COUCH_WATCH");

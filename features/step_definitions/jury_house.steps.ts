@@ -234,6 +234,43 @@ Then("that juror approaches the player unprompted", function (this: W) {
   assert.equal(sb.session.askJuror(juror.id)!.refused, "wrapped-up-for-the-day", "an approach adds no talk");
 });
 
+// --- Scenario: a juror with fresh news or a pick to lobby for approaches the player (ORW-1782) --------------------
+
+When("a juror has fresh news or a pick to lobby for", function (this: W) {
+  // Play on from the seat, reading the moment prompt each beat (the read that paces the jury house), until a juror comes over with a reason.
+  const sb = this.jhSb!;
+  for (let i = 0; i < 4000; i++) {
+    const st = sb.session.getGameState();
+    assert.equal(st.player?.status, "jury", "the player is still on the jury");
+    const line = approachLine(sb);
+    const live = sb.session.snapshot().live!;
+    const a = live.juryPacing?.approach;
+    if (line && a?.why) {
+      const juror = st.juryHouse!.jurors.find((j) => j.id === a.who);
+      assert.ok(juror && line.includes(juror.name) && line.includes(juror.id), "the line names the juror in the room, by name and id");
+      if (a.why === "news") {
+        const order = live.evictionOrder;
+        assert.ok(order.indexOf(a.who) > order.indexOf(PLAYER), "fresh news comes from a juror who joined after the player");
+        assert.match(line, /fresh from the house with news \(voice only this public record: .+ was evicted in week \d+/);
+        assert.ok(!line.includes("has just joined"), "the arrival is news on its own beat only (ORW-745); the approach does not re-announce it");
+      } else {
+        const field = live.finale?.finalists ?? live.active;
+        assert.ok(a.pick && field.includes(a.pick) && a.pick !== PLAYER, "the pick is a houseguest still in the game, never the player");
+        assert.ok(line.includes(`to talk up ${sb.session.getGameState().house.find((h) => h.id === a.pick)!.name}, the houseguest the player has seen them closest with`), "the line names the pick");
+      }
+      this.jhApproach = { line, juror };
+      return;
+    }
+    const v = sb.session.advanceGame();
+    if (v.pending) {
+      assert.notEqual(v.pending.kind, "juror-vote", "a juror came over with a reason before the finale vote");
+      answer(sb, v.pending);
+    }
+    assert.ok(!v.finished, "the season ended before a juror came over with a reason");
+  }
+  assert.fail("no juror came over with fresh news or a pick to lobby for");
+});
+
 // --- Scenario: each juror tells the season from their own perspective ------------------------------------------
 
 Given("two jurors who were evicted at different points", function (this: W) {
@@ -741,7 +778,3 @@ Then("what the new arrival brought spreads juror to juror, retold, and never to 
     assert.ok(ev && ev.type === "surfacing", "anything a juror passed the player came through askJuror's telling, never the gossip pass");
   }
 });
-
-// --- @pending placeholder (skipped by the shared @pending Before hook; never runs) -----------------------------
-
-When("a juror has fresh news or a pick to lobby for", function () { return "pending"; }); // ORW-1782

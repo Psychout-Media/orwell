@@ -140,6 +140,13 @@ export const JURY_HOUSE_PACING = {
   arrivalLines: 2,
   /** Most public ceremony lines in one catch-up. */
   digestLines: 8,
+  /**
+   * ORW-1782 (0129: "a juror lobbying for their pick"): a juror has a pick to lobby for when the player has SEEN them be warm (`JURY_PICK_SCENES` by scene kind, not hidden, the player in
+   * the witness set, the people in the scene only, counted from the last falling-out the player saw) with one houseguest still in the game, never one who nominated them (a finalist, once there are finalists) at least `pickScenes` times AND `pickLead` more than with anyone else. The player's own knowledge,
+   * never a hidden edge (ORW-583 holds a third party's read back from the narrator); voiced as a name.
+   */
+  pickScenes: 2,
+  pickLead: 1,
 } as const;
 
 /**
@@ -147,6 +154,11 @@ export const JURY_HOUSE_PACING = {
  * record, between their own seat and the newcomer's), and the newcomer's own freshest house reads spread through the jury by retelling (0038: less sure and drifting with each hop).
  * Played games only, under `ORWELL_JURY_HOUSE`. Every number lives here.
  */
+/** ORW-1782: the warm scene kinds a juror's pick is read from (the player-witnessed ones only). */
+export const JURY_PICK_SCENES: ReadonlySet<string> = new Set(["bonding", "alliance", "showmance"]);
+/** ORW-1782: a falling-out the player saw (a fight, a betrayal) resets the count between the two; strategy talk is neither (it is often scheming). */
+export const JURY_PICK_BREAKS: ReadonlySet<string> = new Set(["conflict", "betrayal"]);
+
 export const JURY_GOSSIP = {
   /** Most public ceremony lines one newcomer passes to one juror (the most recent). */
   newsLines: 8,
