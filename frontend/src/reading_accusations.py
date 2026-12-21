@@ -160,10 +160,15 @@ async def _juror(ids: list, *, engine: Any, user: Optional[str], roster: dict, i
         return None
     name = roster[jid]
     head = f"The player asked {name}, in the jury house, what they know. The game has answered. "
+    # ORW-1782: a juror who came over to say who they're backing says it in this talk; the engine hands back exactly what it recorded.
+    backing = str(res.get("backing") or "").strip()[:300]
+    says = f"{name} says who they're backing, as their own claim (never the outcome or their vote): \"{backing}\" " if backing else ""
     if res.get("refused"):
         note = head + f"The jurors are done talking for the day: say so plainly in the scene ({str(res.get('reason') or '').strip()[:200]}), and do not ask again until the next day."
     elif res["told"]:
-        note = head + f"{name} tells the player this: \"{str(res.get('content') or '').strip()[:600]}\" Voice it in {name}'s own manner, exactly that and nothing more."
+        note = head + says + f"{name} tells the player this: \"{str(res.get('content') or '').strip()[:600]}\" Voice it in {name}'s own manner, exactly that and nothing more."
+    elif backing:
+        note = head + says + f"Voice that in {name}'s own manner, and nothing more: they share nothing else this time."
     else:
         note = head + f"{name} does NOT tell this time. Play a closed face or a deflection in their own manner; invent no answer and give no reason."
     return "askJuror", {"jurorId": jid}, note, res, [("askJuror", [jid])]

@@ -22242,10 +22242,12 @@ export class GameSessionAdapter implements GameSession {
         && !heldIds.has(f.factId) && !heldText.has(f.content));
     const roll = rng.next();
     const none: AskJurorResult = { told: false, bearing: juror.bearing, ...(backing ? { backing } : {}) };
-    if (roll >= chance || candidates.length === 0 || !this.onJurorTell) return none;
+    // ORW-1782: a talk that recorded the juror's claim is remembered under its key like a telling (a retry hands the same claim back, and uses no second talk).
+    const settle = (r: AskJurorResult): AskJurorResult => { if (backing && idemKey !== undefined) this.rememberFoldIdempotent(idemKey, r); return r; };
+    if (roll >= chance || candidates.length === 0 || !this.onJurorTell) return settle(none);
     const pick = candidates[Math.floor(rng.next() * candidates.length)]!;
     const content = this.onJurorTell(jurorId, pick.factId!, 0.7);
-    if (content === null) return none;
+    if (content === null) return settle(none);
     this.jurorTold.add(content); // the informed vote card reads ONLY tellings made here, in the jury house
     this.onPlayerEvent?.(`${this.nameOf(jurorId)} tells ${this.nameOf(PLAYER)} something in the jury house`, [PLAYER, jurorId], "conversation");
     this.persist();
@@ -22424,9 +22426,12 @@ export class GameSessionAdapter implements GameSession {
   private tellJurorClaim(jurorId: EntityId, day: number): string | undefined {
     const a = this.live?.juryPacing?.approach;
     if (!a || a.why !== "lobby" || !a.pick || a.told || a.who !== jurorId || a.day !== day || !this.onConfide) return undefined;
+    // Still who they back: in the game, never one who nominated or evicted them, still their lean (an eviction since the approach was shown tells nothing).
+    if (this.jurorPick(jurorId) !== a.pick) return undefined;
     const claim = `${this.nameOf(a.who)} says they're backing ${this.nameOf(a.pick)} to win.`;
     if (!this.onConfide(a.who, claim, JURY_HOUSE_PACING.pickClaimConfidence)) return undefined;
     a.told = true;
+    this.jurorTold.add(claim); // a telling made here, in the jury house: the informed juror-vote card may read it
     return claim;
   }
 

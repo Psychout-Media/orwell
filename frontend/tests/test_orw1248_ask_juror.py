@@ -22,3 +22,10 @@ def test_not_told_and_refused_notes():
 def test_nobody_or_several_or_no_answer_commits_nothing():
     assert run({"told": True}, [])[1] is None and run({"told": True}, ["a", "b"])[1] is None
     assert run({"error": "x"}, ["a"])[1] is None
+
+def test_orw1782_backing_is_voiced_even_when_nothing_else_is_told():
+    # The engine recorded the juror's claim in this talk: the note hands exactly that over, never "does NOT tell".
+    note = run({"told": False, "backing": "A says they're backing B to win."}, ["a"])[1][2]
+    assert "A says they're backing B to win." in note and "does NOT tell" not in note and "their own claim" in note
+    both = run({"told": True, "content": "X", "backing": "A says they're backing B to win."}, ["a"])[1][2]
+    assert "backing B" in both and '"X"' in both

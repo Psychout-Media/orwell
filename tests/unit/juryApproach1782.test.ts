@@ -253,13 +253,22 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
     expect(claimHeld(sb as never, juror, hohName), "an unrelated commit tells nothing").toBeUndefined();
     const other = st.juryHouse!.jurors.find((j) => j.id !== juror);
     if (other) { sb.session.askJuror(other.id); expect(claimHeld(sb as never, juror, hohName), "nor a talk with another juror").toBeUndefined(); }
-    const res = sb.session.askJuror(juror); // the player talks with the juror who came over
+    // The pick left the game since the approach was shown (evicted): the talk tells nothing.
+    const cP = sb.session.snapshot();
+    const cE = sb.session.snapshot(); cE.live!.active = cE.live!.active.filter((id) => id !== hoh); sb.session.restore(cE);
+    expect(sb.session.askJuror(juror)?.backing, "a pick no longer in the game is never told").toBeUndefined();
+    expect(claimHeld(sb as never, juror, hohName)).toBeUndefined();
+    sb.session.restore(cP);
+    const res = sb.session.askJuror(juror, undefined, "talk-1"); // the player talks with the juror who came over
+    expect(sb.session.askJuror(juror, undefined, "talk-1")?.backing, "a retry under the same key hands the same claim back").toBe(res?.backing);
     const held = claimHeld(sb as never, juror, hohName);
     expect(res?.backing, "the talk hands back exactly the claim recorded, to voice (whether or not they also share a fact)").toBe(held?.content);
     expect(held, "the player's journal holds the juror's claim once they talk").toBeDefined();
     expect(sb.session.askJuror(juror)?.backing, "a second talk hands nothing back").toBeUndefined();
     expect(sb.engine.knowledge.knownTo(PLAYER).filter((f) => f.pathway === `told-by:${juror}` && f.content.includes(`backing ${hohName}`)).length, "told once").toBe(1);
     expect(sb.session.snapshot().live!.juryPacing?.approach?.told, "kept in the saved state").toBe(true);
+    const brief = (sb.session as never as { jurorBriefFor(f: string[]): Array<{ finalist: { id: string }; heard: string[] }> | undefined }).jurorBriefFor([hoh]);
+    expect(brief?.find((b) => b.finalist.id === hoh)?.heard.some((h) => h.includes(`backing ${hohName}`)), "the claim reaches the informed juror-vote card").toBe(true);
     expect(held!.confidence).toBeLessThan(1);
     expect(held!.content).not.toMatch(/\d|trust|affinity/);
     // The engine-wide Vault-wall check: no edge value is in the claim or the player's view.
