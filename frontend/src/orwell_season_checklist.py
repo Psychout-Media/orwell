@@ -180,6 +180,12 @@ def _update(owner: Optional[str], fn: Callable[[dict], Any], sid: Optional[str] 
     return False
 
 
+async def _update_async(owner: Optional[str], fn: Callable[[dict], Any], sid: Optional[str] = None) -> bool:
+    """ORW-1461: `_update` (the read, the change and the atomic write, all under the one lock) run off the event loop. Same file,
+    same bytes, same lock; the write is finished before this returns, so the next read sees it."""
+    return await asyncio.to_thread(_update, owner, fn, sid)
+
+
 def _bookkeeping_gave_up(owner: Optional[str], what: str, why: Optional[str]) -> None:
     """SC2: a record write still failing after RECORD_WRITE_ATTEMPTS. Not listed: the next write (the step's own finish, the next
     resume) rewrites the record whole, so the retry is the next event. Recorded gave-up-at-cap so it is never silent."""
@@ -345,15 +351,15 @@ async def tracked(owner: Optional[str], step: str, fn: Callable[..., Awaitable[A
         return {"skipped": cur["status"]}
     if cur["attempts"] >= max_attempts() and not cur.get("tail"):  # attempts persist: a restart loop cannot buy extra tries
         why = cur["reason"] or "attempts-exhausted"
-        _update(owner, lambda r: _set(r, step, "failed", reason=why, next_at=None), sid)
+        await _update_async(owner, lambda r: _set(r, step, "failed", reason=why, next_at=None), sid)
         _alert(owner, step, why)
         return {"skipped": "failed"}
     skip = await _already_done(owner, step)
     if skip:
-        _update(owner, lambda r: _set(r, step, "done", reason=skip, next_at=None), sid)
+        await _update_async(owner, lambda r: _set(r, step, "done", reason=skip, next_at=None), sid)
         return {"skipped": skip}
     attempts = cur["attempts"] + 1
-    if not _update(owner, lambda r: _set(r, step, "running", attempts=attempts, reason=None, next_at=None), sid):
+    if not await _update_async(owner, lambda r: _set(r, step, "running", attempts=attempts, reason=None, next_at=None), sid):
         return await fn(*args)  # the record vanished or was replaced between the read and the write
     _ACTIVE.add(ak)
     try:
@@ -361,27 +367,27 @@ async def tracked(owner: Optional[str], step: str, fn: Callable[..., Awaitable[A
             result = await fn(*args)
             ok, why = _classify(step, result)
         except Exception as e:
-            _finish(owner, step, sid, attempts, False, "raised:" + type(e).__name__)
+            await _finish(owner, step, sid, attempts, False, "raised:" + type(e).__name__)
             raise
-        _finish(owner, step, sid, attempts, ok, why)
+        await _finish(owner, step, sid, attempts, ok, why)
         return result
     finally:
         _ACTIVE.discard(ak)
 
 
-def _finish(owner: Optional[str], step: str, sid: str, attempts: int, ok: bool, why: Optional[str]) -> None:
+async def _finish(owner: Optional[str], step: str, sid: str, attempts: int, ok: bool, why: Optional[str]) -> None:
     if ok:
-        _update(owner, lambda r: _set(r, step, "done", reason=_reason(why) if why else None, next_at=None), sid)
+        await _update_async(owner, lambda r: _set(r, step, "done", reason=_reason(why) if why else None, next_at=None), sid)
         return
     why = _reason(why)
     if attempts >= max_attempts():
         cur = (_current(owner, sid) or {}).get("steps", {}).get(step) or {}
-        _update(owner, lambda r: _set(r, step, "failed", reason=why, next_at=None, tail=False), sid)
+        await _update_async(owner, lambda r: _set(r, step, "failed", reason=why, next_at=None, tail=False), sid)
         if not cur.get("tail"):  # a slow-tail run that failed is already listed; the worker backs off
             _alert(owner, step, why)
         return
     delay = retry_delay(attempts)
-    _update(owner, lambda r: _set(r, step, "owed", reason=why, next_at=time.time() + delay), sid)
+    await _update_async(owner, lambda r: _set(r, step, "owed", reason=why, next_at=time.time() + delay), sid)
     _schedule_retry(owner, step, sid, delay)
 
 
@@ -615,7 +621,7 @@ async def _redo_step(owner, step, payload) -> None:
         raise RP.RetryFailure("running")
     if step == HOUSE_HOLD:
         raise RP.Obsolete()  # the hold is released by its own watch or by hand, never kicked
-    _update(owner, lambda r: _set(r, step, "owed", next_at=None, tail=True), rec["sid"])
+    await _update_async(owner, lambda r: _set(r, step, "owed", next_at=None, tail=True), rec["sid"])
     _kick(owner, step)
     raise RP.RetryFailure("re-kicked")
 

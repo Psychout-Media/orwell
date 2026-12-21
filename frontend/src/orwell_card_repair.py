@@ -22,6 +22,8 @@ piece off a card is refused.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import copy
 import hashlib
 import json
 import logging
@@ -259,6 +261,18 @@ def _save(user, report: dict) -> None:
     atomic_write_json(str(report_path(user)), report, indent=2)
 
 
+# ORW-1461: one writer thread, so two saves of the report land in the order they were asked for (first in, first out) and the
+# fsync + rename never runs on the event loop. The temp file is named by pid, so two writers at once would also collide.
+_SAVE_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="card-repair-save")
+
+
+async def _save_async(user, report: dict) -> None:
+    """`_save` off the event loop: the same bytes to the same file, written atomically, finished before this returns. The report
+    is copied first, so the caller's later edits cannot reach a write already under way."""
+    snapshot = copy.deepcopy(report)
+    await asyncio.get_running_loop().run_in_executor(_SAVE_POOL, _save, user, snapshot)
+
+
 def _busy(user) -> bool:
     from src import orwell_portraits as P
     return P._generation_running(user) or P._turn_open(user)
@@ -359,7 +373,7 @@ async def note_fit_audited(user: Optional[str]) -> None:
         if report.get("season") != season or report.get("version") != CHECK_VERSION:
             report = {"season": season, "version": CHECK_VERSION, "guests": {}, "entries": []}
         report["fit"] = {"done": True, "version": FIT_VERSION}
-        _save(user, report)
+        await _save_async(user, report)
     except Exception as e:  # failsoft-ok: best-effort-enrichment (at worst the audit is asked once more)
         logger.info("[card-repair] outfit audit not noted: %s", type(e).__name__)
 
@@ -413,10 +427,10 @@ async def _fit_step(user: Optional[str], cast: list, report: dict, t: float) -> 
     unfinished = not result.get("audit_ok") or any(h not in said for h in result.get("owed") or [])
     if unfinished and tries < FIT_TRIES:
         report["fit"] = {"version": FIT_VERSION, "tries": tries, "nextAt": round(t + _WAITS_S[tries - 1], 3)}
-        _save(user, report)
+        await _save_async(user, report)
         return "failed"
     report["fit"] = {"version": FIT_VERSION, "done": True, "tries": tries, **({"unfinished": True} if unfinished else {})}
-    _save(user, report)
+    await _save_async(user, report)
     logger.info("[card-repair] outfit audit over the dealt season done (tries %d%s)", tries, ", unfinished" if unfinished else "")
     return "checked"
 
@@ -454,12 +468,12 @@ async def repair_tick(user: Optional[str], *, now: Optional[float] = None) -> st
             tries = int(report["guests"].get(hid, {}).get("tries") or 0) + 1
             wait = _WAITS_S[tries - 1] if tries <= len(_WAITS_S) else _STEADY_S
             report["guests"][hid] = {"tries": tries, "nextAt": round(t + wait, 3), "failed": type(e).__name__}
-            _save(user, report)
+            await _save_async(user, report)
             logger.info("[card-repair] %s not checked (%s): try %d, again in %.0f s", hid, type(e).__name__, tries, wait)
             return "failed"
         report["guests"][hid] = {"done": True}
         report["entries"] += entries
-        _save(user, report)
+        await _save_async(user, report)
         if len(owed) == 1:
             n = sum(1 for e in report["entries"] if e["outcome"] == "repaired")
             logger.info("[card-repair] season checked: %d found, %d repaired, %d left", len(report["entries"]), n,
