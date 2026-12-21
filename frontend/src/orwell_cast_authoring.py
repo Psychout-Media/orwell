@@ -5392,10 +5392,12 @@ async def record_house_entry_gate_block_async(user: Optional[str], info: dict) -
 
 
 async def clear_house_entry_gate_block_async(user: Optional[str]) -> None:
-    """ORW-1461: `clear_house_entry_gate_block` for async callers (marker cleared first, checklist write off the loop)."""
+    """ORW-1461: `clear_house_entry_gate_block` for async callers. The checklist write goes off the loop FIRST and the in-process
+    marker is cleared after it with no await between that and the caller's next step, so a poll never sees a cleared marker before
+    the tool returns the started season (the #1336 status-poll latch)."""
+    await _checklist_hold_async(user, False)
     _HOUSE_ENTRY_GATE_BLOCKS.pop(_safe_user(user), None)
     _GATE_STRAGGLER.pop(_safe_user(user), None)
-    await _checklist_hold_async(user, False)
 
 
 def clear_house_entry_gate_block(user: Optional[str]) -> None:

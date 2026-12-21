@@ -354,8 +354,9 @@ def test_watch_clears_marker_and_fires_post_start_exactly_once(monkeypatch, run)
         # a second kick while one is armed must NOT arm another (the exactly-once guarantee)
         armed2 = ca.kickoff_house_ready_watch(
             "w1", on_ready=lambda: calls.__setitem__("n", calls["n"] + 1))
-        for _ in range(6):
-            await asyncio.sleep(0)
+        # ORW-1461: the gate-clear writes the checklist on a worker thread, so wait for the watch itself (bounded), not a tick count
+        watch = ca._HOUSE_READY_WATCHES.get("w1")
+        await asyncio.wait_for(asyncio.shield(watch), timeout=5)
         return armed1, armed2
     armed1, armed2 = run(_drive())
     assert armed1 is True and armed2 is False
