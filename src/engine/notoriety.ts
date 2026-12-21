@@ -137,12 +137,13 @@ function deriveLegendBeats(o: OpenSetSeasonOutcome, rep: ReputationFacets): stri
   if (o.placement === 1) beats.push("has won a season of this game");
   else if (o.reachedFinalTwo) beats.push("made it all the way to the Final 2 of a past season");
   else if (o.reachedJury) beats.push("made the jury in a past season");
-  if ((o.meetingsCalled ?? 0) >= NOTORIETY.meetingKnownAt) beats.push("had a habit of calling the whole house together");
   if (rep.treachery > 0.4) beats.push("has a reputation for blindsiding their own allies");
   if ((o.houseHeardWrong ?? 0) >= NOTORIETY.brokenWordKnownAt) beats.push("went back on their word to people in the house last time, and word got around");
   if (rep.loyalty > 0.4) beats.push("is known as someone who keeps their word");
   if (rep.competitor > 0.4) beats.push("is supposed to be a real competition threat");
   if (rep.social > 0.4) beats.push("is said to be dangerously good with people");
+  // ORW-57: last, so a meeting habit only fills a spare slot and never crowds out an earned beat.
+  if ((o.meetingsCalled ?? 0) >= NOTORIETY.meetingKnownAt) beats.push("had a habit of calling the whole house together");
   return beats.slice(0, NOTORIETY.maxLegendBeats);
 }
 

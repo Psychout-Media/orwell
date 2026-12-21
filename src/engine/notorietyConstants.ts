@@ -99,7 +99,7 @@ export const NOTORIETY: NotorietyConstants = {
     treacheryBeat: 0.34,
     juryRespect: 0.5,
     brokenWord: 1.2,
-    meetingCalled: 0.12,
+    meetingCalled: 0.08,
   },
   meetingsCounted: 3,
   meetingKnownAt: 2,

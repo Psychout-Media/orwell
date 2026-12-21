@@ -17604,7 +17604,7 @@ export class GameSessionAdapter implements GameSession {
       houseHeardWrong = lost / this.house.npcs.length;
     }
     // ORW-57: the house meetings the player called this season (accusation or plea) take a step in their notoriety: calling the house together reads as playing hard. Absent when none (byte-identical).
-    const meetingsCalled = [...(this.live.houseMeetings ?? []), ...(this.live.housePleas ?? [])].filter((m) => m.caller === me).length;
+    const meetingsCalled = this.live.playedGame === true ? [...(this.live.houseMeetings ?? []), ...(this.live.housePleas ?? [])].filter((m) => m.caller === me).length : 0;
     return { placement, castSize, playerCompWins, playerEvictionRoles, reachedJury, reachedFinalTwo, juryVoteShare, ...(houseHeardWrong !== undefined ? { houseHeardWrong } : {}), ...(meetingsCalled > 0 ? { meetingsCalled } : {}) };
   }
 

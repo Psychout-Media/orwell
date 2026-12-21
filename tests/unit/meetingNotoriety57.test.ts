@@ -20,14 +20,18 @@ describe("meeting-notoriety: the pure derivation", () => {
     expect(many.reputation.competitor, "a habit past the cap adds no more").toBe(deriveNotoriety({ ...BASE, meetingsCalled: NOTORIETY.meetingsCounted }).reputation.competitor);
     expect(many.reputation.competitor).toBeLessThanOrEqual(1);
     expect(one.legendBeats).toEqual(none.legendBeats);
+    const strong: OpenSetSeasonOutcome = { ...BASE, placement: 1, reachedFinalTwo: true, juryVoteShare: 0.9, playerCompWins: 4 };
+    const earned = deriveNotoriety(strong).legendBeats, withHabit = deriveNotoriety({ ...strong, meetingsCalled: 5 }).legendBeats;
+    expect(withHabit.slice(0, earned.length), "an earned beat is never cut for the habit").toEqual(earned.slice(0, NOTORIETY.maxLegendBeats));
     expect(many.legendBeats.some((b) => /calling the whole house together/.test(b))).toBe(true);
     expect(many.legendBeats.length).toBeLessThanOrEqual(NOTORIETY.maxLegendBeats);
   });
 });
 
 describe("meeting-notoriety: the season-end record in a played game", () => {
+  let n = 0;
   function season() {
-    const s = new GameSessionRegistry().sandboxFor(`mn-${Math.random()}`).session as GameSessionAdapter;
+    const s = new GameSessionRegistry().sandboxFor(`mn-${++n}`).session as GameSessionAdapter;
     s.setNpcBeliefsEnabled(true);
     s.createCharacter({ playerName: "The Player", seed: 7 });
     const x = s as unknown as Any;
@@ -47,6 +51,16 @@ describe("meeting-notoriety: the season-end record in a played game", () => {
     const o = s.openSetOutcome()!;
     expect(o.meetingsCalled).toBe(1);
     expect(deriveNotoriety(o).reputation.competitor).toBeGreaterThan(deriveNotoriety({ ...o, meetingsCalled: 0 }).reputation.competitor);
+  });
+  it("an accusation the player called counts too; a game nobody plays records none", () => {
+    const { s, x } = season();
+    const [a, b] = s.livingIds().filter((id) => id !== PLAYER);
+    s.holdHouseMeeting({ caller: PLAYER, accused: a, claim: { kind: "lying-about", subject: a, object: b } });
+    expect(x.live.houseMeetings?.some((m: Any) => m.caller === PLAYER)).toBe(true);
+    x.live.finished = true; x.live.winner = "npc:other";
+    expect(s.openSetOutcome()!.meetingsCalled).toBe(1);
+    x.live.playedGame = false;
+    expect(s.openSetOutcome()).not.toHaveProperty("meetingsCalled");
   });
   it("a meeting an NPC called is not counted against the player", () => {
     const { s, x } = season();
