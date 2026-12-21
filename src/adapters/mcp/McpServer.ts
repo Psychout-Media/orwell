@@ -282,10 +282,9 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["search"] !== undefined) { const q = args["search"] as Record<string, unknown> | null; if (q === null || typeof q !== "object" || !isStr(q["who"])) refuse("search", "an object {who} (a houseguest id) when present"); } // ORW-1300
       if (args["meeting"] !== undefined) { // ORW-1300: the reading's meeting call
         const m = args["meeting"] as Record<string, unknown> | null;
-        const bare = m !== null && typeof m === "object" && m["claim"] === undefined && m["accused"] === undefined && m["object"] === undefined && m["table"] === undefined;
-        const tabled = m !== null && typeof m === "object" && m["table"] === true && isStr(m["accused"]) && m["claim"] === undefined && m["object"] === undefined; // ORW-57
-        const claimed = m !== null && typeof m === "object" && m["table"] === undefined && isStr(m["accused"]) && MEETING_CLAIMS.includes(m["claim"] as string) && (m["object"] === undefined || isStr(m["object"]));
-        if (!bare && !claimed && !tabled) refuse("meeting", "an object {} or {accused, claim, object?} or {table: true, accused} when present");
+        const bare = m !== null && typeof m === "object" && m["claim"] === undefined && m["accused"] === undefined && m["object"] === undefined;
+        const claimed = m !== null && typeof m === "object" && isStr(m["accused"]) && MEETING_CLAIMS.includes(m["claim"] as string) && (m["object"] === undefined || isStr(m["object"]));
+        if (!bare && !claimed) refuse("meeting", "an object {} or {accused, claim, object?} when present");
       }
       guardSyncFields(true); // optional expectedBeatSeq + idempotencyKey
       return;
@@ -1136,7 +1135,6 @@ export class McpServer {
 const MEETING_CLAIMS = ["going-after", "targets-you", "voted-to-evict-you", "final-two-with", "talking-about", "lying-about"];
 /** ORW-1300: the reading's meeting call, already shape-checked by `requireShape`. */
 function meetingArg(m: Record<string, unknown>): NonNullable<ResolvePlayerMoveReq["meeting"]> {
-  if (m["table"] === true) return { table: true, accused: String(m["accused"]) }; // ORW-57
   if (m["claim"] === undefined) return {};
   return { accused: String(m["accused"]), claim: m["claim"] as NonNullable<NonNullable<ResolvePlayerMoveReq["meeting"]>["claim"]>, ...(m["object"] !== undefined ? { object: String(m["object"]) } : {}) };
 }
