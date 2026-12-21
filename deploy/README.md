@@ -457,7 +457,7 @@ reads with no token, each with a hard limit (`ORWELL_ARTIFACT_PROVENANCE_TIMEOUT
 asset uploaded by the CI bot (`github-actions[bot]`) with the digest that was downloaded, and GitHub must hold a build-provenance attestation for that digest stating
 that `.github/workflows/ci.yml` on `refs/heads/main` of this repository built it at this commit, with a certificate naming the same workflow and commit (read from the parsed certificate: its subjectAltName URI and its source repository digest
 extension, compared whole; a certificate that does not parse fails). When GitHub serves an attestation by link only (no inline bundle, a `bundle_url`)
-and the inline ones give no judgement, the updater fetches at most two linked bundles (https only, the same public read and limits; GitHub serves them
+and the inline ones give no judgement, the updater fetches at most two linked bundles (https only, no redirects, only from GitHub or its attestation blob storage, the same public read and limits; GitHub serves them
 Snappy-compressed, decoded with the standard library) and runs the same checks on them; a link that times out, errors or does not decode is no judgement (ORW-1769). CI
 publishes the release only after the attest job has succeeded, so the attestation is there first. **Limit:** this checks what the attestation bundle *claims*; it
 does not verify its Sigstore signature chain (that needs a verifier on the box, which is not installed: a separate decision for the owner). It stops a tarball

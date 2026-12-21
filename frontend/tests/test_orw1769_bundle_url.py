@@ -16,7 +16,7 @@ from test_orw1728_artifact_provenance import USED, _calls, _not_used
 
 pytestmark = pytest.mark.skipif(any(shutil.which(t) is None for t in ("bash", "git", "tar")), reason="needs bash, git, tar")
 
-LINK = "https://blob.example.invalid/bundles/"
+LINK = "https://store.blob.core.windows.net/bundles/"   # the storage host family GitHub serves bundles from (the fake curl never reaches it)
 
 
 def snappy(data: bytes) -> bytes:
@@ -98,7 +98,7 @@ def test_a_link_only_attestation_whose_bundle_holds_is_used(rig):
     calls = _bundle_calls(rig)
     assert len(calls) == 1
     argv = calls[0]
-    assert f"{LINK}1" in argv and "--proto" in argv and argv[argv.index("--proto") + 1] == "=https" and argv[argv.index("--proto-redir") + 1] == "=https"
+    assert f"{LINK}1" in argv and "--proto" in argv and argv[argv.index("--proto") + 1] == "=https" and "-L" not in argv   # https only, no redirects
     assert "--max-filesize" in argv and argv[argv.index("--max-filesize") + 1] == "4194304" and "--max-time" in argv
     assert "-K" not in argv and TOKEN not in " ".join(argv) and "Authorization" not in " ".join(argv) and not any("github" in x.lower() for x in argv if x.startswith("X-") or x.startswith("Accept"))
 
@@ -146,13 +146,14 @@ def test_a_failed_inline_bundle_beside_a_good_linked_one_is_used(rig):
     assert line == USED, out
 
 
-def test_at_most_two_links_are_fetched_and_only_https(rig):
+def test_at_most_two_links_are_fetched_and_only_https_on_the_bundle_storage(rig):
     wrong = attestation(rig, rig.tgz, commit="2" * 40)["bundle"]
     _linked(rig, [wrong, wrong, attestation(rig, rig.tgz)["bundle"]])
     _not_used(rig, "prov-attestation-unreadable", alert=False)   # the third (good) link is never fetched, so it stays unread: no judgement
     assert len(_bundle_calls(rig)) == 2
-    (rig.api / "attest.body").write_text(json.dumps({"attestations": [{"bundle": None, "bundle_url": "http://blob.example.invalid/bundles/1"}]}))
-    (rig.api / "bundle.n").unlink(missing_ok=True)
     before = len(_bundle_calls(rig))
-    _not_used(rig, "prov-attestation-unreadable", alert=False)
-    assert len(_bundle_calls(rig)) == before
+    for link in ("http://store.blob.core.windows.net/bundles/1", "https://internal.example.invalid/bundles/1", "https://store.blob.core.windows.net:8443/bundles/1",
+                 "https://blob.core.windows.net.example.invalid/bundles/1"):   # not https, a host off the list, another port, a look-alike host
+        (rig.api / "attest.body").write_text(json.dumps({"attestations": [{"bundle": None, "bundle_url": link}]}))
+        _not_used(rig, "prov-attestation-unreadable", alert=False)
+    assert len(_bundle_calls(rig)) == before   # none of them is fetched

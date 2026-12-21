@@ -1428,10 +1428,20 @@ elif mode == "provlinks":
         u = at.get("bundle_url") if isinstance(at, dict) else None
         if isinstance(b, dict) and "dsseEnvelope" in b:
             continue
-        if isinstance(u, str) and u.startswith("https://") and len(u) < 4096 and not any(c.isspace() or ord(c) < 33 or ord(c) > 126 for c in u):
-            print(idx, u); n += 1
-            if n == 2:
-                break
+        if not (isinstance(u, str) and u.startswith("https://") and len(u) < 4096 and not any(c.isspace() or ord(c) < 33 or ord(c) > 126 for c in u)):
+            continue
+        # only the storage GitHub serves attestation bundles from (seen on a real release: Azure blob storage) or GitHub itself; any other host is
+        # never fetched from the box and stays unread (no judgement, as before ORW-1769)
+        from urllib.parse import urlsplit
+        try:
+            host, port = (urlsplit(u).hostname or "").lower(), urlsplit(u).port
+        except ValueError:
+            continue
+        if port not in (None, 443) or not any(host == h or host.endswith("." + h) for h in ("blob.core.windows.net", "github.com", "githubusercontent.com")):
+            continue
+        print(idx, u); n += 1
+        if n == 2:
+            break
 elif mode == "tgz":
     # ORW-1700: the release-asset form: the tarball and its .sha256 file, downloaded as they are (no zip around them).
     tp, sp, want = args
@@ -1634,10 +1644,10 @@ _art_api_public() {   # $1 url · $2 output file. Prints the HTTP code.
   curl -sS -L --connect-timeout 5 --max-time "$t" --max-filesize 4194304 -o "$2" -w '%{http_code}' \
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$1" 2>/dev/null
 }
-_art_get_public() {   # ORW-1769: $1 an attestation's bundle_url (blob storage, not the GitHub API) · $2 output file. Prints the HTTP code. https only, also on redirect.
+_art_get_public() {   # ORW-1769: $1 an attestation's bundle_url (blob storage, not the GitHub API) · $2 output file. Prints the HTTP code. https only, no redirects.
   local t="${ORWELL_ARTIFACT_PROVENANCE_TIMEOUT:-10}"
   [[ "$t" =~ ^[0-9]+$ && "$t" -ge 1 && "$t" -le 60 ]] || t=10
-  curl -sS -L --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time "$t" --max-filesize 4194304 -o "$2" -w '%{http_code}' "$1" 2>/dev/null
+  curl -sS --proto '=https' --connect-timeout 5 --max-time "$t" --max-filesize 4194304 -o "$2" -w '%{http_code}' "$1" 2>/dev/null
 }
 _art_provenance() {   # $1 the tarball's file name · $2 its sha256 (hex) · $3 the repository (owner/name)
   local api code rc=0 out why links bdir idx link
