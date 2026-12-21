@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import zlib
+import functools
 import re
 from dataclasses import dataclass, field
 from typing import Any, List, NamedTuple, Optional
@@ -6389,6 +6390,21 @@ def _told_speaker_names(whereabouts) -> set:
     return out
 
 
+_SIGHTING_VERB_RE = re.compile(rf"\b{_SIGHTING_VERBS}\b", re.IGNORECASE)
+_SIGHTING_GAP = 25
+_SIGHTING_STOP = frozenset(".!?\n")
+
+
+@functools.lru_cache(maxsize=32)
+def _sighting_form_patterns(forms: tuple) -> dict:
+    """ORW-1779: one compiled lookahead pattern per distinct name form, built once per roster (bounded cache) instead of ~900 per-pair patterns per turn."""
+    return {f: re.compile(rf"(?=(\b{re.escape(f)}\b))", re.IGNORECASE) for f in forms}
+
+
+def _sighting_gap_ok(text: str, start: int, end: int) -> bool:
+    return 0 <= end - start <= _SIGHTING_GAP and not any(c in _SIGHTING_STOP for c in text[start:end])
+
+
 def _unrecorded_sighting_claims(narration: str, roster, allowed=()) -> list:
     """[(seer, subject)]: a sentence with a named houseguest as the one who SAW another named houseguest in a named house room, the seer not among `allowed` (the speakers the game handed a TOLD sighting). Skips ((asides))."""
     if not narration or not roster:
@@ -6401,22 +6417,33 @@ def _unrecorded_sighting_claims(narration: str, roster, allowed=()) -> list:
         parts = full.split()
         return [full] + ([parts[0]] if len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1 else [])
 
+    forms_of = {n: _forms(n) for n in roster}
+    pats = _sighting_form_patterns(tuple(dict.fromkeys(f for fs in forms_of.values() for f in fs)))
     text = re.sub(r"\(\([^)]*\)\)", " ", narration, flags=re.DOTALL)
     out: list = []
     for sentence in re.split(r"(?<=[.!?\n])", text):
         if not _room_keys(sentence):
             continue
+        verbs = [(m.start(), m.end()) for m in _SIGHTING_VERB_RE.finditer(sentence)]
+        if not verbs:
+            continue
+        # every (start, end) a form occupies, overlaps included (a first name is a prefix of its full name)
+        occ = {f: [(m.start(1), m.end(1)) for m in p.finditer(sentence)] for f, p in pats.items()}
         for seer in roster:
-            if seer.lower() in allowed_l or any(f.lower() in allowed_l for f in _forms(seer)):
+            if seer.lower() in allowed_l or any(f.lower() in allowed_l for f in forms_of[seer]):
+                continue
+            seer_occ = [o for f in forms_of[seer] for o in occ[f]]
+            if not seer_occ:
                 continue
             for subject in roster:
-                if subject == seer:
+                if subject == seer or (seer, subject) in out:
                     continue
-                for a in _forms(seer):
-                    for b in _forms(subject):
-                        if re.search(rf"\b{re.escape(a)}\b[^.!?\n]{{0,25}}?\b{_SIGHTING_VERBS}\b[^.!?\n]{{0,25}}?\b{re.escape(b)}\b", sentence, re.IGNORECASE):
-                            if (seer, subject) not in out:
-                                out.append((seer, subject))
+                subj_occ = [o for f in forms_of[subject] for o in occ[f]]
+                if any(
+                    _sighting_gap_ok(sentence, ae, vs) and any(bs >= ve and _sighting_gap_ok(sentence, ve, bs) for bs, _be in subj_occ)
+                    for _as, ae in seer_occ for vs, ve in verbs if vs >= ae
+                ):
+                    out.append((seer, subject))
     return out
 
 
