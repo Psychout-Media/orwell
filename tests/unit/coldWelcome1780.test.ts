@@ -38,12 +38,21 @@ describe("the read the narrator voices (0088 currentRead)", () => {
     expect(coldWelcomeRead(0.01, true), "a faded trace").toBe(1);
     expect(currentReadOf(warm, "neutral" as never, 0.5, undefined, 1)).toEqual(currentReadOf(warm, "neutral" as never, 0.5));
   });
-  it("a fresh grudge (a caught lie, a broken deal: 0.35 and up) takes even a warm houseguest into a cool band; a grudge-keeper sooner and colder; an argument a band at most", () => {
+  it("a fresh grudge (a caught lie, a broken deal: 0.35 and up) takes even a warm houseguest into a cool band; a grudge-keeper sooner and colder; an argument cools by a gradient, further for a keeper", () => {
     const word = (g: number, keeper: boolean) => currentReadOf(warm, "neutral" as never, 0.5, undefined, coldWelcomeRead(g, keeper)).toward;
     expect(word(0, false)).toBe("warm and open");
     for (const g of [0.36, 0.45]) expect(["guarded", "wary"]).toContain(word(g, false));
     expect(word(0.2, true), "a keeper is cold at a smaller grievance").toBe("wary");
     expect(["warm and open", "friendly"]).toContain(word(0.06, false));
+    // An argument is a gradient, not a capped step: from full warmth a fresh one (0.1) drops a band; nearer a band edge it can drop two, a keeper's sooner.
+    expect(word(0.1, true)).toBe("friendly");
+    expect(["warm and open", "friendly"]).toContain(word(0.1, false));
+    const near = { trust: 0.62, affinity: 0.62, threat: 0.1 }; // a read just inside "warm and open"
+    const nearWord = (g: number, keeper: boolean) => currentReadOf(near, "neutral" as never, 0.5, undefined, coldWelcomeRead(g, keeper)).toward;
+    expect(nearWord(0, false)).toBe("warm and open");
+    expect(nearWord(0.1, false), "near a band edge the same argument can cross two").toBe("neutral");
+    expect(nearWord(0.1, true), "a grudge-keeper's further still").toBe("neutral");
+    expect(nearWord(0.15, true), "and a fresher one further again (three bands)").toBe("guarded");
     for (const g of [0.05, 0.1, 0.2, 0.3]) expect(coldWelcomeRead(g, true)).toBeLessThan(coldWelcomeRead(g, false));
   });
   it("the drift word is untouched (it reads the bond, not the carriage)", () => {

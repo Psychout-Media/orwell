@@ -21,7 +21,7 @@ export const COLD_WELCOME = {
   /**
    * The carriage the narrator voices (0088 `currentRead`): the grievance at which the holder's read of the other has gone all the way cold. A typical holder at 0.35 (a caught lie, a
    * broken deal: about 0.35-0.5 when fresh), a grudge-keeper sooner. Below it the read cools in proportion, so a fresh grudge crosses into "guarded" or "wary" from any warmth and an
-   * argument cools it by a band at most; it lifts as the grievance fades.
+   * argument cools it by about a band (a gradient, so a fresh one held by a grudge-keeper, or a read near a band edge, can drop two or more); it lifts as the grievance fades.
    */
   readCutTypical: 0.35,
   readCutKeeper: 0.2,
