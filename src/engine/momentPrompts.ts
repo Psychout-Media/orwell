@@ -843,6 +843,17 @@ function vetoDecisionLines(cer: GameStateView["ceremony"]): string[] {
   ];
 }
 
+/**
+ * ORW-735: the player's own seat of power this week, as a flat engine fact on every turn that carries the ceremony block. The roster mark and the "HOH:" line name the HOH, but a narrator had to infer from a missing mark that the player does
+ * NOT hold it, and houseguests pressed the player for safety or a nomination as if the player were the one who names the block. Public and Vault-free (the same HOH the board shows); absent until an HOH is crowned.
+ */
+export function playerSeatLines(cer: { hoh: { id?: string; name: string } | null }, playerId?: string | null): string[] {
+  if (!cer.hoh || !playerId) return [];
+  return cer.hoh.id === playerId
+    ? ["    The player IS the HOH this week: the nominations, and any replacement nominee, are the player's to name."]
+    : [`    The player is NOT the HOH this week (${cer.hoh.name} is): the nominations and any replacement nominee are not the player's to name or spare, so a houseguest asking the player for safety or against a rival is asking someone who does not hold that power.`];
+}
+
 /** ORW-715: who is still on the floor of a staged competition and who is already out, so an eliminated houseguest is never put back into a later round or the final. */
 function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
   const c = cer.competition;
@@ -1024,6 +1035,7 @@ export function renderGameContext(view: GameStateView): string {
     "  veto holder, never tell anyone they are safe or on the block against it, and never tell a houseguest",
     "  they are or aren't playing the veto against the drawn field below):",
     `    HOH: ${cer.hoh ? cer.hoh.name : "not yet crowned"}`,
+    ...playerSeatLines(cer, view.player?.id),
     `    On the block: ${cer.nominees.length ? cer.nominees.map((n) => n.name).join(" and ") : "no nominations yet"}`,
     // R9-AGENCY-1: the engine draws the six who play the veto (HOH, both noms, three by chip) — surface
     // the field so the model never tells a drawn houseguest (the player included) they aren't playing.
