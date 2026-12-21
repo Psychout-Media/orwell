@@ -10706,7 +10706,7 @@ async def _stream_agent_loop_impl(
         # ORW-1491: the raw rows of the current in-game day are what the prompt grew by; send only the newest window of them (stored history untouched)
         from src.orwell_history_window import cap_old_reply_chars, cap_sent_rows
         messages = cap_sent_rows(messages, get_setting("history_window_rows", 60))
-        messages = cap_old_reply_chars(messages, get_setting("history_row_chars", 1200))  # ORW-1491: the older replies are sent cut to ~1,200 characters
+        messages = cap_old_reply_chars(messages, get_setting("history_row_chars", 0))  # ORW-1491: the older replies are sent cut to ~1,200 characters
 
     _t3 = time.time()
     try:

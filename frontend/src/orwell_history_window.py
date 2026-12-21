@@ -14,7 +14,7 @@ import re
 logger = logging.getLogger(__name__)
 
 DEFAULT_ROWS = 60  # 30 exchanges; the setting ``history_window_rows`` overrides it, 0 = off
-DEFAULT_ROW_CHARS = 1200  # ORW-1491: an older narrator reply is sent at most this long; the setting ``history_row_chars`` overrides it, 0 = off
+DEFAULT_ROW_CHARS = 0  # OFF by default (ORW-1491: a kit week read more plain lines with it on; 1200 was the value tried); ORW-1491: an older narrator reply is sent at most this long; the setting ``history_row_chars`` overrides it, 0 = off
 KEEP_WHOLE_REPLIES = 2  # the newest two narrator replies are always sent whole (the style anchor, and what a repeat is judged against)
 CUT_MARK = " […]"
 
