@@ -12,6 +12,7 @@ import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { defaultOnFrom } from "../../src/domain/flagDefaults";
 import { playToCrown } from "../../tests/support/playToCrown";
 import { expectedRoundtable } from "../../tests/support/juryRoundtableCheck";
+import { JURY_HOUSE_PACING } from "../../src/engine/juryHouseConstants";
 
 /**
  * Feature 0129 — the jury house (slices 1-4 built: the roster projection, jurors voiced from their own knowledge, the
@@ -31,6 +32,8 @@ interface JhState {
   jhSeatedAt?: Map<EntityId, number>;
   jhTold?: AskJurorResult[];
   jhPrompt?: string;
+  /** ORW-1781: the approach line of the first prompt of the day, and the juror it names. */
+  jhApproach?: { line: string; juror: JuryHouseJurorView };
   jhCard?: Pending;
   jhCardBefore?: Pending;
   jhEdgesBefore?: string;
@@ -193,6 +196,42 @@ Then("the player can ask any juror a question", function (this: W) {
   const active = sb.session.getGameState().house.find((h) => h.status === "active" && h.id !== PLAYER)!;
   assert.equal(sb.session.askJuror(active.id), null, "an active houseguest is not in the jury house");
   assert.equal(sb.session.askJuror(PLAYER), null);
+});
+
+// --- Scenario: jurors approach the player (ORW-1390's build; ORW-1781 wired it) ----------------------------------
+
+const approachLine = (sb: UserSandbox): string =>
+  sb.session.getMomentPrompt({}).systemPrompt.split("\n").find((l) => l.startsWith("- A JUROR COMES OVER")) ?? "";
+
+When("a new jury-house day finds a juror warm or even toward the player, with a talk left", function (this: W) {
+  const sb = this.jhSb!;
+  const jurors = sb.session.getGameState().juryHouse!.jurors;
+  assert.ok(jurors.some((j) => j.bearing === "warm" || j.bearing === "even"), "the seated game has a warm or even juror");
+  const line = approachLine(sb);
+  assert.notEqual(line, "", "the narrator is told a juror comes over");
+  const juror = jurors.find((j) => line.includes(j.name) && line.includes(j.id));
+  assert.ok(juror, "the line names a juror in the room, by name and id");
+  this.jhApproach = { line, juror };
+});
+
+Then("that juror approaches the player unprompted", function (this: W) {
+  const sb = this.jhSb!;
+  const { line, juror } = this.jhApproach!;
+  assert.ok(["warm", "even"].includes(juror.bearing), "only a juror who is warm or even toward the player comes over");
+  assert.match(line, /call askJuror/, "what they share is still askJuror's decision");
+  assert.equal(approachLine(sb), line, "the same beat shows the approach again (it is one approach, not a new one)");
+  // Once a day: record today's approach as made on an EARLIER beat of the same day, every talk still left. A later beat
+  // must bring nobody over (a pick on every beat, or a fresh pick the same day, would show a line here).
+  const core = sb.session.snapshot();
+  const pacing = core.live!.juryPacing!;
+  assert.ok(pacing.approach, "today's approach is recorded");
+  assert.equal(pacing.talksUsed ?? 0, 0, "no talk used yet: the day still has its talks");
+  core.live!.juryPacing = { ...pacing, approach: { ...pacing.approach!, seq: pacing.approach!.seq - 1 } };
+  sb.session.restore(core);
+  assert.equal(approachLine(sb), "", "a later beat of the same day, with talks left, brings nobody over");
+  // It comes within the day's few talks: the player answering it is a normal talk, and it adds none.
+  for (let i = 0; i < JURY_HOUSE_PACING.talksPerDay; i++) assert.equal(sb.session.askJuror(juror.id)!.refused, undefined);
+  assert.equal(sb.session.askJuror(juror.id)!.refused, "wrapped-up-for-the-day", "an approach adds no talk");
 });
 
 // --- Scenario: each juror tells the season from their own perspective ------------------------------------------
@@ -703,8 +742,6 @@ Then("what the new arrival brought spreads juror to juror, retold, and never to 
   }
 });
 
-// --- @pending placeholders (the scenarios are skipped by the shared @pending Before hook; these never run) ------
+// --- @pending placeholder (skipped by the shared @pending Before hook; never runs) -----------------------------
 
-When("a juror has fresh news or a pick to lobby for", function () { return "pending"; });
-Then("that juror approaches the player unprompted", function () { return "pending"; });
-
+When("a juror has fresh news or a pick to lobby for", function () { return "pending"; }); // ORW-1782
