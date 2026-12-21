@@ -7,11 +7,13 @@ describe("ORW-735 - the player's HOH seat is stated, not inferred", () => {
   it("player NOT HOH: says so and names the actual HOH", () => {
     const [line] = playerSeatLines({ hoh: { id: "npc-hoh", name: "The HOH Role" } }, "player");
     expect(line).toContain("The player is NOT the HOH this week (The HOH Role is)");
+    expect(line).not.toMatch(/nominat|replacement|spare|veto/i);
     expect(line).not.toContain("IS the HOH");
   });
   it("player HOH: says the nominations are theirs", () => {
     const [line] = playerSeatLines({ hoh: { id: "player", name: "P" } }, "player");
     expect(line).toContain("The player IS the HOH this week");
+    expect(line).not.toMatch(/nominat|replacement/i);
     expect(line).not.toContain("NOT the HOH");
   });
   it("nothing before an HOH is crowned, or without a player id", () => {
@@ -36,7 +38,7 @@ describe("ORW-735 - the player's HOH seat is stated, not inferred", () => {
       const isPlayer = gs.ceremony.hoh.id === gs.player!.id;
       expect(prompt.includes("The player IS the HOH this week")).toBe(isPlayer);
       expect(prompt.includes("The player is NOT the HOH this week")).toBe(!isPlayer);
-      const line = prompt.split("\n").find((l) => l.includes("the HOH this week")) ?? "";
+      const line = prompt.split("\n").find((l) => /^\s+The player (IS|is NOT) the HOH this week/.test(l)) ?? "";
       expect(line).not.toMatch(/trust|threat|affinity|secret|vault|\d/i);
       checked++;
     }

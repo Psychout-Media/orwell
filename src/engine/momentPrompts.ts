@@ -850,8 +850,8 @@ function vetoDecisionLines(cer: GameStateView["ceremony"]): string[] {
 export function playerSeatLines(cer: { hoh: { id?: string; name: string } | null }, playerId?: string | null): string[] {
   if (!cer.hoh || !playerId) return [];
   return cer.hoh.id === playerId
-    ? ["    The player IS the HOH this week: the nominations, and any replacement nominee, are the player's to name."]
-    : [`    The player is NOT the HOH this week (${cer.hoh.name} is): the nominations and any replacement nominee are not the player's to name or spare, so a houseguest asking the player for safety or against a rival is asking someone who does not hold that power.`];
+    ? ["    The player IS the HOH this week."]
+    : [`    The player is NOT the HOH this week (${cer.hoh.name} is): ${cer.hoh.name} holds the HOH's power, not the player, so a houseguest asking the player for what only the HOH decides is asking someone who does not hold it.`];
 }
 
 /** ORW-715: who is still on the floor of a staged competition and who is already out, so an eliminated houseguest is never put back into a later round or the final. */
