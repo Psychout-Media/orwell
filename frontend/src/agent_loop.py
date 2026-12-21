@@ -15733,7 +15733,8 @@ async def _stream_agent_loop_impl(
                     if _ov_verdict is not None:
                         try:  # ORW-1310: in shadow the lever it WOULD pull is counted (never pulled); the season report reads the count as levers the turn itself did not handle
                             from src.overseer import overseer_mode as _ov_m2
-                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold" and not (_ov_verdict.lever == "propose-record" and _scene_belt_repaired):
+                            from src.orwell_sync_ledger import scene_recorded_this_turn as _ov_scene_done  # plan-commit / the reading already recorded it
+                            if _ov_m2() == "shadow" and _ov_verdict.lever != "hold" and not (_ov_verdict.lever == "propose-record" and (_scene_belt_repaired or _ov_scene_done(owner))):
                                 from src import orwell_sync_ledger as _ov_led
                                 _ov_led.note_counter(owner, "overseer-would:" + str(_ov_verdict.lever))
                                 _ov_led.note_counter(owner, "overseer-would")
