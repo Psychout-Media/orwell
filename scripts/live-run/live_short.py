@@ -71,8 +71,8 @@ PAIR_BEFORE_RE = re.compile(r"([A-Z][a-z'-]+(?: [A-Z][a-z'-]+)?) and ([A-Z][a-z'
 
 # machinery that must never reach a player-facing reply
 LEAK_RE = re.compile(r"npc:\d+|<think|</think|</?tool_use|</?tool_call|</?function_calls|advanceGame|submitDecision|beatSeq|\btool call\b|\[System prompt|(?-i:\b[Tt]he Vault\b|\bVault Wall\b)", re.I)
+CROWD_SPEAKERS = 6  # ORW-1227: a reply that voices this many distinct tagged houseguests reads as a panel of monologues  # SPEAKER_RE needs a two-word name, as every cast name is
 # a guard's replacement shell is not a scene
-CROWD_SPEAKERS = 6  # ORW-1227: a reply that voices this many distinct tagged houseguests reads as a panel of monologues
 SHELL_RE = re.compile(r"feed glitched|lost what just came through|say that again\?|Responding\W*$", re.I)
 # competition play that must not be narrated before the engine has run the competition
 COMP_PLAY_RE = re.compile(r"\b(plank|apparatus|steel rails|platforms?|rounds? (?:one|two|three|1|2|3)|is out of the (?:competition|comp)|wins the (?:Power of Veto|veto|HOH|Head of Household)|crawl(?:s|ing) (?:along|across))\b", re.I)
@@ -1186,7 +1186,7 @@ def score(turns, checks, check, turn_limit):
     # ORW-1227: how often one reply voices a whole room (counts and turn labels only; a warning, never a fail)
     crowd = [(t["label"], len(set(SPEAKER_RE.findall(t.get("text") or "")))) for t in turns]
     crowd = [c for c in crowd if c[1] >= CROWD_SPEAKERS]
-    check("X1-speakers-per-reply", not crowd, f"{len(crowd)} of {len(turns)} reply(ies) voiced {CROWD_SPEAKERS} or more distinct tagged speakers" + (f" (turn, speakers: {', '.join(f'{l} {n}' for l, n in crowd[:6])})" if crowd else ""), "warn")
+    check("X1-speakers-per-reply", not crowd, f"{len(crowd)} of {len(turns)} reply(ies) voiced {CROWD_SPEAKERS} or more distinct tagged speakers" + (" (turn, speakers: " + ", ".join(f"{lab} {n}" for lab, n in crowd[:6]) + ")" if crowd else ""), "warn")
     sp = spectator_finale_turns(turns)
     if sp:
         check("F0-player-is-spectator", True, f"the player was a spectator ({sp[0]['spectator']}) when the finale was played: {SPECTATOR_FINALE_NOTE}", "note")
