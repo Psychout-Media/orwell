@@ -117,7 +117,8 @@ def _capture_findings(res, snap_raw, snap_facts, attempt: int = 0) -> None:
         from src import llm_trace
         wh = snap_raw.get("whereabouts") if isinstance(snap_raw, dict) and isinstance(snap_raw.get("whereabouts"), dict) else {}
         row = {"ts": int(time.time() * 1000), "attempt": attempt, "room": wh.get("room"), "present": list(snap_facts.get("present") or []), "part_of_day": snap_facts.get("part_of_day"),
-               "findings": [{"rule": f.rule, "sentence_no": f.sentence_no, "sentence": f.sentence, "correction": f.correction} for f in res.findings]}
+               "clock": (snap_raw.get("clockLabel") if isinstance(snap_raw, dict) else None),  # ORW-1531: the engine clock the time rules read NOW from
+               "findings": [{"rule": f.rule, "why": getattr(f, "why", ""), "sentence_no": f.sentence_no, "sentence": f.sentence, "correction": f.correction} for f in res.findings]}
         with open(os.path.join(llm_trace._data_dir(), "one-check-capture.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps(row) + "\n")
     except Exception:  # failsoft-ok: a capture never changes the reply
