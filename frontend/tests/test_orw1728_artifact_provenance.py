@@ -19,7 +19,7 @@ import shutil
 import pytest
 
 from test_orw1700_artifact_shadow import TOKEN, _sha  # noqa: F401
-from test_orw1700_artifact_swap import _use, attestation, attestations, release_meta, rig  # noqa: F401  (the swap rig fixture)
+from test_orw1700_artifact_swap import _use, attestation, attestations, make_cert, release_meta, rig  # noqa: F401  (the swap rig fixture)
 
 pytestmark = pytest.mark.skipif(any(shutil.which(t) is None for t in ("bash", "git", "tar")), reason="needs bash, git, tar")
 
@@ -155,18 +155,15 @@ def test_the_repository_is_compared_without_case(rig):
     repo_url = wf["repository"].encode()
     wf["repository"] = wf["repository"].upper().replace("HTTPS://GITHUB.COM", "https://github.com")
     good["bundle"]["dsseEnvelope"]["payload"] = base64.b64encode(json.dumps(st).encode()).decode()
-    der = base64.b64decode(good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"])
-    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der.replace(repo_url, repo_url.upper().replace(b"HTTPS://GITHUB.COM", b"https://github.com"))).decode()
+    up = repo_url.decode().upper().replace("HTTPS://GITHUB.COM", "https://github.com")
+    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(make_cert(up + "/.github/workflows/ci.yml@refs/heads/main", rig.sha)).decode()
     (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
     line, out = _use(rig)
     assert line == USED, out
-    # only the repository part ignores case: a certificate for another ref spelling is not this workflow
-    for other_ref in (b"refs/heads/MAIN", b"refs/heads/main2"):   # another spelling or another branch is not this workflow
-        uri = repo_url + b"/.github/workflows/ci.yml@refs/heads/main"
-        uri2 = uri.replace(b"refs/heads/main", other_ref).replace(repo_url, repo_url.upper().replace(b"HTTPS://GITHUB.COM", b"https://github.com"))
-        der2 = der.replace(bytes([len(uri)]) + uri, bytes([len(uri2)]) + uri2)   # a real certificate for that ref: its DER length byte says so
-        assert der2 != der
-        good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der2).decode()
+    # only the repository part ignores case: another ref spelling, another branch or another workflow path is not this workflow
+    for tail in ("/.github/workflows/ci.yml@refs/heads/MAIN", "/.github/workflows/ci.yml@refs/heads/main2", "/.github/workflows/CI.yml@refs/heads/main",
+                 "/.github/workflows/other.yml@refs/heads/main"):
+        good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(make_cert(up + tail, rig.sha)).decode()
         (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
         _not_used(rig, "prov-cert-mismatch", alert=True)
 
@@ -213,19 +210,29 @@ def test_the_actions_artifact_path_is_unchanged(rig):
     assert _prov_calls(rig) == []
 
 
-def test_the_real_certificate_shape_is_used_and_a_longer_branch_name_is_not(rig):
-    """12-20 prod: every update said prov-cert-mismatch. The real certificate's identity URI is a DER string (length byte in front) and the next DER
-    item follows at once with tag 0x30, the digit 0; the anchor read that 0 as part of the ref. The fixture now has that shape; the length byte is
-    what tells main from main2."""
+def test_the_certificate_is_read_by_its_fields_not_its_bytes(rig):
+    """ORW-1776, after the 12-20 prod break (a byte pattern read the next DER item's 0x30 as part of the ref): the SAN URI and the source repository
+    digest are read from the parsed certificate and compared whole."""
     import base64
     good = attestation(rig, rig.tgz)
-    der = base64.b64decode(good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"])
-    assert b"refs/heads/main0" in der, "the fixture must carry the real shape: the next DER item starts with 0x30 right after the URI"
     (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
     line, out = _use(rig)
     assert line == USED, out
-    # a byte equal to the length but no string tag in front of it (text inside another field) is not the identity
-    hdr = der.index(b"\x86")
-    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der[:hdr] + b"N" + der[hdr + 1:]).decode()
+    want = json.loads(base64.b64decode(good["bundle"]["dsseEnvelope"]["payload"]))["predicate"]["buildDefinition"]["externalParameters"]["workflow"]["repository"]
+    ident = want + "/.github/workflows/ci.yml@refs/heads/main"
+    cases = [
+        (make_cert(ident, "2" * 40), "another commit in the digest extension"),
+        (make_cert(ident, None), "no digest extension (the commit only somewhere in the bytes is not enough)"),
+        (make_cert(ident + "2", rig.sha), "a longer branch name"),
+        (make_cert(None, rig.sha, uris=[]), "no SAN URI"),
+        (make_cert(ident, rig.sha)[:-5], "a certificate cut short does not parse"),
+    ]
+    for der, why in cases:
+        good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der).decode()
+        (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
+        _not_used(rig, "prov-cert-mismatch", alert=True)
+    # a second SAN URI beside the right one does not hide it
+    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(make_cert(None, rig.sha, uris=["https://example.invalid/x", ident])).decode()
     (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
-    _not_used(rig, "prov-cert-mismatch", alert=True)
+    line, out = _use(rig)
+    assert line == USED, out

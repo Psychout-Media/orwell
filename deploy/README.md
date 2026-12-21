@@ -455,7 +455,8 @@ recorded: an artifact that FAILS verification raises an alert only on a box that
 edit a release could replace the tarball, its checksum file and a consistent manifest together). So before a release asset is used, the updater makes two public
 reads with no token, each with a hard limit (`ORWELL_ARTIFACT_PROVENANCE_TIMEOUT`, default 10 s, at most 60; 5 s to connect): the release's record must show the
 asset uploaded by the CI bot (`github-actions[bot]`) with the digest that was downloaded, and GitHub must hold a build-provenance attestation for that digest stating
-that `.github/workflows/ci.yml` on `refs/heads/main` of this repository built it at this commit, with a certificate naming the same workflow and commit. CI
+that `.github/workflows/ci.yml` on `refs/heads/main` of this repository built it at this commit, with a certificate naming the same workflow and commit (read from the parsed certificate: its subjectAltName URI and its source repository digest
+extension, compared whole; a certificate that does not parse fails). CI
 publishes the release only after the attest job has succeeded, so the attestation is there first. **Limit:** this checks what the attestation bundle *claims*; it
 does not verify its Sigstore signature chain (that needs a verifier on the box, which is not installed: a separate decision for the owner). It stops a tarball
 swapped by hand; it does not stop a forged bundle. A provenance failure logs `not used (provenance <code>)` (`prov-uploader-not-ci`, `prov-asset-digest-mismatch`,
