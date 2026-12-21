@@ -354,7 +354,7 @@ def test_a_long_wait_spends_a_bounded_number_of_state_reads(rig):   # prod once 
     line, out = _use(rig, env=env)
     assert line.startswith("==> build artifact: used"), out
     reads = int((rig.api / "jobs.n").read_text())
-    assert 2 <= reads <= 6, reads                                  # the cap (default 6), the gap doubling from 1 s: not one read per recheck
+    assert 2 <= reads <= 10, reads                                 # the gap doubles 1,2,4,4,... and the cap is 10: not one read per recheck (about 40 here)
 
 
 def test_the_state_read_cap_can_be_set(rig):
