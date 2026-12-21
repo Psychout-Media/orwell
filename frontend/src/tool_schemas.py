@@ -1689,7 +1689,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "askJuror",
-            "description": "Feature 0129 — ONLY while the player sits on the JURY: when they ask a fellow juror what they know, call askJuror({jurorId}). The ENGINE decides whether that juror tells and WHICH one thing (only something they legitimately witnessed or were told). Returns {told, bearing, content}: voice the content as that juror; if told is false, play the deflection. Never invent what a juror knows; never state the bearing as a verdict or number.",
+            "description": "Feature 0129 — ONLY while the player sits on the JURY: when they ask a fellow juror what they know, call askJuror({jurorId}). The ENGINE decides whether that juror tells and WHICH one thing (only something they legitimately witnessed or were told). Returns {told, bearing, content, backing?}: voice the content as that juror; if `backing` is present (a juror who came over to say who they're backing), voice exactly it as their own claim, never the outcome or their vote, whether told is true or false; if told is false and there is no backing, play the deflection. Never invent what a juror knows; never state the bearing as a verdict or number.",
             "parameters": {
                 "type": "object",
                 "properties": {

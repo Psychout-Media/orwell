@@ -22220,6 +22220,7 @@ export class GameSessionAdapter implements GameSession {
     const jh = this.juryHouseView();
     const juror = jh?.jurors.find((j) => j.id === jurorId);
     if (!jh || !juror || !this.npcKnowledge) return null;
+    let backing: string | undefined;
     if (this.juryHousePacingEnabled && this.live) {
       // ORW-745: brisk like the show: a few talks a day. Counted per in-game day, persisted with the live state; the refusal draws nothing and moves nothing.
       const p = this.live.juryPacing ??= {};
@@ -22227,6 +22228,7 @@ export class GameSessionAdapter implements GameSession {
       if (p.talkDay !== day) { p.talkDay = day; p.talksUsed = 0; }
       if ((p.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return { told: false, bearing: juror.bearing, refused: "wrapped-up-for-the-day", reason: JURY_HOUSE_PACING.wrappedUpReason };
       p.talksUsed = (p.talksUsed ?? 0) + 1;
+      backing = this.tellJurorClaim(jurorId, day); // ORW-1782: the juror who came over to say who they're backing says it in this talk (handed back to voice)
       this.persist();
     }
     const chance = { warm: 1, even: 0.75, cool: 0.4, sour: 0 }[juror.bearing];
@@ -22239,15 +22241,17 @@ export class GameSessionAdapter implements GameSession {
         && !f.factId.startsWith(JURY_NEWS_PREFIX) // ORW-1609: a public result a newcomer told them is the broadcast the player already has (the catch-up), not a juror's read
         && !heldIds.has(f.factId) && !heldText.has(f.content));
     const roll = rng.next();
-    const none: AskJurorResult = { told: false, bearing: juror.bearing };
-    if (roll >= chance || candidates.length === 0 || !this.onJurorTell) return none;
+    const none: AskJurorResult = { told: false, bearing: juror.bearing, ...(backing ? { backing } : {}) };
+    // ORW-1782: a talk that recorded the juror's claim is remembered under its key like a telling (a retry hands the same claim back, and uses no second talk).
+    const settle = (r: AskJurorResult): AskJurorResult => { if (backing && idemKey !== undefined) this.rememberFoldIdempotent(idemKey, r); return r; };
+    if (roll >= chance || candidates.length === 0 || !this.onJurorTell) return settle(none);
     const pick = candidates[Math.floor(rng.next() * candidates.length)]!;
     const content = this.onJurorTell(jurorId, pick.factId!, 0.7);
-    if (content === null) return none;
+    if (content === null) return settle(none);
     this.jurorTold.add(content); // the informed vote card reads ONLY tellings made here, in the jury house
     this.onPlayerEvent?.(`${this.nameOf(jurorId)} tells ${this.nameOf(PLAYER)} something in the jury house`, [PLAYER, jurorId], "conversation");
     this.persist();
-    const result: AskJurorResult = { told: true, bearing: juror.bearing, content: this.humanize(content) };
+    const result: AskJurorResult = { told: true, bearing: juror.bearing, content: this.humanize(content), ...(backing ? { backing } : {}) };
     if (idemKey !== undefined) this.rememberFoldIdempotent(idemKey, result);
     return result;
   }
@@ -22336,18 +22340,15 @@ export class GameSessionAdapter implements GameSession {
     const jurorIds = new Set(this.jurorsNow());
     const seen = pacing.seen ??= {};
     const news: string[] = [];
+    const day = this.juryPacingDay();
     for (const id of order.slice(at + 1)) {
       if (!jurorIds.has(id) || id === PLAYER) continue;
-      if (seen[id] === undefined) seen[id] = seq;
+      if (seen[id] === undefined) { seen[id] = seq; (pacing.seenDay ??= {})[id] = day; } // ORW-1782: the day too, so their news waits for the next day
       if (seen[id] !== seq) continue;
-      const name = this.nameOf(id);
-      const week = live.voteRecord?.filter((r) => r.evictee === id).at(-1)?.week; // a returnee's LAST eviction
-      const said = this.publicSeasonLines(live.juryFromEvent).filter((l) => l.includes(name)).slice(-JURY_HOUSE_PACING.arrivalLines);
-      news.push(`${name} has just joined the jury house${week !== undefined ? `, voted out in week ${week}` : ""}.${said.length ? ` The broadcast showed: ${said.join(" ")}` : ""}`);
+      news.push(this.juryArrivalLine(id));
     }
     if (Object.keys(seen).length === 0) delete pacing.seen;
     let catchUp: string[] | undefined;
-    const day = this.juryPacingDay();
     const d = pacing.digest;
     if (d && d.seq === seq) catchUp = this.publicSeasonLines(d.from, d.to).slice(-JURY_HOUSE_PACING.digestLines);
     else if (!d || d.day !== day) {
@@ -22361,21 +22362,143 @@ export class GameSessionAdapter implements GameSession {
     return news.length || catchUp?.length || approach ? { ...(news.length ? { news } : {}), ...(catchUp?.length ? { catchUp } : {}), ...(approach ? { approach } : {}) } : undefined;
   }
 
+  /** ORW-745: one juror's arrival line - who, the week, and the PUBLIC ceremony lines that name them. ORW-1782 hands the same line with a newcomer's approach. */
+  private juryArrivalLine(id: EntityId): string {
+    const live = this.live!;
+    const name = this.nameOf(id);
+    const week = live.voteRecord?.filter((r) => r.evictee === id).at(-1)?.week; // a returnee's LAST eviction
+    const said = live.juryFromEvent === undefined ? [] : this.publicSeasonLines(live.juryFromEvent).filter((l) => l.includes(name)).slice(-JURY_HOUSE_PACING.arrivalLines);
+    return `${name} has just joined the jury house${week !== undefined ? `, voted out in week ${week}` : ""}.${said.length ? ` The broadcast showed: ${said.join(" ")}` : ""}`;
+  }
+
   /**
    * ORW-1390 (0129): once a day a fellow juror comes over to the juror-player on their own - only while the day has a talk left, and only one who is warm or even toward them. Shown to the
    * narrator once (by beat, like the news); what the juror then shares is still `askJuror`'s decision and counts against the same few talks. Its own keyed pick; no shared rng; a name only.
+   * ORW-1782 (0129 "a new arrival with fresh news, a juror lobbying for their pick"; `ORWELL_JURY_APPROACH_REASONS`, default ON): WHO comes over has a reason first. A newcomer, at the
+   * first approach after their arrival, brings their news (handed with it: their PUBLIC arrival line, so the narrator has the news to voice); else a juror with a pick comes to lobby for it (once per
+   * pick); else ORW-1390's daily pick. Same once a day, same talks, same warm-or-even gate. The pick is the juror's own lean, which they choose to tell (Coordinator ruling 2026-12-21): told as a claim in the talk, never a number.
    */
-  private juryApproachNow(pacing: NonNullable<LiveSeasonState["juryPacing"]>, day: number, seq: number): NamedRef | undefined {
+  private juryApproachNow(pacing: NonNullable<LiveSeasonState["juryPacing"]>, day: number, seq: number): (NamedRef & { why?: "news" | "lobby"; pick?: NamedRef; news?: string }) | undefined {
     let a = pacing.approach;
     if (!a || a.day !== day) {
       if (pacing.talkDay === day && (pacing.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return undefined;
       const friendly = (this.juryHouseView()?.jurors ?? []).filter((j) => j.bearing === "warm" || j.bearing === "even");
       if (!friendly.length) return undefined;
       const roll = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:jury-approach:${day}`)).next();
-      a = pacing.approach = { day, seq, who: friendly[Math.floor(roll * friendly.length)]!.id };
+      const reason = this.juryApproachReasonsEnabled ? this.juryApproachReason(pacing, friendly.map((j) => j.id), roll) : undefined;
+      if (reason) {
+        a = pacing.approach = { day, seq, who: reason.who, why: reason.why, ...(reason.pick ? { pick: reason.pick } : {}), ...(reason.why === "news" ? { news: this.juryNewsBrought(reason.who) } : {}) };
+        if (reason.why === "news") (pacing.newsCame ??= []).push(reason.who);
+        else (pacing.lobbied ??= {})[reason.who] = reason.pick!; // the claim itself is recorded when the turn that voiced it commits (`tellJurorClaim`)
+      } else a = pacing.approach = { day, seq, who: friendly[Math.floor(roll * friendly.length)]!.id };
     }
-    return a.seq === seq ? { id: a.who, name: this.nameOf(a.who) } : undefined;
+    if (a.seq !== seq) return undefined;
+    return { id: a.who, name: this.nameOf(a.who), ...(a.why ? { why: a.why } : {}), ...(a.pick ? { pick: { id: a.pick, name: this.nameOf(a.pick) } } : {}), ...(a.news ? { news: a.news } : {}) };
   }
+
+  /**
+   * ORW-1782: the day's reason to come over, among the warm-or-even jurors (in roster order). A newcomer - seated after the player's LAST eviction, arrival shown, evicted this week or last (the
+   * eviction rolls straight into the next week; news stays fresh that long, so a double eviction's second newcomer comes the next day), not yet come over with news; else a juror with a fresh pick.
+   */
+  private juryApproachReason(pacing: NonNullable<LiveSeasonState["juryPacing"]>, friendly: EntityId[], roll: number, seq = this.beatSeq): { who: EntityId; why: "news" | "lobby"; pick?: EntityId } | undefined {
+    const order = this.live!.evictionOrder;
+    const after = new Set(order.slice(order.lastIndexOf(PLAYER) + 1));
+    const came = new Set(pacing.newsCame ?? []);
+    const week = this.live!.week;
+    // Not on the day their arrival is shown (that prompt already carries it, ORW-745): they come over from the next day. (A pacing from before the day was kept: not on the arrival beat.)
+    const today = this.juryPacingDay();
+    const arrivedBefore = (id: EntityId): boolean => { const d = pacing.seenDay?.[id]; return d !== undefined ? d < today : pacing.seen?.[id] !== undefined && pacing.seen[id] !== seq; };
+    const fresh = (id: EntityId): boolean => { const w = this.evictedWeek(id); return w !== undefined && w >= week - 1; };
+    const newcomer = friendly.find((id) => after.has(id) && !came.has(id) && pacing.seen?.[id] !== undefined && arrivedBefore(id) && fresh(id));
+    if (newcomer) return { who: newcomer, why: "news" };
+    const lobbying = friendly.flatMap((id) => { const pick = this.jurorPick(id); return pick && pacing.lobbied?.[id] !== pick ? [{ who: id, pick }] : []; });
+    if (!lobbying.length) return undefined;
+    const l = lobbying[Math.floor(roll * lobbying.length)]!;
+    return { who: l.who, why: "lobby", pick: l.pick };
+  }
+
+  /**
+   * ORW-1782: told, not read. The juror who came over today to say who they're backing tells the player when the player TALKS with them (`askJuror`, the lever the approach line names;
+   * a committed exchange with that juror), never on the read that showed the approach and never on an unrelated commit: a prompt built but never played, or a narrator who skipped the
+   * talk, leaves no claim. It reaches the player's knowledge through the told-by pathway (a claim held with a source at `pickClaimConfidence`, not a truth); once per approach. The visit
+   * itself is spent when shown, as ORW-1390's approach is: a visit the narrator never voiced is simply a juror who did not come over, never a claim the player did not hear.
+   */
+  private tellJurorClaim(jurorId: EntityId, day: number): string | undefined {
+    const a = this.live?.juryPacing?.approach;
+    if (!a || a.why !== "lobby" || !a.pick || a.told || a.who !== jurorId || a.day !== day || !this.onConfide) return undefined;
+    // Still who they back: in the game, never one who nominated or evicted them, still their lean (an eviction since the approach was shown tells nothing).
+    if (this.jurorPick(jurorId) !== a.pick) return undefined;
+    const claim = `${this.nameOf(a.who)} says they're backing ${this.nameOf(a.pick)} to win.`;
+    if (!this.onConfide(a.who, claim, JURY_HOUSE_PACING.pickClaimConfidence)) return undefined;
+    a.told = true;
+    this.jurorTold.add(claim); // a telling made here, in the jury house: the informed juror-vote card may read it
+    return claim;
+  }
+
+  /** ORW-1782: what a newcomer brings over - their week and the PUBLIC broadcast lines that name them. Not ORW-745's arrival line: the arrival itself was news once, on its own beat. */
+  private juryNewsBrought(id: EntityId): string {
+    const live = this.live!;
+    const name = this.nameOf(id);
+    const said = live.juryFromEvent === undefined ? [] : this.publicSeasonLines(live.juryFromEvent).filter((l) => l.includes(name)).slice(-JURY_HOUSE_PACING.arrivalLines);
+    return `${name} was evicted in week ${this.evictedWeek(id) ?? live.week}.${said.length ? ` The broadcast showed: ${said.join(" ")}` : ""}`;
+  }
+
+  /**
+   * ORW-1782: the week a juror was last evicted, from the PUBLIC weekly record every eviction path writes (the Final 3 HOH's lone eviction has no ballots): this week while their eviction
+   * has not rolled; else their digest; else their ballots; else unknown (a save from before the weekly record), and then they are not fresh news.
+   */
+  private evictedWeek(id: EntityId): number | undefined {
+    const live = this.live!;
+    if (live.evictee === id && !this.latestEvictionDigested(id)) return live.week;
+    return (live.weekDigests ?? []).filter((d) => d.evictee === id).at(-1)?.week ?? (live.voteRecord ?? []).filter((r) => r.evictee === id).at(-1)?.week;
+  }
+  /**
+   * ORW-1782: the juror's LATEST eviction is on the weekly record. While the live evictee is them and the newest digest is not theirs, this eviction has not rolled yet (a staged eviction
+   * seats them beats before the roll), so an older digest of theirs - a battle-back returnee's first eviction - does not stand for it.
+   */
+  private latestEvictionDigested(id: EntityId): boolean {
+    const live = this.live!;
+    const digests = live.weekDigests ?? [];
+    if (live.evictee === id && digests.at(-1)?.evictee !== id) return false;
+    return digests.some((d) => d.evictee === id);
+  }
+
+  /**
+   * ORW-1782 (Coordinator ruling 12-21): a juror's pick - who THEY are backing to win, from their own lean: the houseguest still in the game (a finalist, once there are finalists) their bond
+   * ((trust + affinity) / 2) is highest toward, at least `pickBond`; a juror keeps who they last said while that one stays within `pickLead` of the top. Never a houseguest who publicly nominated or evicted them (on the block, the replacement, saved
+   * by the veto, evicted - this week's included, before it rolls - or the Final 4 lone voter). The juror's own opinion, told by them: it reaches the player only as their CLAIM, through the
+   * told-by pathway (`onConfide`: a belief with a source and a confidence, never the truth), and the narrator is handed that claim alone, never a number. Pure read; no rng.
+   */
+  private jurorPick(juror: EntityId): EntityId | undefined {
+    const live = this.live!;
+    // The HOH of any week the juror sat on the block (named, named as the replacement, saved by the veto) or was evicted (the Final 3 HOH evicts alone, with no nominees).
+    // A digest from before `saved` was recorded, where the veto was used, cannot say who it saved: its HOH is left out for every juror (cautious; older saves only).
+    const nominatedThem = new Set((live.weekDigests ?? []).filter((d) => d.hoh && (d.nominees.includes(juror) || d.replacement === juror || d.saved === juror || d.evictee === juror || (d.vetoUsed && d.saved === undefined))).map((d) => d.hoh!));
+    // ...and this week's, before it rolls onto the record (a staged eviction seats the evictee several beats before the week's digest is written).
+    // `evictee` is not cleared when the week rolls: it is this week's only while no digest carries it yet (else the new HOH would read as last week's evictee's nominator).
+    const evicteeNow = live.evictee !== undefined && !this.latestEvictionDigested(live.evictee) ? live.evictee : undefined;
+    const block = [...((live.nominees ?? []) as readonly EntityId[]), ...((live.finalNominees ?? []) as readonly EntityId[]), live.saved, live.replacement, evicteeNow];
+    if (live.hoh && block.includes(juror)) nominatedThem.add(live.hoh);
+    // ...and a lone voter who evicted them (Final 4: the one ballot is read out with its voter).
+    for (const r of live.voteRecord ?? []) { const voters = Object.keys(r.voteOf); if (r.evictee === juror && voters.length === 1) nominatedThem.add(voters[0]!); }
+    const field = new Set((live.finale?.finalists ?? live.active).filter((id) => id !== PLAYER && id !== juror && !nominatedThem.has(id)));
+    if (field.size === 0) return undefined;
+    const bond = (id: EntityId): number => { const e = this.rel.edge(juror, id); return (e.trust + e.affinity) / 2; };
+    const seen = new Map<EntityId, number>([...field].map((id) => [id, bond(id)]));
+    const ranked = [...seen].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+    const top = ranked[0];
+    if (!top) return undefined;
+    if (top[1] < JURY_HOUSE_PACING.pickBond) return undefined;
+    // Sticky: a juror keeps backing who they last said while that houseguest stays within `pickLead` of their top (no daily flip between two near-equal favourites).
+    const said = live.juryPacing?.lobbied?.[juror];
+    const saidBond = said !== undefined ? seen.get(said) : undefined;
+    if (saidBond !== undefined && saidBond >= JURY_HOUSE_PACING.pickBond && top[1] - saidBond <= JURY_HOUSE_PACING.pickLead) return said;
+    return top[1] - (ranked[1]?.[1] ?? 0) > 1e-9 ? top[0] : undefined; // a dead heat at the top is no lean (never settled by id order)
+  }
+
+  /** ORW-1782: who comes over has a reason first (`ORWELL_JURY_APPROACH_REASONS`, default ON; `=0` = ORW-1390's daily pick only, byte-identical). */
+  private juryApproachReasonsEnabled = flagDefaultOn("ORWELL_JURY_APPROACH_REASONS");
+  setJuryApproachReasonsEnabled(on: boolean): void { this.juryApproachReasonsEnabled = on; }
 
   /** ORW-650: watching from the couch (`ORWELL_COUCH_WATCH`, default ON; `=0` = the 0133 skeleton digests only). */
   private couchWatchEnabled = flagDefaultOn("ORWELL_COUCH_WATCH");

@@ -425,6 +425,8 @@ export interface WeekDigest {
   juryCount: number;
   /** ORW-691: the replacement nominee the HOH named after a veto save (kept for the post-crown edit; absent otherwise). */
   replacement?: EntityId;
+  /** ORW-1782: the nominee the veto saved (public; `nominees` holds the FINAL pair, so without it the HOH who named them drops off the record). Absent otherwise. */
+  saved?: EntityId;
 }
 
 /** The first `castSize − 11` evictions are pre-jury; the next 9 form the jury (cast size is conserved). */
@@ -941,7 +943,7 @@ export interface LiveSeasonState {
   /** ORW-745 (0129): the event-record length when the player took a juror's seat (stamped once; flag-gated, absent otherwise). The catch-up counts public ceremony lines from here. */
   juryFromEvent?: number;
   /** ORW-745: the juror-player's jury-house pacing record. Absent until first used, so a save without it is byte-identical. `seen` is append-only (juror id -> the beat that first showed their arrival). */
-  juryPacing?: { talkDay?: number; talksUsed?: number; seen?: Record<string, number>; digest?: { from: number; to: number; seq: number; day: number }; /** ORW-1390: the day's juror who came over, and the beat that showed it. */ approach?: { day: number; seq: number; who: EntityId } };
+  juryPacing?: { talkDay?: number; talksUsed?: number; seen?: Record<string, number>; /** ORW-1782: the day each juror's arrival was shown. */ seenDay?: Record<string, number>; digest?: { from: number; to: number; seq: number; day: number }; /** ORW-1390: the day's juror who came over, and the beat that showed it; ORW-1782: why (fresh news, or lobbying for their pick). */ approach?: { day: number; seq: number; who: EntityId; why?: "news" | "lobby"; pick?: EntityId; news?: string; /** ORW-1782: the lobby claim was told (when the player talked with that juror that day). */ told?: boolean }; /** ORW-1782: the newcomers who have already come over with their news (once each). */ newsCame?: EntityId[]; /** ORW-1782: the pick each juror last came over to lobby for (once per pick). */ lobbied?: Record<EntityId, EntityId> };
   /**
    * ORW-1609 (0129 jury gossip): `seatedAt` = each NPC juror's event-record length when they took their seat (stamped once; dropped if they return to the house), `told` = the newcomers who have
    * already brought their news to the jury house (or have none to bring: the first juror, who had nobody to tell), `baseline` = the jurors already seated when a save from before jury
@@ -3249,6 +3251,7 @@ function rollWeek(s: LiveSeasonState): void {
     vetoHolder: s.vetoHolder ?? null, vetoUsed: !!s.vetoUsed, evictee: s.evictee ?? null,
     juryCount: jurorsOf(s).length,
     ...(s.vetoUsed && s.replacement ? { replacement: s.replacement } : {}),
+    ...(s.vetoUsed && s.saved ? { saved: s.saved } : {}),
   });
   s.outgoingHoh = s.hoh;
   s.hoh = undefined; s.nominees = undefined; s.nominationTarget = undefined; s.vetoField = undefined; s.vetoDrawnAtAbs = undefined;

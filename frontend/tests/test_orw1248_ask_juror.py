@@ -22,3 +22,16 @@ def test_not_told_and_refused_notes():
 def test_nobody_or_several_or_no_answer_commits_nothing():
     assert run({"told": True}, [])[1] is None and run({"told": True}, ["a", "b"])[1] is None
     assert run({"error": "x"}, ["a"])[1] is None
+
+def test_orw1782_backing_is_voiced_even_when_nothing_else_is_told():
+    # The engine recorded the juror's claim in this talk: the note hands exactly that over, never "does NOT tell".
+    note = run({"told": False, "backing": "A says they're backing B to win."}, ["a"])[1][2]
+    assert "A says they're backing B to win." in note and "does NOT tell" not in note and "their own claim" in note
+    both = run({"told": True, "content": "X", "backing": "A says they're backing B to win."}, ["a"])[1][2]
+    assert "backing B" in both and '"X"' in both
+
+def test_orw1782_tool_description_names_backing():
+    # A direct askJuror call hands back `backing`: the description tells the narrator to voice it, never to deflect over it.
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src" / "tool_schemas.py").read_text(encoding="utf-8")
+    assert "Returns {told, bearing, content, backing?}" in src and "if told is false and there is no backing, play the deflection" in src

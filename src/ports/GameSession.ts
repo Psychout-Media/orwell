@@ -667,7 +667,7 @@ export interface GameStateView {
   /** 0148: the one-shot "while you slept" read the narrator gets on the first prompt after a nap (Vault-free: where the player is, who is in the room, who came and went, the time of day). Absent otherwise. */
   whileYouSlept?: string;
   /** ORW-745 (0129): the narration-only jury-house lines, handed ONCE: `news` = a juror who just arrived (PUBLIC eviction facts only), `catchUp` = the PUBLIC ceremony results since the player left. Never on the HUD view. */
-  juryNews?: { news?: string[]; catchUp?: string[]; /** ORW-1390: a fellow juror coming over today. */ approach?: NamedRef };
+  juryNews?: { news?: string[]; catchUp?: string[]; /** ORW-1390: a fellow juror coming over today; ORW-1782: `why` = "news" (a newcomer, at the first approach after their arrival, `news` = their public arrival line) or "lobby" (`pick` = who the juror is backing; the prompt never names it: the name reaches the narrator only as `askJuror`'s `backing`, when it is recorded). */ approach?: NamedRef & { why?: "news" | "lobby"; pick?: NamedRef; news?: string } };
   /** 0148: a nap is open to the player right now (played game, clock running, morning or afternoon, no event or decision in the way). Only then does the narrator get the NAP line, so the fixed prompt pays nothing for it. Absent otherwise. */
   napOpen?: true;
   /** ORW-466 slice 2: the move-in bed pick, per turn (moment prompt only): which bedrooms have free beds and who sleeps in each, the player's own bed, and this turn's claim result. Public facts. Absent outside the claim window. */
@@ -1255,6 +1255,8 @@ export interface AskJurorResult {
   /** The text to voice — present only when `told`; one fact the juror legitimately holds. */
   content?: string;
   /** ORW-745: set when the day's few jury-house talks are used up (nothing was asked; the engine drew nothing). Voice `reason` plainly. */
+  /** ORW-1782: the juror who came over today to say who they're backing says it in this talk: voice exactly this (their claim, never the outcome or their vote). Absent otherwise. */
+  backing?: string;
   refused?: "wrapped-up-for-the-day";
   reason?: string;
 }
