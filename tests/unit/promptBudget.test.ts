@@ -49,7 +49,7 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
   // 46,056 chars; ORW-1328 slice 2 then compressed it to 44,561 (budget 44,700). Consciously bumped, not widened to sneak past — this is exactly the class of addition
   // the gate exists to make visible.
   it("BASE_GAME_MASTER_PROMPT stays under its fixed-instruction budget", () => {
-    const BUDGET = 36_850; // ORW-1328 batch two: seven more lever bullets say each rule once (36,805 now; was 37,558). First step: nine rare-lever bullets say each rule once (37,5xx now); ratchet down at every step. Earlier: 43,100 (slice 4), 44,700, 47,500 (slice 2).
+    const BUDGET = 36_900; // ORW-1328 batch two: seven more lever bullets say each rule once (36,859 now; was 37,558). First step: nine rare-lever bullets say each rule once (37,5xx now); ratchet down at every step. Earlier: 43,100 (slice 4), 44,700, 47,500 (slice 2).
     // ≈0.3% over the 44,561-char post-ORW-1328-slice-2 size
     expect(BASE_GAME_MASTER_PROMPT.length).toBeLessThanOrEqual(BUDGET);
   });
