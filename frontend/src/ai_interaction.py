@@ -186,7 +186,14 @@ def _resolve_model(spec: str, owner: Optional[str] = None) -> Tuple[str, str, Di
 
 
 def has_image_capable_endpoint(owner: Optional[str] = None) -> bool:
-    """True when at least one enabled, image-capable endpoint is configured for `owner`.
+    """True when at least one enabled, image-capable endpoint is configured for `owner` (an unreadable table reads False here:
+    see `image_capable_endpoint_state` for the answer that keeps "unreadable" apart)."""
+    return image_capable_endpoint_state(owner) is True
+
+
+def image_capable_endpoint_state(owner: Optional[str] = None) -> Optional[bool]:
+    """ORW-1777: True / False as `has_image_capable_endpoint`, and None when the endpoint table could not be read (a locked DB), so a caller that
+    reads False as "photos can never come" never takes a hiccup for an absence.
 
     This is the RESILIENT availability signal the portrait pipeline gates on. Unlike
     `_resolve_model`, it does NOT depend on a live `/models` catalog probe — that probe is a
@@ -235,8 +242,8 @@ def has_image_capable_endpoint(owner: Optional[str] = None) -> bool:
                 continue
             return True
         return False
-    except Exception:
-        return False
+    except Exception:  # failsoft-ok: capability-probe (unreadable is its own answer, never an absence)
+        return None
     finally:
         db.close()
 
