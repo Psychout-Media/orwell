@@ -1365,6 +1365,22 @@ def arrival_voice_hold(user, narration: str) -> bool:
 
 def note_premiere_narration(user, narration: str) -> None:
     """ORW-704: after a premiere turn, remember which framed arrivals / which toast batch this reply actually named. Never raises."""
+    _note_premiere_narration(user, narration, save=True)
+
+
+async def note_premiere_narration_async(user, narration: str) -> None:
+    """ORW-1461: `note_premiere_narration` for async callers: the in-memory sets are updated on the loop, the file write runs on the
+    premiere-shown writer thread and is finished before this returns. Never raises."""
+    pending = _note_premiere_narration(user, narration, save=False)
+    if pending is not None:
+        try:
+            await premiere_shown.save_async(*pending)
+        except Exception as _fs_exc:
+            _failsoft_note("chat_helpers:note_premiere_narration:1", _fs_exc)
+
+
+def _note_premiere_narration(user, narration: str, *, save: bool):
+    """The shared body: updates the sets; saves at once (`save`) or returns the save's arguments."""
     try:
         key = _runway_key(user)
         named = _ARRIVALS_NAMED.setdefault(key, set())
@@ -1379,10 +1395,14 @@ def note_premiere_narration(user, narration: str) -> None:
         people = [x for x in (sp or []) if x != "host"]
         if people and all(_name_voiced_in(narration, x) for x in people):
             _TOAST_BATCH_NAMED[key] = tuple(people)
-        premiere_shown.save(key, named, _ARRIVALS_SHOWN.get(key), _TOAST_BATCH_NAMED.get(key))  # ORW-1574
+        if save:
+            premiere_shown.save(key, named, _ARRIVALS_SHOWN.get(key), _TOAST_BATCH_NAMED.get(key))  # ORW-1574
+            return None
+        return (key, tuple(sorted(named)), tuple(sorted(_ARRIVALS_SHOWN.get(key) or ())), tuple(_TOAST_BATCH_NAMED.get(key) or ()))  # snapshots: nothing live crosses an await
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:note_premiere_narration:1", _fs_exc)
         pass
+    return None
 
 
 def note_premiere_turn(user, game_state) -> None:
@@ -5224,7 +5244,7 @@ async def record_post_turn_desync_check(user, narration: str, this_turn_progress
     narrated-but-uncommitted case (board unchanged, or this turn itself progressed) is untouched."""
     try:
         _dkey = _desync_key(user)  # #1045: stable key — functions single-tenant (user=None) too.
-        note_premiere_narration(user, narration)  # ORW-704: which arrivals / toast batch this reply named
+        await note_premiere_narration_async(user, narration)  # ORW-704: which arrivals / toast batch this reply named
         check_voice_repeats(user, narration)  # ORW-1133: a houseguest re-introducing themselves or repeating their own line
         _cnote = _CEREMONY_UNVOICED.pop(_dkey, None)
         # ORW-1208: "your last turn never voiced it" is judged on what the MODEL wrote: a beat the model voiced and a guard then cut (an idiom, a count) was voiced. The outcome checks below keep reading what the player saw.
@@ -6619,7 +6639,7 @@ def _forget_season_pacing(user) -> None:
         logger.debug("[orwell] season-pacing reset skipped for user=%s", user)
     try:  # ORW-202: the persisted copy follows the reset (a restart must not resurrect last season's queued re-ground)
         from src import belt_state_persist
-        belt_state_persist.save_now()
+        belt_state_persist.save_now_off_loop()  # ORW-1461
     except Exception:  # failsoft-ok: best-effort; the in-memory stores are already cleared
         logger.debug("[orwell] belt-state save after reset skipped for user=%s", user)
 

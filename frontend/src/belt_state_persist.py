@@ -190,6 +190,25 @@ def save_now(prepared: "tuple | None" = None) -> bool:
         return False
 
 
+def save_now_off_loop() -> None:
+    """ORW-1461: `save_now` for a synchronous caller that may be on the event loop (a season-reset listener). On a loop the snapshot is
+    taken HERE, on the loop (as `prepare_save` requires), and only the fsync'd write goes to a worker thread; the sequence guard in
+    `save_now` keeps an older snapshot from landing over a newer one. With no running loop it is plain `save_now`. A process kill in the few ms before the worker runs loses that snapshot, as a crash mid-write always could. Never raises."""
+    import asyncio
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        save_now()
+        return
+    try:
+        prepared = prepare_save()
+        task = loop.create_task(asyncio.to_thread(save_now, prepared))
+        _RETRY_TASKS.add(task)
+        task.add_done_callback(_RETRY_TASKS.discard)
+    except Exception:  # failsoft-ok: best-effort durability; the next save writes the full state
+        logger.warning("[orwell] belt-state off-loop save not scheduled", exc_info=True)
+
+
 def retry_save_on_loop(delay: float = 1.0) -> None:
     """ORW-1240: retry a failed write. The snapshot is taken ON the event loop (the fold ledger has no lock and its mutators run on the
     loop, review of #2751); only the fsync'd write goes to a worker thread. Called from the loop; one retry, then the next turn's save.
