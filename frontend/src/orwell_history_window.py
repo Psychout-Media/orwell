@@ -9,6 +9,7 @@ list unchanged.
 from __future__ import annotations
 
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,26 @@ def cap_sent_rows(messages: list, rows: int) -> list:
         return messages
 
 
+_SENTENCE_END = re.compile(r"""[.!?]+["'”’)\]*_]*(?=\s)|\n\n""")
+
+
+def _cut_text(text: str, chars: int) -> str:
+    """The text cut to about ``chars``: at the last sentence end (its closing quote kept) past 60% of the limit, else at the last space; an unclosed code fence or bold mark at the end is dropped."""
+    head = text[:chars]
+    ends = [mm.end() for mm in _SENTENCE_END.finditer(head)]
+    if ends and ends[-1] >= int(chars * 0.6):
+        head = head[: ends[-1]]
+    else:
+        sp = head.rfind(" ")
+        if sp >= int(chars * 0.6):
+            head = head[:sp]
+    if head.count("```") % 2:
+        head = head[: head.rfind("```")]
+    if head.count("**") % 2:
+        head = head[: head.rfind("**")]
+    return head.rstrip()
+
+
 def cap_old_reply_chars(messages: list, chars: int, keep_whole: int = KEEP_WHOLE_REPLIES) -> list:
     """ORW-1491: the narrator's own older replies are the bulk of the sent transcript (500-2400 chars each, ~25k of ~28k at the window's edge). Every assistant reply except the
     newest ``keep_whole`` is cut to about ``chars``, at the last sentence end past 60% of the limit (else at the limit), and ends with a short mark. Only the sent copy changes (the
@@ -49,21 +70,18 @@ def cap_old_reply_chars(messages: list, chars: int, keep_whole: int = KEEP_WHOLE
         chars = int(chars or 0)
         if chars <= 0 or not isinstance(messages, list):
             return messages
-        replies = [i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "assistant" and not m.get("_protected") and isinstance(m.get("content"), str)]
-        old = replies[:-keep_whole] if keep_whole > 0 else replies
+        assistant = [i for i, m in enumerate(messages) if isinstance(m, dict) and m.get("role") == "assistant"]
+        old = assistant[:-keep_whole] if keep_whole > 0 else assistant  # the newest replies are chosen over every assistant row, then the cut-eligible ones are filtered
         out = None
         for i in old:
-            text = messages[i]["content"]
-            if len(text) <= chars + len(CUT_MARK):
+            m = messages[i]
+            text = m.get("content")
+            if m.get("_protected") or not isinstance(text, str) or len(text) <= chars + len(CUT_MARK):
                 continue
-            cut = text[:chars]
-            ends = [cut.rfind(c) for c in (". ", "! ", "? ", ".\n", "!\n", "?\n", "\n\n", '." ', '"\n')]
-            end = max(ends)
-            if end >= int(chars * 0.6):
-                cut = cut[: end + 1]
+            cut = _cut_text(text, chars)
             if out is None:
                 out = list(messages)
-            out[i] = {**messages[i], "content": cut.rstrip() + CUT_MARK}
+            out[i] = {**m, "content": cut + CUT_MARK}
         return messages if out is None else out
     except Exception as e:  # failsoft-ok: the cut is a saving, never a gate (the list is sent as it was)
         logger.warning("[history-row-cap] skipped: %s", e)

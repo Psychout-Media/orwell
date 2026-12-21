@@ -33,7 +33,7 @@ def test_older_replies_are_cut_at_a_sentence_and_marked_and_the_newest_two_stay_
     out = hw.cap_old_reply_chars(h, 1200)
     assert h == before, "the stored rows are never edited"
     replies = [m["content"] for m in out if m["role"] == "assistant"]
-    assert len(replies[0]) <= 1200 + len(hw.CUT_MARK) and replies[0].endswith("." + hw.CUT_MARK)
+    assert len(replies[0]) <= 1200 + len(hw.CUT_MARK) and replies[0].endswith("."+ hw.CUT_MARK)
     assert len(replies[1]) <= 1200 + len(hw.CUT_MARK)
     assert len(replies[2]) == 2400 and len(replies[3]) == 2400
 
@@ -67,3 +67,26 @@ def test_the_cut_is_the_same_each_turn_so_a_reply_that_ages_out_changes_once():
 def test_the_live_turn_applies_it_right_after_the_row_window():
     src = inspect.getsource(agent_loop)
     assert src.index("cap_sent_rows(messages") < src.index("cap_old_reply_chars(messages")
+
+
+def test_a_cut_after_a_closing_quote_keeps_the_quote_and_never_ends_inside_a_word_a_fence_or_bold():
+    quoted = ('He leaned in. "I trust you." ' * 60)
+    out = hw.cap_old_reply_chars([{"role": "assistant", "content": quoted}, {"role": "assistant", "content": "a"}, {"role": "assistant", "content": "b"}], 1200)
+    assert out[0]["content"].endswith('"I trust you."' + hw.CUT_MARK)
+    nospace = ("word " * 400)
+    c = hw.cap_old_reply_chars([{"role": "assistant", "content": nospace}, {"role": "assistant", "content": "a"}, {"role": "assistant", "content": "b"}], 1200)[0]["content"]
+    assert c.endswith("word" + hw.CUT_MARK)
+    fenced = "x. " * 350 + "```\n" + "code " * 200
+    f = hw.cap_old_reply_chars([{"role": "assistant", "content": fenced}, {"role": "assistant", "content": "a"}, {"role": "assistant", "content": "b"}], 1200)[0]["content"]
+    assert f.count("```") % 2 == 0
+    bold = "x. " * 380 + "**loud " + "y " * 100
+    b = hw.cap_old_reply_chars([{"role": "assistant", "content": bold}, {"role": "assistant", "content": "a"}, {"role": "assistant", "content": "b"}], 1200)[0]["content"]
+    assert b.count("**") % 2 == 0
+
+
+def test_the_newest_two_are_counted_over_every_assistant_row_even_a_protected_one_or_a_tool_call_row():
+    h = _history([2400, 2400, 2400, 2400])
+    h[8]["_protected"] = True
+    out = hw.cap_old_reply_chars(h, 1200)
+    assert len(out[8]["content"]) == 2400 and len(out[6]["content"]) == 2400
+    assert len(out[4]["content"]) <= 1200 + len(hw.CUT_MARK)
