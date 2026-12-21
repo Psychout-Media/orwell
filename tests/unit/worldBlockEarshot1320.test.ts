@@ -59,7 +59,7 @@ describe("the world block gives what can be heard next door as a noticeable item
 
   it("an off-screen scene in a room that is not next door is not heard", async () => {
     const t = await setup("e1320-c");
-    const far = (["kitchen", "bedroom", "bathroom", "backyard", "living-room", "hallway"] as string[]).find((r) => r !== t.mine && !t.next.includes(r));
+    const far = [...HOUSE_ADJACENCY.keys()].find((r) => r !== t.mine && !t.next.includes(r)) as string | undefined;
     const [a, b] = t.npcs;
     expect(far, "a room that is not next door").toBeDefined();
     expect((await t.blockAfter("m2", () => { t.put(a, b, far!); return [t.scene(a, b, "conflict", "x")]; })).block).not.toContain("Within earshot");

@@ -1625,8 +1625,6 @@ export class GameSessionAdapter implements GameSession {
   /** S3 (TC-2.5): the latest engine moves with their reason category and public cue (memory-only, bounded; recorded only while a world-first message is open, so a game without the setting keeps no log). */
   private roomEvents: RoomEvent[] = [];
   /** ORW-1273 (TC-0.14): who was awake and who asleep in the player's room at the last world block, and what changed since the one before. Narration only, never saved: after a restart one change goes unsaid. */
-  /** ORW-1320: what the player could hear next door from the latest off-screen tick (a room and a tone word, nothing else). Transient: replaced each tick, never saved. */
-  private earshotCues: EarshotCue[] = [];
   private roomSleep?: { msg: string; room: Room; awake: string[]; asleep: string[]; woke: string[]; fell: string[] };
   private roomEventsRefused = 0;
   /** ORW-1282: this game day's move counts and the last finished day's (saved with the world-first counters). */
@@ -27477,6 +27475,8 @@ export class GameSessionAdapter implements GameSession {
    * ORW-1247 (world first, slice S6): the world block, built ONLY from the snapshot `settleWorld` froze (`turnFacts`) plus the public, player-visible parts of the narration view (sightline rooms, the public bed line,
    * the part of the day) and the zone each person sits in. Read-only: no rng, no write, no persist. Undefined for an unknown snapshot (after a restart): the prompt then goes out without it.
    */
+  /** ORW-1320: what the player could hear next door from the latest off-screen tick (a room and a tone word, nothing else), tagged with the message it was recorded in. Transient: replaced each tick, never saved. */
+  private earshotCues: Array<EarshotCue & { msg: string | undefined }> = [];
   /** ORW-1273 (TC-0.14): the same message asked twice keeps the same baseline; a different room has none. */
   private roomSleepChanges(msg: string, room: Room, awake: readonly string[], asleep: readonly string[]): { woke: string[]; fell: string[] } {
     const last = this.roomSleep;
@@ -27532,7 +27532,7 @@ export class GameSessionAdapter implements GameSession {
       }),
       ...(view.beds ? { beds: view.beds } : {}),
       ...((): { earshot?: string[] } => { // ORW-1320: the tick's next-door activity, only while the player is still next door to it
-        const items = earshotItems(this.earshotCues.filter((c) => c.room !== room && areAdjacent(room, c.room)), (r) => roomRef(r, this.live?.houseTheme));
+        const items = earshotItems(this.earshotCues.filter((c) => c.msg === snapshotId.slice(snapshotId.indexOf(":") + 1) && c.room !== room && areAdjacent(room, c.room)), (r) => roomRef(r, this.live?.houseTheme));
         return items.length ? { earshot: items } : {};
       })(),
       ...((): { pairs?: Array<{ a: string; b: string; word: string }> } => { // ORW-1492: a public footing word for a pair here, from the HOH and the block only
@@ -28706,14 +28706,15 @@ export class GameSessionAdapter implements GameSession {
   noteEarshotFromTick(scenes: ReadonlyArray<{ initiator: EntityId; partner: EntityId; scene: HeardScene & { id: string } }>): void {
     const mine = this.house ? this.presence?.get(this.house.player.id) : undefined;
     const awake = this.awakeNow();
-    const out: EarshotCue[] = [];
+    const out: Array<EarshotCue & { msg: string | undefined }> = [];
+    const msg = this.lastNotedMessageId();
     if (mine !== undefined) {
       for (const s of scenes) {
         const at = this.presence?.get(s.initiator);
         if (at === undefined || at === mine || this.presence?.get(s.partner) !== at || !areAdjacent(mine, at)) continue;
         if (awake && (!awake.has(s.initiator) || !awake.has(s.partner))) continue;
         if ((s.scene.witnessSet ?? []).includes(PLAYER)) continue;
-        out.push({ room: at, tone: heardTone(s.scene) });
+        out.push({ room: at, tone: heardTone(s.scene), msg });
       }
     }
     this.earshotCues = out;
