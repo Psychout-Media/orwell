@@ -28064,10 +28064,10 @@ export class GameSessionAdapter implements GameSession {
    */
   recordNarrationUse(req: RecordNarrationUseReq): RecordNarrationUseResult {
     this.noteArrivalsVoiced(req?.text); // ORW-1140: independent of the usage record
-    this.noteMoodCausesVoiced(req); // ORW-735: counts the cause the facts carried for each houseguest the FE reports as speaking; the second marks it voiced
     if (!this.narrationUsageEnabled) return { recorded: false, reason: "off" };
     if (!this.house || !this.live || this.live.playedGame !== true) return { recorded: false, reason: "no-game" };
     if (typeof req?.text !== "string" || req.text.trim().length === 0) return { recorded: false, reason: "empty" };
+    this.noteMoodCausesVoiced(req); // ORW-735: only for a recorded turn of a played game: counts the cause the facts carried for each houseguest the FE reports as speaking; the second marks it voiced
     if (this.voicedClaimsEnabled) { this.confirmVoicedTells(req.text); this.narrationEchoSeen = true; } // ORW-877: what the narration voiced is what the player heard
     const roster = [this.house.player, ...this.house.npcs].map((h) => ({ id: h.id as string, name: h.name }));
     const out = recordNarration(this.narrationUse, req.text, roster);

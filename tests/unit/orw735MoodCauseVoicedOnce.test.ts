@@ -101,6 +101,14 @@ describe("a mood cause is handed over spoken at most twice (ORW-735)", () => {
     await expect(Promise.resolve(mcp.callTool("recordNarrationUse", { text, spoke: "npc:1" }))).rejects.toThrow();
   });
 
+  it("a refused record (empty text) counts nothing", async () => {
+    const { s, holder } = await setup(22);
+    const req = { moodCauses: { [holder]: s.npcVoice(holder)!.moodCauseRef! }, spoke: [holder] };
+    for (let i = 0; i < 3; i++) s.recordNarrationUse({ text: "   ", ...req });
+    expect(s.live.moodCauseHandovers).toBeUndefined();
+    expect(s.live.moodCausesVoiced).toBeUndefined();
+  });
+
   it("the counter and the mark survive save and restore", async () => {
     const { s, holder } = await setup(17);
     const ref = s.npcVoice(holder)!.moodCauseRef!;
