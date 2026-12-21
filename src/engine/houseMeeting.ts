@@ -39,7 +39,7 @@ export function meetingWeekSpent(meetings: readonly { week: number }[], week: nu
   return meetings.filter((m) => m.week === week).length >= MEETING_PACE.perWeek;
 }
 /** Why a player's call was refused, in the world's terms (the narrator voices it; the engine writes no line for the player). */
-export type MeetingRefusal = "ceremony" | "asleep" | "nobody" | "spent" | "no-secret" | "which-secret";
+export type MeetingRefusal = "ceremony" | "asleep" | "nobody" | "spent";
 
 export const MEETING = {
   /** A belief this confident (about a grievance) is strong enough to call the house together over. ONE small function (`grievanceStrength`) so slice 2's `believedGrievance().strength` replaces it. */
@@ -70,7 +70,7 @@ export function meetingPrice(outcome: ListenerOutcome, archetype: string | undef
 /**
  * ORW-57: a meeting that accuses nobody - the caller speaks to the gathered house about where they stand. Engine-only record, append-only. It shares the one weekly pace with accusations.
  */
-export interface HousePlea { week: number; day: number; caller: EntityId; attendees: EntityId[]; playerPresent: boolean; /** ORW-57: set when the caller put a held secret about this houseguest on the table (the fact itself stays out of the record). */ tabledAbout?: EntityId }
+export interface HousePlea { week: number; day: number; caller: EntityId; attendees: EntityId[]; playerPresent: boolean }
 export const PLEA = {
   /** A listener is won over, or turned off, by how they already read the caller plus their mood that day (`roll`). */
   wonOver: 0.55, turnedOff: 0.4, swing: 0.3,
@@ -78,9 +78,6 @@ export const PLEA = {
   /** A nominee's chance of calling one before the vote, when the voters are colder on them than on the other nominee. */
   nomineeChance: 0.35,
 } as const;
-/** ORW-57: a secret laid on the table. A listener's belief in it starts from their trust in the caller (bounded); the houseguest it is about takes a small hit toward the caller. */
-export const TABLE = { beliefFloor: 0.4, beliefPerTrust: 0.45, subjectFold: { trust: -0.06, affinity: -0.04 } } as const;
-export function tableBelief(trustInCaller: number): number { return TABLE.beliefFloor + TABLE.beliefPerTrust * clamp01(trustInCaller); }
 export function pleaOutcome(trust: number, affinity: number, roll: number): ListenerOutcome {
   const read = (trust + affinity) / 2 + (clamp01(roll) - 0.5) * PLEA.swing;
   return read > PLEA.wonOver ? "holds-harder" : read < PLEA.turnedOff ? "doubts" : "unmoved";
