@@ -220,14 +220,18 @@ Then("that juror approaches the player unprompted", function (this: W) {
   assert.ok(["warm", "even"].includes(juror.bearing), "only a juror who is warm or even toward the player comes over");
   assert.match(line, /call askJuror/, "what they share is still askJuror's decision");
   assert.equal(approachLine(sb), line, "the same beat shows the approach again (it is one approach, not a new one)");
+  // Once a day: record today's approach as made on an EARLIER beat of the same day, every talk still left. A later beat
+  // must bring nobody over (a pick on every beat, or a fresh pick the same day, would show a line here).
+  const core = sb.session.snapshot();
+  const pacing = core.live!.juryPacing!;
+  assert.ok(pacing.approach, "today's approach is recorded");
+  assert.equal(pacing.talksUsed ?? 0, 0, "no talk used yet: the day still has its talks");
+  core.live!.juryPacing = { ...pacing, approach: { ...pacing.approach!, seq: pacing.approach!.seq - 1 } };
+  sb.session.restore(core);
+  assert.equal(approachLine(sb), "", "a later beat of the same day, with talks left, brings nobody over");
   // It comes within the day's few talks: the player answering it is a normal talk, and it adds none.
   for (let i = 0; i < JURY_HOUSE_PACING.talksPerDay; i++) assert.equal(sb.session.askJuror(juror.id)!.refused, undefined);
   assert.equal(sb.session.askJuror(juror.id)!.refused, "wrapped-up-for-the-day", "an approach adds no talk");
-  // Once a day: a later beat of the same day, with the talks used, brings nobody over.
-  const dayOf = (): number => { const l = sb.session.snapshot().live!; return l.dayNumber ?? l.week; }; // the day the jury-house pacing keys on
-  const day = dayOf();
-  const v = sb.session.advanceGame();
-  if (!v.pending && dayOf() === day && sb.session.getGameState().player?.status === "jury") assert.equal(approachLine(sb), "", "nobody comes over again that day");
 });
 
 // --- Scenario: each juror tells the season from their own perspective ------------------------------------------
@@ -738,3 +742,6 @@ Then("what the new arrival brought spreads juror to juror, retold, and never to 
   }
 });
 
+// --- @pending placeholder (skipped by the shared @pending Before hook; never runs) -----------------------------
+
+When("a juror has fresh news or a pick to lobby for", function () { return "pending"; }); // ORW-1782
