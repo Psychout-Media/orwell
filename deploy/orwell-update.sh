@@ -1503,15 +1503,17 @@ build_artifact_fetch_release() {
   mkdir -p "${ART_TMP}/pkg" "${ART_TMP}/x"
   code="$(_art_download_public "${base}/${name}" "${ART_TMP}/pkg/${name}")" || rc=$?
   if [[ $rc -eq 28 ]]; then build_artifact_not_used "the release download timed out"; return 0; fi
-  # The asset is polled every $step s; the CI state is read only every $recheck s (each read is two anonymous API calls) and carried between reads.
-  local recheck="${ORWELL_ARTIFACT_STATE_RECHECK:-60}" grace="${ORWELL_ARTIFACT_UNKNOWN_SECONDS:-60}" first="${ORWELL_ARTIFACT_FIRST_STATE_READ:-120}" last=-1 unknown_since=-1 st=0
+  # The asset is polled every $step s; the CI state is read at most ORWELL_ARTIFACT_STATE_READS_MAX (6) times, first after $first s, then at gaps of $recheck doubling to 4x (each read is two anonymous API calls), and carried between reads.
+  local recheck="${ORWELL_ARTIFACT_STATE_RECHECK:-60}" grace="${ORWELL_ARTIFACT_UNKNOWN_SECONDS:-60}" first="${ORWELL_ARTIFACT_FIRST_STATE_READ:-120}" last=-1 unknown_since=-1 st=0 reads=0 gap maxreads="${ORWELL_ARTIFACT_STATE_READS_MAX:-6}"
+  [[ "$maxreads" =~ ^[0-9]+$ ]] || maxreads=6
   [[ "$first" =~ ^[0-9]+$ ]] || first=120
   [[ "$recheck" =~ ^[0-9]+$ && "$recheck" -ge 1 ]] || recheck=60
+  gap=$recheck   # the gap between state reads doubles after each read (capped at 4x) and the reads stop at $maxreads: a prod wait once made 52 calls
   [[ "$grace" =~ ^[0-9]+$ ]] || grace=60
   while [[ $rc -eq 0 && "$code" == 404 && $waited -lt $max ]]; do
-    if [[ $waited -ge $first && ( $last -lt 0 || $((waited - last)) -ge $recheck ) ]]; then   # the asset URL is free: the CI state (API calls) is read only after $first s of 404
+    if [[ $reads -lt $maxreads && $waited -ge $first && ( $last -lt 0 || $((waited - last)) -ge $gap ) ]]; then   # the asset URL is free: the CI state (API calls) is read only after $first s of 404
       st=0; _art_build_state || st=$?
-      last=$waited
+      last=$waited; reads=$((reads + 1)); gap=$((gap * 2)); [[ $gap -le $((recheck * 4)) ]] || gap=$((recheck * 4))
       if [[ $st -eq 2 ]]; then [[ $unknown_since -ge 0 ]] || unknown_since=$waited; else unknown_since=-1; fi   # 3 = the API limit is spent: it says nothing about the build, keep polling the free URL for the whole wait
     fi
     [[ $st -eq 1 ]] && break                                                  # the build is finished and no asset came: the Actions artifact is next

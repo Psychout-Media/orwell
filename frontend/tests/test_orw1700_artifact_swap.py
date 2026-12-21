@@ -348,6 +348,23 @@ def test_the_update_log_counts_the_api_calls_by_phase(rig):
     assert "GitHub API calls this update: ci-gate 0, wait 2, provenance 2, fallback 0" in out, out
 
 
+def test_a_long_wait_spends_a_bounded_number_of_state_reads(rig):   # prod once logged "wait 52" in one wait: the nearly whole anonymous hour
+    env = _late(rig, after=40, wait="45")
+    env.update({"ORWELL_ARTIFACT_STATE_RECHECK": "1", "ORWELL_ARTIFACT_FIRST_STATE_READ": "0", "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "99"})
+    line, out = _use(rig, env=env)
+    assert line.startswith("==> build artifact: used"), out
+    reads = int((rig.api / "jobs.n").read_text())
+    assert 2 <= reads <= 6, reads                                  # the cap (default 6), the gap doubling from 1 s: not one read per recheck
+
+
+def test_the_state_read_cap_can_be_set(rig):
+    env = _late(rig, after=40, wait="45")
+    env.update({"ORWELL_ARTIFACT_STATE_RECHECK": "1", "ORWELL_ARTIFACT_FIRST_STATE_READ": "0", "ORWELL_ARTIFACT_UNKNOWN_SECONDS": "99",
+                "ORWELL_ARTIFACT_STATE_READS_MAX": "2"})
+    line, out = _use(rig, env=env)
+    assert int((rig.api / "jobs.n").read_text()) == 2, out
+
+
 def test_the_state_is_not_read_on_every_poll(rig):   # two anonymous calls every 20 s would spend the 60 an hour limit in ten minutes
     env = _late(rig, after=5)
     env["ORWELL_ARTIFACT_STATE_RECHECK"] = "60"
