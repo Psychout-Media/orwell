@@ -22220,6 +22220,7 @@ export class GameSessionAdapter implements GameSession {
     const jh = this.juryHouseView();
     const juror = jh?.jurors.find((j) => j.id === jurorId);
     if (!jh || !juror || !this.npcKnowledge) return null;
+    let backing: string | undefined;
     if (this.juryHousePacingEnabled && this.live) {
       // ORW-745: brisk like the show: a few talks a day. Counted per in-game day, persisted with the live state; the refusal draws nothing and moves nothing.
       const p = this.live.juryPacing ??= {};
@@ -22227,7 +22228,7 @@ export class GameSessionAdapter implements GameSession {
       if (p.talkDay !== day) { p.talkDay = day; p.talksUsed = 0; }
       if ((p.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return { told: false, bearing: juror.bearing, refused: "wrapped-up-for-the-day", reason: JURY_HOUSE_PACING.wrappedUpReason };
       p.talksUsed = (p.talksUsed ?? 0) + 1;
-      this.tellJurorClaim(jurorId, day); // ORW-1782: the juror who came over to say who they're backing says it in this talk
+      backing = this.tellJurorClaim(jurorId, day); // ORW-1782: the juror who came over to say who they're backing says it in this talk (handed back to voice)
       this.persist();
     }
     const chance = { warm: 1, even: 0.75, cool: 0.4, sour: 0 }[juror.bearing];
@@ -22240,7 +22241,7 @@ export class GameSessionAdapter implements GameSession {
         && !f.factId.startsWith(JURY_NEWS_PREFIX) // ORW-1609: a public result a newcomer told them is the broadcast the player already has (the catch-up), not a juror's read
         && !heldIds.has(f.factId) && !heldText.has(f.content));
     const roll = rng.next();
-    const none: AskJurorResult = { told: false, bearing: juror.bearing };
+    const none: AskJurorResult = { told: false, bearing: juror.bearing, ...(backing ? { backing } : {}) };
     if (roll >= chance || candidates.length === 0 || !this.onJurorTell) return none;
     const pick = candidates[Math.floor(rng.next() * candidates.length)]!;
     const content = this.onJurorTell(jurorId, pick.factId!, 0.7);
@@ -22248,7 +22249,7 @@ export class GameSessionAdapter implements GameSession {
     this.jurorTold.add(content); // the informed vote card reads ONLY tellings made here, in the jury house
     this.onPlayerEvent?.(`${this.nameOf(jurorId)} tells ${this.nameOf(PLAYER)} something in the jury house`, [PLAYER, jurorId], "conversation");
     this.persist();
-    const result: AskJurorResult = { told: true, bearing: juror.bearing, content: this.humanize(content) };
+    const result: AskJurorResult = { told: true, bearing: juror.bearing, content: this.humanize(content), ...(backing ? { backing } : {}) };
     if (idemKey !== undefined) this.rememberFoldIdempotent(idemKey, result);
     return result;
   }
@@ -22373,7 +22374,7 @@ export class GameSessionAdapter implements GameSession {
    * narrator once (by beat, like the news); what the juror then shares is still `askJuror`'s decision and counts against the same few talks. Its own keyed pick; no shared rng; a name only.
    * ORW-1782 (0129 "a new arrival with fresh news, a juror lobbying for their pick"; `ORWELL_JURY_APPROACH_REASONS`, default ON): WHO comes over has a reason first. A newcomer, at the
    * first approach after their arrival, brings their news (handed with it: their PUBLIC arrival line, so the narrator has the news to voice); else a juror with a pick comes to lobby for it (once per
-   * pick); else ORW-1390's daily pick. Same once a day, same talks, same warm-or-even gate. The pick is read off scenes the PLAYER witnessed (their own knowledge), never a hidden edge.
+   * pick); else ORW-1390's daily pick. Same once a day, same talks, same warm-or-even gate. The pick is the juror's own lean, which they choose to tell (Coordinator ruling 2026-12-21): told as a claim in the talk, never a number.
    */
   private juryApproachNow(pacing: NonNullable<LiveSeasonState["juryPacing"]>, day: number, seq: number): (NamedRef & { why?: "news" | "lobby"; pick?: NamedRef; news?: string }) | undefined {
     let a = pacing.approach;
@@ -22420,11 +22421,13 @@ export class GameSessionAdapter implements GameSession {
    * talk, leaves no claim. It reaches the player's knowledge through the told-by pathway (a claim held with a source at `pickClaimConfidence`, not a truth); once per approach. The visit
    * itself is spent when shown, as ORW-1390's approach is: a visit the narrator never voiced is simply a juror who did not come over, never a claim the player did not hear.
    */
-  private tellJurorClaim(jurorId: EntityId, day: number): void {
+  private tellJurorClaim(jurorId: EntityId, day: number): string | undefined {
     const a = this.live?.juryPacing?.approach;
-    if (!a || a.why !== "lobby" || !a.pick || a.told || a.who !== jurorId || a.day !== day) return;
+    if (!a || a.why !== "lobby" || !a.pick || a.told || a.who !== jurorId || a.day !== day || !this.onConfide) return undefined;
+    const claim = `${this.nameOf(a.who)} says they're backing ${this.nameOf(a.pick)} to win.`;
+    if (!this.onConfide(a.who, claim, JURY_HOUSE_PACING.pickClaimConfidence)) return undefined;
     a.told = true;
-    this.onConfide?.(a.who, `${this.nameOf(a.who)} says they're backing ${this.nameOf(a.pick)} to win.`, JURY_HOUSE_PACING.pickClaimConfidence);
+    return claim;
   }
 
   /** ORW-1782: what a newcomer brings over - their week and the PUBLIC broadcast lines that name them. Not ORW-745's arrival line: the arrival itself was news once, on its own beat. */

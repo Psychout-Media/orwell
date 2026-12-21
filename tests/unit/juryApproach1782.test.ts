@@ -111,7 +111,7 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
           expect(x.pick).not.toBe(PLAYER);
           expect(x.pickSeen!, "the juror leans to them").toBeGreaterThanOrEqual(JURY_HOUSE_PACING.pickBond);
           expect(x.nextSeen! - x.pickSeen!, "their top, or within the stickiness margin of it").toBeLessThanOrEqual(JURY_HOUSE_PACING.pickLead + 1e-9);
-          expect(x.line).toMatch(/to say they're backing .+ to win \(their own claim, told to the player; voice it as theirs, never as the outcome or their vote\)/);
+          expect(x.line).toMatch(/to say they're backing .+ to win \(their own claim: voice it as theirs, never as the outcome or their vote; askJuror with them hands it back as backing\)/);
           expect(x.line, "the narrator is handed the claim, never a number").not.toMatch(/(?<!npc:)\b\d/);
           expect(x.claim, "the advance-only driver never talks with a juror: no claim is recorded").toBeUndefined();
         } else {
@@ -253,10 +253,11 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
     expect(claimHeld(sb as never, juror, hohName), "an unrelated commit tells nothing").toBeUndefined();
     const other = st.juryHouse!.jurors.find((j) => j.id !== juror);
     if (other) { sb.session.askJuror(other.id); expect(claimHeld(sb as never, juror, hohName), "nor a talk with another juror").toBeUndefined(); }
-    sb.session.askJuror(juror); // the player talks with the juror who came over
+    const res = sb.session.askJuror(juror); // the player talks with the juror who came over
     const held = claimHeld(sb as never, juror, hohName);
+    expect(res?.backing, "the talk hands back exactly the claim recorded, to voice (whether or not they also share a fact)").toBe(held?.content);
     expect(held, "the player's journal holds the juror's claim once they talk").toBeDefined();
-    sb.session.askJuror(juror);
+    expect(sb.session.askJuror(juror)?.backing, "a second talk hands nothing back").toBeUndefined();
     expect(sb.engine.knowledge.knownTo(PLAYER).filter((f) => f.pathway === `told-by:${juror}` && f.content.includes(`backing ${hohName}`)).length, "told once").toBe(1);
     expect(sb.session.snapshot().live!.juryPacing?.approach?.told, "kept in the saved state").toBe(true);
     expect(held!.confidence).toBeLessThan(1);

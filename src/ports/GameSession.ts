@@ -1255,6 +1255,8 @@ export interface AskJurorResult {
   /** The text to voice — present only when `told`; one fact the juror legitimately holds. */
   content?: string;
   /** ORW-745: set when the day's few jury-house talks are used up (nothing was asked; the engine drew nothing). Voice `reason` plainly. */
+  /** ORW-1782: the juror who came over today to say who they're backing says it in this talk: voice exactly this (their claim, never the outcome or their vote). Absent otherwise. */
+  backing?: string;
   refused?: "wrapped-up-for-the-day";
   reason?: string;
 }
