@@ -72,6 +72,7 @@ def test_available_false_when_only_a_chat_model_resolves(monkeypatch):
 
 
 def test_available_true_when_a_real_image_model_is_configured(monkeypatch):
+    monkeypatch.setattr(orwell_portraits, "_no_image_endpoint", lambda user, fresh=False: False)  # ORW-1777: a model resolves only through an endpoint row
     monkeypatch.setattr(orwell_portraits, "_image_settings",
                         lambda user: (True, "black-forest-labs/flux.1.1-pro", "medium"))
     _patch_resolver(monkeypatch, resolves=["flux"])
@@ -79,6 +80,7 @@ def test_available_true_when_a_real_image_model_is_configured(monkeypatch):
 
 
 def test_available_true_via_autodetect_when_unset(monkeypatch):
+    monkeypatch.setattr(orwell_portraits, "_no_image_endpoint", lambda user, fresh=False: False)  # ORW-1777: a model resolves only through an endpoint row
     monkeypatch.setattr(orwell_portraits, "_image_settings",
                         lambda user: (True, "", "medium"))
     _patch_resolver(monkeypatch, resolves=["dall-e-3"])
@@ -101,7 +103,7 @@ def test_available_true_when_catalog_probe_fails_but_endpoint_exists(monkeypatch
                         lambda user: (True, "black-forest-labs/flux.1.1-pro", "medium"))
     _patch_resolver(monkeypatch, resolves=[])  # nothing resolves via the catalog right now
     # …but an image-capable endpoint IS configured (the pure-DB resilient signal).
-    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: True)
+    monkeypatch.setattr(ai_interaction, "image_capable_endpoint_state", lambda owner=None: True)
     # No false negative: the gate lets generation TRY on the first press.
     assert orwell_portraits.image_generation_available("u") is True
 
@@ -112,7 +114,7 @@ def test_available_true_on_autodetect_when_probe_blips_but_endpoint_exists(monke
     monkeypatch.setattr(orwell_portraits, "_image_settings",
                         lambda user: (True, "", "medium"))
     _patch_resolver(monkeypatch, resolves=[])
-    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: True)
+    monkeypatch.setattr(ai_interaction, "image_capable_endpoint_state", lambda owner=None: True)
     assert orwell_portraits.image_generation_available("u") is True
 
 
@@ -121,7 +123,7 @@ def test_available_false_when_genuinely_no_endpoint(monkeypatch):
     monkeypatch.setattr(orwell_portraits, "_image_settings",
                         lambda user: (True, "", "medium"))
     _patch_resolver(monkeypatch, resolves=[])
-    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: False)
+    monkeypatch.setattr(ai_interaction, "image_capable_endpoint_state", lambda owner=None: False)
     assert orwell_portraits.image_generation_available("u") is False
 
 
@@ -129,7 +131,7 @@ def test_available_false_when_disabled_even_with_endpoint(monkeypatch):
     # The enable toggle still wins — a disabled setting is never "available".
     monkeypatch.setattr(orwell_portraits, "_image_settings",
                         lambda user: (False, "black-forest-labs/flux.1.1-pro", "medium"))
-    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: True)
+    monkeypatch.setattr(ai_interaction, "image_capable_endpoint_state", lambda owner=None: True)
     assert orwell_portraits.image_generation_available("u") is False
 
 

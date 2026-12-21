@@ -1416,13 +1416,13 @@ def image_generation_available(user: Optional[str]) -> bool:
     # CI/operator image-spend kill-switch — checked FIRST, before any settings read or catalog
     # probe: a hard env off switch takes precedence over any settings/endpoint state, so keyed CI
     # reports graceful absence (the roster/onboarding correctly expect no portraits, no error).
-    if image_gen_disabled():
+    # ORW-1777: the generator and the cast status share ONE rule for "can a photo come at all": `image_generation_switched_off` (the kill switch, the
+    # setting, an image-capable endpoint row). Read fresh here (no poll cache), so a just-added endpoint is seen at once. Only past it does the model choice matter.
+    if image_generation_switched_off(user, fresh=True):
         return False
     from src.ai_interaction import _resolve_model, has_image_capable_endpoint, IMAGE_AUTODETECT_CANDIDATES
 
-    enabled, model_spec, _ = _image_settings(user)
-    if not enabled:
-        return False
+    _enabled, model_spec, _ = _image_settings(user)
     # A configured model only counts if it's an IMAGE model — a chat model resolves fine but
     # can't generate (it 400s), so a non-image pick falls through to the auto-detect image
     # candidates instead of reporting a false positive.
@@ -1451,38 +1451,44 @@ _NO_ENDPOINT_TTL_S = 30.0
 _NO_ENDPOINT_CACHE: dict = {}  # safe user -> (checked at, no image-capable endpoint is configured)
 
 
-def _no_image_endpoint(user: Optional[str]) -> bool:
+def _no_image_endpoint(user: Optional[str], fresh: bool = False) -> bool:
     """True when no enabled image-capable endpoint is configured (a pure DB read, no network). Cached for a couple of
-    minutes so a status poll never costs a read per call; an unreadable answer is never cached and never claims absence."""
+    minutes so a status poll never costs a read per call (`fresh` reads past the cache: the generator); an unreadable answer is never cached and never claims absence."""
     key, now = _safe_user(user), time.monotonic()
     hit = _NO_ENDPOINT_CACHE.get(key)
-    if hit is not None and now - hit[0] < _NO_ENDPOINT_TTL_S:
+    if hit is not None and not fresh and now - hit[0] < _NO_ENDPOINT_TTL_S:
         return hit[1]
     try:
-        from src.ai_interaction import has_image_capable_endpoint
-        absent = not has_image_capable_endpoint(user or None)
+        from src.ai_interaction import image_capable_endpoint_state
+        state = image_capable_endpoint_state(user or None)
     except Exception:  # failsoft-ok: capability-probe (an unreadable endpoint list never claims absence)
         return False
+    if state is None:  # ORW-1777: the table could not be read: never an absence, never cached
+        return False
+    absent = not state
     _NO_ENDPOINT_CACHE[key] = (now, absent)
     return absent
 
 
-def image_generation_switched_off(user: Optional[str]) -> bool:
+def image_generation_switched_off(user: Optional[str], *, fresh: bool = False) -> bool:
     """ORW-1770: True when no face can ever come: photos are OFF by configuration (the env kill-switch or
     ``image_gen_enabled`` false), or ON with no image-capable endpoint configured (the shipped default: photos on, and a
     DeepSeek-only install has none). Cheap and deterministic: settings and DB reads only, never a catalog probe, so the
-    cast status can call it on every poll. A configured endpoint whose generation merely fails is NOT covered here."""
+    cast status can call it on every poll. A configured endpoint whose generation merely fails is NOT covered here.
+    ORW-1777: it is also the first gate of `image_generation_available` (the generator), read `fresh` there: one rule for both. Every image route,
+    a fal.ai one included, resolves through an enabled endpoint row (`ai_interaction._resolve_model`); no env key or settings default makes a photo without one."""
     if image_gen_disabled():
         return True
     try:
-        enabled, model_spec, _ = _image_settings(user)
+        enabled = _image_settings(user)[0]
     except Exception:  # failsoft-ok: capability-probe (an unreadable setting never claims photos are off)
         return False
     if not enabled:
         return True
-    if model_spec:
-        return False  # an explicitly chosen image model (e.g. a fal.ai one) may not need a DB endpoint: leave it owed
-    return _no_image_endpoint(user)
+    # ORW-1777: the chosen model does not matter here. Every image model, a fal.ai one included, is served through an endpoint row (the fal one is a row too,
+    # and counts), and `image_model` always has a value: the shipped default when nothing was saved. Letting a model name keep photos owed made every
+    # DeepSeek-only install wait on photos that cannot come (a real-engine test found it).
+    return _no_image_endpoint(user, fresh=fresh)
 
 
 # ORW-1461: `image_generation_available` is synchronous: a DB read, and per candidate model a `/models` catalog probe
