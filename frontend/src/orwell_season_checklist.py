@@ -263,6 +263,11 @@ def begin_season(owner: Optional[str], *, hold: bool) -> Optional[str]:
         return None
 
 
+async def begin_season_async(owner: Optional[str], *, hold: bool) -> Optional[str]:
+    """ORW-1461: `begin_season` run off the event loop (same record, same lock, same atomic write; finished before this returns)."""
+    return await asyncio.to_thread(begin_season, owner, hold=hold)
+
+
 def mark_hold(owner: Optional[str], held: bool, reason: Optional[str] = None) -> None:
     """The house-entry hold marker changed. No record (a season that predates this change, or a bare test owner) is a no-op."""
     def _f(rec):
@@ -277,8 +282,18 @@ def mark_hold(owner: Optional[str], held: bool, reason: Optional[str] = None) ->
     _update(owner, _f)
 
 
+async def mark_hold_async(owner: Optional[str], held: bool, reason: Optional[str] = None) -> None:
+    """ORW-1461: `mark_hold` run off the event loop (finished before this returns)."""
+    await asyncio.to_thread(mark_hold, owner, held, reason)
+
+
 def close(owner: Optional[str], why: str, sid: Optional[str] = None) -> None:
     _update(owner, lambda rec: rec.__setitem__("closed", _reason(why)), sid)
+
+
+async def close_async(owner: Optional[str], why: str, sid: Optional[str] = None) -> None:
+    """ORW-1461: `close` run off the event loop (finished before this returns)."""
+    await asyncio.to_thread(close, owner, why, sid)
 
 
 def _current(owner: Optional[str], sid: str) -> Optional[dict]:
@@ -461,7 +476,7 @@ async def resume_owner(owner: Optional[str]) -> str:
     try:
         from src import orwell_seasons
         if orwell_seasons.get_season(owner) != rec["season"]:
-            close(owner, "superseded", sid)
+            await close_async(owner, "superseded", sid)
             return "superseded"
     except Exception:  # failsoft-ok
         pass
@@ -483,26 +498,26 @@ async def resume_owner(owner: Optional[str]) -> str:
         _defer(owner, RESUME_KIND, "season", "engine-unreachable", "owed-steps-wait")  # ORW-1486 (SC2): resumed by the retry worker
         return "engine-unreachable"
     if not live:
-        close(owner, "no-live-season", sid)
+        await close_async(owner, "no-live-season", sid)
         return "closed"
     if rec["steps"][HOUSE_HOLD]["status"] != "done":
         from src import orwell_cast_authoring as ca
         if not await ca.house_entry_gate_active(owner):
-            mark_hold(owner, False, "gate-off-on-resume")
+            await mark_hold_async(owner, False, "gate-off-on-resume")
             logger.info("[season-checklist] %s: house-entry gate is off at startup; hold recorded released", _key(owner))
         else:
             # The marker is in-process, so it is gone. Hold provisionally at once (no started-game window), then RE-EVALUATE the
             # cast: ready releases now, otherwise the watch releases the moment the cast lands and then runs the owed steps.
-            ca.begin_house_entry_hold(owner, {"resumed": True})
+            await ca.begin_house_entry_hold_async(owner, {"resumed": True})
             ready = await ca.await_house_ready(owner, timeout=0)
             if ready.get("ready"):
-                ca.clear_house_entry_gate_block(owner)
+                await ca.clear_house_entry_gate_block_async(owner)
             else:
-                ca.record_house_entry_gate_block(owner, ready)
+                await ca.record_house_entry_gate_block_async(owner, ready)
                 if ca.kickoff_house_ready_watch(owner, on_ready=lambda: kick_owed_steps(owner)) or ca.house_ready_watch_active(owner):
                     return "holding"
-                ca.clear_house_entry_gate_block(owner)  # could not arm a watch: never leave an unwatched hold behind
-                mark_hold(owner, False, "no-watch-on-resume")
+                await ca.clear_house_entry_gate_block_async(owner)  # could not arm a watch: never leave an unwatched hold behind
+                await mark_hold_async(owner, False, "no-watch-on-resume")
     kicked = kick_owed_steps(owner)
     return "resumed:" + ",".join(kicked) if kicked else "complete"
 
@@ -576,6 +591,29 @@ def release_hold(owner: Optional[str], reason: str = "admin-release") -> dict:
     """ORW-971: release a held season by hand. Refuses (``released`` False) when no hold is active for `owner`. Otherwise: stop the armed
     watch (so the deferred kicks cannot run a second time), record the hold released with `reason` on the checklist, clear the marker, start the
     post-start steps the hold deferred (`kick_owed_steps`), and tell open pages. Returns ``{released, owner, kicked}``."""
+    refused = _release_prelude(owner)
+    if refused is not None:
+        return refused
+    from src import orwell_cast_authoring as ca
+    mark_hold(owner, False, reason)  # first, so the checklist keeps this reason (the marker clear below records a bare release)
+    ca.clear_house_entry_gate_block(owner)
+    return _release_postlude(owner, reason)
+
+
+async def release_hold_async(owner: Optional[str], reason: str = "admin-release") -> dict:
+    """ORW-1461: `release_hold` for async callers: the same steps in the same order (checklist release first, then the marker clear),
+    with the two checklist writes off the event loop and finished before the kicks start."""
+    refused = _release_prelude(owner)
+    if refused is not None:
+        return refused
+    from src import orwell_cast_authoring as ca
+    await mark_hold_async(owner, False, reason)  # first, so the checklist keeps this reason (the marker clear below records a bare release)
+    await ca.clear_house_entry_gate_block_async(owner)
+    return _release_postlude(owner, reason)
+
+
+def _release_prelude(owner: Optional[str]) -> Optional[dict]:
+    """The refusal (no hold active), or None after stopping the armed watch."""
     from src import orwell_cast_authoring as ca
     if ca.house_entry_gate_status(owner) is None:
         return {"released": False, "owner": _key(owner), "reason": "no-hold-active", "kicked": []}
@@ -585,8 +623,10 @@ def release_hold(owner: Optional[str], reason: str = "admin-release") -> dict:
             w.cancel()
     except Exception as e:  # failsoft-ok: a watch that cannot be stopped only repeats idempotent kicks
         logger.warning("[season-checklist] could not stop the house-ready watch for %s: %s", _key(owner), e)
-    mark_hold(owner, False, reason)  # first, so the checklist keeps this reason (the marker clear below records a bare release)
-    ca.clear_house_entry_gate_block(owner)
+    return None
+
+
+def _release_postlude(owner: Optional[str], reason: str) -> dict:
     kicked = kick_owed_steps(owner)
     if get_record(owner) is None:  # a season with no record (it began before ORW-970): nothing says what is owed, so start all three, as the watch's own release does
         for step in POST_START_STEPS:
