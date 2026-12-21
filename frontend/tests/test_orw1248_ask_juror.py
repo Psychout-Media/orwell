@@ -32,7 +32,6 @@ def test_orw1782_backing_is_voiced_even_when_nothing_else_is_told():
 
 def test_orw1782_tool_description_names_backing():
     # A direct askJuror call hands back `backing`: the description tells the narrator to voice it, never to deflect over it.
-    import inspect
-    from src import tool_schemas
-    src = inspect.getsource(tool_schemas)
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src" / "tool_schemas.py").read_text(encoding="utf-8")
     assert "Returns {told, bearing, content, backing?}" in src and "if told is false and there is no backing, play the deflection" in src
