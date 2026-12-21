@@ -74,7 +74,13 @@ export interface NotorietyConstants {
     juryRespect: number;
     /** 0208 B2: the house's heard record of the player's broken word (mean share of standing lost across the cast, 0..1) -> treachery. Zero when absent. */
     brokenWord: number;
+    /** ORW-57: each counted meeting the player called -> competitor (calling the house together reads as playing hard). */
+    meetingCalled: number;
   };
+  /** ORW-57: the house meetings the player called this season (an accusation or a plea): each reads as playing hard -> competitor, counted up to this cap so a habit is a reputation, never a runaway. */
+  meetingsCounted: number;
+  /** ORW-57: the count of meetings called at or above which the returning player is known for calling the house together. */
+  meetingKnownAt: number;
 }
 
 export const NOTORIETY: NotorietyConstants = {
@@ -93,5 +99,8 @@ export const NOTORIETY: NotorietyConstants = {
     treacheryBeat: 0.34,
     juryRespect: 0.5,
     brokenWord: 1.2,
+    meetingCalled: 0.08,
   },
+  meetingsCounted: 3,
+  meetingKnownAt: 2,
 };
