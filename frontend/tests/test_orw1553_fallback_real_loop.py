@@ -38,12 +38,20 @@ def test_after_a_failed_reading_the_storytellers_move_is_committed(stack_rd):  #
     STUB.script.clear()
     STUB.forced_script.clear()
     STUB.reading_script.clear()  # no scripted reading: the call comes back with no proposals, a fallback
-    STUB.script.append({"tool_calls": [{"name": "moveTo", "args": {"room": room}}]})
-    STUB.script.append({"deltas": ["You are there."], "delay": 0})
+    said = "Off I wander."
+    # Both scripted replies are bound to this turn's own text (the stub's ORW-1697 `match`): a background call that streams with tools (a beat, a
+    # lifecycle call started by the new game) can no longer take the move and leave the turn without it.
+    STUB.script.append({"tool_calls": [{"name": "moveTo", "args": {"room": room}}], "match": said})
+    STUB.script.append({"deltas": ["You are there."], "delay": 0, "match": said})
     before = len(STUB.requests)
-    res = ws_turn(stack_rd["fe"], sid, "Off I wander.", timeout=120, client_msg_id="rd1553-0", headers=stack_rd["auth"])
+    res = ws_turn(stack_rd["fe"], sid, said, timeout=120, client_msg_id="rd1553-0", headers=stack_rd["auth"])
     assert res["done"] and res["saved"], res
     assert "[reading] outcome=fallback" in pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace"), "the reading must really have failed"
-    offered = [json.dumps(q.get("tools") or []) for q in STUB.requests[before:] if q.get("stream")]
+    # The storyteller's request is the first streamed one that holds this turn's text and offers tools; background calls the new game started
+    # (cast authoring, warm-ups) stream too, with no tools, and may come first (main 12-20 21:58Z: three of them did).
+    def is_turn(q):
+        return q.get("stream") and q.get("tools") and said in json.dumps(q.get("messages") or [], ensure_ascii=False) and not any(
+            (t.get("function") or {}).get("name") == "readPlayerMessage" for t in q.get("tools") or [])
+    offered = [json.dumps(q.get("tools")) for q in STUB.requests[before:] if is_turn(q)]
     assert offered and '"moveTo"' in offered[0], "the storyteller was not offered moveTo after a failed reading"
     assert _engine(stack_rd, "whereabouts").get("room") == room
