@@ -56,7 +56,7 @@ def test_the_corpus_block_is_labelled_roles_only_with_calls_pleas_and_near_misse
     pleas = [r for r in rows if r["meeting"] == {}]
     nulls = [r for r in rows if r["meeting"] is None]
     assert len(calls) >= 10 and len(pleas) >= 5 and len(nulls) >= 15
-    assert {r["meeting"]["claim"] for r in calls} == set(rc.MEETING_CLAIM_KINDS)
+    assert {r["meeting"]["claim"] for r in calls if "claim" in r["meeting"]} == set(rc.MEETING_CLAIM_KINDS)
     assert "Role " in json.dumps(rows)
 
 
@@ -88,3 +88,25 @@ def test_a_wrong_accused_or_claim_is_a_wrong_commit_and_a_missed_call_is_not():
     props[i] = _read_as_labelled({"meeting": None})
     sc = corpus.meeting_score_rows(rows, props)
     assert sc["wrongCommits"] == 0 and sc["missed"] == [i]
+
+
+def test_a_table_call_keeps_the_houseguest_and_drops_everything_else():
+    """ORW-57: a secret laid on the table is typed ({table, accused}); the engine picks the fact. A guess, an unknown id, or a claim beside it is no table."""
+    got = rc.validate(_raw(_mc(meeting={"table": True, "accused": "npc:2"})), roster=ROSTER, rooms=[])
+    assert got[0]["kind"] == "meeting-call" and got[0]["meeting"] == {"table": True, "accused": "npc:2"}
+    for bad in ({"table": True}, {"table": True, "accused": "npc:9"}, {"table": True, "accused": "npc:2", "claim": "going-after"}, {"table": "yes", "accused": "npc:2"}):
+        assert rc.validate(_raw(_mc(meeting=bad)), roster=ROSTER, rooms=[])[0]["meeting"] == {}
+    unsure = rc.validate(_raw(_mc(sure=False, meeting={"table": True, "accused": "npc:2"})), roster=ROSTER, rooms=[])
+    assert unsure[0]["kind"] == "talk" and "meeting" not in unsure[0]
+
+
+def test_the_schema_offers_table_and_only_accused_is_required():
+    m = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]["properties"]["meeting"]
+    assert "table" in m["properties"] and m["required"] == ["accused"]
+
+
+def test_the_corpus_has_table_rows_and_near_misses_for_them():
+    rows = corpus.meeting_rows()
+    tables = [r for r in rows if r["meeting"] and r["meeting"].get("table")]
+    assert len(tables) >= 5
+    assert any(r["meeting"] is None and "secret" in r["text"].lower() or "know" in r["text"].lower() for r in rows if r["meeting"] is None)
