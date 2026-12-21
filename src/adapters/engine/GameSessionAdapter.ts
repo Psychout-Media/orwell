@@ -449,6 +449,7 @@ import type { SurfacedTie } from "../../engine/seededTieSurfacing";
 import { overhearTieReveal } from "../../engine/tieReveal";
 import { HEARD_TONES, SOUND, TONE_BRIEF, isHeardTone, overheardGist, validSoundLine, type HeardScene, type SoundBank } from "../../engine/overheardSound";
 import { heardTone } from "../../engine/houseLife";
+import { earshotItems, type EarshotCue } from "../../engine/earshot";
 import type { TieRevealEvent } from "../../engine/tieReveal";
 import { TIE_REVEAL } from "../../engine/tieRevealConstants";
 import { isMateriallyDistorted, GOSSIP_CONSEQUENCE } from "../../engine/beliefReliability";
@@ -1624,6 +1625,8 @@ export class GameSessionAdapter implements GameSession {
   /** S3 (TC-2.5): the latest engine moves with their reason category and public cue (memory-only, bounded; recorded only while a world-first message is open, so a game without the setting keeps no log). */
   private roomEvents: RoomEvent[] = [];
   /** ORW-1273 (TC-0.14): who was awake and who asleep in the player's room at the last world block, and what changed since the one before. Narration only, never saved: after a restart one change goes unsaid. */
+  /** ORW-1320: what the player could hear next door from the latest off-screen tick (a room and a tone word, nothing else). Transient: replaced each tick, never saved. */
+  private earshotCues: EarshotCue[] = [];
   private roomSleep?: { msg: string; room: Room; awake: string[]; asleep: string[]; woke: string[]; fell: string[] };
   private roomEventsRefused = 0;
   /** ORW-1282: this game day's move counts and the last finished day's (saved with the world-first counters). */
@@ -27528,6 +27531,10 @@ export class GameSessionAdapter implements GameSession {
         return { roomName: roomRef(n.room as Room, this.live?.houseTheme), people: people.map((p) => ({ name: p.name })), ...(moved.length ? { moved } : {}) };
       }),
       ...(view.beds ? { beds: view.beds } : {}),
+      ...((): { earshot?: string[] } => { // ORW-1320: the tick's next-door activity, only while the player is still next door to it
+        const items = earshotItems(this.earshotCues.filter((c) => c.room !== room && areAdjacent(room, c.room)), (r) => roomRef(r, this.live?.houseTheme));
+        return items.length ? { earshot: items } : {};
+      })(),
       ...((): { pairs?: Array<{ a: string; b: string; word: string }> } => { // ORW-1492: a public footing word for a pair here, from the HOH and the block only
         const ps = pairFooting(facts.here, { ...(this.live?.hoh ? { hoh: this.live.hoh as string } : {}), ...(this.live?.nominees ? { nominees: this.live.nominees as readonly string[] } : {}), alliances: this.alliances.forMember(PLAYER).map((al) => [...al.members] as string[]) });
         return ps.length ? { pairs: ps.map((p) => ({ a: named(p.a), b: named(p.b), word: p.word })) } : {};
@@ -28690,6 +28697,26 @@ export class GameSessionAdapter implements GameSession {
   overheardSound(e: HeardScene & { id: string }): string | undefined {
     const lines = this.soundBank[heardTone(e)];
     return lines?.[hashSeed(`${this.gameSeed ?? ""}:overheard-sound:${e.id}`) % lines.length];
+  }
+
+  /**
+   * ORW-1320: the off-screen tick's scenes the player could hear from where they stand, as cues (room + tone word); replaces the last tick's. The room is where the two are in the PLAYER-FACING positions (never the
+   * calibration base the society reads, which can differ), both awake and together, in a room next door; a scene the player was part of is never one. No rng, nothing persisted.
+   */
+  noteEarshotFromTick(scenes: ReadonlyArray<{ initiator: EntityId; partner: EntityId; scene: HeardScene & { id: string } }>): void {
+    const mine = this.house ? this.presence?.get(this.house.player.id) : undefined;
+    const awake = this.awakeNow();
+    const out: EarshotCue[] = [];
+    if (mine !== undefined) {
+      for (const s of scenes) {
+        const at = this.presence?.get(s.initiator);
+        if (at === undefined || at === mine || this.presence?.get(s.partner) !== at || !areAdjacent(mine, at)) continue;
+        if (awake && (!awake.has(s.initiator) || !awake.has(s.partner))) continue;
+        if ((s.scene.witnessSet ?? []).includes(PLAYER)) continue;
+        out.push({ room: at, tone: heardTone(s.scene) });
+      }
+    }
+    this.earshotCues = out;
   }
 
   /** ORW-1656: an overheard fact was kept for a houseguest with its `heardAbout` tag (counted for the what-fired report only). */
