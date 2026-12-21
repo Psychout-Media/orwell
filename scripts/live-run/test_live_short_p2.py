@@ -75,6 +75,11 @@ def test_an_early_line_that_makes_a_toast_still_fails_p2c_even_among_chatter():
     assert not by_id(ls.toast_findings(t))["P2c-no-early-toast"][1]
 
 
+def test_a_casual_cheers_is_not_a_toast():
+    t = good(); t[0]["text"] = say(A, B) + "\nGUGuest Delta — Cheers, thanks for the seat."
+    assert by_id(ls.toast_findings(t))["P2c-no-early-toast"][1]
+
+
 def test_details_carry_no_name_or_reply_text():
     t = good(); t[0]["text"] = say(A, B, D); t[3]["text"] = say(A, C)
     for _, _, detail, _ in ls.toast_findings(t):

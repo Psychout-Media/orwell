@@ -82,8 +82,6 @@ class _GuardShell:
     fails at any length, but "the feed glitched" is also the narrator's own in-character line (the prompt tells it to say so when an outcome tool fails), so that phrase fails only
     when the reply is short (a shell, not a scene)."""
 
-    pattern = _SHELL_WHOLE_RE.pattern + "|" + _SHELL_SOFT_RE.pattern
-
     def search(self, text):
         text = text or ""
         m = _SHELL_WHOLE_RE.search(text)
@@ -456,7 +454,7 @@ def toast_fields(ent):
 
 
 # ORW-1573 (P2c): a line is a TOAST only when it makes one. Everyone is already in the room when the circle opens, so mingling and reacting to another's toast is not an early release.
-TOAST_CUE_RE = re.compile(r"\btoasts?\b|\btoasting\b|\bcheers\b|\bclink|raise\w* (?:my|our|a|the|your|this|that) (?:glass|champagne|flute|cup)", re.I)
+TOAST_CUE_RE = re.compile(r"\btoasts?\b|\btoasting\b|\bclink(?:s|ed|ing)? (?:glass|glasses|flutes?|cups?)|\bcheers\W+(?:everyone|everybody|to\b|y.all|all\b)|raise\w* (?:my|our|a|the|your|this|that) (?:glass|champagne|flute|cup)", re.I)
 
 
 def toast_voiced(text):
@@ -499,7 +497,7 @@ def toast_findings(turns):
     msg = ([f"the player's slot went backwards at turn {back}"] if back else []) + ([f"{len(both)} reply(ies) voiced toasts on both sides of the player's slot (first at turn {both[0]})"] if both else [])
     out.append(("P2b-players-slot", not msg, "; ".join(msg) if msg else f"the player's slot never went backwards and no reply spans both sides ({len(seen)} slot reads)", "fail"))
     early = [t["label"] for t in toast if any(m in first and first[m] > cur_at[t["label"]] for m in toast_voiced(t.get("text") or ""))]
-    out.append(("P2c-no-early-toast", not early, f"{len(early)} reply(ies) voiced a houseguest before the batch that releases them (first at turn {early[0]})" if early else "nobody was voiced before their release", "fail"))
+    out.append(("P2c-no-early-toast", not early, f"{len(early)} reply(ies) made a toast before the batch that releases that houseguest (tagged speaker lines only; untagged narration is not read) (first at turn {early[0]})" if early else "nobody was voiced before their release", "fail"))
     return out
 
 
@@ -1223,7 +1221,7 @@ def score(turns, checks, check, turn_limit):
         if not is_card and t.get("finalized") is False and t["settled"]: check(f"T1c-finalized[{lab}]", False, "the reply arrived but its bubble never got its footer (copy / retry actions): an unfinalized live holder", "warn")
         short_ok = lab.startswith("early-ask") or is_reveal_beat(t)  # a one-line deflection of an out-of-schedule request is legitimate; still reported
         shell = SHELL_RE.search(t["text"])
-        if not is_card: check(f"T2-real-scene[{lab}]", not shell and (len(t["text"]) >= 200 or short_ok), f"{len(t['text'])} chars" + (" (guard shell text)" if shell else ""))
+        if not is_card: check(f"T2-real-scene[{lab}]", not shell and (len(t["text"].strip()) >= 200 or short_ok), f"{len(t['text'])} chars" + (" (guard shell text)" if shell else ""))
         if not is_card and short_ok and len(t["text"]) < 200 and not is_reveal_beat(t): check(f"T2b-thin-reply[{lab}]", False, f"only {len(t['text'])} chars for a player request - a thin answer, not a scene", "warn")
         if not is_card and lab in hashed: check(f"T2b-repeat-reply[{lab}]", lab not in again, f"the reply is the same as the one on turn {again[lab]}" if lab in again else "a reply of its own")  # ORW-1765
         m = LEAK_RE.search(t["text"]); check(f"T3-no-machinery[{lab}]", not m, f"leak: {m.group(0)!r}" if m else "clean")
