@@ -50,7 +50,7 @@ import { GRUDGES, REPAIR, combineSalience, easeGrudge, easedShareOf, freshness a
 import { breakDivisor, feelingKeep, feelsGuilt, guiltKey, guiltScale, markFeeling } from "../../engine/bondFeelings";
 import { HEART, heartAgainstGame, keepAfterHeart, romancePairKey, sentimentOf, shakenKey, type HeartOutcome } from "../../engine/heartAgainstGame";
 import { npcDrawnToPlayer, playerInShowmanceWith } from "../../engine/playerShowmance";
-import { coldWelcome } from "../../engine/coldWelcome";
+import { COLD_WELCOME, coldWelcome } from "../../engine/coldWelcome";
 import { chooseTellReaction, addExploit, decayExploit, TELL_REACTION, moodVetoTerm, moodApproachTerm, moodDealTerm, moodUnsteady } from "../../engine/tellReactions";
 import type { VoiceProfile } from "../../domain/voiceProfile";
 import { NO_NPC_PATHWAY, beatForMoment, producerPrompt, playerDiaryStrategy } from "../../engine/diaryRoom";
@@ -8762,22 +8762,27 @@ export class GameSessionAdapter implements GameSession {
   setBondRecordEnabled(on: boolean): void { this.bondRecordEnabled = on; }
   /** ORW-605 (played games only): one scene weighs differently for each holder: their own warmth-proneness, the pair's history, the house's bonding lean, a keyed seeded jitter per holder and other, a steady quirk not a per-scene roll (no shared rng). */
   private bondSceneScale(store: BondStore): ((holder: EntityId, other: EntityId, kind: SceneFold) => number) | undefined {
-    const live = this.live;
-    if (live?.playedGame !== true) return undefined;
-    const rates = this.bondRatesEnabled, cold = this.coldWelcomeEnabled;
-    if (!rates && !cold) return undefined;
+    if (this.live?.playedGame !== true || !this.bondRatesEnabled) return undefined;
     const jitterSeed = hashSeed(`bond-scene:${this.gameSeed ?? ""}`);
+    return (holder, other, kind) => sceneScale(kind === "conflict" ? "souring" : "warming", {
+      lean: this.warmLeanOf(holder, other), pair: { history: bondOf(store, holder, other).history }, dial: this.cultureMult("bonding"), jitter: agendaRoll(jitterSeed, holder, `bond-scene:${other}`),
+    });
+  }
+  /**
+   * ORW-1780: a fresh grievance turns a welcome cold. The share of the warmth a principal takes from a warming scene: the ONE grievance (ORW-607) and the holder's nature; exactly 1 with
+   * none. The grievance is read as the record and the book stand when this fold runs: a wrong recorded in the same fold batch (a deal break, a book row) counts from the next fold on.
+   * Played games only; the player is never a holder; a conflict scene is untouched.
+   */
+  private coldWelcomeShare(store: BondStore): ((holder: EntityId, other: EntityId, kind: SceneFold) => number) | undefined {
+    const live = this.live;
+    if (live?.playedGame !== true || !this.coldWelcomeEnabled) return undefined;
     return (holder, other, kind) => {
-      const base = rates ? sceneScale(kind === "conflict" ? "souring" : "warming", {
-        lean: this.warmLeanOf(holder, other), pair: { history: bondOf(store, holder, other).history }, dial: this.cultureMult("bonding"), jitter: agendaRoll(jitterSeed, holder, `bond-scene:${other}`),
-      }) : 1;
-      if (!cold || kind === "conflict" || holder === PLAYER) return base;
-      // ORW-1780: a fresh grievance turns a welcome cold. The ONE grievance (ORW-607, as the record stands at this scene) and the holder's nature; exactly 1 with none.
+      if (kind === "conflict" || holder === PLAYER) return 1;
       const grievance = recordGrievance(bondOf(store, holder, other), this.grudgesOn() ? this.bookWrongOf(holder, other) : undefined);
-      if (!(grievance > 0)) return base;
+      if (!(grievance >= COLD_WELCOME.minGrievance)) return 1;
       const share = coldWelcome(grievance, this.grudgeKeeper(holder, other));
       if (share < 1) { const c = (live.coldWelcome ??= { scenes: 0, toPlayer: 0 }); c.scenes++; if (other === PLAYER) c.toPlayer++; }
-      return base * share;
+      return share;
     };
   }
   /** ORW-1780 (Ryne 12-08, top-10 idea 6): a fresh grudge or betrayal turns a welcome cold (`ORWELL_COLD_WELCOME`, default ON; `=0` = byte-identical). Played games only. */
@@ -8793,19 +8798,21 @@ export class GameSessionAdapter implements GameSession {
     if (!this.bondRecordEnabled || !live || !this.house) return;
     const store = (live.bonds ??= {});
     const scaled = (_eventId: string): ((holder: EntityId, other: EntityId, kind: SceneFold) => number) | undefined => this.bondSceneScale(store);
+    const warmFor = this.coldWelcomeShare(store); // ORW-1780
+    const warm = warmFor ? { warmFor } : {};
     const events = this.record?.events() ?? [];
     for (let i = live.bondsCursor ?? 0; i < events.length; i++) {
       const e = events[i]!;
       if (live.playedGame === true && e.type === "conversation" && e.interactionKind !== undefined && SCENE_FOLDS.has(e.interactionKind) && e.witnessSet.includes(PLAYER)) {
         // ORW-609 (played games only): a recorded scene the player is in folds as the kind it was filed under, with the REAL actor: the player (to the first houseguest named) or the houseguest who acted (to the player); the rest only watched.
         const { actor, recipient, bystanders } = recordedSceneRoles(e.initiator, e.witnessSet);
-        if (recipient !== undefined) foldScene(store, e.interactionKind as SceneFold, [actor, recipient], { initiator: actor, bystanders, ...(scaled(e.id) ? { scaleFor: scaled(e.id)! } : {}) });
+        if (recipient !== undefined) foldScene(store, e.interactionKind as SceneFold, [actor, recipient], { initiator: actor, bystanders, ...(scaled(e.id) ? { scaleFor: scaled(e.id)! } : {}), ...warm });
         continue;
       }
       if (!SCENE_FOLDS.has(e.type) || e.witnessSet.length < 2) continue;
       if (live.playedGame === true) { // ORW-598 (played games only): the scene's principals fold the pair (who started it matters); watchers only their own view
         const { principals, bystanders } = sceneRoles(e.initiator, e.witnessSet, !!e.houseLife);
-        if (principals.length >= 2) foldScene(store, e.type as SceneFold, principals, { ...(principals.includes(e.initiator) ? { initiator: e.initiator } : {}), bystanders, ...(scaled(e.id) ? { scaleFor: scaled(e.id)! } : {}) });
+        if (principals.length >= 2) foldScene(store, e.type as SceneFold, principals, { ...(principals.includes(e.initiator) ? { initiator: e.initiator } : {}), bystanders, ...(scaled(e.id) ? { scaleFor: scaled(e.id)! } : {}), ...warm });
         continue;
       }
       if (!e.houseLife && e.witnessSet.length > 4) continue; // a whole-house moment is not a pair's scene
@@ -23428,7 +23435,8 @@ export class GameSessionAdapter implements GameSession {
     if (!this.bondRecordEnabled || !this.live) return;
     const store = (this.live.bonds ??= {});
     const scaleFor = this.bondSceneScale(store);
-    foldScene(store, type, [a, b], scaleFor ? { scaleFor } : {});
+    const warmFor = this.coldWelcomeShare(store); // ORW-1780
+    foldScene(store, type, [a, b], { ...(scaleFor ? { scaleFor } : {}), ...(warmFor ? { warmFor } : {}) });
   }
 
   /**
