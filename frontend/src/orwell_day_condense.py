@@ -42,8 +42,7 @@ WEEK_TRIGGER_TOTAL = 14
 _MAX_ROW_CHARS = 2500
 _MAX_INPUT_CHARS = 14000
 FLOOR_FULL_DAYS = 14        # ORW-1778: the newest closed days with no authored text keep the full engine floor
-FLOOR_OLD_EVENTS = 2        # ORW-1778: older floor-only days share one line with at most this many events
-FLOOR_OLD_THEMES = 2        # and this many themes
+FLOOR_OLD_THEMES = 2        # ORW-1778: older floor-only days share one line per week bucket with at most this many themes; every event stays
 STORY_HEADER = "[Story so far]"
 YESTERDAY_HEADER = "Engine record of yesterday"
 
@@ -148,13 +147,10 @@ def _old_floor_line(old: list) -> str:
         for t in (str(x) for x in (e.get("themes") or []) if str(x).strip()):
             counts[t] = counts.get(t, 0) + 1
     themes = [t for t, _ in sorted(counts.items(), key=lambda kv: -kv[1])][:FLOOR_OLD_THEMES]
-    events: list = []
-    for e in sorted(old, key=lambda x: -x["day"]):
-        events += [str(x) for x in reversed(e.get("events") or []) if str(x).strip()]
-        if len(events) >= FLOOR_OLD_EVENTS:
-            break
+    # Coordinator ruling: every event stays (closed-set events are few per week and cannot be told from the rest cheaply).
+    events = [str(x) for e in sorted(old, key=lambda x: x["day"]) for x in (e.get("events") or []) if str(x).strip()]
     head = f" ({', '.join(themes)})" if themes else ""
-    tail = "; ".join(reversed(events[:FLOOR_OLD_EVENTS])) if events else "quiet days."
+    tail = "; ".join(events) if events else "quiet days."
     return f"- Days {_day_ranges([e['day'] for e in old])} (engine record, shortened){head}: {tail}"
 
 

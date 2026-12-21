@@ -512,8 +512,9 @@ def test_recent_floor_days_keep_the_full_floor_and_old_ones_are_bounded():
     assert "ev17.4" in story and "th17.3" in story
     old = [x for x in story.splitlines() if x.startswith("- Days ")]
     assert [x.split(" (")[0] for x in old] == ["- Days 1-7", "- Days 8-14", "- Days 15-16"]
-    assert all(x.count("ev") <= dc.FLOOR_OLD_EVENTS and x.count("th") <= dc.FLOOR_OLD_THEMES for x in old)
-    assert "ev16.4" in old[-1] and "ev1.0" not in story       # the latest events of a bucket speak
+    assert all(x.split(" (")[1].split("):")[0].count("th") <= dc.FLOOR_OLD_THEMES for x in old)
+    for d in range(1, 17):                                    # every event of every old day is still there
+        assert all(f"ev{d}.{i}" in story for i in range(5))
     assert len(story) < len("\n".join(f"- Day {d}: {dc._entry_text(e)}" for d, e in enumerate(ledger, 1)))
 
 
