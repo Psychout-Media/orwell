@@ -923,6 +923,17 @@ def peek_counters(user: str | None) -> dict[str, int]:
         return {}
 
 
+#: ORW-1310: the counter names a scene record leaves behind when it was NOT written by the narrator's own recordInteraction call: plan-commit (its tool event also lands) and the reading's
+#: record-other commit (one-shot flag, no tool event). The overseer's shadow count reads them so a scene any path recorded is never counted as a lever the turn failed to handle.
+SCENE_RECORD_COUNTERS = ("plan-commit:recordInteraction", "reading-commit:record-other")
+
+
+def scene_recorded_this_turn(user: str | None) -> bool:
+    """ORW-1310: True when plan-commit or the reading already recorded this turn's scene (read without draining). Never raises."""
+    c = peek_counters(user)
+    return any(c.get(k, 0) > 0 for k in SCENE_RECORD_COUNTERS)
+
+
 #: ORW-1299: the after-the-reply extractors of closed facts that the card retires, by the name each counts under when it commits (`claim-commit:<tool>` besides).
 POST_REPLY_EXTRACTORS = frozenset({"auto-move-player", "auto-record-deal", "auto-record-deal-renewal", "auto-answer-deal-offer", "auto-alliance", "auto-talk-alone",
                                    "auto-confide", "auto-expose-secret", "auto-trade-secret", "auto-record-promise"})
