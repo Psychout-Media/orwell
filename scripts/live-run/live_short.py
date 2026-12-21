@@ -200,9 +200,16 @@ def cast_last_line(state=None):
     return json.dumps(state["last"], sort_keys=True, default=str) if state.get("last") else ""
 
 
+ALLY_TURNS_PER_WEEK = 2   # ORW-1767 step 2: real chat turns toward an ally, each week the kit player is still in the game
+ALLY_TURN_FLOOR = 12      # no ally chat once this few chat turns are left under --max-turns (the beats still to play need them)
+ALLY_SPEND_FRAC = 0.7     # ... or once this share of --max-spend is used
+ALLY_LINES = ["I find {name} and talk quietly about how this week is going and whether we are still on the same side.", "I ask {name} who they are worried about this week and tell them I have their back."]
+
+
 class Engine:
     def __init__(self, base, token):
         self.foes, self.friends, self._seen = {}, {}, set()  # ORW-1767: who has targeted / saved the player, read only from the player's own game state
+        self.ally_chat, self.turns_left, self.spend_frac, self._chatted = None, None, None, {}  # ORW-1767 step 2: set by main (a recorded chat turn, the turn budget left, the spend share used); unset = no ally chats
         self.jumps = 0  # runner-made clock moves (night sleeps, tick-to-due, entrance advances) since the last turn was recorded
         self.base, self.h = base, {"content-type": "application/json", "authorization": f"Bearer {token}"}
 
@@ -286,6 +293,24 @@ class Engine:
         # Separate weights, never a subtraction: a saver never ranks below an unknown, and someone who both targeted and saved the player ranks by their foe count.
         return sorted(ids, key=lambda i: (-self.foes.get(i, 0), self.friends.get(i, 0) > 0, self.friends.get(i, 0)))
 
+    def chat_allies(self, st):
+        """ORW-1767 step 2 (kit player): a few real chat turns a week toward the houseguest who saved the player (the most saves, then the lowest id), so the player keeps an ally close.
+        Deterministic and bounded: at most ALLY_TURNS_PER_WEEK a week, only when the player is active and free (no open decision), and none once the turn budget is down to
+        ALLY_TURN_FLOOR (the beats still to play need it) or the spend is past ALLY_SPEND_FRAC of the cap. The name is read from the live game state, never fixed."""
+        if not self.ally_chat or not self.friends or st.get("pending"): return
+        wk, me = st.get("week"), (st.get("player") or {}).get("id")
+        if wk is None or not me or self._chatted.get(wk, 0) >= ALLY_TURNS_PER_WEEK: return
+        house = [h for h in (st.get("house") or []) if isinstance(h, dict)]
+        if any(h.get("id") == me and h.get("status") not in (None, "active") for h in house): return
+        ally = next((h for h in sorted((h for h in house if h.get("id") in self.friends and h.get("status") in (None, "active") and h.get("name")),
+                                       key=lambda h: (-self.friends[h["id"]], str(h["id"])))), None)
+        if not ally: return
+        while self._chatted.get(wk, 0) < ALLY_TURNS_PER_WEEK:
+            left, frac = (self.turns_left() if self.turns_left else None), (self.spend_frac() if self.spend_frac else 0)
+            if (left is not None and left <= ALLY_TURN_FLOOR) or frac >= ALLY_SPEND_FRAC: return
+            n = self._chatted.get(wk, 0); self._chatted[wk] = n + 1
+            self.ally_chat(f"ally-w{wk}-{n + 1}", ALLY_LINES[n % len(ALLY_LINES)].format(name=ally["name"]))
+
     def play_pendings_until(self, phase, tag, max_steps=40, stall_steps=None):
         """Drive the closed-set loop with the simplest legal answers until `phase` is reached (never past it).
 
@@ -309,6 +334,7 @@ class Engine:
                 return False
             self.walk["steps"] = i + 1
             self.note_standing(st)
+            self.chat_allies(st)
             a = self.call("advanceGame"); p = a.get("pending")
             if p:
                 k, o = p.get("kind"), [x.get("id") for x in (p.get("options") or [])]
@@ -747,6 +773,8 @@ def main():
     import live_compare
     budget = live_compare.Budget(a.max_spend, a.max_turns, lambda: json.load(open(f"{a.run_dir}/spend.json")).get("usd_estimate") or 0)
     beats_played = []
+    eng.turns_left = lambda: (a.max_turns - budget.turns) if a.max_turns is not None else None   # ORW-1767 step 2
+    eng.spend_frac = lambda: (budget.spent() / a.max_spend) if a.max_spend else 0
 
     def play(label, text, expect_phase=None):
         budget.check()   # ORW-109: BEFORE the model-costing send: at the cap the run stops cleanly (BudgetExceeded -> a CAPPED report)
@@ -793,6 +821,7 @@ def main():
             page = b.new_context(viewport={"width": 1440, "height": 900}).new_page()
             page.goto(a.fe + "/", wait_until="load", timeout=60000); page.wait_for_timeout(6000)
             chat = Chat(page, a.fe)
+            eng.ally_chat = lambda label, text: play(label, text)  # ORW-1767 step 2: a recorded chat turn like any other (budget-checked, scored)
             chat.sample_cast = True   # sampled through the casting turns and the premiere mingle (the move-in wait)
             try:
                 for i, line in enumerate(CAST_LINES): play(f"cast-{i + 1}", line)

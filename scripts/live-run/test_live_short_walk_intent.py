@@ -98,3 +98,47 @@ def test_veto_saving_the_player_inside_the_last_advance_is_recorded():
     e.call = call
     e.play_pendings_until("veto-competition", "t", max_steps=5)
     assert e.friends == {"v": 1}
+
+
+def _ally_state(week=2, status="active", pending=None):
+    return {"week": week, "phase": "x", "pending": pending, "player": {"id": "me"},
+            "house": [{"id": "me", "name": "P", "status": "active"}, {"id": "a1", "name": "Ally One", "status": status}, {"id": "a2", "name": "Ally Two", "status": "active"}]}
+
+
+def _ally_eng(left=40, frac=0.0, friends=None):
+    e = Eng(None); e.friends = {"a1": 1, "a2": 2} if friends is None else friends
+    e.sent_chat = []; e.ally_chat = lambda label, text: e.sent_chat.append((label, text))
+    e.turns_left, e.spend_frac = (lambda: left), (lambda: frac)
+    return e
+
+
+def test_ally_chat_is_two_turns_a_week_toward_the_player_who_saved_them_most():
+    e = _ally_eng(); st = _ally_state()
+    e.chat_allies(st); e.chat_allies(st)
+    assert [l for l, _ in e.sent_chat] == ["ally-w2-1", "ally-w2-2"] and all("Ally Two" in t for _, t in e.sent_chat)
+    e.chat_allies(_ally_state(week=3)); assert len(e.sent_chat) == 4
+
+
+def test_ally_chat_is_skipped_without_a_friend_a_hook_budget_or_a_free_active_player():
+    for e, st in ((_ally_eng(friends={}), _ally_state()), (_ally_eng(left=12), _ally_state()), (_ally_eng(frac=0.7), _ally_state()),
+                  (_ally_eng(friends={"a1": 1}), _ally_state(status="evicted")), (_ally_eng(), _ally_state(pending={"kind": "x"}))):
+        e.chat_allies(st); assert e.sent_chat == []
+    e = _ally_eng(); e.ally_chat = None; e.chat_allies(_ally_state())
+    e2 = _ally_eng(); st = _ally_state(); st["house"][0]["status"] = "evicted"; e2.chat_allies(st); assert e2.sent_chat == []
+
+
+def test_ally_chat_stops_when_the_turn_budget_runs_low_mid_week():
+    e = _ally_eng(); n = [14]
+    e.turns_left = lambda: n[0]
+    e.ally_chat = lambda label, text: (e.sent_chat.append(label), n.__setitem__(0, n[0] - 1))
+    e.chat_allies(_ally_state()); e.chat_allies(_ally_state()); assert len(e.sent_chat) == 2
+    e.chat_allies(_ally_state(week=3)); assert len(e.sent_chat) == 2  # 12 left = the floor
+
+
+def test_the_walk_chats_with_an_ally_before_advancing_each_new_week():
+    e = Eng(None); e.friends = {"a1": 1}; e.sent_chat = []
+    e.ally_chat = lambda label, text: e.sent_chat.append(label)
+    e.turns_left, e.spend_frac = (lambda: 40), (lambda: 0.0)
+    e.state = _ally_state(); e.state["phase"] = "hoh-competition"
+    e.play_pendings_until("veto-competition", "t", max_steps=5)
+    assert e.sent_chat == ["ally-w2-1", "ally-w2-2"]
