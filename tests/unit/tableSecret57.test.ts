@@ -62,6 +62,9 @@ describe("table: a held secret put on the table", () => {
     learn(two.sb, two.npcs[0]!, "fact:a"); learn(two.sb, two.npcs[0]!, "fact:b");
     table(two.s, two.npcs[0]!);
     expect(two.x.live.housePleas?.length ?? 0, "two facts fit: the player must name which").toBe(0);
+    expect(two.s.getMomentPrompt({}).systemPrompt, "the narrator is told why, so it improvises no meeting").toMatch(/HOUSE MEETING REFUSED.*more than one secret/);
+    const empty = season(); table(empty.s, empty.npcs[0]!);
+    expect(empty.s.getMomentPrompt({}).systemPrompt).toMatch(/HOUSE MEETING REFUSED.*holds no secret about that houseguest/);
 
     const dr = season();
     learn(dr.sb, dr.npcs[0]!, "fact:dr", "diary-room");
@@ -84,5 +87,14 @@ describe("table: a held secret put on the table", () => {
     table(s, subject);
     expect(sb.engine.knowledge.knownTo(away).length).toBe(before);
     expect(x.live.housePleas?.[0]?.attendees).not.toContain(away);
+  });
+  it("a secret nobody newly took in is not spent", () => {
+    const { sb, s, x, npcs } = season();
+    const subject = npcs[0]!;
+    learn(sb, subject, "fact:t6");
+    for (const id of npcs) if (id !== subject) sb.engine.knowledge.seedBelief(id, { content: "held fact fact:t6", factId: "fact:t6", subject, distortion: 0, confidence: 1 }, "witnessed");
+    table(s, subject);
+    expect(x.live.housePleas?.[0]?.tabledAbout).toBe(subject);
+    expect(x.secretUsedAs["fact:t6"]).toBeUndefined();
   });
 });

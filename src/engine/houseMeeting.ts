@@ -39,7 +39,7 @@ export function meetingWeekSpent(meetings: readonly { week: number }[], week: nu
   return meetings.filter((m) => m.week === week).length >= MEETING_PACE.perWeek;
 }
 /** Why a player's call was refused, in the world's terms (the narrator voices it; the engine writes no line for the player). */
-export type MeetingRefusal = "ceremony" | "asleep" | "nobody" | "spent";
+export type MeetingRefusal = "ceremony" | "asleep" | "nobody" | "spent" | "no-secret" | "which-secret";
 
 export const MEETING = {
   /** A belief this confident (about a grievance) is strong enough to call the house together over. ONE small function (`grievanceStrength`) so slice 2's `believedGrievance().strength` replaces it. */
