@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_ROWS = 60  # 30 exchanges; the setting ``history_window_rows`` overrides it, 0 = off
 DEFAULT_ROW_CHARS = 1200  # ORW-1491: an older narrator reply is sent at most this long; the setting ``history_row_chars`` overrides it, 0 = off
-KEEP_WHOLE_REPLIES = 2  # the newest two narrator replies are always sent whole (the style anchor, and what a repeat is judged against)
+KEEP_WHOLE_REPLIES = 4  # the newest four narrator replies (the last 8 rows) are always sent whole: the detail the narrator said a few turns ago, the style anchor, and what a repeat is judged against
 CUT_MARK = " […]"
 
 
@@ -64,7 +64,7 @@ def _cut_text(text: str, chars: int) -> str:
 
 def cap_old_reply_chars(messages: list, chars: int, keep_whole: int = KEEP_WHOLE_REPLIES) -> list:
     """ORW-1491: the narrator's own older replies are the bulk of the sent transcript (500-2400 chars each, ~25k of ~28k at the window's edge). Every assistant reply except the
-    newest ``keep_whole`` is cut to about ``chars``, at the last sentence end past 60% of the limit (else at the limit), and ends with a short mark. Only the sent copy changes (the
+    newest ``keep_whole`` (4, the last 8 rows) is cut to about ``chars``, at the last sentence end past 60% of the limit (else at the limit), and ends with a short mark. Only the sent copy changes (the
     rows are copied, never edited in place); protected rows, tool-call structure and non-text content are left alone. ``chars`` <= 0 turns it off. Fail-soft: any error returns the list unchanged."""
     try:
         chars = int(chars or 0)

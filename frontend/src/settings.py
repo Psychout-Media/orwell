@@ -394,7 +394,7 @@ DEFAULT_SETTINGS = {
     "context_tiering_enabled": True,
     # ORW-1491 - the newest N raw transcript rows (not counting system rows) sent to the narrator on a live-game turn; stored history is never touched. 0 = off (the 90-row ceiling alone).
     "history_window_rows": 60,
-    # ORW-1491 - an older narrator reply is sent to the narrator at most this many characters long (the newest two replies stay whole); stored history is never touched. 0 = off.
+    # ORW-1491 - an older narrator reply is sent to the narrator at most this many characters long (the newest four replies, the last 8 rows, stay whole); stored history is never touched. 0 = off.
     "history_row_chars": 1200,
     # ADR 0010 / feature 0069 slice C — an OpenRouter `provider` routing object sent on live-game
     # calls (https://openrouter.ai/docs/guides/routing/provider-selection). A free-form dict of the
