@@ -109,3 +109,8 @@ export function strongestLiveCause(log: readonly MoodCauseEntry[] | undefined, h
   }
   return best;
 }
+
+/** ORW-735: the identity of one logged cause (source, who it is about, the day it landed), the key a "voiced" mark is kept under. Engine-only; no number. */
+export function moodCauseKey(e: MoodCauseEntry): string {
+  return `${e.source}:${e.about ?? ""}:${e.week}:${e.day ?? ""}`;
+}

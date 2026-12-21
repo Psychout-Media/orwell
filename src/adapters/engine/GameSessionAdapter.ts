@@ -38,7 +38,7 @@ import { ROOM_EVENTS_MAX, classifyPlan, DIARY_RETURN_CUE, cueFor, isMoveCategory
 import { moodWord, voiceFingerprint, repairVoiceConflicts } from "../../engine/voice";
 import { tellsOf, narratedTellsOf, refreshTells, tellChannel } from "../../engine/tells";
 import { MOOD_CONTAGION, catchScales, shockOf } from "../../engine/moodContagion";
-import { MOOD_CAUSES, causeLine, isBadNight, isCloseFriend, carryFactor, mayShareEventCause, strongestLiveCause, type MoodCauseSource } from "../../engine/moodCauses";
+import { MOOD_CAUSES, causeLine, causeAge, moodCauseKey, type MoodCauseEntry, isBadNight, isCloseFriend, carryFactor, mayShareEventCause, strongestLiveCause, type MoodCauseSource } from "../../engine/moodCauses";
 import { adjustedKeep, BOND_JEALOUSY, jealousy, jealousyKey, jealousyMoodKey, loyaltySplitOver, nextJealousy, sceneSeenBy, sharedScenes, type SeenScene } from "../../engine/bondJealousy";
 import { DAY_LOAD, loadScale } from "../../engine/dayLoad";
 import { ABSENCE, commonRoom, scarceBar } from "../../engine/absence";
@@ -20931,26 +20931,68 @@ export class GameSessionAdapter implements GameSession {
    * had (shared per `mayShareEventCause`); of the ones they would say, the heaviest wins. Hidden otherwise.
    */
   private moodCauseFor(id: EntityId): { moodCause?: string } {
+    const best = this.moodCauseCandidate(id);
+    return best ? { moodCause: best.text } : {};
+  }
+  /**
+   * The cause `moodCauseFor` would hand over, with its identity key. A cause already voiced to the player (marked at the turn's record step, `noteMoodCausesVoiced`) is not a candidate: the mood stays, the cause line does not.
+   * Pure read: nothing is written here (the projection is called on every look).
+   */
+  private moodCauseCandidate(id: EntityId): { weight: number; text: string; key: string } | undefined {
     const live = this.live;
-    if (!live) return {};
+    if (!live) return undefined;
     const goalOn = this.goalMoodEnabled, eventsOn = this.moodCausesOn();
-    if (!goalOn && !eventsOn) return {};
+    if (!goalOn && !eventsOn) return undefined;
     const character = this.agendaCharacterOf(id);
-    if (!character) return {};
+    if (!character) return undefined;
     const candor = Math.max(0, Math.min(1, (REASONS.candorByArchetype[character.archetype] ?? 0.5) + (REASONS.candorByStyle[character.strategyStyle] ?? 0)));
     const affinity = this.rel.edge(id, PLAYER).affinity;
     const say = (line: string, about?: EntityId): string => (about ? fillSubject(line, this.nameOf(about)) : line.split("{subject}").join("them"));
-    let best: { weight: number; text: string } | undefined;
+    const voiced = new Set(live.moodCausesVoiced?.[id] ?? []);
+    let best: { weight: number; text: string; key: string } | undefined;
     const c = live.moodCauses?.[id];
     // ORW-735 (Season 2 W2-7): a goal cause was handed to the narrator on every look at the houseguest for the whole week, so one houseguest said "X would not come over to my side" a dozen times. With its day known it now ages like every other
     // cause: full weight the day it settled, falling to nothing after `carryDays` in-game days (a cause saved without its day keeps the old same-week rule).
     const goalCarry = c && c.day !== undefined && live.dayNumber !== undefined ? carryFactor(live.dayNumber - c.day) : 1;
-    if (goalOn && c && c.week === live.week && goalCarry > 0 && mayShareCause(c, affinity, candor)) best = { weight: MOOD_CAUSES.goalWeight * goalCarry, text: say(c.line, c.about) };
+    const goalKey = c ? `goal:${c.goalKind}:${c.outcome}:${c.about ?? ""}:${c.week}:${c.day ?? ""}` : "";
+    if (goalOn && c && c.week === live.week && goalCarry > 0 && !voiced.has(goalKey) && mayShareCause(c, affinity, candor)) best = { weight: MOOD_CAUSES.goalWeight * goalCarry, text: say(c.line, c.about), key: goalKey };
     if (eventsOn) {
-      const aged = strongestLiveCause(live.moodCauseLog, id, live.week, live.dayNumber); // follow-up: a cause carries a few in-game days with a falling weight
-      if (aged && mayShareEventCause(aged.entry.source, affinity, candor) && (!best || aged.weight > best.weight)) best = { weight: aged.weight, text: say(aged.entry.line, aged.entry.about) };
+      let aged: { entry: MoodCauseEntry; weight: number } | undefined;
+      for (const e of live.moodCauseLog ?? []) { // follow-up: a cause carries a few in-game days with a falling weight; ORW-735: one already voiced is passed over for the next heaviest
+        if (e.holder !== id || voiced.has(moodCauseKey(e))) continue;
+        const w = MOOD_CAUSES.weight[e.source] * carryFactor(causeAge(e, live.week, live.dayNumber));
+        if (w > 0 && (!aged || w >= aged.weight)) aged = { entry: e, weight: w };
+      }
+      if (aged && mayShareEventCause(aged.entry.source, affinity, candor) && (!best || aged.weight > best.weight)) best = { weight: aged.weight, text: say(aged.entry.line, aged.entry.about), key: moodCauseKey(aged.entry) };
     }
-    return best ? { moodCause: best.text } : {};
+    return best;
+  }
+  /**
+   * ORW-735: the turn's RECORD step (`recordNarrationUse`, the shown reply that passed the check). A houseguest the reply names, whose cause line the facts carried, has now voiced it to the player: it is marked so later looks keep their mood but not the line.
+   * Engine-only, Vault-free keys (no number), append-only per houseguest (the latest few kept), persisted with the live state.
+   */
+  private noteMoodCausesVoiced(text: string | undefined): void {
+    const live = this.live;
+    if (!live || !this.house || typeof text !== "string" || text.length === 0) return;
+    const lower = text.toLowerCase();
+    let changed = false;
+    for (const id of live.active) {
+      if (id === PLAYER) continue;
+      const names = new Set([this.nameOf(id).trim().toLowerCase(), this.nameOf(id).trim().split(/\s+/)[0]?.toLowerCase() ?? ""]);
+      let named = false;
+      for (const n of names) {
+        if (n.length < 2) continue;
+        const at = lower.indexOf(n);
+        if (at >= 0 && !/\w/.test(lower[at - 1] ?? " ") && !/\w/.test(lower[at + n.length] ?? " ")) { named = true; break; }
+      }
+      if (!named) continue;
+      const cand = this.moodCauseCandidate(id);
+      if (!cand) continue;
+      const map = (live.moodCausesVoiced ??= {});
+      map[id] = [...(map[id] ?? []), cand.key].slice(-12);
+      changed = true;
+    }
+    if (changed) this.backgroundPersist();
   }
   /** 0194 / ORW-626 (`ORWELL_MOOD_CAUSES`, default ON; `=0` byte-identical): more things give a houseguest a mood cause. Played games only; engine-only and append-only; no rng. */
   private moodCausesEnabled = flagDefaultOn("ORWELL_MOOD_CAUSES");
@@ -28018,6 +28060,7 @@ export class GameSessionAdapter implements GameSession {
    */
   recordNarrationUse(req: RecordNarrationUseReq): RecordNarrationUseResult {
     this.noteArrivalsVoiced(req?.text); // ORW-1140: independent of the usage record
+    this.noteMoodCausesVoiced(req?.text); // ORW-735: a cause the shown reply carried is voiced; later looks drop its line
     if (!this.narrationUsageEnabled) return { recorded: false, reason: "off" };
     if (!this.house || !this.live || this.live.playedGame !== true) return { recorded: false, reason: "no-game" };
     if (typeof req?.text !== "string" || req.text.trim().length === 0) return { recorded: false, reason: "empty" };
