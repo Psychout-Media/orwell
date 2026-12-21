@@ -62,6 +62,17 @@ describe("the fold memo saves what the unmemoised fold saves (ORW-1762)", () => 
     expect(s.foldPasses, "settled again").toBeLessThanOrEqual(settled + 2);
   });
 
+  it("a fold asked for from inside a fold leaves the outer pass's flags alone", () => {
+    const g = playedGame({ seed: 3 });
+    for (let i = 0; i < 5; i++) g.turn();
+    const s = g.s as unknown as { foldAtCommit(): void; foldRunning: boolean; foldChanged: boolean };
+    s.foldRunning = true; s.foldChanged = true;
+    s.foldAtCommit();
+    expect(s.foldRunning).toBe(true);
+    expect(s.foldChanged).toBe(true);
+    s.foldRunning = false;
+  });
+
   it("strict mode catches an input changed behind the tracked loop", () => {
     const g = playedGame({ seed: 3 });
     for (let i = 0; i < 40; i++) g.turn();

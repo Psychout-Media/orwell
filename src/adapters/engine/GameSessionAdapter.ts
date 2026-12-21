@@ -8549,7 +8549,8 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-684 (ENGINE-ONLY): the bond and grudge folds, in the order the engine's decisions take them. Also what a test that edits a session's internals runs before it reads (no commit in between). */
   foldAtCommit(): void {
     if (!this.bondRecordEnabled) return;
-    if (this.foldMemoMode === "off" || this.foldRunning) { this.foldPass(); return; }
+    if (this.foldRunning) { this.foldBonds(); if (this.grudgesOn()) this.foldGrudges(); return; } // a fold asked for from inside a fold: plain, and it leaves the outer pass's flags alone
+    if (this.foldMemoMode === "off") { this.foldPass(); return; }
     const stamp = this.foldStamp();
     const hit = stamp !== undefined && this.foldMemo !== undefined && this.foldMemo.stamp === stamp.stamp && this.foldMemo.refs.every((r, i) => r === stamp.refs[i]);
     if (hit && this.foldMemoMode === "on" && ++this.foldMemoHits % FOLD_MEMO_CHECK_EVERY !== 0) return;
@@ -8564,7 +8565,7 @@ export class GameSessionAdapter implements GameSession {
   }
   /** ORW-1762: `on` (default) memoises; `off` always folds (the unmemoised reference); `strict` (tests) folds on every hit too and throws if the pass changed anything. */
   private foldMemoMode: "on" | "off" | "strict" = "on";
-  setFoldMemoMode(m: "on" | "off" | "strict"): void { this.foldMemoMode = m; this.foldMemo = undefined; }
+  setFoldMemoMode(m: "on" | "off" | "strict"): void { this.foldMemoMode = m; this.foldMemo = undefined; this.foldMemoHits = 0; } // (a test seam: nothing in the runtime calls it)
   foldMemoFaults = 0;
   private foldMemoHits = 0;
   private foldRunning = false;
@@ -8589,7 +8590,7 @@ export class GameSessionAdapter implements GameSession {
     }
     const order = raw.evictionOrder as readonly unknown[] | undefined; // append-only (one writer pushes; the one filter replaces the array): its array and length say all
     s += `|e${order?.length}`;
-    for (const d of this.deals.all) s += `;${d.id}:${d.status}:${d.learned}:${d.sealedBallot}:${d.brokenBy}:${d.kind}`;
+    for (const d of this.deals.all) s += `;${d.id}:${d.status}:${d.learned}:${d.sealedBallot}:${d.brokenBy}:${d.kind}:${d.parties[0]}:${d.parties[1]}`;
     if (this.showmancesOn()) {
       s += `|${this.house.player.character.genderPresentation}`;
       for (const n of this.house.npcs) s += `;${n.character.genderPresentation}:${n.character.outOrientation}`;
