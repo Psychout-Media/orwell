@@ -851,7 +851,7 @@ export function playerSeatLines(cer: { hoh: { id?: string; name: string } | null
   if (!cer.hoh || !playerId) return [];
   return cer.hoh.id === playerId
     ? ["    The player IS the HOH this week."]
-    : [`    The player is NOT the HOH this week (${cer.hoh.name} is): ${cer.hoh.name} holds the HOH's power, not the player, so a houseguest asking the player for what only the HOH decides is asking someone who does not hold it.`];
+    : [`    The player is NOT the HOH this week (${cer.hoh.name} is).`];
 }
 
 /** ORW-715: who is still on the floor of a staged competition and who is already out, so an eliminated houseguest is never put back into a later round or the final. */
