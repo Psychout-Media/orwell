@@ -168,3 +168,18 @@ def test_orw1300_a_sleep_offered_is_committed_from_the_model_round_with_the_gate
 
     d = asyncio.run(af.decide("I am going to bed now, goodnight", ROOMS, ctx=dict(ctx(), sleep_ok=True), fence="", call=call))
     assert d["acts"] and d["acts"][0][0] == "turnIn", d
+
+
+def test_a_card_turn_keeps_moveto_off_unless_act_first_failed(monkeypatch):
+    """ORW-1777: on a turn a card owns (ORW-1491 dropped the reading-owned tools) the restore keeps moveTo off after noAction or the binding card's
+    deliberate skip, and still restores it after a FAILED act-first round (error, timeout), so a typed move is not lost to a failed round."""
+    al = importlib.import_module("src.agent_loop")
+    monkeypatch.setenv("ORWELL_ACT_FIRST", "1")
+    monkeypatch.setattr(al, "_card_turn_dropped_tools", lambda owner: frozenset({"moveTo", "advanceGame"}))
+    monkeypatch.setattr(al, "_prose_toolless_this_turn", lambda owner: False)
+    narrowed = [t for t in al.FUNCTION_TOOL_SCHEMAS if t["function"]["name"] in ("getGameState", "submitDecision")]
+    for outcome, restored in (("noAction", False), ("skipped:pending", False), ("error", True), ("timeout", True)):
+        af.put_stash("u", {"outcome": outcome})
+        names = [t["function"]["name"] for t in al._restore_move_tools_for_act_first(narrowed, "u")]
+        assert ("moveTo" in names) is restored, outcome
+    af.take_stash("u")

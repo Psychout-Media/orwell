@@ -4528,7 +4528,10 @@ def _restore_move_tools_for_act_first(schemas, owner, disabled_tools=None):
             return schemas
         if disabled_tools and "moveTo" in disabled_tools:
             return schemas
-        if "moveTo" in _card_turn_dropped_tools(owner):  # ORW-1777: a turn a card owns goes without the reading-owned tools (ORW-1491); this restore put moveTo back
+        # ORW-1777: a turn a card owns goes without the reading-owned tools (ORW-1491), and this restore put moveTo back. It still restores when act-first
+        # FAILED (error, timeout): the player's typed move must not be lost to a failed round, as a failed reading keeps the tools. noAction, and the
+        # deliberate skip a binding card makes (skipped:pending: the card owns the turn), keep moveTo off.
+        if "moveTo" in _card_turn_dropped_tools(owner) and str(_af_r.peek_outcome(owner) or "").lower() not in ("error", "timeout"):
             return schemas
         extra = [t for t in FUNCTION_TOOL_SCHEMAS if (t.get("function") or {}).get("name") == "moveTo"]
         if extra:
