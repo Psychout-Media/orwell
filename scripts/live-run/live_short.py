@@ -72,7 +72,27 @@ PAIR_BEFORE_RE = re.compile(r"([A-Z][a-z'-]+(?: [A-Z][a-z'-]+)?) and ([A-Z][a-z'
 # machinery that must never reach a player-facing reply
 LEAK_RE = re.compile(r"npc:\d+|<think|</think|</?tool_use|</?tool_call|</?function_calls|advanceGame|submitDecision|beatSeq|\btool call\b|\[System prompt|(?-i:\b[Tt]he Vault\b|\bVault Wall\b)", re.I)
 # a guard's replacement shell is not a scene
-SHELL_RE = re.compile(r"feed glitched|lost what just came through|say that again\?|Responding\W*$", re.I)
+_SHELL_WHOLE_RE = re.compile(r"lost what just came through|say that again\?|Responding\W*$", re.I)
+_SHELL_SOFT_RE = re.compile(r"feed glitched", re.I)
+SHELL_MAX_CHARS = 200  # ORW-1573 sibling check fix: a guard shell IS the reply; a long reply is a scene
+
+
+class _GuardShell:
+    """`SHELL_RE.search(text)`: the guard's replacement shell, or None. The shell's own wording ("we lost what just came through", "Say that again?", a trailing "Responding")
+    fails at any length, but "the feed glitched" is also the narrator's own in-character line (the prompt tells it to say so when an outcome tool fails), so that phrase fails only
+    when the reply is short (a shell, not a scene)."""
+
+    pattern = _SHELL_WHOLE_RE.pattern + "|" + _SHELL_SOFT_RE.pattern
+
+    def search(self, text):
+        text = text or ""
+        m = _SHELL_WHOLE_RE.search(text)
+        if m: return m
+        if len(text.strip()) < SHELL_MAX_CHARS: return _SHELL_SOFT_RE.search(text)
+        return None
+
+
+SHELL_RE = _GuardShell()
 # competition play that must not be narrated before the engine has run the competition
 COMP_PLAY_RE = re.compile(r"\b(plank|apparatus|steel rails|platforms?|rounds? (?:one|two|three|1|2|3)|is out of the (?:competition|comp)|wins the (?:Power of Veto|veto|HOH|Head of Household)|crawl(?:s|ing) (?:along|across))\b", re.I)
 
@@ -435,12 +455,22 @@ def toast_fields(ent):
             "toast_remaining": ent.get("toastRemaining"), "player_toast": ent.get("playerToast")}
 
 
+# ORW-1573 (P2c): a line is a TOAST only when it makes one. Everyone is already in the room when the circle opens, so mingling and reacting to another's toast is not an early release.
+TOAST_CUE_RE = re.compile(r"\btoasts?\b|\btoasting\b|\bcheers\b|\bclink|raise\w* (?:my|our|a|the|your|this|that) (?:glass|champagne|flute|cup)", re.I)
+
+
+def toast_voiced(text):
+    """The houseguests who make a toast in `text`: tagged speaker lines (SPEAKER_RE) whose own line carries a toast cue. A speaker's line runs to the next tagged line."""
+    ms = list(SPEAKER_RE.finditer(text or ""))
+    return {m.group(1) for i, m in enumerate(ms) if TOAST_CUE_RE.search(text[m.start(): ms[i + 1].start() if i + 1 < len(ms) else len(text)])}
+
+
 def toast_findings(turns):
     """P2 (ORW-1129, 1130, 1573): the champagne circle, read from the per-turn release the engine showed (`toast_batch`, `player_toast`) against who spoke in the reply (tagged speaker
     lines). Returns [(id, ok, detail, severity)]. Details carry counts and turn labels only, never a name or reply text. No circle turn played = one note (n/a).
       P2a toasts once (1130): a houseguest released in a second, different batch.
       P2b player's slot (1129): the player's slot goes later -> now -> done, never back; and no one reply voices speakers from before AND after the player's batch.
-      P2c early toast (1573): a houseguest voiced in a reply BEFORE the batch that releases them (so the release re-voices it)."""
+      P2c early toast (1573): a houseguest MAKING A TOAST (a line with a toast cue) in a reply BEFORE the batch that releases them (so the release re-voices it); plain chatter does not count."""
     toast = [t for t in turns if t.get("entrance_stage") == "toast" and isinstance(t.get("toast_batch"), list)]
     if not toast:
         return [("P2-circle-not-played", True, "no champagne-circle turn was played through the chat in this run (run with --circle): P2 not read", "note")]
@@ -468,7 +498,7 @@ def toast_findings(turns):
             if any(i < pb for i in idx) and any(i > pb for i in idx): both.append(t["label"])
     msg = ([f"the player's slot went backwards at turn {back}"] if back else []) + ([f"{len(both)} reply(ies) voiced toasts on both sides of the player's slot (first at turn {both[0]})"] if both else [])
     out.append(("P2b-players-slot", not msg, "; ".join(msg) if msg else f"the player's slot never went backwards and no reply spans both sides ({len(seen)} slot reads)", "fail"))
-    early = [t["label"] for t in toast if any(m in first and first[m] > cur_at[t["label"]] for m in set(SPEAKER_RE.findall(t.get("text") or "")))]
+    early = [t["label"] for t in toast if any(m in first and first[m] > cur_at[t["label"]] for m in toast_voiced(t.get("text") or ""))]
     out.append(("P2c-no-early-toast", not early, f"{len(early)} reply(ies) voiced a houseguest before the batch that releases them (first at turn {early[0]})" if early else "nobody was voiced before their release", "fail"))
     return out
 
