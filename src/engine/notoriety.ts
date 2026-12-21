@@ -89,6 +89,10 @@ export interface OpenSetSeasonOutcome {
    * people), 0..1. Absent when the flag is off or the game was not played: then it adds nothing (byte-identical). A bounded summary of what spread through the house, never a belief or a name.
    */
   houseHeardWrong?: number;
+  /**
+   * ORW-57: how many house meetings the PLAYER called this season (an accusation or a plea): a public fact the player lived (they were there, they spoke). Absent when none were called, so a season without one is byte-identical.
+   */
+  meetingsCalled?: number;
 }
 
 /** Count the truthy reads of a manner field across the player's recorded eviction roles. */
@@ -112,8 +116,9 @@ function deriveReputation(o: OpenSetSeasonOutcome): ReputationFacets {
   const betrayed = countRoles(o.playerEvictionRoles, "betrayed");
   const juryRespect = (o.reachedFinalTwo ? o.juryVoteShare : o.reachedJury ? 0.4 : 0);
 
+  const meetings = Math.min(Math.max(0, Math.floor(o.meetingsCalled ?? 0)), NOTORIETY.meetingsCounted);
   const competitor = signed(
-    place01 * derive.placementRespect + o.playerCompWins * derive.compWin + juryRespect * derive.juryRespect * 0.4,
+    place01 * derive.placementRespect + o.playerCompWins * derive.compWin + juryRespect * derive.juryRespect * 0.4 + meetings * derive.meetingCalled,
   );
   const treachery = signed((blindsided + betrayed) * derive.treacheryBeat + clamp(o.houseHeardWrong ?? 0, 0, 1) * derive.brokenWord);
   const loyalty = signed(respected * derive.loyaltyBeat - (blindsided + betrayed) * derive.treacheryBeat * 0.5);
@@ -137,6 +142,8 @@ function deriveLegendBeats(o: OpenSetSeasonOutcome, rep: ReputationFacets): stri
   if (rep.loyalty > 0.4) beats.push("is known as someone who keeps their word");
   if (rep.competitor > 0.4) beats.push("is supposed to be a real competition threat");
   if (rep.social > 0.4) beats.push("is said to be dangerously good with people");
+  // ORW-57: last, so a meeting habit only fills a spare slot and never crowds out an earned beat.
+  if ((o.meetingsCalled ?? 0) >= NOTORIETY.meetingKnownAt) beats.push("had a habit of calling the whole house together");
   return beats.slice(0, NOTORIETY.maxLegendBeats);
 }
 
