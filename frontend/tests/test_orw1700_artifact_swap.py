@@ -56,6 +56,39 @@ def release_meta(rig, tgz, *, uploader="github-actions[bot]", kind="Bot", digest
     return {"tag_name": f"build-{rig.sha}", "assets": [asset, side]}
 
 
+
+def _der(tag: int, body: bytes) -> bytes:
+    n = len(body)
+    return bytes([tag]) + (bytes([n]) if n < 128 else bytes([0x81, n]) if n < 256 else bytes([0x82]) + n.to_bytes(2, "big")) + body
+
+
+def _oid(dotted: str) -> bytes:
+    a = [int(x) for x in dotted.split(".")]
+    out = bytes([a[0] * 40 + a[1]])
+    for v in a[2:]:
+        chunk = [v & 0x7f]
+        v >>= 7
+        while v:
+            chunk.insert(0, 0x80 | (v & 0x7f)); v >>= 7
+        out += bytes(chunk)
+    return _der(0x06, out)
+
+
+def make_cert(san_uri, digest, *, uris=None) -> bytes:
+    """A certificate in the real Fulcio shape (read from a release attestation, 12-20): tbsCertificate with a [3] extensions block holding the
+    subjectAltName URI (tag 0x86), other extensions after it (so the URI is followed by a DER item starting 0x30), and the source repository
+    digest as a UTF8String (OID 1.3.6.1.4.1.57264.1.13). Not signed: the updater reads the claims only (stated in deploy/README.md)."""
+    def ext(oid, value):
+        return _der(0x30, _oid(oid) + _der(0x04, value))
+    sans = b"".join(_der(0x86, u.encode()) for u in (uris if uris is not None else [san_uri]))
+    exts = _der(0x30, ext("2.5.29.15", b"\x03\x02\x07\x80") + ext("2.5.29.17", _der(0x30, sans))
+                + ext("1.3.6.1.4.1.57264.1.1", b"https://token.actions.githubusercontent.com")
+                + (ext("1.3.6.1.4.1.57264.1.13", _der(0x0c, digest.encode())) if digest is not None else b"")
+                + ext("1.3.6.1.4.1.57264.1.14", _der(0x0c, b"refs/heads/main")))
+    tbs = _der(0x30, _der(0xa0, _der(0x02, b"\x02")) + _der(0x02, b"\x01") + _der(0x30, _oid("1.2.840.10045.4.3.3")) + _der(0x30, b"")
+               + _der(0xa3, exts))
+    return _der(0x30, tbs + _der(0x30, _oid("1.2.840.10045.4.3.3")) + _der(0x03, b"\x00sig"))
+
 def attestation(rig, tgz, *, subject=None, workflow=None, commit=None, cert=None):
     import base64
     url = f"https://github.com/{REPO_SLUG}"
@@ -64,10 +97,7 @@ def attestation(rig, tgz, *, subject=None, workflow=None, commit=None, cert=None
             "predicate": {"buildDefinition": {
                 "externalParameters": {"workflow": workflow or {"ref": "refs/heads/main", "repository": url, "path": ".github/workflows/ci.yml"}},
                 "resolvedDependencies": [{"uri": f"git+{url}@refs/heads/main", "digest": {"gitCommit": commit or rig.sha}}]}}}
-    # The real Fulcio certificate's shape (read from a release attestation, 12-20): the identity URI is a DER string with its length byte in front, and
-    # the next DER item starts right after it with a SEQUENCE tag, 0x30, which is the digit "0" (the anchor that read it as part of the ref broke prod).
-    uri = f"{url}/.github/workflows/ci.yml@refs/heads/main".encode()
-    der = cert if cert is not None else (b"0\x82\x01\x00\x86" + bytes([len(uri)]) + uri + b"09\x06\n+\x06\x01\x04\x01\x83\xbf0\x01\x0c\x04\x0c(" + rig.sha.encode())
+    der = cert if cert is not None else make_cert(f"{url}/.github/workflows/ci.yml@refs/heads/main", rig.sha)
     return {"repository_id": 4242, "bundle": {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
             "verificationMaterial": {"certificate": {"rawBytes": base64.b64encode(der).decode()}},
             "dsseEnvelope": {"payload": base64.b64encode(json.dumps(stmt).encode()).decode(), "payloadType": "application/vnd.in-toto+json"}}}

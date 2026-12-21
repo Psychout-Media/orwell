@@ -1245,14 +1245,65 @@ elif mode == "provatt":
     # GitHub names are case-insensitive, and the repository string here comes from the git remote URL of the box, so it is compared without case
     # (a clone URL in other casing must not read as a foreign workflow and raise a false alert).
     url = ("https://github.com/" + repo).lower()
-    # The certificate must name this workflow: only the repository part ignores case; the path, the ref and the commit are exact.
-    # The identity is a DER string: its length byte comes right before it, so the whole URI must be exactly this long and refs/heads/main2 is
-    # another branch. Never a look at the byte after it: that is the next DER item, and its tag (0x30) reads as the digit 0 (ORW-1728, 12-20).
-    wf_tail = b"/.github/workflows/ci.yml@refs/heads/main"
-    wf_len = len(url) + len(wf_tail)
-    wf_len_b = bytes([wf_len]) if wf_len < 128 else bytes([0x81, wf_len])
-    # With its tag too (0x86 the SAN URI, 0x0c a Fulcio UTF8String), so a stray byte equal to the length cannot stand in for a header.
-    wf_rx = re.compile(b"[\x86\x0c]" + re.escape(wf_len_b) + b"(?i:" + re.escape(url.encode()) + b")" + re.escape(wf_tail))
+    # The certificate is read with a small DER walk (ORW-1776; a byte search broke prod once, ORW-1728 12-20): Certificate > tbsCertificate >
+    # [3] extensions. Its subjectAltName URI must equal this workflow exactly (only the repository part ignores case), and its Fulcio source
+    # repository digest (OID 1.3.6.1.4.1.57264.1.13) must equal the commit. A certificate that does not parse is read and failed (an alert).
+    wf_want = url + "/.github/workflows/ci.yml@refs/heads/main"
+    def der_tlv(b, i):
+        t, n, j = b[i], b[i + 1], i + 2
+        if n & 0x80:
+            k = n & 0x7f
+            if not 1 <= k <= 3:
+                raise ValueError("der length")
+            n, j = int.from_bytes(b[j:j + k], "big"), j + k
+        if j + n > len(b):
+            raise ValueError("der overrun")
+        return t, j, j + n
+    def der_kids(b, s, e):
+        out, i = [], s
+        while i < e:
+            t, cs, ce = der_tlv(b, i)
+            out.append((t, cs, ce)); i = ce
+        if i != e:
+            raise ValueError("der overrun")
+        return out
+    def der_oid(v):
+        if not v:
+            raise ValueError("der oid")
+        a, n = [str(v[0] // 40), str(v[0] % 40)], 0
+        for x in v[1:]:
+            n = (n << 7) | (x & 0x7f)
+            if not x & 0x80:
+                a.append(str(n)); n = 0
+        return ".".join(a)
+    def cert_ids(der):
+        t, s, e = der_tlv(der, 0)
+        if t != 0x30 or e != len(der):
+            raise ValueError("not a certificate")
+        top = der_kids(der, s, e)
+        tbs = der_kids(der, top[0][1], top[0][2]) if top and top[0][0] == 0x30 else []
+        exts = [k for k in tbs if k[0] == 0xa3]
+        if len(exts) != 1:
+            raise ValueError("no extensions")
+        uris, digest = [], None
+        for _t, a, z in der_kids(der, *der_kids(der, exts[0][1], exts[0][2])[0][1:]):
+            p = der_kids(der, a, z)
+            oid, v = der_oid(der[p[0][1]:p[0][2]]), der[p[-1][1]:p[-1][2]]
+            if oid == "2.5.29.17":
+                _t2, s2, e2 = der_tlv(v, 0)
+                uris += [v[s3:e3].decode("ascii") for t3, s3, e3 in der_kids(v, s2, e2) if t3 == 0x86]
+            elif oid == "1.3.6.1.4.1.57264.1.13":
+                t2, s2, e2 = der_tlv(v, 0)
+                if t2 == 0x0c:
+                    digest = v[s2:e2].decode("utf-8")
+        return uris, digest
+    def cert_holds(der):
+        try:
+            uris, digest = cert_ids(der)
+        except Exception:
+            return False
+        n = len(url)
+        return digest == sha and any(len(u) == len(wf_want) and u[:n].lower() == url and u[n:] == wf_want[n:] for u in uris)
     worst = "prov-subject-mismatch"
     # An entry this reader cannot read (no inline bundle: only a bundle_url, a missing bundle, a shape it does not know) may be the one that holds, so
     # with any such entry and none that holds there is no judgement: exit 3, no alert. The artifact is still NOT used (the box builds from source), so
@@ -1277,7 +1328,7 @@ elif mode == "provatt":
             vm = b.get("verificationMaterial") or {}
             raw = (vm.get("certificate") or {}).get("rawBytes") or (((vm.get("x509CertificateChain") or {}).get("certificates") or [{}])[0]).get("rawBytes")
             der = base64.b64decode(raw or "")
-            if not wf_rx.search(der) or sha.encode() not in der:
+            if not cert_holds(der):
                 worst = "prov-cert-mismatch"; continue
             sys.exit(0)
         except SystemExit:
