@@ -510,9 +510,10 @@ def test_recent_floor_days_keep_the_full_floor_and_old_ones_are_bounded():
     for d in range(17, 31):                                   # the newest 14 days: byte-identical to the old floor text
         assert f"- Day {d}: {dc._entry_text(ledger[d - 1])}" in story
     assert "ev17.4" in story and "th17.3" in story
-    line = next(x for x in story.splitlines() if x.startswith("- Days 1-16"))
-    assert line.count("ev") <= dc.FLOOR_OLD_EVENTS and line.count("th") <= dc.FLOOR_OLD_THEMES
-    assert "ev1.0" not in story and "ev16.0" in line         # the latest old days speak, not the oldest
+    old = [x for x in story.splitlines() if x.startswith("- Days ")]
+    assert [x.split(" (")[0] for x in old] == ["- Days 1-7", "- Days 8-14", "- Days 15-16"]
+    assert all(x.count("ev") <= dc.FLOOR_OLD_EVENTS and x.count("th") <= dc.FLOOR_OLD_THEMES for x in old)
+    assert "ev16.4" in old[-1] and "ev1.0" not in story       # the latest events of a bucket speak
     assert len(story) < len("\n".join(f"- Day {d}: {dc._entry_text(e)}" for d, e in enumerate(ledger, 1)))
 
 
@@ -521,10 +522,17 @@ def test_authored_old_days_are_never_merged_or_clipped():
     ledger[2] = _day_entry(3, "day three written text")
     story = dc.build_story_so_far(ledger, 30)
     assert "- Day 3: day three written text" in story
-    assert "Days 1-2, 4-16" in story
+    lines = story.splitlines()
+    assert [x.split(" (")[0] for x in lines[1:4]] == ["- Days 1-2", "- Day 3: day three written text", "- Days 4-7"]
 
 
 def test_short_ledgers_are_unchanged():
     ledger = [_floor_entry(d) for d in range(1, 15)]
     story = dc.build_story_so_far(ledger, 14)
     assert story.splitlines()[1:14] == [f"- Day {d}: {dc._entry_text(ledger[d - 1])}" for d in range(1, 14)]
+
+
+def test_a_day_ageing_out_changes_only_its_own_bucket_line():
+    a = dc.build_story_so_far([_floor_entry(d) for d in range(1, 31)], 30).splitlines()
+    b = dc.build_story_so_far([_floor_entry(d) for d in range(1, 32)], 31).splitlines()
+    assert a[1:3] == b[1:3]                                   # the two full week buckets are byte-stable

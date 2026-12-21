@@ -141,7 +141,7 @@ def _day_ranges(nums: list) -> str:
 
 
 def _old_floor_line(old: list) -> str:
-    """ORW-1778: one bounded line for closed days past FLOOR_FULL_DAYS that have no authored text: the day numbers, the
+    """ORW-1778: one bounded line for a run of closed days (one week bucket) past FLOOR_FULL_DAYS that have no authored text: the day numbers, the
     most common themes and the latest events of those days, capped. Only the engine's own record, never invented."""
     counts: dict = {}
     for e in old:
@@ -150,12 +150,12 @@ def _old_floor_line(old: list) -> str:
     themes = [t for t, _ in sorted(counts.items(), key=lambda kv: -kv[1])][:FLOOR_OLD_THEMES]
     events: list = []
     for e in sorted(old, key=lambda x: -x["day"]):
-        events += [str(x) for x in (e.get("events") or []) if str(x).strip()]
+        events += [str(x) for x in reversed(e.get("events") or []) if str(x).strip()]
         if len(events) >= FLOOR_OLD_EVENTS:
             break
     head = f" ({', '.join(themes)})" if themes else ""
-    tail = "; ".join(events[:FLOOR_OLD_EVENTS]) if events else "quiet days."
-    return f"- Days {_day_ranges([e['day'] for e in old])}{head}: {tail}"
+    tail = "; ".join(reversed(events[:FLOOR_OLD_EVENTS])) if events else "quiet days."
+    return f"- Days {_day_ranges([e['day'] for e in old])} (engine record, shortened){head}: {tail}"
 
 
 def build_story_so_far(ledger: list, up_to_day: int) -> str:
@@ -171,16 +171,24 @@ def build_story_so_far(ledger: list, up_to_day: int) -> str:
         lines.append(f"- Days {cd[0]}-{cd[1]}: {_entry_text(e)}")
     ordered = sorted(days, key=lambda x: x["day"])
     recent = {e["day"] for e in ordered[-FLOOR_FULL_DAYS:]}
-    old_floor = [e for e in ordered if e["day"] not in recent and not _authored_text(e)]
-    old_days = {e["day"] for e in old_floor}
-    merged_line_done = False
+    old_floor = {e["day"] for e in ordered if e["day"] not in recent and not _authored_text(e)}
+    # One line per run of consecutive floor-only days inside a fixed WEEK_SPAN bucket: the lines stay in day order, an
+    # authored day is never skipped over, and a line only changes while its own bucket is still ageing out (ORW-402 prefix).
+    run: list = []
+
+    def _flush():
+        if run:
+            lines.append(_old_floor_line(run))
+            run.clear()
     for e in ordered:
-        if e["day"] in old_days:
-            if not merged_line_done:
-                lines.append(_old_floor_line(old_floor))
-                merged_line_done = True
+        if e["day"] in old_floor:
+            if run and (e["day"] - 1) // WEEK_SPAN != (run[-1]["day"] - 1) // WEEK_SPAN:
+                _flush()
+            run.append(e)
             continue
+        _flush()
         lines.append(f"- Day {e['day']}: {_entry_text(e)}")
+    _flush()
     # ORW-402 layer 1: yesterday's deterministic engine record in full, as a TRAILING block so the day lines above
     # stay an append-only prefix (the record only ever changes at the tail as days close).
     yest = next((e for e in days if e["day"] == up_to_day), None)
