@@ -58,12 +58,12 @@ def test_no_image_endpoint_counts_as_off_and_is_cached(monkeypatch):
     monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "", "medium"))
     portraits._NO_ENDPOINT_CACHE.clear()
     calls = []
-    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: calls.append(1) or False)
+    monkeypatch.setattr(ai_interaction, "image_capable_endpoint_state", lambda owner=None: calls.append(1) or False)
     assert portraits.image_generation_switched_off("u") is True
     assert portraits.image_generation_switched_off("u") is True
     assert len(calls) == 1  # the second poll rides the cache
     portraits._NO_ENDPOINT_CACHE.clear()
-    monkeypatch.setattr(ai_interaction, "has_image_capable_endpoint", lambda owner=None: True)
+    monkeypatch.setattr(ai_interaction, "image_capable_endpoint_state", lambda owner=None: True)
     assert portraits.image_generation_switched_off("u") is False
     portraits._NO_ENDPOINT_CACHE.clear()
 
@@ -78,3 +78,25 @@ def test_a_chosen_image_model_with_no_endpoint_still_counts_as_off(monkeypatch):
     assert portraits.image_generation_switched_off("u") is True
     monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user, fresh=False: False)
     assert portraits.image_generation_switched_off("u") is False
+
+
+def test_an_unreadable_endpoint_table_never_reads_as_photos_off(monkeypatch):
+    """ORW-1777 self-review: a locked DB made has_image_capable_endpoint answer False, which the poll cache kept as "no endpoint": the cast would
+    move in with no photos that could have been made. Unreadable is its own answer: photos stay owed and nothing is cached."""
+    from src import orwell_portraits as portraits, ai_interaction
+    monkeypatch.setattr(portraits, "image_gen_disabled", lambda: False)
+    monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "", "medium"))
+    portraits._NO_ENDPOINT_CACHE.clear()
+
+    class _Locked:
+        def query(self, *a, **k):
+            raise RuntimeError("database is locked")
+
+        def close(self):
+            pass
+    import src.database as dbm
+    monkeypatch.setattr(dbm, "SessionLocal", lambda: _Locked())
+    assert ai_interaction.image_capable_endpoint_state() is None and ai_interaction.has_image_capable_endpoint() is False
+    assert portraits.image_generation_switched_off("u") is False
+    assert "u" not in str(portraits._NO_ENDPOINT_CACHE)
+    portraits._NO_ENDPOINT_CACHE.clear()

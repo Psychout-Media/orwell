@@ -1459,10 +1459,13 @@ def _no_image_endpoint(user: Optional[str], fresh: bool = False) -> bool:
     if hit is not None and not fresh and now - hit[0] < _NO_ENDPOINT_TTL_S:
         return hit[1]
     try:
-        from src.ai_interaction import has_image_capable_endpoint
-        absent = not has_image_capable_endpoint(user or None)
+        from src.ai_interaction import image_capable_endpoint_state
+        state = image_capable_endpoint_state(user or None)
     except Exception:  # failsoft-ok: capability-probe (an unreadable endpoint list never claims absence)
         return False
+    if state is None:  # ORW-1777: the table could not be read: never an absence, never cached
+        return False
+    absent = not state
     _NO_ENDPOINT_CACHE[key] = (now, absent)
     return absent
 
