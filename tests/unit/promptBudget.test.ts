@@ -49,7 +49,7 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
   // 46,056 chars; ORW-1328 slice 2 then compressed it to 44,561 (budget 44,700). Consciously bumped, not widened to sneak past — this is exactly the class of addition
   // the gate exists to make visible.
   it("BASE_GAME_MASTER_PROMPT stays under its fixed-instruction budget", () => {
-    const BUDGET = 43_100; // ORW-1328 slice 4 ratchet down from 44,700 (42,957 now: the cast-voice passages said shorter); slice 2 took it from 47,500; // +200 for ORW-1167: the one earshot line in the whereabouts guide (a shared room is never private); +100 for ORW-417: the nap lever's one manifest line (its instructions ride the per-turn NAP line instead); +200 for ORW-713: the one line telling the narrator ending the season is the player's own confirmed New Chat act, so it never offers a closed door
+    const BUDGET = 37_600; // ORW-1328 structural pass, first step: nine rare-lever bullets say each rule once (37,5xx now); ratchet down at every step. Earlier: 43,100 (slice 4), 44,700, 47,500 (slice 2).
     // ≈0.3% over the 44,561-char post-ORW-1328-slice-2 size
     expect(BASE_GAME_MASTER_PROMPT.length).toBeLessThanOrEqual(BUDGET);
   });
@@ -113,7 +113,7 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
   //    load-bearing rules) — the content pins would catch a NAMED rule, but a big unnamed cut would
   //    slip past them while this trips. Keep it well below the current size.
   it("BASE_GAME_MASTER_PROMPT has not collapsed (guards a botched over-trim)", () => {
-    const FLOOR = 37_000; // ~9.3k tok — a real over-deletion drops below this (ORW-1328: lowered from 40,000 after the deliberate rewrite slices; each rewritten rule is pinned by its own KEPT test)
+    const FLOOR = 35_500; // ORW-1328 structural pass: lowered from 37,000 for the first structural step; lower it at each step — ~9.3k tok before — a real over-deletion drops below this (ORW-1328: lowered from 40,000 after the deliberate rewrite slices; each rewritten rule is pinned by its own KEPT test)
     expect(BASE_GAME_MASTER_PROMPT.length).toBeGreaterThanOrEqual(FLOOR);
   });
 });
