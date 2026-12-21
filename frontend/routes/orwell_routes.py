@@ -455,7 +455,8 @@ async def _capture_season_outcome(user: Optional[str]) -> bool:
         comp_wins = _count_player_comp_wins(recap.get("highlights") or [], player_name)
         margin = _last_finale_margin(user)
         weeks = recap.get("weeksPlayed")
-        return orwell_outcomes.record_outcome(
+        return await asyncio.to_thread(  # ORW-1461: the outcomes file write is off the event loop
+            orwell_outcomes.record_outcome,
             user,
             season=orwell_seasons.get_season(user),
             placement=placement,

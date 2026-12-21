@@ -9346,7 +9346,7 @@ def _forget_season_pacing(user, _bump: bool = True) -> None:
                            type(store).__name__, user, exc_info=True)
     try:  # ORW-202: the persisted copy follows the in-memory reset, so a restart cannot resurrect last season's state
         from src import belt_state_persist
-        belt_state_persist.save_now()
+        belt_state_persist.save_now_off_loop()  # ORW-1461
     except Exception:  # failsoft-ok: best-effort; the in-memory stores are already cleared
         logger.debug("ORW-202: belt-state save after reset failed", exc_info=True)
 
