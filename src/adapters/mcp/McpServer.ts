@@ -575,6 +575,9 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "recordNarrationUse":
       // ORW-510: shape guard only (one string); the engine bounds and reads it.
       if (!isStr(args["text"])) refuse("text", "the visible narration of one turn (string)");
+      // ORW-735: optional cause references (houseguest id to reference) and the ids with a spoken line; the engine re-validates each.
+      if (args["moodCauses"] !== undefined && (typeof args["moodCauses"] !== "object" || args["moodCauses"] === null || Array.isArray(args["moodCauses"]))) refuse("moodCauses", "an object of houseguest id to cause reference");
+      if (args["spoke"] !== undefined && (!Array.isArray(args["spoke"]) || !(args["spoke"] as unknown[]).every((x) => typeof x === "string"))) refuse("spoke", "an array of houseguest ids");
       return;
     case "recordRoomCanon":
       // ORW-223: the FE room-canon write-back. Shape-guard only (both fields strings); the engine re-validates the room,

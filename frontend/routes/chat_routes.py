@@ -1982,6 +1982,7 @@ def setup_chat_routes(
                         approved_plan=approved_plan or None,
                         season_reply_digests=season_reply_digests_of(sess, ctx.game_active),  # ORW-1765
                         season_player_words=season_player_words(sess, ctx.game_active),  # ORW-1214
+                        client_msg_id=client_msg_id,  # ORW-735: the turn's key for its mood-cause references
                     ):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:
