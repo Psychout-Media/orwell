@@ -2595,7 +2595,7 @@ def setup_admin_health_routes() -> APIRouter:
         if isinstance(body, dict) and isinstance(body.get("owner"), str) and body["owner"].strip():
             owner = body["owner"].strip()
         from src import orwell_season_checklist
-        out = orwell_season_checklist.release_hold(owner, "admin-release")
+        out = await orwell_season_checklist.release_hold_async(owner, "admin-release")
         if not out["released"]:
             return JSONResponse(status_code=409, content=out)
         logger.info("[ops] admin released the house-entry hold for %s", out["owner"])

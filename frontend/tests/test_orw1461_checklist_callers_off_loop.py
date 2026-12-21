@@ -100,3 +100,50 @@ def test_back_to_back_hold_marks_end_with_the_second(checklist_world, monkeypatc
     asyncio.run(go())
     step = SC.get_record("u")["steps"][SC.HOUSE_HOLD]
     assert step["status"] == "done" and step["detail"] == "released" and step["reason"] == "second"
+
+
+def test_a_cancel_during_the_checklist_write_never_leaves_the_marker_stuck(checklist_world, monkeypatch):
+    SC.begin_season("u", hold=True)
+    asyncio.run(CA.begin_house_entry_hold_async("u"))
+    CA._GATE_STRAGGLER["u"] = {"x": 1}
+    assert CA.house_entry_gate_status("u") is not None
+    monkeypatch.setattr(SC, "atomic_write_json", _slow())
+
+    async def go():
+        t = asyncio.create_task(CA.clear_house_entry_gate_block_async("u"))
+        await asyncio.sleep(0.2)  # the checklist write is on its worker thread
+        assert CA.house_entry_gate_status("u") is not None  # not cleared before the write is done
+        t.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t
+
+    asyncio.run(go())
+    assert CA.house_entry_gate_status("u") is None
+    assert "u" not in CA._GATE_STRAGGLER
+
+
+def test_a_status_poll_during_a_slow_begin_season_never_claims_started(monkeypatch, run):
+    """The hold marker is stamped (tool_implementations, right after the committed create) before `begin_season_async` is awaited."""
+    from tests import test_1336_gate_residuals as G
+    real = SC.begin_season
+    seen = []
+
+    def slow_begin(owner, *, hold):
+        import time as _t
+        seen.append(1)
+        _t.sleep(0.3)
+        return real(owner, hold=hold)
+    monkeypatch.setattr(SC, "begin_season", slow_begin)
+    G.test_status_projection_never_claims_started_during_a_slow_hold(monkeypatch, run)
+    assert seen, "the slowed begin_season was never reached"
+
+
+def test_release_hold_async_matches_the_sync_release(checklist_world, monkeypatch):
+    monkeypatch.setattr(SC, "kick_owed_steps", lambda owner: [])
+    SC.begin_season("u", hold=True)
+    asyncio.run(CA.begin_house_entry_hold_async("u"))
+    out = asyncio.run(SC.release_hold_async("u", "admin-release"))
+    assert out == {"released": True, "owner": "u", "kicked": []}
+    assert CA.house_entry_gate_status("u") is None
+    assert SC.get_record("u")["steps"][SC.HOUSE_HOLD]["reason"] == "admin-release"
+    assert asyncio.run(SC.release_hold_async("u"))["reason"] == "no-hold-active"
