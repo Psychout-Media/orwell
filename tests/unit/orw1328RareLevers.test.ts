@@ -48,4 +48,15 @@ describe("ORW-1328 rare lever lines", () => {
   it("the seven batch-two lines together are under 1,750 characters (they were 2,000)", () => {
     expect(BATCH_TWO.reduce((n, l) => n + bullet(l).length, 0)).toBeLessThan(1_750);
   });
+
+  it("npcVoice: the bullet and its three sub-lines keep every conduct rule, and name no field the result lacks", () => {
+    const i = base.indexOf("  • npcVoice — ");
+    const block = base.slice(i, base.indexOf("you only voice it.", i) + 18);
+    for (const r of ["Speak them ONLY from this", "shade, spin or fib", "a game claim (a target, a vote, a final two) only as the game hands it",
+      "do NOT override it with a cheerful default", "do NOT state it or its cause aloud", "never an assertion of how the PLAYER feels",
+      "it is their hunch to ACT on, the player's to infer", "A `mayConfide` hint", "when pressed, confide",
+      "NEVER state that they are a nemesis", "NEVER invent a rivalry when the hint is absent"]) expect(block, `npcVoice keeps: ${r}`).toContain(r);
+    expect(block, "dayOnePerception is not a field the result carries").not.toContain("dayOnePerception");
+    expect(block.length).toBeLessThan(2_300);
+  });
 });
