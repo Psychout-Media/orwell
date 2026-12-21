@@ -4528,6 +4528,8 @@ def _restore_move_tools_for_act_first(schemas, owner, disabled_tools=None):
             return schemas
         if disabled_tools and "moveTo" in disabled_tools:
             return schemas
+        if "moveTo" in _card_turn_dropped_tools(owner):  # ORW-1777: a turn a card owns goes without the reading-owned tools (ORW-1491); this restore put moveTo back
+            return schemas
         extra = [t for t in FUNCTION_TOOL_SCHEMAS if (t.get("function") or {}).get("name") == "moveTo"]
         if extra:
             logger.warning("[orwell] ORW-1128: moveTo was missing from the narrator's tools on an act-first turn that committed nothing; restored user=%s", owner)
