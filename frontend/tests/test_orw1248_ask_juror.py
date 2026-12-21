@@ -29,3 +29,10 @@ def test_orw1782_backing_is_voiced_even_when_nothing_else_is_told():
     assert "A says they're backing B to win." in note and "does NOT tell" not in note and "their own claim" in note
     both = run({"told": True, "content": "X", "backing": "A says they're backing B to win."}, ["a"])[1][2]
     assert "backing B" in both and '"X"' in both
+
+def test_orw1782_tool_description_names_backing():
+    # A direct askJuror call hands back `backing`: the description tells the narrator to voice it, never to deflect over it.
+    import inspect
+    from src import tool_schemas
+    src = inspect.getsource(tool_schemas)
+    assert "Returns {told, bearing, content, backing?}" in src and "if told is false and there is no backing, play the deflection" in src
