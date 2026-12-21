@@ -127,15 +127,15 @@ def test_the_trigger_file_runs_the_narration_set_only_when_it_names_it(tmp_path,
     assert json.loads((tmp_path / run.RESULT_FILE).read_text())["set"] == "speech"
 
 
-def test_it_is_in_the_default_go_live_list_and_taking_it_out_is_the_rollback(monkeypatch):
-    """ORW-1679 went live after its dev measurement (recall 1.0, precision 0.9). It acts (one rewrite) when named; out of the list it only counts and makes no call."""
+def test_it_is_out_of_the_default_go_live_list_and_naming_it_puts_it_back(monkeypatch):
+    """ORW-1679 went live after its dev measurement (precision 0.9). ORW-1531 (12-21): on the 12-20/21 kit capture its live precision was about 1 in 16, so it is back to count-only:
+    as shipped it makes no call on a player turn; naming it in the go-live list makes it act (one rewrite) again. It goes back in only at 0.9 on live text."""
     from src.settings import DEFAULT_SETTINGS, _PRIOR_GO_LIVE_DEFAULTS
-    assert nt.RULE in DEFAULT_SETTINGS["game_one_check_go_live_rules"] and DEFAULT_SETTINGS["game_one_check_go_live_rules_version"] >= 4
-    assert set(_PRIOR_GO_LIVE_DEFAULTS[-1]) == set(DEFAULT_SETTINGS["game_one_check_go_live_rules"]) - {nt.RULE}  # the outgoing default is kept, so a box that never edited its list is upgraded
+    assert nt.RULE not in DEFAULT_SETTINGS["game_one_check_go_live_rules"] and DEFAULT_SETTINGS["game_one_check_go_live_rules_version"] >= 5
+    assert set(_PRIOR_GO_LIVE_DEFAULTS[-1]) == set(DEFAULT_SETTINGS["game_one_check_go_live_rules"]) | {nt.RULE}  # the outgoing default is kept, so a box that never edited its list is moved off it
     _settings(monkeypatch, game_one_check=True)
     call = _Call(2)
     _model(monkeypatch, call)
-    assert one_check.rule_mode(nt.RULE) == one_check.MODE_ONCE and len(_check(TEXT).findings) == 1  # as shipped it acts: one rewrite
-    _settings(monkeypatch, game_one_check_go_live_rules=[])
-    n = len(call.bodies)
-    assert not _check(TEXT).findings and len(call.bodies) == n  # the rollback: no call, nothing acted on
+    assert one_check.rule_mode(nt.RULE) == one_check.MODE_COUNT and not _check(TEXT).findings and not call.bodies  # as shipped: counts, no call
+    _settings(monkeypatch, game_one_check=True, game_one_check_go_live_rules=[nt.RULE])
+    assert one_check.rule_mode(nt.RULE) == one_check.MODE_ONCE and len(_check(TEXT).findings) == 1  # named: one rewrite
