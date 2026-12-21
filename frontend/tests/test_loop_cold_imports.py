@@ -33,7 +33,7 @@ def test_app_startup_preloads_the_usage_ledger():
         "import sys\n"
         "from fastapi.testclient import TestClient\n"
         "import app\n"
-        "before = 'src.orwell_token_ledger' in sys.modules\n"
+        "assert 'src.orwell_token_ledger' not in sys.modules, 'loaded before the startup hook'\n"
         "with TestClient(app.app):\n"
         "    pass\n"
         "print('loaded' if 'src.orwell_token_ledger' in sys.modules else 'missing')\n"
