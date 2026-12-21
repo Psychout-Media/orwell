@@ -495,6 +495,8 @@ def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, atte
     if r.fact_kind not in FACT_KINDS:
         raise ValueError("fact kind")
     keys = (h.key,) if h.key in WHITELIST[r.fact_kind] else tuple(k for k in WHITELIST[r.fact_kind] if k != "no_promise")  # ORW-737: only a promise finding carries it
+    if r.fact_kind == "presence" and h.key == "present":
+        keys += ("out_of_earshot",)  # ORW-1777: who is in the room travels with who is out of earshot in it, or the ORW-1737 correction never sees the far end (a real-engine test found it)
     fact = public_fact(r.fact_kind, {k: facts[k] for k in keys if k in facts})
     subj = h.subject.strip()[:_MAX_VALUE_CHARS] if (r.fact_kind == "presence" and h.subject.strip() and h.subject.strip() in h.sentence) else ""
     if r.fact_kind == "must-voice" and h.subject.strip() in sum((fact.get(k) or [] for k in WHITELIST["must-voice"]), []):

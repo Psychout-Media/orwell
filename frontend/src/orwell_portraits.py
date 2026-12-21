@@ -1475,13 +1475,14 @@ def image_generation_switched_off(user: Optional[str]) -> bool:
     if image_gen_disabled():
         return True
     try:
-        enabled, model_spec, _ = _image_settings(user)
+        enabled = _image_settings(user)[0]
     except Exception:  # failsoft-ok: capability-probe (an unreadable setting never claims photos are off)
         return False
     if not enabled:
         return True
-    if model_spec:
-        return False  # an explicitly chosen image model (e.g. a fal.ai one) may not need a DB endpoint: leave it owed
+    # ORW-1777: the chosen model does not matter here. Every image model, a fal.ai one included, is served through an endpoint row (the fal one is a row too,
+    # and counts), and `image_model` always has a value: the shipped default when nothing was saved. Letting a model name keep photos owed made every
+    # DeepSeek-only install wait on photos that cannot come (a real-engine test found it).
     return _no_image_endpoint(user)
 
 

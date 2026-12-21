@@ -68,9 +68,13 @@ def test_no_image_endpoint_counts_as_off_and_is_cached(monkeypatch):
     portraits._NO_ENDPOINT_CACHE.clear()
 
 
-def test_an_explicit_image_model_keeps_photos_owed_even_with_no_endpoint(monkeypatch):
+def test_a_chosen_image_model_with_no_endpoint_still_counts_as_off(monkeypatch):
+    """ORW-1777: `image_model` always has a value (the shipped default when nothing was saved), and every image model, fal.ai included, needs an endpoint row.
+    A model name alone used to keep photos owed, so a DeepSeek-only install waited on photos that cannot come."""
     from src import orwell_portraits as portraits
     monkeypatch.setattr(portraits, "image_gen_disabled", lambda: False)
     monkeypatch.setattr(portraits, "_image_settings", lambda user: (True, "some-image-model", "medium"))
     monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user: True)
+    assert portraits.image_generation_switched_off("u") is True
+    monkeypatch.setattr(portraits, "_no_image_endpoint", lambda user: False)
     assert portraits.image_generation_switched_off("u") is False
