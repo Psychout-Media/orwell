@@ -175,6 +175,7 @@ def hair_colour_conflict(signature: str, hair_text: str) -> list:
     return out
 
 
+_BANDANA_RE = re.compile(r"\bbandanas?\b", re.I)
 _WORN_GROUPS = ("top", "knit", "outer", "bottom", "dress", "shoes", "hat")
 
 
@@ -186,7 +187,10 @@ def signature_unworn(signature: str, wardrobe: list) -> list:
     worn = set()
     for piece in wardrobe:
         worn.update(garment_groups(str(piece)))
-    return [g for g in garment_groups(signature or "") if g in _WORN_GROUPS and g not in worn]
+    # ORW-1127 (Coordinator 12-21): a bandana is a scarf as much as headwear, worn on the head, the neck or a wrist; like a scarf it may sit outside the pieces, so the
+    # word itself never asks for a hat piece. Any other garment the signature names still must be worn.
+    sig = _BANDANA_RE.sub(" ", signature or "")
+    return [g for g in garment_groups(sig) if g in _WORN_GROUPS and g not in worn]
 
 
 def signature_categories() -> list:

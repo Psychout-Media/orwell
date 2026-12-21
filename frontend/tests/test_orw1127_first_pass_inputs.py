@@ -64,3 +64,18 @@ def test_the_on_camera_budget_counts_the_closing_read_and_a_layered_piece_is_nam
     wr = "".join(str(v) for v in RULES.SENTENCES.values())
     assert "characters in all, a closing read included" in wr   # a 245-character moment with its read failed oncamera-scene
     assert 'a work jacket with a flannel under it' in wr            # a jacket written with the shirt under it failed wardrobe-multi and wardrobe-shape
+
+
+# ---- the bandana (Coordinator 12-21: a check bug; a bandana is a scarf as much as headwear) ----
+WARDROBE = ["olive canvas jacket", "dark straight-leg jeans", "brown leather boots"]
+
+
+def test_a_bandana_on_the_head_the_neck_or_a_wrist_counts_as_worn():
+    for sig in ("a red bandana tied over her curls", "a faded blue bandana knotted at the neck", "a plaid bandana tied around her wrist"):
+        assert R.signature_unworn(sig, WARDROBE) == [], sig
+
+
+def test_a_dealt_shoes_or_top_signature_the_wardrobe_lacks_still_fails():
+    assert R.signature_unworn("bright red high-top sneakers", ["olive canvas jacket", "dark straight-leg jeans"]) == ["shoes"]
+    assert R.signature_unworn("a faded striped tee", ["dark straight-leg jeans", "brown leather boots"]) == ["top"]
+    assert R.signature_unworn("a bandana and bright red sneakers", ["olive canvas jacket", "dark straight-leg jeans"]) == ["shoes"]   # the bandana is excused, the sneakers are not
