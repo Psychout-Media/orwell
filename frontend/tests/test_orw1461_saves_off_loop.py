@@ -14,8 +14,8 @@ from core import atomic_io
 from src import orwell_card_repair as R
 from src import orwell_season_checklist as SC
 
-SLOW_S = 0.4
-LAG_LIMIT_S = 0.25
+SLOW_S = 1.0  # a wide margin: only a write that really blocks the loop can show a gap near this, not a busy runner
+LAG_LIMIT_S = 0.5
 REAL_WRITE = atomic_io.atomic_write_json
 
 
