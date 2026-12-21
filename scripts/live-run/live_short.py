@@ -297,19 +297,22 @@ class Engine:
         """ORW-1767 step 2 (kit player): a few real chat turns a week toward the houseguest who saved the player (the most saves, then the lowest id), so the player keeps an ally close.
         Deterministic and bounded: at most ALLY_TURNS_PER_WEEK a week, only when the player is active and free (no open decision), and none once the turn budget is down to
         ALLY_TURN_FLOOR (the beats still to play need it) or the spend is past ALLY_SPEND_FRAC of the cap. The name is read from the live game state, never fixed."""
-        if not self.ally_chat or not self.friends or st.get("pending"): return
+        if not self.ally_chat or not self.friends or st.get("pending"): return False
         wk, me = st.get("week"), (st.get("player") or {}).get("id")
-        if wk is None or not me or self._chatted.get(wk, 0) >= ALLY_TURNS_PER_WEEK: return
+        if wk is None or not me or self._chatted.get(wk, 0) >= ALLY_TURNS_PER_WEEK: return False
         house = [h for h in (st.get("house") or []) if isinstance(h, dict)]
-        if any(h.get("id") == me and h.get("status") not in (None, "active") for h in house): return
+        if any(h.get("id") == me and h.get("status") not in (None, "active") for h in house): return False
         ally = next((h for h in sorted((h for h in house if h.get("id") in self.friends and h.get("status") in (None, "active") and h.get("name")),
                                        key=lambda h: (-self.friends[h["id"]], str(h["id"])))), None)
-        if not ally: return
+        if not ally: return False
+        sent = False
         while self._chatted.get(wk, 0) < ALLY_TURNS_PER_WEEK:
             left, frac = (self.turns_left() if self.turns_left else None), (self.spend_frac() if self.spend_frac else 0)
-            if (left is not None and left <= ALLY_TURN_FLOOR) or frac >= ALLY_SPEND_FRAC: return
-            n = self._chatted.get(wk, 0); self._chatted[wk] = n + 1
+            if (left is not None and left <= ALLY_TURN_FLOOR) or frac >= ALLY_SPEND_FRAC: return sent
+            n = self._chatted.get(wk, 0)
             self.ally_chat(f"ally-w{wk}-{n + 1}", ALLY_LINES[n % len(ALLY_LINES)].format(name=ally["name"]))
+            self._chatted[wk] = n + 1; sent = True
+        return sent
 
     def play_pendings_until(self, phase, tag, max_steps=40, stall_steps=None):
         """Drive the closed-set loop with the simplest legal answers until `phase` is reached (never past it).
@@ -334,7 +337,7 @@ class Engine:
                 return False
             self.walk["steps"] = i + 1
             self.note_standing(st)
-            self.chat_allies(st)
+            if self.chat_allies(st): continue  # a chat turn can move the game (phase, clock, an open decision): re-read the state before advancing
             a = self.call("advanceGame"); p = a.get("pending")
             if p:
                 k, o = p.get("kind"), [x.get("id") for x in (p.get("options") or [])]

@@ -123,7 +123,7 @@ def test_ally_chat_is_skipped_without_a_friend_a_hook_budget_or_a_free_active_pl
     for e, st in ((_ally_eng(friends={}), _ally_state()), (_ally_eng(left=12), _ally_state()), (_ally_eng(frac=0.7), _ally_state()),
                   (_ally_eng(friends={"a1": 1}), _ally_state(status="evicted")), (_ally_eng(), _ally_state(pending={"kind": "x"}))):
         e.chat_allies(st); assert e.sent_chat == []
-    e = _ally_eng(); e.ally_chat = None; e.chat_allies(_ally_state())
+    e = _ally_eng(); e.ally_chat = None; assert e.chat_allies(_ally_state()) is False and e.sent_chat == []
     e2 = _ally_eng(); st = _ally_state(); st["house"][0]["status"] = "evicted"; e2.chat_allies(st); assert e2.sent_chat == []
 
 
