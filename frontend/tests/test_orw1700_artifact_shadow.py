@@ -46,7 +46,7 @@ out = args[args.index("-o") + 1] if "-o" in args else None
 fmt = (args[args.index("-w") + 1] if "-w" in args else "").replace("\\n", "\n")   # curl expands \n in -w
 url = [a for a in args if a.startswith("http")][-1]
 d = os.environ["FAKE_API"]
-route = ("relmeta" if "/releases/tags/" in url else "attest" if "/attestations/" in url else "runs" if "/actions/runs?" in url else "relsha" if "/releases/download/" in url and url.endswith(".sha256") else "reltgz" if "/releases/download/" in url
+route = ("relmeta" if "/releases/tags/" in url else "attest" if "/attestations/" in url else "bundle" if "/bundles/" in url else "runs" if "/actions/runs?" in url else "relsha" if "/releases/download/" in url and url.endswith(".sha256") else "reltgz" if "/releases/download/" in url
          else "zip" if url.endswith("/zip") else "list" if "/actions/artifacts?" in url else "jobs" if "/jobs?" in url
          else "run" if "/actions/runs/" in url else "other")
 if route == "run" and os.path.exists(os.path.join(d, "run.%s.body" % url.rsplit("/", 1)[1])):
