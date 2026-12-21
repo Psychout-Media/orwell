@@ -20954,7 +20954,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-735 (Season 2 W2-7): a goal cause was handed to the narrator on every look at the houseguest for the whole week, so one houseguest said "X would not come over to my side" a dozen times. With its day known it now ages like every other
     // cause: full weight the day it settled, falling to nothing after `carryDays` in-game days (a cause saved without its day keeps the old same-week rule).
     const goalCarry = c && c.day !== undefined && live.dayNumber !== undefined ? carryFactor(live.dayNumber - c.day) : 1;
-    const goalKey = c ? `goal:${c.goalKind}:${c.outcome}:${c.about ?? ""}:${c.week}:${c.day ?? ""}` : "";
+    const goalKey = c ? `goal:${c.goalKind}:${c.outcome}:${c.about ?? ""}:${c.week}:${c.day ?? ""}:${c.line.length}` : "";
     if (goalOn && c && c.week === live.week && goalCarry > 0 && !voiced.has(goalKey) && mayShareCause(c, affinity, candor)) best = { weight: MOOD_CAUSES.goalWeight * goalCarry, text: say(c.line, c.about), key: goalKey };
     if (eventsOn) {
       let aged: { entry: MoodCauseEntry; weight: number } | undefined;
@@ -20975,21 +20975,24 @@ export class GameSessionAdapter implements GameSession {
     const live = this.live;
     if (!live || !this.house || typeof text !== "string" || text.length === 0) return;
     const lower = text.toLowerCase();
+    const present = new Set((this.whereabouts()?.present ?? []).map((p) => p.id as string)); // the facts carry a cause only for a houseguest in the player's room
     let changed = false;
     for (const id of live.active) {
-      if (id === PLAYER) continue;
+      if (id === PLAYER || !present.has(id as string)) continue;
       const names = new Set([this.nameOf(id).trim().toLowerCase(), this.nameOf(id).trim().split(/\s+/)[0]?.toLowerCase() ?? ""]);
       let named = false;
       for (const n of names) {
         if (n.length < 2) continue;
-        const at = lower.indexOf(n);
-        if (at >= 0 && !/\w/.test(lower[at - 1] ?? " ") && !/\w/.test(lower[at + n.length] ?? " ")) { named = true; break; }
+        for (let at = lower.indexOf(n); at >= 0; at = lower.indexOf(n, at + 1)) {
+          if (!/\w/.test(lower[at - 1] ?? " ") && !/\w/.test(lower[at + n.length] ?? " ")) { named = true; break; }
+        }
+        if (named) break;
       }
       if (!named) continue;
       const cand = this.moodCauseCandidate(id);
       if (!cand) continue;
       const map = (live.moodCausesVoiced ??= {});
-      map[id] = [...(map[id] ?? []), cand.key].slice(-12);
+      map[id] = [...(map[id] ?? []), cand.key].slice(-24);
       changed = true;
     }
     if (changed) this.backgroundPersist();
