@@ -18,6 +18,13 @@ export const COLD_WELCOME = {
   floor: 0.3,
   /** A grievance below this is none: the book fades a wrong toward zero but never to it, and a weeks-old trace is not a fresh hurt. */
   minGrievance: 0.02,
+  /**
+   * The carriage the narrator voices (0088 `currentRead`): the grievance at which the holder's read of the other has gone all the way cold. A typical holder at 0.35 (a caught lie, a
+   * broken deal: about 0.35-0.5 when fresh), a grudge-keeper sooner. Below it the read cools in proportion, so a fresh grudge crosses into "guarded" or "wary" from any warmth and an
+   * argument cools it by a band at most; it lifts as the grievance fades.
+   */
+  readCutTypical: 0.35,
+  readCutKeeper: 0.2,
 } as const;
 
 /** The share (floor..1) of a warming scene that lands for a holder who carries `grievance` (0..1) toward the other. Exactly 1 with no grievance. */
@@ -25,4 +32,11 @@ export function coldWelcome(grievance: number, keeper: boolean): number {
   const g = Math.min(1, Math.max(0, Number.isFinite(grievance) ? grievance : 0));
   if (g < COLD_WELCOME.minGrievance) return 1;
   return Math.max(COLD_WELCOME.floor, 1 - (keeper ? COLD_WELCOME.keeperReserve : COLD_WELCOME.typicalReserve) * g);
+}
+
+/** The share (0..1) of the holder's warmth that shows in how they carry themselves toward the other right now (the 0088 read the narrator voices). Exactly 1 with no grievance. */
+export function coldWelcomeRead(grievance: number, keeper: boolean): number {
+  const g = Math.min(1, Math.max(0, Number.isFinite(grievance) ? grievance : 0));
+  if (g < COLD_WELCOME.minGrievance) return 1;
+  return Math.max(0, 1 - g / (keeper ? COLD_WELCOME.readCutKeeper : COLD_WELCOME.readCutTypical));
 }

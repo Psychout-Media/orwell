@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { COLD_WELCOME, coldWelcome } from "../../src/engine/coldWelcome";
+import { COLD_WELCOME, coldWelcome, coldWelcomeRead } from "../../src/engine/coldWelcome";
+import { currentReadOf } from "../../src/engine/relationships";
 import { playMixGame } from "../support/houseMixDriver";
 import { markerRows } from "../support/whatFired/player";
 
@@ -27,6 +28,26 @@ describe("the rule (pure)", () => {
     expect(coldWelcome(1, true)).toBeGreaterThanOrEqual(COLD_WELCOME.floor);
     expect(coldWelcome(5, true)).toBe(coldWelcome(1, true));
     expect(coldWelcome(0.05, false), "a small grievance barely shows").toBeGreaterThan(0.95);
+  });
+});
+
+describe("the read the narrator voices (0088 currentRead)", () => {
+  const warm = { trust: 0.95, affinity: 0.95, threat: 0.1 };
+  it("no grievance: the old read exactly", () => {
+    expect(coldWelcomeRead(0, false)).toBe(1);
+    expect(coldWelcomeRead(0.01, true), "a faded trace").toBe(1);
+    expect(currentReadOf(warm, "neutral" as never, 0.5, undefined, 1)).toEqual(currentReadOf(warm, "neutral" as never, 0.5));
+  });
+  it("a fresh grudge (a caught lie, a broken deal: 0.35 and up) takes even a warm houseguest into a cool band; a grudge-keeper sooner and colder; an argument a band at most", () => {
+    const word = (g: number, keeper: boolean) => currentReadOf(warm, "neutral" as never, 0.5, undefined, coldWelcomeRead(g, keeper)).toward;
+    expect(word(0, false)).toBe("warm and open");
+    for (const g of [0.36, 0.45]) expect(["guarded", "wary"]).toContain(word(g, false));
+    expect(word(0.2, true), "a keeper is cold at a smaller grievance").toBe("wary");
+    expect(["warm and open", "friendly"]).toContain(word(0.06, false));
+    for (const g of [0.05, 0.1, 0.2, 0.3]) expect(coldWelcomeRead(g, true)).toBeLessThan(coldWelcomeRead(g, false));
+  });
+  it("the drift word is untouched (it reads the bond, not the carriage)", () => {
+    expect(currentReadOf(warm, "neutral" as never, 0.5, 0.5, 0.2).drift).toBe(currentReadOf(warm, "neutral" as never, 0.5, 0.5).drift);
   });
 });
 
@@ -85,6 +106,20 @@ describe("a played season (ORW-1780)", () => {
       expect(share(h, o, "conflict"), "a fight is not a welcome: unchanged").toBe(1);
     }
     expect(share(sess.house.player.id, ids[1], "bonding"), "the player is never a holder").toBe(1);
+    const ORDER = ["wary", "guarded", "neutral", "friendly", "warm and open"];
+    let readCooler = 0;
+    for (const h of ids) {
+      if (h === sess.house.player.id) continue;
+      const on = sess.npcVoice(h)?.currentRead?.toward as string | undefined;
+      sess.setColdWelcomeEnabled(false);
+      const off = sess.npcVoice(h)?.currentRead?.toward as string | undefined;
+      sess.setColdWelcomeEnabled(true);
+      if (!on || !off) continue;
+      expect(ORDER.indexOf(on), `${h}: never warmer with it on`).toBeLessThanOrEqual(ORDER.indexOf(off));
+      if (sess.grievanceOf(h, sess.house.player.id) < COLD_WELCOME.minGrievance) expect(on).toBe(off);
+      if (ORDER.indexOf(on) < ORDER.indexOf(off)) readCooler++;
+    }
+    console.log(`COLD-WELCOME read cooler for ${readCooler} houseguests at the end`);
     sess.live.coldWelcome = JSON.parse(tally);
     sess.setColdWelcomeEnabled(false);
     expect(sess.coldWelcomeShare(store), "switched off: no share, the old fold").toBeUndefined();

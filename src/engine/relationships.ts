@@ -75,13 +75,15 @@ export function currentReadOf(
   disposition: RelationshipDisposition,
   soulState?: number,
   anchorBond?: number,
+  /** ORW-1780: the share of the warmth that shows while the holder carries a fresh grievance (`coldWelcomeRead`); absent => 1, byte-identical. It cools the carriage word, never the drift. */
+  welcomeShare?: number,
 ): { toward: string; drift: "warming" | "cooling" | "steady" } {
   const bond = (signals.trust + signals.affinity) / 2;
   // Disposition shades: a clash holder reads even a warm edge more guardedly.
   const dispScale = disposition === "bond" ? 1.15 : disposition === "clash" ? 0.85 : 1.0;
   // Soul shade: a rattled soul (low emotionalState) reads neutrally cooler.
   const soulScale = soulState !== undefined ? 0.75 + soulState * 0.5 : 1.0; // 0.75..1.25
-  const effective = clamp(bond * dispScale * soulScale);
+  const effective = clamp(bond * dispScale * soulScale * (welcomeShare ?? 1));
 
   const T = CURRENT_READ.toward;
   const W = CURRENT_READ.words;

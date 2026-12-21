@@ -50,7 +50,7 @@ import { GRUDGES, REPAIR, combineSalience, easeGrudge, easedShareOf, freshness a
 import { breakDivisor, feelingKeep, feelsGuilt, guiltKey, guiltScale, markFeeling } from "../../engine/bondFeelings";
 import { HEART, heartAgainstGame, keepAfterHeart, romancePairKey, sentimentOf, shakenKey, type HeartOutcome } from "../../engine/heartAgainstGame";
 import { npcDrawnToPlayer, playerInShowmanceWith } from "../../engine/playerShowmance";
-import { COLD_WELCOME, coldWelcome } from "../../engine/coldWelcome";
+import { COLD_WELCOME, coldWelcome, coldWelcomeRead } from "../../engine/coldWelcome";
 import { chooseTellReaction, addExploit, decayExploit, TELL_REACTION, moodVetoTerm, moodApproachTerm, moodDealTerm, moodUnsteady } from "../../engine/tellReactions";
 import type { VoiceProfile } from "../../domain/voiceProfile";
 import { NO_NPC_PATHWAY, beatForMoment, producerPrompt, playerDiaryStrategy } from "../../engine/diaryRoom";
@@ -6041,7 +6041,9 @@ export class GameSessionAdapter implements GameSession {
         const disp = dispositionOf(npc.character.archetype);
         const soul = this.soulObj(id);
         const anchor = this.readAnchors.get(id);
-        const read = currentReadOf(edge, disp, soul?.emotionalState, anchor);
+        // ORW-1780: a fresh grievance shows in how they carry themselves toward the player (the ONE grievance and their nature); exactly the old read with none
+        const welcome = this.coldWelcomeEnabled && this.live?.playedGame === true ? coldWelcomeRead(this.grievanceOf(id, playerId), this.grudgeKeeper(id, playerId)) : 1;
+        const read = welcome < 1 ? currentReadOf(edge, disp, soul?.emotionalState, anchor, welcome) : currentReadOf(edge, disp, soul?.emotionalState, anchor);
         return { currentRead: read };
       })() : {}),
       // ORW-1080: their first impression of the player has come back to them (a closed set of words: what they took the player for, held or wrong, close enough to tell; never the sealed day-one clause, never a number)
