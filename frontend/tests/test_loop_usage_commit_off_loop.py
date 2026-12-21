@@ -153,3 +153,31 @@ def test_cancelling_the_caller_during_the_usage_write_does_not_skip_the_post_tas
     asyncio.run(run())
     assert hooks.fired == 1
     assert _totals("loop-usage-x") == (4, 4)
+
+
+def test_concurrent_usage_writes_lose_no_tokens():
+    """Two quick turns write on two worker threads: the totals must be the sum of both (no lost update)."""
+    _seed("loop-usage-race")
+
+    async def go():
+        await asyncio.gather(*[asyncio.to_thread(ch.accumulate_token_usage, "loop-usage-race", {"input_tokens": 3, "output_tokens": 1}) for _ in range(20)])
+    asyncio.run(go())
+    assert _totals("loop-usage-race") == (60, 20)
+
+
+def test_a_failed_usage_write_is_logged_with_the_session_id(caplog, monkeypatch):
+    _seed("loop-usage-fail")
+
+    class _Boom:
+        def query(self, *a, **k):
+            raise RuntimeError("db locked")
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+    monkeypatch.setattr(ch, "SessionLocal", lambda: _Boom())
+    with caplog.at_level("WARNING"):
+        ch.accumulate_token_usage("loop-usage-fail", {"input_tokens": 2, "output_tokens": 2})
+    assert any("loop-usage-fail" in r.getMessage() and "RuntimeError" in r.getMessage() for r in caplog.records)

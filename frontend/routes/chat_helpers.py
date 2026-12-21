@@ -5,6 +5,7 @@ import collections
 import functools
 import json
 import logging
+import threading
 import os
 import zlib
 import re
@@ -13933,23 +13934,30 @@ def _resolve_canonical_session(user, session_id: str, framed: bool, game_active:
         return session_id
 
 
+_USAGE_WRITE_LOCK = threading.Lock()
+
+
 def accumulate_token_usage(session_id: str, metrics: dict):
     """Add input/output token counts to the session's running totals."""
     in_t = metrics.get("input_tokens", 0)
     out_t = metrics.get("output_tokens", 0)
     if not (in_t or out_t):
         return
-    db = SessionLocal()
-    try:
-        db_s = db.query(DBSession).filter(DBSession.id == session_id).first()
-        if db_s:
-            db_s.total_input_tokens = (db_s.total_input_tokens or 0) + in_t
-            db_s.total_output_tokens = (db_s.total_output_tokens or 0) + out_t
-            db.commit()
-    except Exception:
-        db.rollback()
-    finally:
-        db.close()
+    # ORW-1536: the writes now run on worker threads, so two quick turns could read the same totals and the later commit would
+    # drop the earlier one's tokens. One lock keeps the read-add-commit whole, as the on-loop write always was.
+    with _USAGE_WRITE_LOCK:
+        db = SessionLocal()
+        try:
+            db_s = db.query(DBSession).filter(DBSession.id == session_id).first()
+            if db_s:
+                db_s.total_input_tokens = (db_s.total_input_tokens or 0) + in_t
+                db_s.total_output_tokens = (db_s.total_output_tokens or 0) + out_t
+                db.commit()
+        except Exception as e:  # failsoft-ok: a usage-total write must never break the turn; logged with the session id
+            logger.warning("[usage] token totals not written for session %s: %s", session_id, type(e).__name__)
+            db.rollback()
+        finally:
+            db.close()
 
 
 _USAGE_TASKS: set = set()
