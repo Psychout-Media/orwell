@@ -77,6 +77,7 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   // ORW-605: one scene weighs differently per holder (their warmth-proneness), per pair (history) and per house (the bonding lean) in the bond record. A played game only. `=0` restores the flat base fold.
   { envKey: 'ORWELL_BOND_RATES', key: 'bondRates', parser: 'defaultOn' },
   { envKey: 'ORWELL_BOND_RECORD', key: 'bondRecord', parser: 'defaultOn' },
+  { envKey: 'ORWELL_COLD_WELCOME', key: 'coldWelcome', parser: 'defaultOn' },
   { envKey: 'ORWELL_BOOTH_RECEIPTS', key: 'boothReceipts', parser: 'defaultOn' },
   // ORW-212 / ORW-210: calm, non-magnetic NPC movement on the player-facing view (fewer simultaneous moves, a lower ordinary move chance, the player no longer pulls destinations, the scene-hold keeps only the houseguests the player is talking to). ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_CALM_PRESENCE', key: 'calmPresence', parser: 'defaultOn' },

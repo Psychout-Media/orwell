@@ -146,11 +146,12 @@ export function sceneScale(kind: SceneScaleKind, who: { lean?: number; pair?: { 
   return clamp(trait * pair * dial * jitter, BOND.sceneScaleMin, BOND.sceneScaleMax);
 }
 
-function applyScene(r: BondRecord, kind: SceneFold, scale: number, moment: boolean): void {
+/** `warmShare` (ORW-1780) scales only the WARMTH a warming scene adds, never its repair: a cooled welcome must not slow the grievance's own fade. 1 = the old fold, byte-identical. */
+function applyScene(r: BondRecord, kind: SceneFold, scale: number, moment: boolean, warmShare = 1): void {
   if (moment) r.history += 1;
-  if (kind === "bonding" || kind === "alliance") { r.warmth = clamp(r.warmth + BOND.warmthPerBond * scale, 0, 1); r.strain = clamp(r.strain - BOND.repairPerBond * scale, 0, 1); r.resentment = clamp(r.resentment - BOND.repairResentPerBond * scale, 0, 1); }
-  else if (kind === "showmance") { r.warmth = clamp(r.warmth + BOND.warmthPerRomance * scale, 0, 1); if (moment) r.romance += 1; r.strain = clamp(r.strain - BOND.repairPerBond * scale, 0, 1); }
-  else if (kind === "strategy") { r.warmth = clamp(r.warmth + BOND.warmthPerStrategy * scale, 0, 1); if (moment) r.strategy = (r.strategy ?? 0) + 1; }
+  if (kind === "bonding" || kind === "alliance") { r.warmth = clamp(r.warmth + BOND.warmthPerBond * scale * warmShare, 0, 1); r.strain = clamp(r.strain - BOND.repairPerBond * scale, 0, 1); r.resentment = clamp(r.resentment - BOND.repairResentPerBond * scale, 0, 1); }
+  else if (kind === "showmance") { r.warmth = clamp(r.warmth + BOND.warmthPerRomance * scale * warmShare, 0, 1); if (moment) r.romance += 1; r.strain = clamp(r.strain - BOND.repairPerBond * scale, 0, 1); }
+  else if (kind === "strategy") { r.warmth = clamp(r.warmth + BOND.warmthPerStrategy * scale * warmShare, 0, 1); if (moment) r.strategy = (r.strategy ?? 0) + 1; }
   else if (kind === "conflict") {
     r.warmth = clamp(r.warmth + BOND.warmthPerConflict * scale, 0, 1);
     r.resentment = clamp(r.resentment + BOND.resentPerConflict * scale, 0, 1);
@@ -185,12 +186,12 @@ export function recordedSceneRoles(initiator: EntityId, witnessSet: readonly Ent
  * ORW-598: with `who.initiator`, the recipient's view of the initiator moves by the full weight and the initiator's view of the recipient by `initiatorShare` of it;
  * `who.bystanders` (watchers, not in the scene) move only their own view of each participant, by `bystanderShare`, never the participants' pair.
  */
-export function foldScene(store: BondStore, kind: SceneFold, participants: readonly EntityId[], who?: { initiator?: EntityId; bystanders?: readonly EntityId[]; /** ORW-605: a per-holder multiplier on the scene's weight (absent => the old flat fold, byte-identical) */ scaleFor?: (holder: EntityId, other: EntityId, kind: SceneFold) => number }): void {
+export function foldScene(store: BondStore, kind: SceneFold, participants: readonly EntityId[], who?: { initiator?: EntityId; bystanders?: readonly EntityId[]; /** ORW-605: a per-holder multiplier on the scene's weight (absent => the old flat fold, byte-identical) */ scaleFor?: (holder: EntityId, other: EntityId, kind: SceneFold) => number; /** ORW-1780: a per-holder share of the WARMTH a principal takes from the scene (never a bystander's, never the repair; absent => 1) */ warmFor?: (holder: EntityId, other: EntityId, kind: SceneFold) => number }): void {
   const k = (h: EntityId, o: EntityId): number => who?.scaleFor?.(h, o, kind) ?? 1;
   const people = [...new Set(participants)];
   for (const a of people) for (const b of people) {
     if (a === b) continue;
-    applyScene(touch(store, a, b), kind, (who?.initiator !== undefined && a === who.initiator ? BOND.initiatorShare : 1) * k(a, b), true);
+    applyScene(touch(store, a, b), kind, (who?.initiator !== undefined && a === who.initiator ? BOND.initiatorShare : 1) * k(a, b), true, who?.warmFor?.(a, b, kind) ?? 1);
   }
   for (const w of new Set(who?.bystanders ?? [])) {
     if (people.includes(w)) continue;

@@ -250,6 +250,7 @@ export type MeasureStep = (typeof MEASURE_STEPS)[number];
  * ORW-52 slice 2: `phrase-echo`, a second-hand holder picked the player's own words to use back (one per holder and fact, from the saved list).
  * ORW-1685 (ORW-1664 leftovers): `echo-lie`, the times a cunning holder asked "who told you that?" about the player's own words named someone outside the chain (the engine's echoLies, never shown).
  * Its sibling `echo-walk` (the steps walked back along a chain) is counted by the measuring player at the ask, not here: a later echo of the same fact starts its chain over.
+ * ORW-1780: `cold-welcome`, the directed warm-scene folds a holder's fresh grievance cooled, and `cold-welcome-player`, those toward the player (the engine's own tally).
  */
 export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }>, live: unknown): Record<string, number> {
   const rows: Record<string, number> = {};
@@ -279,6 +280,9 @@ export function markerRows(evs: ReadonlyArray<{ feud?: string; windDown?: true }
   add("feud-reaimed", feuds.filter((f) => f.startedWith).length);
   add("phrase-echo", (live as { phraseEchoed?: string[] } | undefined)?.phraseEchoed?.length ?? 0);
   add("echo-lie", (live as { echoLies?: unknown[] } | undefined)?.echoLies?.length ?? 0);
+  const cw = (live as { coldWelcome?: { scenes: number; toPlayer: number } } | undefined)?.coldWelcome;
+  add("cold-welcome", cw?.scenes ?? 0); // ORW-1780: warm-scene folds a fresh grievance cooled
+  add("cold-welcome-player", cw?.toPlayer ?? 0); // ORW-1780: of those, toward the player
   return rows;
 }
 
