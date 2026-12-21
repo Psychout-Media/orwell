@@ -110,9 +110,16 @@ export function strongestLiveCause(log: readonly MoodCauseEntry[] | undefined, h
   return best;
 }
 
-/** ORW-735: the identity of one logged cause (source, who it is about, the day it landed), the key a "voiced" mark is kept under. Engine-only; no number. */
+/** ORW-735: a short opaque reference for a cause key (a hash: no id, name, line or number can be read from it). Engine-only meaning; it is what the "voiced" mark and the hand-over counter are kept under, and what travels to the front end and back. */
+export function moodCauseRef(raw: string): string {
+  let h = 5381;
+  for (let i = 0; i < raw.length; i++) h = (Math.imul(h, 33) ^ raw.charCodeAt(i)) >>> 0;
+  let g = 52711;
+  for (let i = raw.length - 1; i >= 0; i--) g = (Math.imul(g, 31) + raw.charCodeAt(i)) >>> 0;
+  return h.toString(36) + g.toString(36);
+}
+
+/** ORW-735: the reference of one logged cause (source, who it is about, the day it landed, its words). */
 export function moodCauseKey(e: MoodCauseEntry): string {
-  let h = 0;
-  for (const ch of e.line) h = (h * 31 + ch.charCodeAt(0)) >>> 0; // two entries of one source, person and day that differ in their words stay two causes
-  return `${e.source}:${e.about ?? ""}:${e.week}:${e.day ?? ""}:${h.toString(36)}`;
+  return moodCauseRef(`${e.source}:${e.about ?? ""}:${e.week}:${e.day ?? ""}:${e.line}`);
 }

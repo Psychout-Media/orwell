@@ -8,8 +8,8 @@ import type { EntityId } from "../../src/domain/ids";
 type S = {
   live: { moodCauseHandovers?: Record<string, Record<string, number>>; week: number; dayNumber?: number; active: EntityId[]; moodCauses?: Record<string, unknown>; moodCausesVoiced?: Record<string, string[]> };
   rel: { edge(a: EntityId, b: EntityId): { affinity: number } };
-  npcVoice(id: EntityId): { moodCause?: string; mood?: string } | undefined;
-  recordNarrationUse(r: { text: string }): unknown;
+  npcVoice(id: EntityId): { moodCause?: string; moodCauseRef?: string; mood?: string } | undefined;
+  recordNarrationUse(r: { text: string; moodCauses?: Record<string, string>; spoke?: string[] }): unknown;
   snapshot(): unknown;
   nameOf(id: EntityId): string;
 };
@@ -29,49 +29,96 @@ async function setup(seed: number) {
 }
 
 describe("a mood cause is handed over spoken at most twice (ORW-735)", () => {
-  const say = (n: string) => `${n} looks away. "It did not go how I hoped," ${n} says.`;
+  const text = "A quiet moment passes in the room.";
+  const rec = (s: S, req: object) => s.recordNarrationUse({ text, ...req });
   it("the first spoken hand-over does not mark it; the second does; later looks keep the mood and drop the line", async () => {
     const { s, holder } = await setup(15);
-    const first = s.nameOf(holder).split(" ")[0]!;
-    expect(s.npcVoice(holder)!.moodCause).toMatch(/would not come over/);
-    expect(s.live.moodCausesVoiced).toBeUndefined();
-    s.recordNarrationUse({ text: say(first) });
+    const v0 = s.npcVoice(holder)!;
+    expect(v0.moodCause).toMatch(/would not come over/);
+    expect(v0.moodCauseRef).toMatch(/^[a-z0-9]{2,24}$/);
+    const req = { moodCauses: { [holder]: v0.moodCauseRef! }, spoke: [holder] };
+    rec(s, req);
     expect(s.live.moodCausesVoiced?.[holder]).toBeUndefined();
     expect(s.npcVoice(holder)!.moodCause, "still available after one").toMatch(/would not come over/);
-    s.recordNarrationUse({ text: say(first) });
-    expect(s.live.moodCausesVoiced?.[holder]).toHaveLength(1);
+    rec(s, req);
+    expect(s.live.moodCausesVoiced?.[holder]).toEqual([v0.moodCauseRef]);
     const v = s.npcVoice(holder)!;
     expect(v.moodCause).toBeUndefined();
     expect(v.mood).toBeDefined();
-    expect(JSON.stringify([s.live.moodCausesVoiced, s.live.moodCauseHandovers])).not.toMatch(/\d\.\d/);
+    expect(JSON.stringify([s.live.moodCausesVoiced, s.live.moodCauseHandovers])).not.toMatch(/\d\.\d|come over/);
   });
 
-  it("a name-only mention, or a name with no spoken line, never counts", async () => {
+  it("the moment prompt carries the cause reference of each handed-over cause (id, public name, opaque reference), and only then", async () => {
+    const { s, holder } = await setup(18);
+    const view = (s as unknown as { getMomentPrompt(a: object): { moodCauseRefs?: Array<{ id: string; name: string; ref: string }>; systemPrompt: string } }).getMomentPrompt({});
+    const refs = view.moodCauseRefs ?? [];
+    const mine = refs.find((r) => r.id === holder);
+    if (mine) {
+      expect(mine.ref).toBe(s.npcVoice(holder)!.moodCauseRef);
+      expect(view.systemPrompt).not.toContain(mine.ref);
+    }
+    expect(JSON.stringify(refs)).not.toMatch(/come over|\d\.\d/);
+  });
+
+  it("no spoken line, no references, or a name-only reply never counts", async () => {
     const { s, holder } = await setup(16);
-    const first = s.nameOf(holder).split(" ")[0]!;
-    for (let i = 0; i < 3; i++) s.recordNarrationUse({ text: `${first} stirs the pot and says nothing.` });
-    for (let i = 0; i < 3; i++) s.recordNarrationUse({ text: `${first} nods at you and looks away.` });
-    for (let i = 0; i < 3; i++) s.recordNarrationUse({ text: `You turn to the room. "Are you all right, ${first}?" The room is quiet.` }); // the name is inside someone else's line
+    const ref = s.npcVoice(holder)!.moodCauseRef!;
+    for (let i = 0; i < 3; i++) rec(s, { moodCauses: { [holder]: ref }, spoke: [] }); // named in narration, no spoken line
+    for (let i = 0; i < 3; i++) rec(s, { moodCauses: { [holder]: ref } }); // speakers absent
+    for (let i = 0; i < 3; i++) rec(s, { spoke: [holder] }); // references absent
+    for (let i = 0; i < 3; i++) rec(s, {}); // an old caller
     expect(s.live.moodCauseHandovers?.[holder]).toBeUndefined();
     expect(s.live.moodCausesVoiced?.[holder]).toBeUndefined();
     expect(s.npcVoice(holder)!.moodCause).toMatch(/would not come over/);
   });
 
+  it("a state change between the facts and the record does not mark a different cause", async () => {
+    const { s, holder } = await setup(19);
+    const a = s.npcVoice(holder)!.moodCauseRef!;
+    const live = s.live as unknown as { moodCauseLog?: unknown[] };
+    live.moodCauseLog = [{ holder, source: "betrayed", line: "someone broke a deal with them", week: s.live.week, day: 2 }]; // a heavier cause lands after the facts were built
+    const b = s.npcVoice(holder)!.moodCauseRef!;
+    expect(b).not.toBe(a);
+    const req = { moodCauses: { [holder]: a }, spoke: [holder] };
+    rec(s, req);
+    rec(s, req);
+    expect(s.live.moodCausesVoiced?.[holder]).toEqual([a]);
+    expect(s.npcVoice(holder)!.moodCauseRef, "the new cause was not marked").toBe(b);
+  });
+
+  it("a made-up reference marks nothing a look would hand over, and a bad shape is refused at the boundary", async () => {
+    const { s, holder } = await setup(20);
+    rec(s, { moodCauses: { [holder]: "NOT A REF!" }, spoke: [holder] });
+    rec(s, { moodCauses: { [holder]: "NOT A REF!" }, spoke: [holder] });
+    expect(s.live.moodCausesVoiced).toBeUndefined();
+    const reg = new GameSessionRegistry();
+    const user = `voiced-boundary-${Math.random()}`;
+    const mcp = reg.resolver()("player", user);
+    await mcp.callTool("createCharacter", { playerName: "The Player", seed: 21, archetype: "floater" });
+    await mcp.callTool("noteMessage", { messageId: "first" });
+    const ok = await mcp.callTool("recordNarrationUse", { text, moodCauses: { "npc:1": "abc" }, spoke: ["npc:1"] });
+    expect(JSON.stringify(ok)).not.toMatch(/refus|invalid/i);
+    await expect(Promise.resolve(mcp.callTool("recordNarrationUse", { text, spoke: "npc:1" }))).rejects.toThrow();
+  });
+
   it("the counter and the mark survive save and restore", async () => {
     const { s, holder } = await setup(17);
-    const first = s.nameOf(holder).split(" ")[0]!;
-    s.recordNarrationUse({ text: say(first) });
+    const ref = s.npcVoice(holder)!.moodCauseRef!;
+    const req = { moodCauses: { [holder]: ref }, spoke: [holder] };
+    rec(s, req);
     const mid = new GameSessionAdapter();
     mid.restore(JSON.parse(JSON.stringify(s.snapshot())));
     const m = mid as unknown as S;
     expect(m.live.moodCauseHandovers).toEqual(s.live.moodCauseHandovers);
+    expect(m.live.moodCauseHandovers?.[holder]?.[ref]).toBe(1);
     m.rel.edge(holder, PLAYER).affinity = 0.95; // the test's own edge is set by hand, so it is set again on the restored session
-    m.recordNarrationUse({ text: say(first) }); // the second, after the restore
-    expect(m.live.moodCausesVoiced?.[holder]).toHaveLength(1);
+    rec(m, req); // the second, after the restore
+    expect(m.live.moodCausesVoiced?.[holder]).toEqual([ref]);
     const back = new GameSessionAdapter();
     back.restore(JSON.parse(JSON.stringify(m.snapshot())));
     const b = back as unknown as S;
     expect(b.live.moodCausesVoiced).toEqual(m.live.moodCausesVoiced);
+    b.rel.edge(holder, PLAYER).affinity = 0.95;
     expect(b.npcVoice(holder)?.moodCause).toBeUndefined();
   });
 });

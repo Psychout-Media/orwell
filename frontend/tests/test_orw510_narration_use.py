@@ -62,3 +62,36 @@ def test_after_turn_is_off_with_the_brief(monkeypatch):
     monkeypatch.setattr(oe, "record_narration_use", rec)
     monkeypatch.setattr("src.orwell_show_brief.show_brief_enabled", lambda: False)
     assert asyncio.run(nu.after_turn(LONG, "u510")) is None and called == []
+
+
+# ORW-735: the cause references travel with the record step; a spoken line is read by the cast speaker guard's head parser.
+ITEMS = [{"id": "r1", "name": "Alex Roe", "ref": "abc123"}, {"id": "r2", "name": "Sam Poe", "ref": "def456"}]
+
+
+def test_spoken_ids_needs_a_speaker_turn_with_a_quoted_line():
+    spoken = "\n".join(['@[Alex Roe] - "It did not go how I hoped." She looks away.', "Sam Poe watches the door and says nothing.", 'You say, "Are you all right, Sam?"'])
+    assert nu.spoken_ids(spoken, ITEMS) == ["r1"]
+    assert nu.spoken_ids("Alex Roe stirs the pot. Sam Poe nods.", ITEMS) == []
+    assert nu.spoken_ids('@[Host] - "Welcome back."', ITEMS) == []
+
+
+def test_after_turn_sends_references_and_speakers_only_when_the_facts_carried_a_cause(monkeypatch):
+    import src.orwell_engine as oe
+    sent = []
+
+    async def rec(text, user=None, **kw):
+        sent.append(kw)
+        return {"recorded": True}
+
+    monkeypatch.setattr(oe, "record_narration_use", rec)
+    monkeypatch.setattr("src.orwell_show_brief.show_brief_enabled", lambda: True)
+    reply = LONG + chr(10) + '@[Alex Roe] - "It did not go how I hoped."'
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS})
+    asyncio.run(nu.after_turn(reply, "u735"))
+    assert sent[-1] == {"mood_causes": {"r1": "abc123", "r2": "def456"}, "spoke": ["r1"]}
+    asyncio.run(nu.after_turn(reply, "u735"))  # one-shot: the next turn's facts carried none
+    assert sent[-1] == {}
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS})
+    nu.stash_refs("u735", {})  # a turn that carried none clears it
+    asyncio.run(nu.after_turn(reply, "u735"))
+    assert sent[-1] == {}

@@ -12106,6 +12106,11 @@ async def apply_game_framing(
                 _failsoft_note("chat_helpers:apply_game_framing:world-block", _s7_exc)
             if _brief_on:
                 _show_brief.stash(session_id, mp)
+            try:  # ORW-735: the mood-cause references this turn's facts carried, kept for the turn's record step
+                from src import orwell_narration_use as _nu735
+                _nu735.stash_refs(user, mp)
+            except Exception as _nu735_exc:
+                _failsoft_note("chat_helpers:apply_game_framing:mood-cause-refs", _nu735_exc)
         except Exception as e:
             # The season IS live (state proved it) — a moment-prompt hiccup must not become a
             # feeds-down message. Stay in character with a generic, non-fabricating frame.
@@ -12120,6 +12125,11 @@ async def apply_game_framing(
                 _failsoft_note("chat_helpers:apply_game_framing:world-block-clear", _s7x_exc)
             if _brief_on:
                 _show_brief.clear(session_id)  # never replay a stale brief either
+            try:  # ORW-735: nor a stale mood-cause reference
+                from src import orwell_narration_use as _nu735x
+                _nu735x.stash_refs(user, None)
+            except Exception as _nu735x_exc:
+                _failsoft_note("chat_helpers:apply_game_framing:mood-cause-refs-clear", _nu735x_exc)
         if session_id is not None:
             _SESSION_GAME_FRAMED.add(session_id)
             _bind_canonical_game_session(user, session_id)  # 0064: converge every device here

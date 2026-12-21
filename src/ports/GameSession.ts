@@ -1543,6 +1543,12 @@ export interface RecordToastsShownResult {
 export interface RecordNarrationUseReq {
   /** The visible narration of one finished turn (out-of-character asides removed). The engine cuts it at 6000 characters. */
   text: string;
+  /**
+   * ORW-735: the cause references the turn's facts carried (`MomentPromptView.moodCauseRefs`: houseguest id to reference) and the ids of the houseguests who have a SPOKEN LINE in the shown reply (read by the front end's
+   * speaker parser). The engine only counts: a cause is marked voiced on its second spoken hand-over. Either absent means nothing is counted.
+   */
+  moodCauses?: Record<string, string>;
+  spoke?: string[];
 }
 
 /** ORW-510: counts only. Never an echo of the text or of any recorded phrase. */
@@ -1625,6 +1631,11 @@ export interface MomentPromptView {
    * so the cached prompt prefix is untouched.
    */
   showBrief?: ShowBriefView;
+  /**
+   * ORW-735: the mood causes this turn's facts carried (one per houseguest whose `moodCause` was handed over), each with an opaque reference to THAT cause. The front end keeps them for the turn and hands them back
+   * with `recordNarrationUse`, so the record step counts the cause that was handed over, not one recomputed after the state moved. Display name only (public); no key, line or number. Absent when none were carried.
+   */
+  moodCauseRefs?: Array<{ id: string; name: string; ref: string }>;
   /** ORW-1247 (S6): the world block text (one heading, rendered from the frozen snapshot); present only for a world-first request with a known snapshot id. */
   worldBlock?: string;
   /** ORW-1247 (S6): the block's must-voice items and wakes, by name, for the pre-display check (slice S10). Present exactly when `worldBlock` is. */
@@ -2754,6 +2765,8 @@ export interface NpcVoiceView {
    * grudge needs more). Their mood is always visible as tells; the cause is theirs to share (Ryne 2026-11-12: no motive hints).
    */
   moodCause?: string;
+  /** ORW-735: an opaque short reference to the cause `moodCause` carries (a hash; no id, name, line or number in it), so the record step can count the SAME cause that was handed over. Present only with `moodCause`. */
+  moodCauseRef?: string;
   /** A54: the engine decided this houseguest may raise the past unprompted THIS beat (seeded, salience-barred, at most once per in-game day). The model only words it. */
   bringUp?: true;
   houseguest: NamedRef;
@@ -2906,6 +2919,8 @@ export interface PresentKnowledgeView {
   dealConsent?: "will-accept" | "will-decline" | "undecided";
   /** ORW-338: the same `moodCause` `npcVoice` carries (this week's, only when they would tell the player), pushed so the narrator can voice it without the under-called tool. Same gates as `npcVoice`. */
   moodCause?: string;
+  /** ORW-735: the same opaque reference `npcVoice` carries for `moodCause`. */
+  moodCauseRef?: string;
   /** ORW-338: the same `rememberedAboutOthers` `npcVoice` carries (public-fact memories about people in the room, memory speech flag), pushed for the same reason. */
   rememberedAboutOthers?: string[];
   /**
