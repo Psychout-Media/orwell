@@ -22,24 +22,30 @@ export class LiveExportMissError extends Error {
   }
 }
 
-export function trackLive<T extends object>(raw: T, dirty: Set<string>): T {
+/**
+ * ORW-1762: `epochs` (optional) counts, per top-level key, every access that `dirty` marks (an object handed out, a write, a delete, a define) and is never cleared by an export, so "nobody has
+ * touched this key since I last looked" is a question a memo can ask (`GameSessionAdapter.foldAtCommit`). Same superset argument as `dirty`: a nested write needs a reference that came from a read
+ * of its key, which counts. The one hole is the same one (a nested reference taken earlier and written later); the memo's strict seam checks it.
+ */
+export function trackLive<T extends object>(raw: T, dirty: Set<string>, epochs?: Map<string, number>): T {
+  const bump = (k: string): void => { dirty.add(k); if (epochs) epochs.set(k, (epochs.get(k) ?? 0) + 1); };
   return new Proxy(raw, {
     get(t, k) {
       const v = (t as Record<string | symbol, unknown>)[k];
-      if (typeof v === "object" && v !== null && typeof k === "string") dirty.add(k);
+      if (typeof v === "object" && v !== null && typeof k === "string") bump(k);
       return v;
     },
     set(t, k, v) {
-      if (typeof k === "string") dirty.add(k);
+      if (typeof k === "string") bump(k);
       (t as Record<string | symbol, unknown>)[k] = v;
       return true;
     },
     deleteProperty(t, k) {
-      if (typeof k === "string") dirty.add(k);
+      if (typeof k === "string") bump(k);
       return Reflect.deleteProperty(t, k);
     },
     defineProperty(t, k, d) {
-      if (typeof k === "string") dirty.add(k);
+      if (typeof k === "string") bump(k);
       return Reflect.defineProperty(t, k, d);
     },
   });

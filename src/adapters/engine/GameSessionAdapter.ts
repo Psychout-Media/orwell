@@ -1192,6 +1192,11 @@ function napSpanWords(hours: number): string {
 /** ORW-1076: how warm the HOH's own read of the player (trust and affinity, averaged) must be to open the door to an uninvited knock. An ordinary stranger-neutral read clears it; a soured one does not. */
 const HOH_DOOR_WELCOME = 0.4;
 
+/** ORW-1762: the live-loop keys the bond and grudge folds read (the fold memo's stamp). Every key a fold reads must be here: a read of one missing would be an input the stamp cannot see. */
+const FOLD_LIVE_KEYS = ["playedGame", "week", "dayNumber", "vetoHolder", "saved", "bondsCursor", "bondsDay", "bondsSeen", "bonds", "romances", "chemistry", "together", "grudges", "grudgesSeen", "grudgesCursor", "breakups", "breakupCursor", "npcMemory", "mannerByEvictee", "beliefs"] as const;
+/** ORW-1762: on a memo hit, every Nth call still runs the fold and counts a fault if it found work (the production check; a test sets strict to check every hit). */
+const FOLD_MEMO_CHECK_EVERY = 64;
+
 export class GameSessionAdapter implements GameSession {
   private house: GameHouse | null = null;
   /**
@@ -1293,10 +1298,19 @@ export class GameSessionAdapter implements GameSession {
   private liveProxy: LiveSeasonState | null = null;
   /** ORW-1489: the top-level keys of the live loop that may have changed since the last export (see `liveTracker.ts`). */
   private readonly liveDirty = new Set<string>();
+  /** ORW-1762: per top-level key of the live loop, how many times anything has touched it (never cleared by an export). The fold memo's stamp reads it. */
+  private readonly liveEpochs = new Map<string, number>();
   private get live(): LiveSeasonState | null { return this.liveProxy; }
+  /**
+   * ORW-1762: the live loop for a PURE READ. It does not count as touching a key (`live` does, because a nested reference could be written through), so a reader that never writes reads here and the
+   * fold memo keeps its hit. Never write through it (nor hand a part of it to something that writes): the export would not know the key changed.
+   */
+  private get liveR(): LiveSeasonState | null { return this.liveRaw; }
   private set live(v: LiveSeasonState | null) {
     this.liveRaw = v;
-    this.liveProxy = v ? trackLive(v, this.liveDirty) : null;
+    this.liveEpochs.clear(); // ORW-1762: a replaced loop starts its access counts over, and the fold memo (stamped on them) with it
+    this.foldMemo = undefined;
+    this.liveProxy = v ? trackLive(v, this.liveDirty, this.liveEpochs) : null;
     this.liveCloneCache.clear(); // a replaced loop shares nothing with the last export
     this.liveDirty.clear();
   }
@@ -1411,7 +1425,7 @@ export class GameSessionAdapter implements GameSession {
     if (!this.reputationOn() || observer === target) return 1;
     const live = this.live!;
     const heard: HeardWrong[] = [];
-    for (const c of claimsOf(live.beliefs, observer)) {
+    for (const c of claimsOf(this.liveR!.beliefs, observer)) {
       if (c.kind !== "heard-rumor" || c.subject !== target || c.refuted || !c.value || c.object === observer) continue;
       const told = labelOfNature(c.nature); // 0184 part 2a: being TOLD someone is a snake or a villain is a heard wrong too
       if (c.nature !== "lying" && c.nature !== "betrayal" && told !== "snake" && told !== "villain") continue;
@@ -8521,7 +8535,7 @@ export class GameSessionAdapter implements GameSession {
     const favor = this.favorDebt ?? this.ownFavorDebt();
     const wrong = this.grudgesOn() ? { wrong: (h: EntityId, o: EntityId) => this.bookWrongOf(h, o) } : {};
     const steer = this.steerOn() ? { steerKind: (h: EntityId, o: EntityId) => ({ mentor: this.isMentorOf(h, o), puppetMaster: this.isPuppetOf(h, o) }) } : {}; // ORW-1079
-    return recordBondReader(this.rel, () => this.live?.bonds, () => this.livingIds(), () => this.live?.dayNumber ?? 1, { ...(favor ? { favorDebt: favor } : {}), ...wrong, ...steer });
+    return recordBondReader(this.rel, () => this.liveRaw?.bonds, () => this.livingIds(), () => this.live?.dayNumber ?? 1, { ...(favor ? { favorDebt: favor } : {}), ...wrong, ...steer });
   }
   /**
    * ORW-684 (ENGINE-ONLY, never a tool): the bond reader for the engine's OWN decisions (the off-screen tick, the vote, the consequence folds). The bond record and the grudge book catch up with what has
@@ -8535,8 +8549,64 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-684 (ENGINE-ONLY): the bond and grudge folds, in the order the engine's decisions take them. Also what a test that edits a session's internals runs before it reads (no commit in between). */
   foldAtCommit(): void {
     if (!this.bondRecordEnabled) return;
-    this.foldBonds();
-    if (this.grudgesOn()) this.foldGrudges();
+    if (this.foldMemoMode === "off" || this.foldRunning) { this.foldPass(); return; }
+    const stamp = this.foldStamp();
+    const hit = stamp !== undefined && this.foldMemo !== undefined && this.foldMemo.stamp === stamp.stamp && this.foldMemo.refs.every((r, i) => r === stamp.refs[i]);
+    if (hit && this.foldMemoMode === "on" && ++this.foldMemoHits % FOLD_MEMO_CHECK_EVERY !== 0) return;
+    // A miss runs the fold; a hit that is only here for a check (every Nth, or strict) runs it too and proves the pass was a no-op.
+    const before = hit && this.foldMemoMode === "strict" ? JSON.stringify(this.liveRaw) : undefined;
+    const changed = this.foldPass();
+    if (hit && (changed || (before !== undefined && before !== JSON.stringify(this.liveRaw)))) {
+      this.foldMemoFaults++; // the stamp said "unchanged" and the fold found work: healed (the fold just ran), counted
+      if (this.foldMemoMode === "strict") throw new Error("fold memo: a stamp hit hid work (an input changed without moving the stamp)");
+    }
+    this.foldMemo = changed ? undefined : this.foldStamp(); // only a pass that changed nothing is a fixed point of its inputs
+  }
+  /** ORW-1762: `on` (default) memoises; `off` always folds (the unmemoised reference); `strict` (tests) folds on every hit too and throws if the pass changed anything. */
+  private foldMemoMode: "on" | "off" | "strict" = "on";
+  setFoldMemoMode(m: "on" | "off" | "strict"): void { this.foldMemoMode = m; this.foldMemo = undefined; }
+  foldMemoFaults = 0;
+  private foldMemoHits = 0;
+  private foldRunning = false;
+  /** Set by the folds when a pass changed anything the next pass would read (a cursor moved, a mark was taken, a row written). A pass that leaves it false is a no-op. */
+  private foldChanged = false;
+  private foldMemo?: { stamp: string; refs: readonly unknown[] };
+  /**
+   * ORW-1762: the fold's inputs, as a stamp. The memo is only ever recorded after a pass that changed nothing, so an equal stamp means "the same inputs, which fold to nothing". Inputs:
+   * - every object-valued key of the live loop the folds read, as its access count (`liveEpochs`: ANY read or write since counts, so an in-place change cannot hide); every primitive one by value;
+   * - the event record (its array, which the store replaces on growth, and its length), the deal ledger (a scan of what the folds read of each deal), the house, the orientation map and each
+   *   houseguest's presentation and outed orientation (what `playerShowmanceWith` reads), and the flags `grudgesOn` / `showmancesOn`.
+   * Not in it: soul volatility, relationship edges and culture dials. They are read only AFTER a new mark, cursor event or night has been found, which the stamp already moves for.
+   */
+  private foldStamp(): { stamp: string; refs: readonly unknown[] } | undefined {
+    const raw = this.liveRaw as unknown as Record<string, unknown> | null;
+    const events = this.record?.events();
+    if (!raw || !this.house || !events) return undefined;
+    let s = `${events.length}|${this.grudgesOn() ? 1 : 0}${this.showmancesOn() ? 1 : 0}`;
+    for (const k of FOLD_LIVE_KEYS) {
+      const v = raw[k];
+      s += typeof v === "object" && v !== null ? `|#${this.liveEpochs.get(k) ?? 0}` : `|${String(v)}`;
+    }
+    const order = raw.evictionOrder as readonly unknown[] | undefined; // append-only (one writer pushes; the one filter replaces the array): its array and length say all
+    s += `|e${order?.length}`;
+    for (const d of this.deals.all) s += `;${d.id}:${d.status}:${d.learned}:${d.sealedBallot}:${d.brokenBy}:${d.kind}`;
+    if (this.showmancesOn()) {
+      s += `|${this.house.player.character.genderPresentation}`;
+      for (const n of this.house.npcs) s += `;${n.character.genderPresentation}:${n.character.outOrientation}`;
+    }
+    return { stamp: s, refs: [events, this.house, this.deals.all, this.privateOrientations, order] };
+  }
+  /** ORW-1762: how many times the folds actually ran (a memo hit does not count). */
+  foldPasses = 0;
+  private foldPass(): boolean {
+    this.foldPasses++;
+    this.foldRunning = true;
+    this.foldChanged = false;
+    try {
+      this.foldBonds();
+      if (this.grudgesOn()) this.foldGrudges();
+    } finally { this.foldRunning = false; }
+    return this.foldChanged;
   }
   /** ORW-607 part 2: the grudge book's wrong `holder` carries toward `other` (weight on its curve now, and the row's peak), for the bond reader. Read-only; undefined with no row. */
   private bookWrongOf(holder: EntityId, other: EntityId): BookWrong | undefined {
@@ -8778,6 +8848,7 @@ export class GameSessionAdapter implements GameSession {
     const store = (live.bonds ??= {});
     const scaled = (_eventId: string): ((holder: EntityId, other: EntityId, kind: SceneFold) => number) | undefined => this.bondSceneScale(store);
     const events = this.record?.events() ?? [];
+    if ((live.bondsCursor ?? 0) < events.length) this.foldChanged = true;
     for (let i = live.bondsCursor ?? 0; i < events.length; i++) {
       const e = events[i]!;
       if (live.playedGame === true && e.type === "conversation" && e.interactionKind !== undefined && SCENE_FOLDS.has(e.interactionKind) && e.witnessSet.includes(PLAYER)) {
@@ -8795,9 +8866,9 @@ export class GameSessionAdapter implements GameSession {
       if (!e.houseLife && e.witnessSet.length > 4) continue; // a whole-house moment is not a pair's scene
       foldScene(store, e.type as SceneFold, e.witnessSet);
     }
-    live.bondsCursor = events.length;
+    if (live.bondsCursor !== events.length) { live.bondsCursor = events.length; this.foldChanged = true; }
     const seen = new Set(live.bondsSeen ?? []);
-    const mark = (k: string): boolean => { if (seen.has(k)) return false; seen.add(k); return true; };
+    const mark = (k: string): boolean => { if (seen.has(k)) return false; seen.add(k); this.foldChanged = true; return true; };
     const open = new Map<string, string[]>();
     for (const d of this.deals.all) {
       const [a, b] = d.parties;
@@ -8811,12 +8882,13 @@ export class GameSessionAdapter implements GameSession {
       else if (d.status === "open") for (const [x, y] of [[a, b], [b, a]] as const) (open.get(bondKey(x, y)) ?? open.set(bondKey(x, y), []).get(bondKey(x, y))!).push(d.kind);
     }
     if (live.vetoHolder && live.saved && live.saved !== live.vetoHolder && mark(`save:${live.week}:${live.vetoHolder}:${live.saved}`)) foldSave(store, live.vetoHolder, live.saved);
-    for (const k of open.keys()) store[k] ??= emptyBond();
-    for (const [k, r] of Object.entries(store)) r.commitment = commitmentFor(open.get(k) ?? [], r);
-    live.bondsSeen = [...seen];
+    for (const k of open.keys()) if (store[k] == null) { store[k] = emptyBond(); this.foldChanged = true; }
+    for (const [k, r] of Object.entries(store)) { const c = commitmentFor(open.get(k) ?? [], r); if (r.commitment !== c) { r.commitment = c; this.foldChanged = true; } } // (the same value is not written again: a no-op pass writes nothing)
+    if (live.bondsSeen === undefined || live.bondsSeen.length !== seen.size) { live.bondsSeen = [...seen]; this.foldChanged = true; } // (a Set of the array is the array unless it had repeats, which the length check catches)
     const day = live.dayNumber ?? 1;
+    if ((live.bondsDay ?? day) < day) this.foldChanged = true;
     for (let d = live.bondsDay ?? day; d < day; d++) nightPasses(store);
-    live.bondsDay = day;
+    if (live.bondsDay !== day) { live.bondsDay = day; this.foldChanged = true; }
     if (this.showmancesOn()) this.noteRomances(store);
   }
 
@@ -8849,6 +8921,7 @@ export class GameSessionAdapter implements GameSession {
     const note = (mark: string, holder: EntityId, subject: EntityId, kind: GrudgeKind, severity: number, week: number): void => {
       if (holder === PLAYER || seen.has(mark)) return;
       seen.add(mark);
+      this.foldChanged = true;
       if (noteGrudge((live.grudges ??= {}), holder, subject, kind, severity, week, day, mark) && live.grudges[grudgeKey(holder, subject)]!.refKey === mark) live.grudges[grudgeKey(holder, subject)]!.seenAt = (this.record?.events() ?? []).length; // ORW-605: stamp when this wrong was noted
     };
     for (const holder of Object.keys(live.npcMemory ?? {}).sort() as EntityId[]) {
@@ -8898,6 +8971,7 @@ export class GameSessionAdapter implements GameSession {
     const ended = new Set(live.breakups ?? []);
     const found = new Map<string, { leaver: EntityId; wronged: EntityId }>();
     const events = this.record?.events() ?? [];
+    if ((live.breakupCursor ?? 0) < events.length) this.foldChanged = true;
     for (let i = live.breakupCursor ?? 0; i < events.length; i++) {
       const e = events[i]!;
       const recorded = e.type === "conversation" && e.interactionKind === "conflict" && e.witnessSet.includes(PLAYER);
@@ -8910,7 +8984,7 @@ export class GameSessionAdapter implements GameSession {
       const leaver = a === e.initiator ? a : b === e.initiator ? b : a;
       found.set(pk, { leaver, wronged: leaver === a ? b : a });
     }
-    live.breakupCursor = events.length;
+    if (live.breakupCursor !== events.length) { live.breakupCursor = events.length; this.foldChanged = true; }
     for (const pk of Object.keys(live.romances).sort()) {
       if (ended.has(pk) || found.has(pk)) continue;
       const [a, b] = pk.split("|") as [EntityId, EntityId];
@@ -8920,6 +8994,7 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     for (const [pk, { leaver, wronged }] of [...found].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
+      this.foldChanged = true;
       (live.breakups ??= []).push(pk);
       foldBreakup((live.bonds ??= {}), leaver, wronged, { bookHoldsWrong: true });
       note(`b:${pk}`, wronged, leaver, "heartbreak", GRUDGES.HEARTBREAK_SEVERITY, live.week);
@@ -8991,7 +9066,7 @@ export class GameSessionAdapter implements GameSession {
   private foldRepairs(seen: Set<string>): void {
     const live = this.live;
     if (!live?.grudges || !this.house) return;
-    const mark = (k: string): boolean => { if (seen.has(k)) return false; seen.add(k); return true; };
+    const mark = (k: string): boolean => { if (seen.has(k)) return false; seen.add(k); this.foldChanged = true; return true; };
     for (const d of this.deals.all) {
       if (d.status !== "kept" || !mark(`repair:kept:${d.id}`)) continue;
       const [a, b] = d.parties;
@@ -9000,6 +9075,7 @@ export class GameSessionAdapter implements GameSession {
     }
     const events = this.record?.events() ?? [];
     const day = live.dayNumber ?? 1;
+    if ((live.grudgesCursor ?? 0) < events.length) this.foldChanged = true;
     for (let i = live.grudgesCursor ?? 0; i < events.length; i++) {
       const e = events[i]!;
       let holder: EntityId | undefined, wrongdoer: EntityId = e.initiator;
@@ -9018,7 +9094,7 @@ export class GameSessionAdapter implements GameSession {
       if (row.seenAt !== undefined && row.seenAt <= events.length && i < row.seenAt) continue; // ORW-605: a warm scene from BEFORE the wrong is not an apology (a record shorter than the stamp was replaced, so the stamp says nothing)
       if (mark(`repair:scene:${holder}|${wrongdoer}|${live.week}`)) this.repairGrudge(holder, wrongdoer, REPAIR.scene);
     }
-    live.grudgesCursor = events.length;
+    if (live.grudgesCursor !== events.length) { live.grudgesCursor = events.length; this.foldChanged = true; }
     const evicted = new Set(live.evictionOrder);
     const byThird = new Map<EntityId, EntityId[]>();
     for (const k of Object.keys(live.grudges).sort()) {
@@ -16658,7 +16734,7 @@ export class GameSessionAdapter implements GameSession {
   private newsFor(id: EntityId): SayableBelief | undefined {
     const live = this.live;
     if (!live || !this.claimsToPlayerOn() || this.ceremonyBeat || id === PLAYER) return undefined;
-    const held = live.beliefs?.[id];
+    const held = this.liveR?.beliefs?.[id];
     if (!held?.length) return undefined;
     const log = (live.claims?.items ?? []).filter((c) => c.listener === PLAYER);
     const day = live.dayNumber ?? 0;
@@ -19943,7 +20019,7 @@ export class GameSessionAdapter implements GameSession {
   }
   /** What `id` is drawn to among `targets` right now (only people they are drawn to), and which of those a flirt may start with. Undefined when there is nothing to feel (byte-identical hour view). */
   private attractionViewOf(id: EntityId, targets: readonly EntityId[]): { attract: Map<EntityId, number>; flirtable: Set<EntityId> } | undefined {
-    const s = this.live, house = this.house;
+    const s = this.liveR, house = this.house; // (a pure read: it reads the chemistry, never writes it)
     if (!s?.chemistry || !house) return undefined;
     const attract = new Map<EntityId, number>(), flirtable = new Set<EntityId>();
     const gate = this.offscreenShowmanceGate();
@@ -20653,8 +20729,8 @@ export class GameSessionAdapter implements GameSession {
     const affinity = others.map((toward) => ({ toward, affinity: this.rel.edge(owner, toward).affinity }));
     const grudges: AgendaView["grudges"] = [];
     let secretExposed = false;
-    for (const toward of Object.keys(s.npcMemory?.[owner] ?? {}).sort()) {
-      const entries = s.npcMemory![owner]![toward]!;
+    for (const toward of Object.keys(this.liveR!.npcMemory?.[owner] ?? {}).sort()) {
+      const entries = this.liveR!.npcMemory![owner]![toward]!;
       if (entries.some((e) => e.kind === "secret-exposed")) secretExposed = true;
       const kinds = new Set(entries.filter((e) => isGrudgeKind(e.kind)).map((e) => e.kind));
       if (kinds.size === 0) continue;
@@ -20671,8 +20747,8 @@ export class GameSessionAdapter implements GameSession {
       ? { ...character, preShowTie: { with: tie.a === owner ? tie.b : tie.a, hidden: (tie.visibility ?? "secret") === "secret", friendly: tie.nature !== "rival" && tie.nature !== "ex", nature: tie.nature } }
       : character;
     // 0150 / ORW-330 slice 2: grievances the holder BELIEVES (they can be wrong) are reasons too; absent without the belief layer.
-    const believed = this.npcBeliefsEnabled ? believedGrievances(s.beliefs, owner, others, s.week) : [];
-    const held = this.npcBeliefsEnabled ? heldGrievances(s.beliefs, owner, others, s.week) : []; // ORW-1704: still-held grievances below the bar, so a belief-founded feud cools at revengeLetGo
+    const believed = this.npcBeliefsEnabled ? believedGrievances(this.liveR!.beliefs, owner, others, s.week) : [];
+    const held = this.npcBeliefsEnabled ? heldGrievances(this.liveR!.beliefs, owner, others, s.week) : []; // ORW-1704: still-held grievances below the bar, so a belief-founded feud cools at revengeLetGo
     return {
       owner, character: character2, threats, affinity, grudges, ...(believed.length ? { believedGrievances: believed } : {}), ...(held.length ? { heldGrievances: held } : {}), emotional: this.soulObj(owner)?.emotionalState ?? 0.5,
       allianceMates: [...mates].sort(), secretExposed, ...this.questionsFor(owner), powerWins: s.resume?.[owner] ?? 0,
@@ -20687,7 +20763,7 @@ export class GameSessionAdapter implements GameSession {
     const vq = this.voteQuestionsFor(owner);
     if (BELIEF_RULES.strength !== "full" || !this.npcBeliefsEnabled || !CONVICTION.askAround) return vq; // quiet testing: no find-out goals (see CONVICTION.askAround)
     const living = new Set(this.livingIds());
-    const mine = claimsOf(this.live?.beliefs, owner);
+    const mine = claimsOf(this.liveR?.beliefs, owner);
     const testing = mine.filter((b) => underTest(b) && living.has(b.subject)).sort((x, y) => y.confidence - x.confidence || x.id.localeCompare(y.id)).slice(0, GameSessionAdapter.CONVICTION_TESTS_MAX);
     const settled = mine.filter((b) => b.confidence >= CONVICTION.asFact || b.refuted || !b.value).map(testRef);
     return { openQuestions: [...vq.openQuestions, ...testing.map((b) => ({ ref: testRef(b), suspect: b.subject, weight: CONVICTION.testDrive }))], answered: [...vq.answered, ...settled] };
@@ -21568,11 +21644,11 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-1079: `holder` looks to `other` as a mentor (holder = the protege; never the player). */
   private isMentorOf(holder: EntityId, other: EntityId): boolean {
     if (holder === PLAYER || holder === other) return false;
-    return isMentorBond(bondOf(this.live?.bonds, holder, other), isSeasoned(this.steerPersonOf(holder), this.steerPersonOf(other)));
+    return isMentorBond(bondOf(this.liveR?.bonds, holder, other), isSeasoned(this.steerPersonOf(holder), this.steerPersonOf(other)));
   }
   /** ORW-1079: `other` steers `holder` (holder = the puppet; never the player). */
   private isPuppetOf(holder: EntityId, other: EntityId): boolean {
-    return isPuppetBond(this.live?.steering, holder, other, bondOf(this.live?.bonds, other, holder));
+    return isPuppetBond(this.live?.steering, holder, other, bondOf(this.liveR?.bonds, other, holder));
   }
   private steerLeadOf(voter: EntityId): { by: EntityId; lean: number } | undefined {
     const lead = steerLead(voter, this.livingIds(), { puppet: (h, o) => this.isPuppetOf(h, o), mentor: (h, o) => this.isMentorOf(h, o) });
@@ -21640,6 +21716,7 @@ export class GameSessionAdapter implements GameSession {
       if (live.romances?.[pk] !== undefined) continue;
       if ((h === PLAYER || o === PLAYER) && !this.playerShowmanceWith(h === PLAYER ? o : h, store)) continue;
       (live.romances ??= {})[pk] = live.dayNumber ?? 1;
+      this.foldChanged = true;
     }
   }
 
@@ -25749,7 +25826,7 @@ export class GameSessionAdapter implements GameSession {
     }
     const key = [from, to].sort().join("|");
     const seen = cache.pairs.get(key) ?? 0;
-    const told = claimsOf(this.live?.beliefs, holder)
+    const told = claimsOf(this.liveR?.beliefs, holder)
       .filter((c) => c.kind === "allied-with" && c.value && !c.refuted && ((c.subject === from && c.object === to) || (c.subject === to && c.object === from)))
       .reduce((m, c) => Math.max(m, c.confidence), 0);
     // ORW-596 (Coordinator, under Ryne's 11-03 own-view rule): in a played game the read is ONLY what the holder could see - every warm or cold scene between the two
@@ -25786,7 +25863,7 @@ export class GameSessionAdapter implements GameSession {
   private perceivedTrust(holder: EntityId, from: EntityId, to: EntityId, ownRead?: number): number {
     if (holder === from) return this.rel.edge(holder, to).trust;
     if (holder === to) {
-      const r = believedRegard(this.live?.beliefs, holder, from, this.live?.week ?? 1);
+      const r = believedRegard(this.liveR?.beliefs, holder, from, this.live?.week ?? 1);
       return Math.max(0, Math.min(1, (ownRead ?? this.rel.edge(holder, from).trust) + OWN_VIEW.assured * r.assured - OWN_VIEW.grievance * r.against));
     }
     return this.perceivedBond(holder, from, to);
@@ -25800,10 +25877,10 @@ export class GameSessionAdapter implements GameSession {
     const B = RELATIONSHIP_CONSTANTS.baseline;
     if (holder === from) return this.rel.edge(holder, to).threat;
     if (holder === to) {
-      const r = believedRegard(this.live?.beliefs, holder, from, this.live?.week ?? 1);
+      const r = believedRegard(this.liveR?.beliefs, holder, from, this.live?.week ?? 1);
       return Math.max(0, Math.min(1, this.publicMenace(holder) + OWN_VIEW.mirror * (this.rel.edge(holder, from).threat - B.threat) + OWN_VIEW.grievance * r.against));
     }
-    const heard = claimsOf(this.live?.beliefs, holder)
+    const heard = claimsOf(this.liveR?.beliefs, holder)
       .filter((c) => c.kind === "heard-rumor" && c.nature === "going-after" && c.value && !c.refuted && c.subject === from && c.object === to)
       .reduce((m, c) => Math.max(m, c.confidence), 0);
     return Math.max(0, Math.min(1, 0.5 * this.rel.edge(holder, to).threat + 0.5 * this.publicMenace(to) + OWN_VIEW.grievance * heard));
@@ -25818,7 +25895,7 @@ export class GameSessionAdapter implements GameSession {
   private beliefNomTiltFor(subject: EntityId, holder: EntityId): number {
     if (!this.live || holder === PLAYER || !this.npcBeliefsEnabled) return 0;
     if (this.live.playedGame !== true) this.noteTargetsMeClaims(holder); // headless only: the legacy write-on-read, byte for byte
-    return beliefPull(this.live.beliefs, holder, subject, this.live.week); // 0150 / ORW-330 slice 2: every believed grievance, at the Q2 strength (full = a goal's scale; capped = the old targets-me tilt)
+    return beliefPull(this.liveR!.beliefs, holder, subject, this.live.week); // 0150 / ORW-330 slice 2: every believed grievance, at the Q2 strength (full = a goal's scale; capped = the old targets-me tilt)
   }
 
   /**
@@ -25837,7 +25914,8 @@ export class GameSessionAdapter implements GameSession {
    */
   private noteTargetsMeClaims(holder: EntityId): void {
     const live = this.live!;
-    const store = (live.beliefs ??= {});
+    if (this.liveR!.beliefs === undefined) live.beliefs = {}; // (what `??=` did: the key exists once this has run)
+    const rd = this.liveR!.beliefs!; // ORW-1762: the reads below look through the raw loop (a read that touches nothing); every write goes through `live.beliefs`, so the export and the fold memo see it
     const week = live.week;
     const played = live.playedGame === true;
     const living = this.livingIds().filter((id) => id !== holder);
@@ -25846,7 +25924,7 @@ export class GameSessionAdapter implements GameSession {
       const owner = c.owners[0];
       if (!owner || owner === holder) continue;
       const tail = `|c:${c.id}|${week}`;
-      if (played && claimsOf(store, holder).some((x) => x.kind === "targets-me" && x.id.startsWith(`${holder}|targets-me|`) && x.id.endsWith(tail))) continue; // ORW-581: the blame for this campaign this week is already settled
+      if (played && claimsOf(rd, holder).some((x) => x.kind === "targets-me" && x.id.startsWith(`${holder}|targets-me|`) && x.id.endsWith(tail))) continue; // ORW-581: the blame for this campaign this week is already settled
       const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:targets-me:${week}:${holder}:${c.id}`));
       let claimed: EntityId;
       if (played) {
@@ -25858,9 +25936,9 @@ export class GameSessionAdapter implements GameSession {
         const pool = living.filter((id) => id !== owner);
         claimed = wrong ? pool[Math.floor(rng.next() * pool.length)]! : owner;
       }
-      recordClaim(store, { id: `${holder}|targets-me|${claimed}${tail}`, holder, kind: "targets-me", subject: claimed, object: holder, value: true, origin: "told", confidence: 0.8, week });
+      recordClaim(live.beliefs!, { id: `${holder}|targets-me|${claimed}${tail}`, holder, kind: "targets-me", subject: claimed, object: holder, value: true, origin: "told", confidence: 0.8, week });
     }
-    for (const r of claimsOf(store, holder)) {
+    if (claimsOf(rd, holder).some((r) => r.kind === "heard-rumor" && r.nature === "betrayal" && !r.refuted && r.week === week)) for (const r of claimsOf(live.beliefs, holder)) { // (only a holder with such a rumor can write below)
       if (r.kind !== "heard-rumor" || r.nature !== "betrayal" || r.refuted || r.week !== week) continue;
       // ORW-686 item 5 (played games): a betrayal rumor says its subject betrayed SOMEONE. It is "they target me" only when the holder is the one betrayed; otherwise the rumor
       // stays what it is (the heard-rumor belief, already read as a grievance where gossip beliefs are on) and is not folded a second time into a claim nobody made.
@@ -25877,7 +25955,7 @@ export class GameSessionAdapter implements GameSession {
         }
         continue;
       }
-      recordClaim(store, { id: `${holder}|targets-me|${r.subject}|r:${r.id}|${week}`, holder, kind: "targets-me", subject: r.subject, object: holder, value: true, origin: "gossip", confidence: Math.max(0, Math.min(1, r.confidence)) * 0.5, week });
+      recordClaim(live.beliefs!, { id: `${holder}|targets-me|${r.subject}|r:${r.id}|${week}`, holder, kind: "targets-me", subject: r.subject, object: holder, value: true, origin: "gossip", confidence: Math.max(0, Math.min(1, r.confidence)) * 0.5, week });
     }
   }
 
@@ -25916,7 +25994,7 @@ export class GameSessionAdapter implements GameSession {
   /** The signed residual tilt of `holder` toward acting AGAINST `subject` (`+grudge − favor`); 0 for the player. */
   private memoryTiltFor(subject: EntityId, holder: EntityId): number {
     if (holder === PLAYER || !this.live) return 0;
-    const raw = this.live.npcMemory?.[holder]?.[subject];
+    const raw = this.liveR!.npcMemory?.[holder]?.[subject];
     if (!raw || raw.length === 0) return 0;
     const entries = this.memoryEntriesSeenBy(holder, raw, subject);
     const mc = this.memoryConstants();
