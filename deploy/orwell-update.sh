@@ -590,6 +590,22 @@ ci_gate_api() {   # <path> -> the body on stdout; on any HTTP/network failure re
   return 1
 }
 ci_gate_repo() { printf '%s' "${ORWELL_CI_REPO:-$(git -C "$APP_DIR" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"; }
+# ORW-1700: the newest BRANCH commits (newest first, at most $2) from the repository's public atom feed. It is a web page, not the REST API, so it spends none of the
+# 60 anonymous calls an hour. Prints one full sha per line and returns 0; prints nothing and returns 1 for any doubt (the caller then asks the API as before).
+# The feed can lag the tip: it is used only when its first commit is the tip the git server reports now; every candidate's ci-gate state is still read from the API.
+ci_gate_atom_list() {   # $1 owner/name · $2 how many
+  local feed shas tip proto="=https"
+  [[ "${ORWELL_CI_GATE_ATOM:-1}" != 0 && -n "$1" ]] || return 1
+  [[ -z "${ORWELL_CI_WEB:-}" ]] || proto="=http,https"   # only a test points the feed at a local http server
+  feed="$(curl -fsS -L --proto "$proto" --proto-redir "$proto" --connect-timeout 5 --max-time 15 --max-filesize 2097152 "${ORWELL_CI_WEB:-https://github.com}/${1}/commits/${BRANCH}.atom" 2>/dev/null)" || return 1
+  shas="$(printf '%s' "$feed" | grep -o 'Grit::Commit/[0-9a-f]\{40\}' | sed 's#.*/##' | head -n "${2:-15}" || true)"
+  [[ -n "$shas" ]] || return 1
+  # A feed that lags the branch would pick an older green commit and call it success (a rollback when the box is already newer): the feed's first commit
+  # must be the branch tip the git server reports now (git protocol, not the REST API: no 60-an-hour limit). Any mismatch or doubt: the REST list.
+  tip="$(git -C "$APP_DIR" ls-remote origin "refs/heads/${BRANCH}" 2>/dev/null | awk 'NR==1{print $1}')" || return 1
+  [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" == "$(printf '%s\n' "$shas" | head -n 1)" ]] || return 1
+  printf '%s\n' "$shas"
+}
 ci_gate_state() {
   local repo body; repo="$(ci_gate_repo)"
   [[ -n "$repo" ]] || { echo "unknown:no repository"; return 0; }
@@ -624,7 +640,9 @@ ci_gate_pick() {
   fi
   rm -f "${TMPDIR:-/tmp}/orwell-api-calls.$$"   # this update's first count: never inherit a file a dead update with the same pid left
   repo="$(ci_gate_repo)"
-  if list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
+  list="$(ci_gate_atom_list "$repo" "$depth")" || list=""   # ORW-1700: the recent-commits list from the public feed first: no API call
+  if [[ -n "$list" ]]; then :
+  elif list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
     list="$(printf '%s' "$list" | python3 -c 'import json,sys
 for c in json.load(sys.stdin): print(c["sha"])' 2>/dev/null)" || list="ERR unreadable reply"
   fi
