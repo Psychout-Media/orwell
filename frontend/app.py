@@ -1206,6 +1206,10 @@ async def _startup_event():
         _failsoft_ensure_file()
     except Exception:  # failsoft-ok: ensure_file never raises; the import guard keeps start-up alive regardless
         pass
+    try:  # ORW-1536: the usage ledger is imported lazily on the first stream; pay that cold import here, not on the event loop
+        from src import orwell_token_ledger as _preload_tl  # noqa: F401
+    except Exception:  # failsoft-ok: a preload only; the lazy import still works
+        pass
     try:  # ORW-1461: log the code that holds the event loop when any stall passes 250 ms
         from src import loop_lag_guard as _llg
         _llg.start()
