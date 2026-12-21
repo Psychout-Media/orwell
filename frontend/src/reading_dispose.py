@@ -489,6 +489,11 @@ async def _record_other(rec: dict, *, text: Any, user: Optional[str], client_msg
     _OTHER_RECORDED.add(user or "default")
     if client_msg_id:
         _RECORDED_MESSAGE[user or "default"] = client_msg_id
+    try:
+        from src import plan_commit as _pc_ts
+        _pc_ts.note_turn_scene(user, client_msg_id, rec["ids"])   # ORW-1288: the reading's record names who this message talks with
+    except Exception:  # failsoft-ok: companions-only (an unnamed ask then takes nobody)
+        pass
     note = "What the player just did is recorded in the game in their own words: " + rec["words"] + ". Voice it as the player's own act; the game has no rule for it, so add no outcome, prize or rule."
     af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [("recordInteraction", {"with": rec["ids"]}, True)], "pending": [], "blocked": [], "notes": [note]})
     af.put_commit_memo(user or "default", client_msg_id, [note])

@@ -102,14 +102,15 @@ def register(user, last_user: str, present: Iterable[dict], prior_present: Itera
 
 
 def talking_with(user, w: dict) -> List[str]:
-    """ORW-1288: who the engine has the player talking with right now: the private talk's partner, else the houseguests this message's recorded scene names (in this room). [] when nobody."""
+    """ORW-1288: who the engine has the player talking with right now: the private talk's partner, else the houseguests this message's recorded scene names (the plan's or the reading's).
+    [] when nobody. It fails closed: with no recorded scene (the plan call timed out, the plan commit is off, nothing was recorded) an unnamed ask takes nobody and the player goes alone."""
     pt = w.get("privateTalk") if isinstance(w, dict) else None
     lock = ((pt.get("with") or {}).get("id") if isinstance(pt, dict) and isinstance(pt.get("with"), dict) else None)
     if isinstance(lock, str) and lock:
         return [lock]
     try:
         from src import plan_commit as _pc
-        return _pc.turn_scene(user, w.get("room"))
+        return _pc.turn_scene(user)
     except Exception:  # failsoft-ok: no scene record means nobody is taken along
         return []
 

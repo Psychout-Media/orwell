@@ -95,7 +95,7 @@ def test_a_houseguest_the_narration_takes_along_but_the_engine_has_across_the_ya
     far = next(p for p in wa["present"] if p.get("outOfEarshot"))
     near = next(p for p in wa["present"] if not p.get("outOfEarshot"))
     narration = f'{far["name"]} hops up from across the yard. "Wait for me!" {far["name"]} falls into step beside you as you go.'
-    pc.remember_turn_scene(None, "backyard", [near["id"]])   # what the plan commit leaves after it records this message's scene with the houseguest the player is talking to
+    pc.note_turn_scene(None, "m1288", [near["id"]])   # what the plan commit leaves after it records this message's scene with the houseguest the player is talking to
 
     async def turn():
         await oc.update(None, "Come with me.", narration, reseat=False)

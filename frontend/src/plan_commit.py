@@ -251,20 +251,27 @@ def remember_partner(user, room: Any, ids: list) -> None:
 
 
 _THIS_TURN_SCENE: dict = {}
-_SCENE_TTL_S = 600.0   # a backstop only: every planned message overwrites it
+_SCENE_TTL_S = 600.0   # a backstop only: every message starts its own entry
 
 
-def remember_turn_scene(user, room: Any, ids: Any) -> None:
-    """ORW-1288: the houseguests this message's planned scene records (every id, not only a one-to-one partner); an empty list when the message records no scene. Each message overwrites it."""
+def note_turn_scene(user, client_msg_id: Optional[str], ids: Any) -> None:
+    """ORW-1288: the houseguests a scene recorded for THIS message names (every id, not only a one-to-one partner). A new message id (or none) starts a fresh entry; the same id adds
+    to it (the reading's record and the plan's scene for one message). The plan commit calls it with [] first thing, so an earlier message's scene never carries over."""
+    new = [i for i in (ids or []) if isinstance(i, str)]
     with _LOCK:
-        _THIS_TURN_SCENE[user or "default"] = {"ids": [i for i in (ids or []) if isinstance(i, str)], "room": room, "at": time.monotonic()}
+        k = user or "default"
+        d = _THIS_TURN_SCENE.get(k)
+        if d and client_msg_id and d.get("msg") == client_msg_id:
+            d["ids"] = list(dict.fromkeys([*d["ids"], *new]))
+        else:
+            _THIS_TURN_SCENE[k] = {"msg": client_msg_id, "ids": new, "at": time.monotonic()}
 
 
-def turn_scene(user, room: Any) -> list:
-    """The ids the last planned message's scene recorded in `room`, or [] (another room, too old, or no scene)."""
+def turn_scene(user) -> list:
+    """The ids the current message's recorded scene names, or [] (no scene, or too old). No room filter: the entry is the current message's, and the player may have walked during the turn."""
     with _LOCK:
         d = _THIS_TURN_SCENE.get(user or "default")
-    if d and room and d.get("room") == room and time.monotonic() - d.get("at", 0) <= _SCENE_TTL_S:
+    if d and time.monotonic() - d.get("at", 0) <= _SCENE_TTL_S:
         return list(d.get("ids") or [])
     return []
 
@@ -753,6 +760,7 @@ def _with_early(user: Optional[str], messages: list, call: Callable[..., Awaitab
 async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = None, previous_reply: Optional[str] = None, engine: Any = None, call: Any = None, client_msg_id: Optional[str] = None) -> bool:
     """Plan, check and commit the planned houseguest moves now; stash the scene for the loop to stage after the turn-start settle. Returns True when something was
     committed or stashed. Never raises."""
+    note_turn_scene(user, client_msg_id, [])   # ORW-1288: a new message starts with nobody in its scene (before any early return or failure)
     try:
         if not enabled() or not isinstance(text, str) or not text.strip():
             return False
@@ -772,7 +780,7 @@ async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = 
         d = await decide(text, view, call=call, fence=_EXTRACTION_UNTRUSTED_FENCE)
         logger.info("[orwell] plan-commit outcome=%s ms=%.0f scene=%s moves=%d press=%s pledge=%s codes=%s user=%s", d["outcome"], d["latencyMs"], bool(d["scene"]), len(d["moves"]),
                     bool(d.get("confide")), bool(d.get("pledge")), d["codes"], user)
-        remember_turn_scene(user, wa.get("room"), (d["scene"] or {}).get("withIds"))   # ORW-1288: who this message talks with, for an unnamed "come with me"
+        note_turn_scene(user, client_msg_id, (d["scene"] or {}).get("withIds"))   # ORW-1288: who this message talks with, for an unnamed "come with me"
         if not d["scene"] and not d["moves"]:
             return False
         done = []

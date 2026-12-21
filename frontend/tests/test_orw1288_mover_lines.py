@@ -70,38 +70,68 @@ def _walk(h, line, narration):
 # ---- the unnamed ask: who the engine has the player talking with ----
 
 def test_an_unnamed_ask_never_takes_who_the_narration_shows(house):
-    pc.remember_turn_scene(USER, "kitchen", [])   # this message recorded no scene
+    pc.note_turn_scene(USER, "m1", [])   # this message recorded no scene
     assert _walk(house, "Come with me.", "Bravo Role grins and falls into step beside you.") == 0
     assert oc.companions_of(USER) == {} and house.where["npc:b"] == "kitchen"   # nobody: the player goes alone
 
 
 def test_an_unnamed_ask_takes_this_messages_recorded_scene(house):
-    pc.remember_turn_scene(USER, "kitchen", ["npc:a"])
+    pc.note_turn_scene(USER, "m1", ["npc:a"])
     assert _walk(house, "Come with me.", "Bravo Role grins and falls into step beside you.") == 1
     assert set(oc.companions_of(USER)) == {"npc:a"} and house.where == {"npc:a": "lounge", "npc:b": "kitchen", "npc:c": "kitchen"}
 
 
 def test_the_private_talk_wins_over_the_scene(house):
     house.private = "npc:c"
-    pc.remember_turn_scene(USER, "kitchen", ["npc:a", "npc:b"])
+    pc.note_turn_scene(USER, "m1", ["npc:a", "npc:b"])
     _walk(house, "Let's go.", "Alpha Role and Bravo Role trail after you.")
     assert set(oc.companions_of(USER)) == {"npc:c"}
 
 
-def test_a_scene_from_another_room_takes_nobody(house):
-    pc.remember_turn_scene(USER, "bedroom", ["npc:a"])
+def test_an_earlier_messages_scene_never_carries_over_even_when_the_plan_fails_early(house):
+    pc.note_turn_scene(USER, "m1", ["npc:a"])   # message 1 talked with one houseguest
+    assert _run(pc.commit_before_narrator("", USER, client_msg_id="m2")) is False   # message 2: the plan commit returns before any plan (here: no text)
     _walk(house, "Come with me.", "")
     assert oc.companions_of(USER) == {}
 
 
+def test_the_readings_record_and_the_plans_scene_for_one_message_add_up(house):
+    pc.note_turn_scene(USER, "m1", [])          # the plan commit starts the message
+    pc.note_turn_scene(USER, "m1", ["npc:a"])   # the reading recorded the act with one houseguest
+    pc.note_turn_scene(USER, "m1", ["npc:b"])   # the plan's scene names another
+    assert pc.turn_scene(USER) == ["npc:a", "npc:b"]
+    pc.note_turn_scene(USER, "m2", [])
+    assert pc.turn_scene(USER) == []
+
+
+def test_the_reading_record_notes_who_the_message_talks_with(monkeypatch):
+    rd = importlib.import_module("src.reading_dispose")
+
+    class Eng:
+        async def record_interaction(self, *a, **k):
+            return {"ok": True}
+    pc.note_turn_scene(USER, "m9", [])
+    assert _run(rd._record_other({"ids": ["npc:c"], "words": "hands over a towel"}, text="x", user=USER, client_msg_id="m9", engine=Eng(), roster=CAST))
+    assert pc.turn_scene(USER) == ["npc:c"]
+    pc.reset_partner()
+
+
+def test_a_player_who_walked_during_the_turn_still_takes_their_partner(house):
+    pc.note_turn_scene(USER, "m1", ["npc:a"])   # recorded in the kitchen; the companion check reads it wherever the player now stands
+    house.where["npc:a"] = "lounge"
+    house.player = "lounge"
+    _run(oc.update(USER, "Come with me.", "", reseat=False))
+    assert set(oc.companions_of(USER)) == {"npc:a"}
+
+
 def test_a_named_ask_is_unchanged(house):
-    pc.remember_turn_scene(USER, "kitchen", ["npc:a"])
+    pc.note_turn_scene(USER, "m1", ["npc:a"])
     _walk(house, "Bravo, come with me.", "")
     assert set(oc.companions_of(USER)) == {"npc:b"}
 
 
 def test_a_refusal_in_the_narration_still_keeps_them_home(house):
-    pc.remember_turn_scene(USER, "kitchen", ["npc:a"])
+    pc.note_turn_scene(USER, "m1", ["npc:a"])
     _walk(house, "Come with me.", "Alpha Role shakes her head and stays put.")
     assert oc.companions_of(USER) == {}
 
@@ -110,7 +140,7 @@ def test_a_houseguest_out_of_earshot_is_not_in_the_conversation(house, monkeypat
     async def far(user=None, **kw):
         return {"room": "kitchen", "present": [{"id": "npc:a", "name": CAST["npc:a"], "outOfEarshot": True}]}
     monkeypatch.setattr(oe, "whereabouts", far)
-    pc.remember_turn_scene(USER, "kitchen", ["npc:a"])
+    pc.note_turn_scene(USER, "m1", ["npc:a"])
     _run(oc.update(USER, "Come with me.", "", reseat=False))
     assert oc.companions_of(USER) == {}
 
@@ -119,7 +149,7 @@ def test_a_houseguest_out_of_earshot_is_not_in_the_conversation(house, monkeypat
 
 def test_a_committed_companion_seat_writes_one_counted_line_and_a_refused_one_none(house, caplog):
     caplog.set_level(logging.INFO)
-    pc.remember_turn_scene(USER, "kitchen", ["npc:a", "npc:b"])
+    pc.note_turn_scene(USER, "m1", ["npc:a", "npc:b"])
     house.refuse = {"npc:b"}
     _walk(house, "Come with me.", "")
     lines = [r.getMessage() for r in caplog.records if "[presence-mover]" in r.getMessage()]
