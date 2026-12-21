@@ -38,7 +38,7 @@ import { ROOM_EVENTS_MAX, classifyPlan, DIARY_RETURN_CUE, cueFor, isMoveCategory
 import { moodWord, voiceFingerprint, repairVoiceConflicts } from "../../engine/voice";
 import { tellsOf, narratedTellsOf, refreshTells, tellChannel } from "../../engine/tells";
 import { MOOD_CONTAGION, catchScales, shockOf } from "../../engine/moodContagion";
-import { MOOD_CAUSES, causeLine, causeAge, moodCauseKey, type MoodCauseEntry, isBadNight, isCloseFriend, carryFactor, mayShareEventCause, strongestLiveCause, type MoodCauseSource } from "../../engine/moodCauses";
+import { MOOD_CAUSES, causeLine, causeAge, moodCauseKey, type MoodCauseEntry, isBadNight, isCloseFriend, carryFactor, mayShareEventCause, type MoodCauseSource } from "../../engine/moodCauses";
 import { adjustedKeep, BOND_JEALOUSY, jealousy, jealousyKey, jealousyMoodKey, loyaltySplitOver, nextJealousy, sceneSeenBy, sharedScenes, type SeenScene } from "../../engine/bondJealousy";
 import { DAY_LOAD, loadScale } from "../../engine/dayLoad";
 import { ABSENCE, commonRoom, scarceBar } from "../../engine/absence";
@@ -20954,7 +20954,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-735 (Season 2 W2-7): a goal cause was handed to the narrator on every look at the houseguest for the whole week, so one houseguest said "X would not come over to my side" a dozen times. With its day known it now ages like every other
     // cause: full weight the day it settled, falling to nothing after `carryDays` in-game days (a cause saved without its day keeps the old same-week rule).
     const goalCarry = c && c.day !== undefined && live.dayNumber !== undefined ? carryFactor(live.dayNumber - c.day) : 1;
-    const goalKey = c ? `goal:${c.goalKind}:${c.outcome}:${c.about ?? ""}:${c.week}:${c.day ?? ""}:${c.line.length}` : "";
+    const goalKey = c ? `goal:${c.goalKind}:${c.outcome}:${c.about ?? ""}:${c.week}:${c.day ?? ""}:${c.line}` : "";
     if (goalOn && c && c.week === live.week && goalCarry > 0 && !voiced.has(goalKey) && mayShareCause(c, affinity, candor)) best = { weight: MOOD_CAUSES.goalWeight * goalCarry, text: say(c.line, c.about), key: goalKey };
     if (eventsOn) {
       let aged: { entry: MoodCauseEntry; weight: number } | undefined;
@@ -20975,14 +20975,16 @@ export class GameSessionAdapter implements GameSession {
     const live = this.live;
     if (!live || !this.house || typeof text !== "string" || text.length === 0) return;
     const lower = text.toLowerCase();
-    // A SPOKEN LINE: quoted dialogue with the houseguest's name (whole word) in the sentence round it (120 characters either side of the quote).
+    // A SPOKEN LINE: quoted dialogue with the houseguest's name (whole word) beside it (80 characters either side of the quote, outside the quote itself).
     const quotes = [...lower.matchAll(/"[^"]{2,}"|\u201c[^\u201d]{2,}\u201d/g)].map((m) => [m.index!, m.index! + m[0].length] as const);
     const speaks = (names: Set<string>): boolean => {
       for (const [from, to] of quotes) {
-        const win = lower.slice(Math.max(0, from - 120), Math.min(lower.length, to + 120));
-        for (const n of names) {
-          if (n.length < 2) continue;
-          for (let at = win.indexOf(n); at >= 0; at = win.indexOf(n, at + 1)) if (!/\w/.test(win[at - 1] ?? " ") && !/\w/.test(win[at + n.length] ?? " ")) return true;
+        // the name must sit OUTSIDE the quote (an attribution tag or the narration beside it): a name spoken inside a line is someone addressing them
+        for (const win of [lower.slice(Math.max(0, from - 80), from), lower.slice(to, Math.min(lower.length, to + 80))]) {
+          for (const n of names) {
+            if (n.length < 2) continue;
+            for (let at = win.indexOf(n); at >= 0; at = win.indexOf(n, at + 1)) if (!/\w/.test(win[at - 1] ?? " ") && !/\w/.test(win[at + n.length] ?? " ")) return true;
+          }
         }
       }
       return false;
@@ -21001,6 +21003,9 @@ export class GameSessionAdapter implements GameSession {
       if (counts[cand.key]! < 2) continue; // only the SECOND spoken hand-over marks it voiced: at most two mentions, and a cause rarely vanishes unsaid
       const map = (live.moodCausesVoiced ??= {});
       map[id] = [...(map[id] ?? []), cand.key].slice(-24);
+      delete counts[cand.key]; // the mark replaces the count, so the counts do not grow for the whole game
+      const keys = Object.keys(counts);
+      for (const k of keys.slice(0, Math.max(0, keys.length - 24))) delete counts[k];
     }
     if (changed) this.backgroundPersist();
   }

@@ -51,6 +51,7 @@ describe("a mood cause is handed over spoken at most twice (ORW-735)", () => {
     const first = s.nameOf(holder).split(" ")[0]!;
     for (let i = 0; i < 3; i++) s.recordNarrationUse({ text: `${first} stirs the pot and says nothing.` });
     for (let i = 0; i < 3; i++) s.recordNarrationUse({ text: `${first} nods at you and looks away.` });
+    for (let i = 0; i < 3; i++) s.recordNarrationUse({ text: `You turn to the room. "Are you all right, ${first}?" The room is quiet.` }); // the name is inside someone else's line
     expect(s.live.moodCauseHandovers?.[holder]).toBeUndefined();
     expect(s.live.moodCausesVoiced?.[holder]).toBeUndefined();
     expect(s.npcVoice(holder)!.moodCause).toMatch(/would not come over/);
