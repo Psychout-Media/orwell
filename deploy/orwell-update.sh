@@ -1145,6 +1145,56 @@ def sha(p):
     return h.hexdigest()
 def safe(n):
     return n and not n.startswith("/") and "\\" not in n and all(p not in ("", ".", "..") for p in n.rstrip("/").split("/"))
+def unsnappy(b, cap):
+    # ORW-1769: the Snappy block format (what a GitHub attestation bundle_url serves), stdlib only: a varint length, then literals and back-copies.
+    # Anything off (a length past the cap, a copy before the start, a short or long result) raises.
+    n, sh, i = 0, 0, 0
+    while True:
+        if i >= len(b) or sh > 28:
+            raise ValueError("snappy length")
+        x = b[i]; i += 1
+        n |= (x & 0x7f) << sh; sh += 7
+        if not x & 0x80:
+            break
+    if n > cap:
+        raise ValueError("snappy too large")
+    out = bytearray()
+    while i < len(b):
+        t = b[i]; i += 1
+        k = t & 3
+        if k == 0:
+            ln = t >> 2
+            if ln >= 60:
+                m = ln - 59
+                if i + m > len(b):
+                    raise ValueError("snappy literal")
+                ln = int.from_bytes(b[i:i + m], "little"); i += m
+            ln += 1
+            if i + ln > len(b):
+                raise ValueError("snappy literal")
+            out += b[i:i + ln]; i += ln
+        else:
+            w = (0, 1, 2, 4)[k]
+            if i + w > len(b):
+                raise ValueError("snappy copy")
+            if k == 1:
+                ln, off = ((t >> 2) & 7) + 4, ((t >> 5) << 8) | b[i]
+            else:
+                ln, off = (t >> 2) + 1, int.from_bytes(b[i:i + w], "little")
+            i += w
+            if off == 0 or off > len(out):
+                raise ValueError("snappy offset")
+            if off >= ln:
+                s = len(out) - off
+                out += out[s:s + ln]
+            else:
+                for _ in range(ln):
+                    out.append(out[-off])
+        if len(out) > n:
+            raise ValueError("snappy overrun")
+    if len(out) != n:
+        raise ValueError("snappy short")
+    return bytes(out)
 if mode == "pick":
     # ORW-1700: only artifacts of a run in THIS repository (not a fork) on main at the target commit are candidates, newest first.
     # Any run can upload an artifact named orwell-build-<sha> (a pull request, a fork); a newer one of those must not hide the real one.
@@ -1253,7 +1303,8 @@ elif mode == "provatt":
     # same workflow and commit. LIMIT (stated in deploy/README.md): this checks what the bundle CLAIMS; it does not verify the Sigstore
     # signature chain (no verifier on the box). It stops a tarball swapped by hand; it does not stop a forged bundle.
     import base64
-    name, hexd, sha, repo = args
+    name, hexd, sha, repo = args[:4]
+    bdir = args[4] if len(args) > 4 else ""   # ORW-1769: the folder of linked bundles the shell fetched (bundle-<index>.bin), on the second read only
     try:
         atts = json.load(sys.stdin).get("attestations")
     except Exception:
@@ -1327,9 +1378,17 @@ elif mode == "provatt":
     # with any such entry and none that holds there is no judgement: exit 3, no alert. The artifact is still NOT used (the box builds from source), so
     # no alert never means a tarball is trusted. A malformed INLINE bundle (a dsseEnvelope it cannot decode) is read and failed, as before #4758.
     unread = False
-    for at in atts:
+    for idx, at in enumerate(atts):
         try:
             b = at.get("bundle") if isinstance(at, dict) else None
+            if not (isinstance(b, dict) and "dsseEnvelope" in b) and bdir and isinstance(at, dict) and isinstance(at.get("bundle_url"), str):
+                # ORW-1769: a link-only entry whose bundle the shell fetched: GitHub serves it Snappy-compressed. A bundle that did not come or does not
+                # decode stays unread (no judgement); one that decodes is checked exactly like an inline one.
+                try:
+                    with open(os.path.join(bdir, "bundle-%d.bin" % idx), "rb") as fh:
+                        b = json.loads(unsnappy(fh.read(4194305), 16 * 1024 * 1024))
+                except Exception:
+                    b = None
             if not (isinstance(b, dict) and "dsseEnvelope" in b):
                 unread = True; continue
             st = json.loads(base64.b64decode(b["dsseEnvelope"]["payload"]))
@@ -1356,6 +1415,23 @@ elif mode == "provatt":
     if unread:
         print("prov-attestation-unreadable"); sys.exit(3)
     bad(worst)
+elif mode == "provlinks":
+    # ORW-1769: the link-only entries of an attestations answer, one "<index> <url>" line each, https only, at most two (each fetch has the same
+    # hard limit as the API reads, so two keep the update inside its time budget). Prints nothing for an answer it cannot read.
+    try:
+        atts = json.load(sys.stdin).get("attestations")
+    except Exception:
+        sys.exit(0)
+    n = 0
+    for idx, at in enumerate(atts if isinstance(atts, list) else []):
+        b = at.get("bundle") if isinstance(at, dict) else None
+        u = at.get("bundle_url") if isinstance(at, dict) else None
+        if isinstance(b, dict) and "dsseEnvelope" in b:
+            continue
+        if isinstance(u, str) and u.startswith("https://") and len(u) < 4096 and not any(c.isspace() or ord(c) < 33 or ord(c) > 126 for c in u):
+            print(idx, u); n += 1
+            if n == 2:
+                break
 elif mode == "tgz":
     # ORW-1700: the release-asset form: the tarball and its .sha256 file, downloaded as they are (no zip around them).
     tp, sp, want = args
@@ -1558,8 +1634,13 @@ _art_api_public() {   # $1 url · $2 output file. Prints the HTTP code.
   curl -sS -L --connect-timeout 5 --max-time "$t" --max-filesize 4194304 -o "$2" -w '%{http_code}' \
     -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$1" 2>/dev/null
 }
+_art_get_public() {   # ORW-1769: $1 an attestation's bundle_url (blob storage, not the GitHub API) · $2 output file. Prints the HTTP code. https only, also on redirect.
+  local t="${ORWELL_ARTIFACT_PROVENANCE_TIMEOUT:-10}"
+  [[ "$t" =~ ^[0-9]+$ && "$t" -ge 1 && "$t" -le 60 ]] || t=10
+  curl -sS -L --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time "$t" --max-filesize 4194304 -o "$2" -w '%{http_code}' "$1" 2>/dev/null
+}
 _art_provenance() {   # $1 the tarball's file name · $2 its sha256 (hex) · $3 the repository (owner/name)
-  local api code rc=0 out why
+  local api code rc=0 out why links bdir idx link
   API_PHASE=provenance
   [[ "${ORWELL_ARTIFACT_PROVENANCE:-1}" != 0 ]] || return 0
   api="${ORWELL_CI_API:-https://api.github.com}"
@@ -1575,7 +1656,24 @@ _art_provenance() {   # $1 the tarball's file name · $2 its sha256 (hex) · $3 
   if [[ "$code" == 403 || "$code" == 429 ]]; then echo "prov-rate-limited"; return 3; fi
   if [[ $rc -eq 0 && "$code" == 404 ]]; then echo "prov-no-attestation"; return 2; fi
   if [[ $rc -ne 0 || "$code" != 200 ]]; then echo "prov-api-error"; return 3; fi
-  why="$(python3 -I -c "$_ART_PY" provatt "$1" "$2" "$ART_SHA" "$3" < "$out" 2>/dev/null)" || { rc=$?; echo "${why:-prov-attestation-unreadable}"; [[ $rc -eq 2 ]] && return 2; return 3; }
+  rc=0
+  why="$(python3 -I -c "$_ART_PY" provatt "$1" "$2" "$ART_SHA" "$3" < "$out" 2>/dev/null)" || rc=$?
+  # ORW-1769: no judgement from the inline bundles and some entries are served by link only: fetch those bundles (at most two, the same public
+  # read with no token and the same hard limit) and read the answer again with them. A link that times out or errors stays unread: no judgement.
+  if [[ $rc -eq 3 && "$why" == prov-attestation-unreadable ]]; then
+    links="$(python3 -I -c "$_ART_PY" provlinks < "$out" 2>/dev/null)" || links=""
+    if [[ -n "$links" ]]; then
+      bdir="${ART_TMP}/bundles"
+      rm -rf "$bdir"; mkdir -p "$bdir"
+      while read -r idx link; do
+        [[ "$idx" =~ ^[0-9]+$ && "$link" == https://* ]] || continue
+        code="$(_art_get_public "$link" "${bdir}/bundle-${idx}.bin")" && [[ "$code" == 200 ]] || rm -f "${bdir}/bundle-${idx}.bin"
+      done <<< "$links"
+      rc=0
+      why="$(python3 -I -c "$_ART_PY" provatt "$1" "$2" "$ART_SHA" "$3" "$bdir" < "$out" 2>/dev/null)" || rc=$?
+    fi
+  fi
+  if [[ $rc -ne 0 ]]; then echo "${why:-prov-attestation-unreadable}"; [[ $rc -eq 2 ]] && return 2; return 3; fi
   return 0
 }
 # Before the reset: find, download and verify the artifact of $1 (the target commit). Never fails; sets ART_DIR when verified.
