@@ -89,8 +89,9 @@ describe("a mood cause is handed over spoken at most twice (ORW-735)", () => {
   it("a made-up reference marks nothing a look would hand over, and a bad shape is refused at the boundary", async () => {
     const { s, holder } = await setup(20);
     rec(s, { moodCauses: { [holder]: "NOT A REF!" }, spoke: [holder] });
-    rec(s, { moodCauses: { [holder]: "NOT A REF!" }, spoke: [holder] });
+    for (let i = 0; i < 3; i++) rec(s, { moodCauses: { [holder]: "abc123" }, spoke: [holder] }); // well-formed, but not a cause this houseguest holds
     expect(s.live.moodCausesVoiced).toBeUndefined();
+    expect(s.live.moodCauseHandovers).toBeUndefined();
     const reg = new GameSessionRegistry();
     const user = `voiced-boundary-${Math.random()}`;
     const mcp = reg.resolver()("player", user);

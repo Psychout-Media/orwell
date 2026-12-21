@@ -41,7 +41,7 @@ async def capture(narration: str, write: WriteFn) -> Optional[str]:
 # ORW-735: the mood causes this turn's facts carried (``getMomentPrompt`` -> ``moodCauseRefs``: id, public name, opaque reference), kept per owner until the turn's record step. A turn
 # whose facts carried none clears any earlier one, so a stale reference never rides onto a later turn. Nothing here is hidden state: the engine's own opaque references and display names.
 _REFS: dict = {}
-_REFS_MAX = 16  # an errored turn leaves an entry nobody consumes; the oldest go first
+_REFS_MAX = 256  # an errored turn leaves an entry nobody consumes; the oldest go first (far more than turns in flight at once, so a live turn's entry is never the one pushed out)
 _QUOTE_RE = re.compile(r"\"[^\"\n]{2,}\"|\u201c[^\u201d\n]{2,}\u201d")
 _REF_RE = re.compile(r"^[a-z0-9]{1,24}$")
 
@@ -83,7 +83,8 @@ def spoken_ids(narration: str, items: list) -> list:
                 if i["id"] not in out and _csg.is_known(head, [i["name"]]) and not _csg._PRODUCTION_WORDS & _csg._tokens(head):
                     out.append(i["id"])
         return out
-    except Exception:  # failsoft-ok: no reading means nothing is counted
+    except Exception as e:  # failsoft-ok: no reading means nothing is counted
+        logger.debug(f"[narration-repetition] spoken-line read skipped: {e}")
         return []
 
 

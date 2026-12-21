@@ -20981,6 +20981,9 @@ export class GameSessionAdapter implements GameSession {
       const ref = (refs as Record<string, unknown>)[sid];
       if (id === PLAYER || !live.active.includes(id) || typeof ref !== "string" || !/^[a-z0-9]{1,24}$/.test(ref)) continue;
       if ((live.moodCausesVoiced?.[id] ?? []).includes(ref)) continue;
+      const gc = live.moodCauses?.[id];
+      const held = (live.moodCauseLog ?? []).some((e) => e.holder === id && moodCauseKey(e) === ref) || (gc !== undefined && moodCauseRef(`goal:${gc.goalKind}:${gc.outcome}:${gc.about ?? ""}:${gc.week}:${gc.day ?? ""}:${gc.line}`) === ref);
+      if (!held) continue; // only a cause this houseguest actually holds is counted, so a made-up reference cannot push real marks out
       const counts = ((live.moodCauseHandovers ??= {})[id] ??= {});
       counts[ref] = (counts[ref] ?? 0) + 1; // a spoken hand-over of the cause the turn's facts carried
       changed = true;
