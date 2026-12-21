@@ -75,7 +75,7 @@ def test_spoken_ids_needs_a_speaker_turn_with_a_quoted_line():
     assert nu.spoken_ids('@[Host] - "Welcome back."', ITEMS) == []
 
 
-def test_after_turn_sends_references_and_speakers_only_when_the_facts_carried_a_cause(monkeypatch):
+def _rec(monkeypatch):
     import src.orwell_engine as oe
     sent = []
 
@@ -85,13 +85,66 @@ def test_after_turn_sends_references_and_speakers_only_when_the_facts_carried_a_
 
     monkeypatch.setattr(oe, "record_narration_use", rec)
     monkeypatch.setattr("src.orwell_show_brief.show_brief_enabled", lambda: True)
-    reply = LONG + chr(10) + '@[Alex Roe] - "It did not go how I hoped."'
-    nu.stash_refs("u735", {"moodCauseRefs": ITEMS})
-    asyncio.run(nu.after_turn(reply, "u735"))
+    return sent
+
+
+REPLY = LONG + chr(10) + '@[Alex Roe] - "It did not go how I hoped."'
+OTHER = [{"id": "r1", "name": "Alex Roe", "ref": "zzz999"}]
+
+
+def test_after_turn_sends_references_and_speakers_only_when_the_facts_carried_a_cause(monkeypatch):
+    sent = _rec(monkeypatch)
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", "m1")
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", "m1"))
     assert sent[-1] == {"mood_causes": {"r1": "abc123", "r2": "def456"}, "spoke": ["r1"]}
-    asyncio.run(nu.after_turn(reply, "u735"))  # one-shot: the next turn's facts carried none
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", "m1"))  # one-shot: nothing is left for a second record
     assert sent[-1] == {}
-    nu.stash_refs("u735", {"moodCauseRefs": ITEMS})
-    nu.stash_refs("u735", {})  # a turn that carried none clears it
-    asyncio.run(nu.after_turn(reply, "u735"))
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", "m2")
+    nu.stash_refs("u735", {}, "s1", "m2")  # a turn that carried none clears it
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", "m2"))
     assert sent[-1] == {}
+
+
+def test_two_overlapping_turns_each_use_their_own_references(monkeypatch):
+    sent = _rec(monkeypatch)
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", "mA")  # window one frames its turn
+    nu.stash_refs("u735", {"moodCauseRefs": OTHER}, "s2", "mB")  # window two frames its turn before one finishes
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", "mA"))
+    assert sent[-1]["mood_causes"] == {"r1": "abc123", "r2": "def456"}
+    asyncio.run(nu.after_turn(REPLY, "u735", "s2", "mB"))
+    assert sent[-1]["mood_causes"] == {"r1": "zzz999"}
+
+
+def test_a_missing_or_different_key_finds_nothing(monkeypatch):
+    sent = _rec(monkeypatch)
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", "mC")
+    asyncio.run(nu.after_turn(REPLY, "u735"))  # an old caller: no session, no message id
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", None))
+    asyncio.run(nu.after_turn(REPLY, "u735", "s9", "mC"))  # another session
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", "mOther"))
+    assert sent == [{}, {}, {}, {}]
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", None)  # nothing is kept without a message id
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", None))
+    assert sent[-1] == {}
+
+
+def test_a_regenerated_turn_does_not_attach_the_old_references(monkeypatch):
+    sent = _rec(monkeypatch)
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", "mR")  # first framing of the turn
+    nu.stash_refs("u735", {"moodCauseRefs": OTHER}, "s1", "mR")  # regenerate: the same turn frames again with fresh facts
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", "mR"))
+    assert sent[-1]["mood_causes"] == {"r1": "zzz999"}
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", "mR2")
+    nu.stash_refs("u735", None, "s1", "mR2")  # the regenerate's framing failed: the old references are cleared, not reused
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", "mR2"))
+    assert sent[-1] == {}
+
+
+def test_an_errored_turn_leaves_nothing_for_the_next_one(monkeypatch):
+    sent = _rec(monkeypatch)
+    nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", "mErr")  # framed, then the turn errored before its record step
+    asyncio.run(nu.after_turn(REPLY, "u735", "s1", "mNext"))  # the next turn's record step
+    assert sent[-1] == {}
+    for n in range(40):  # an unconsumed entry never piles up
+        nu.stash_refs("u735", {"moodCauseRefs": ITEMS}, "s1", f"mx{n}")
+    assert len(nu._REFS) <= nu._REFS_MAX

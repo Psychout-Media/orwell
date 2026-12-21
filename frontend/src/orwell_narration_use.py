@@ -41,20 +41,32 @@ async def capture(narration: str, write: WriteFn) -> Optional[str]:
 # ORW-735: the mood causes this turn's facts carried (``getMomentPrompt`` -> ``moodCauseRefs``: id, public name, opaque reference), kept per owner until the turn's record step. A turn
 # whose facts carried none clears any earlier one, so a stale reference never rides onto a later turn. Nothing here is hidden state: the engine's own opaque references and display names.
 _REFS: dict = {}
+_REFS_MAX = 16  # an errored turn leaves an entry nobody consumes; the oldest go first
 _QUOTE_RE = re.compile(r"\"[^\"\n]{2,}\"|\u201c[^\u201d\n]{2,}\u201d")
 _REF_RE = re.compile(r"^[a-z0-9]{1,24}$")
 
 
-def stash_refs(owner, mp) -> None:
-    """Keep the cause references of this turn's moment prompt (``mp``), or clear them when it carried none (or ``mp`` is None)."""
-    key = owner or "default"
+def _turn_key(owner, session_id, client_msg_id):
+    """The one turn the references belong to: the user, the session and the turn's client message id. None when the turn has no message id (nothing is stashed or counted)."""
+    if not isinstance(client_msg_id, str) or not client_msg_id:
+        return None
+    return (owner or "default", session_id or "", client_msg_id)
+
+
+def stash_refs(owner, mp, session_id=None, client_msg_id=None) -> None:
+    """Keep the cause references of THIS turn's moment prompt (``mp``) under the turn's key, or clear that key when the turn's facts carried none (or ``mp`` is None: the framing failed).
+    A regenerated turn frames again under the same key, so its fresh references replace (or clear) the old ones."""
+    key = _turn_key(owner, session_id, client_msg_id)
+    if key is None:
+        return
     items = mp.get("moodCauseRefs") if isinstance(mp, dict) else None
     good = [i for i in (items if isinstance(items, list) else [])
             if isinstance(i, dict) and isinstance(i.get("id"), str) and isinstance(i.get("name"), str) and isinstance(i.get("ref"), str) and _REF_RE.match(i["ref"])]
+    _REFS.pop(key, None)
     if good:
         _REFS[key] = good
-    else:
-        _REFS.pop(key, None)
+        while len(_REFS) > _REFS_MAX:
+            _REFS.pop(next(iter(_REFS)))
 
 
 def spoken_ids(narration: str, items: list) -> list:
@@ -75,9 +87,10 @@ def spoken_ids(narration: str, items: list) -> list:
         return []
 
 
-async def after_turn(narration: str, owner) -> Optional[str]:
+async def after_turn(narration: str, owner, session_id=None, client_msg_id=None) -> Optional[str]:
     """The live hook (called from the agent loop's end-of-turn banking). Off when the Show Brief is off."""
-    items = _REFS.pop(owner or "default", None) or []  # ORW-735: one-shot, consumed at this turn's record step
+    key = _turn_key(owner, session_id, client_msg_id)
+    items = (_REFS.pop(key, None) if key is not None else None) or []  # ORW-735: one-shot, and only by the record step of the SAME turn (a missing or different key finds nothing)
     try:
         from src.orwell_show_brief import show_brief_enabled
         if not show_brief_enabled():

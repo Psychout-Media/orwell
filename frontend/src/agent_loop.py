@@ -10294,6 +10294,7 @@ async def _stream_agent_loop_impl(
     _is_teacher_run: bool = False,
     _ledger_turn_tokens: Optional[list] = None,  # ORW-435: the public wrapper's list; the turn's sync-ledger window token is appended so the wrapper's `finally` can always close it
     _hold_arm: bool = False,  # ORW-1351: a casting turn's hold is armed by the loop itself once the finalize lands
+    client_msg_id: Optional[str] = None,  # ORW-735: this turn's client message id, the key its mood-cause references are read back under at the record step
     season_reply_digests=None,  # ORW-1765: digests of EVERY narrator reply saved this season (chat_routes), for the exact-repeat rule; the prompt's own history is trimmed
     _hold_prose: bool = False,  # ORW-1235: the public wrapper holds this turn's prose until it is checked (nothing reaches the player early), so a failed draft is replaced whole
 ) -> AsyncGenerator[str, None]:
@@ -13395,7 +13396,7 @@ async def _stream_agent_loop_impl(
                             logger.debug(f"[toasts-shown] skipped: {_ts_e}")
                         try:
                             from src import orwell_narration_use as _nu
-                            await _nu.after_turn(_turn_narration_visible, owner)
+                            await _nu.after_turn(_turn_narration_visible, owner, session_id=session_id, client_msg_id=client_msg_id)
                         except Exception as _nu_e:  # failsoft-ok: narration-use-hook (after_turn records its own failures; this guards the import and the call itself)
                             logger.debug(f"[narration-repetition] skipped: {_nu_e}")
 
