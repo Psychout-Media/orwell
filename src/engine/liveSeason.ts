@@ -685,6 +685,8 @@ export interface LiveSeasonState {
   moodCauseLog?: import("./moodCauses").MoodCauseEntry[];
   /** ORW-735: the mood causes (goal or logged, by key) each houseguest has already voiced to the player, marked when the shown reply passed the record step. Later looks drop that cause line and keep the mood. Engine-only; keys carry no number. */
   moodCausesVoiced?: Record<EntityId, string[]>;
+  /** ORW-735: how many spoken hand-overs of each mood cause (by key) each houseguest has made to the player; the second marks it voiced. Engine-only; never projected. */
+  moodCauseHandovers?: Record<EntityId, Record<string, number>>;
   /** 0197 / ORW-631: every lead a houseguest gave the player when asked where someone is (the room they named, whether they misled, how it later resolved by what the player saw). Append-only. Vault-class: the truth and the misled flag are never projected. Played games only; absent otherwise. */
   toldLeads?: import("./toldLeads").ToldLead[];
   /** ORW-686: the evictions whose vote talk has already been had (`week:evictee`, append-only), so a save/restore mid-week does not let the same houseguests lobby again. Absent in an old save (loads as empty). Engine-only, never projected. */

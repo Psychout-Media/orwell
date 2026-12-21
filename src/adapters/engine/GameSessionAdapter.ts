@@ -20968,32 +20968,39 @@ export class GameSessionAdapter implements GameSession {
     return best;
   }
   /**
-   * ORW-735: the turn's RECORD step (`recordNarrationUse`, the shown reply that passed the check). A houseguest the reply names, whose cause line the facts carried, has now voiced it to the player: it is marked so later looks keep their mood but not the line.
+   * ORW-735: the turn's RECORD step (`recordNarrationUse`, the shown reply that passed the check). A houseguest with a SPOKEN LINE in the reply (quoted dialogue near their name), whose cause line the facts carried, has handed it over once more; on the SECOND such hand-over of the same cause it is marked voiced, so later looks keep their mood but not the line. The count is engine-only (`moodCauseHandovers`).
    * Engine-only, Vault-free keys (no number), append-only per houseguest (the latest few kept), persisted with the live state.
    */
   private noteMoodCausesVoiced(text: string | undefined): void {
     const live = this.live;
     if (!live || !this.house || typeof text !== "string" || text.length === 0) return;
     const lower = text.toLowerCase();
+    // A SPOKEN LINE: quoted dialogue with the houseguest's name (whole word) in the sentence round it (120 characters either side of the quote).
+    const quotes = [...lower.matchAll(/"[^"]{2,}"|\u201c[^\u201d]{2,}\u201d/g)].map((m) => [m.index!, m.index! + m[0].length] as const);
+    const speaks = (names: Set<string>): boolean => {
+      for (const [from, to] of quotes) {
+        const win = lower.slice(Math.max(0, from - 120), Math.min(lower.length, to + 120));
+        for (const n of names) {
+          if (n.length < 2) continue;
+          for (let at = win.indexOf(n); at >= 0; at = win.indexOf(n, at + 1)) if (!/\w/.test(win[at - 1] ?? " ") && !/\w/.test(win[at + n.length] ?? " ")) return true;
+        }
+      }
+      return false;
+    };
     const present = new Set((this.whereabouts()?.present ?? []).map((p) => p.id as string)); // the facts carry a cause only for a houseguest in the player's room
     let changed = false;
     for (const id of live.active) {
       if (id === PLAYER || !present.has(id as string)) continue;
       const names = new Set([this.nameOf(id).trim().toLowerCase(), this.nameOf(id).trim().split(/\s+/)[0]?.toLowerCase() ?? ""]);
-      let named = false;
-      for (const n of names) {
-        if (n.length < 2) continue;
-        for (let at = lower.indexOf(n); at >= 0; at = lower.indexOf(n, at + 1)) {
-          if (!/\w/.test(lower[at - 1] ?? " ") && !/\w/.test(lower[at + n.length] ?? " ")) { named = true; break; }
-        }
-        if (named) break;
-      }
-      if (!named) continue;
+      if (!speaks(names)) continue; // a name-only mention is not a spoken line
       const cand = this.moodCauseCandidate(id);
       if (!cand) continue;
+      const counts = ((live.moodCauseHandovers ??= {})[id] ??= {});
+      counts[cand.key] = (counts[cand.key] ?? 0) + 1; // a spoken hand-over of this cause to the player
+      changed = true;
+      if (counts[cand.key]! < 2) continue; // only the SECOND spoken hand-over marks it voiced: at most two mentions, and a cause rarely vanishes unsaid
       const map = (live.moodCausesVoiced ??= {});
       map[id] = [...(map[id] ?? []), cand.key].slice(-24);
-      changed = true;
     }
     if (changed) this.backgroundPersist();
   }
