@@ -694,7 +694,7 @@ export interface GameStateView {
   /** ORW-743 (0204 part 2, moment prompt only): people in the house are talking about the player - ONE bit, never what, who or how many. The player may get ahead of it in their own words. */
   talkedAboutYou?: true;
   /** ORW-593 (moment prompt only, one turn): the player's call for a house meeting was refused, and why in the world's terms. Never a number or a hidden reason. */
-  houseMeetingRefused?: "ceremony" | "asleep" | "nobody" | "spent";
+  houseMeetingRefused?: "ceremony" | "asleep" | "nobody" | "spent" | "no-secret" | "which-secret";
   /** ORW-794 (moment prompt only): the alliances an NPC has let the player in on and the player has not taken (the same Vault-free view `gameStatus.alliancePitches` shows: id, name, the roster the player was told). Absent when none is open. */
   alliancePitchesOpen?: AllianceView[];
   /** ORW-1178 (moment prompt only): the alliances the player is really in, with the engine's roster, so a group the narration names carries these members and no others. Absent when the player is in none. */

@@ -109,4 +109,16 @@ def test_the_corpus_has_table_rows_and_near_misses_for_them():
     rows = corpus.meeting_rows()
     tables = [r for r in rows if r["meeting"] and r["meeting"].get("table")]
     assert len(tables) >= 5
-    assert any(r["meeting"] is None and "secret" in r["text"].lower() or "know" in r["text"].lower() for r in rows if r["meeting"] is None)
+    near = [r for r in rows if r["meeting"] is None and any(w in r["text"].lower() for w in ("secret", "know", "learned", "hiding")) and "Role" in r["text"]]
+    assert len(near) >= 4
+
+
+def test_a_table_row_read_as_a_plain_plea_or_a_claim_is_a_wrong_commit():
+    """ORW-57: the score compares the whole typed meeting, so a model that drops the table flag is counted wrong, not right."""
+    rows = [r for r in corpus.meeting_rows() if r["meeting"] and r["meeting"].get("table")]
+    as_plea = [[{"kind": "meeting-call", "meeting": {}}] for _ in rows]
+    as_claim = [[{"kind": "meeting-call", "meeting": {"accused": r["meeting"]["accused"], "claim": "lying-about"}}] for r in rows]
+    exact = [[{"kind": "meeting-call", "meeting": dict(r["meeting"])}] for r in rows]
+    assert corpus.meeting_score_rows(rows, as_plea)["wrongCommits"] == len(rows)
+    assert corpus.meeting_score_rows(rows, as_claim)["wrongCommits"] == len(rows)
+    assert corpus.meeting_score_rows(rows, exact)["wrongCommits"] == 0

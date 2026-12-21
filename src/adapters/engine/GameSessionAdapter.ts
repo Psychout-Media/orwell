@@ -3729,7 +3729,7 @@ export class GameSessionAdapter implements GameSession {
     if (!live || !this.house || !this.npcBeliefsEnabled || !this.houseMeetingsEnabled || live.playedGame !== true || !this.isActiveNpc(about) || this.pleaRefusal(PLAYER) !== undefined) return undefined;
     const held = (this.playerKnowledgeReader?.() ?? []).filter((f) => f.pathway !== "diary-room" && f.subject === about && (f.factId ?? f.id) !== undefined && this.secretUsedAs[f.factId ?? f.id] === undefined);
     const ids = [...new Set(held.map((f) => f.factId ?? f.id))];
-    if (ids.length !== 1) return undefined;
+    if (ids.length !== 1) { this.playerMeetingRefusal = ids.length === 0 ? "no-secret" : "which-secret"; return undefined; } // the narrator is told why nothing was held, so no meeting is improvised
     const factId = ids[0]!;
     const resolved = this.resolveWieldedSecret({ factId });
     if (!resolved || resolved.subject !== about) return undefined;
@@ -3737,18 +3737,20 @@ export class GameSessionAdapter implements GameSession {
     const awake = this.awakeNow();
     const attendees = this.livingIds().filter((id) => !awake || awake.has(id));
     const day = live.dayNumber ?? 1;
+    let told = 0;
     const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:house-table:${live.week}:${day}:${factId}`));
     for (const l of attendees) {
       if (l === PLAYER) continue;
       const e = this.rel.edge(l, PLAYER);
+      const trustBefore = e.trust; // belief follows the trust they had walking in, not what the plea itself then moved
       const roll = rng.next();
       this.rel.applyImpactDirected(l, PLAYER, pleaImpact(pleaOutcome(e.trust, e.affinity, roll), this.agendaCharacterOf(l)?.archetype), { next: () => 0.5 } as RandomnessSource);
       if (l === about || this.recipientKnowsSecret(l, factId)) continue;
-      this.onSurfaceToHouseguest?.(l, content, about, `told-by:${PLAYER}`, tableBelief(e.trust), this.rumorSubjectsEnabledNow() ? factId : undefined);
+      if (this.onSurfaceToHouseguest?.(l, content, about, `told-by:${PLAYER}`, tableBelief(trustBefore), this.rumorSubjectsEnabledNow() ? factId : undefined)) told++;
     }
     if (attendees.includes(about)) this.rel.applyImpactDirected(about, PLAYER, TABLE.subjectFold, { next: () => 0.5 } as RandomnessSource);
     if (this.npcMemoryWritersEnabled && attendees.includes(about)) this.remember(about, PLAYER, "secret-exposed", Math.min(1, 0.3 + 0.3 * resolved.severity));
-    this.secretUsedAs[factId] = "traded";
+    if (told > 0) this.secretUsedAs[factId] = "traded"; // spent only when someone was newly told; a secret nobody took in is still the player's
     const plea: HousePlea = { week: live.week, day, caller: PLAYER, attendees, playerPresent: !this.napAsleep, tabledAbout: about };
     (live.housePleas ??= []).push(plea);
     this.persist();
