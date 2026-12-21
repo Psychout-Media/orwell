@@ -948,6 +948,11 @@ def headcount_claims(text):
     return out
 
 
+def headcount_is_inside_count(n, explicit, t):
+    """ORW-1771: during a premiere entrance an unqualified "N of us" counts those already inside (the engine's insideCount), not the final house."""
+    return not explicit and t.get("inside") is not None and n == t["inside"]
+
+
 def _e1_resolved():
     """Labels of the eviction-night turns inside which the engine recorded the eviction (set by eviction_e1.run; empty in any other run)."""
     try:
@@ -1310,6 +1315,7 @@ def score(turns, checks, check, turn_limit):
             truth = {c.get("house") for c in (t.get("counts_start"), t.get("counts")) if isinstance(c, dict) and isinstance(c.get("house"), int)}
             if not truth: continue
             rooms = {c.get("room") for c in (t.get("counts_start"), t.get("counts")) if isinstance(c, dict)}
+            if headcount_is_inside_count(n, explicit, t): continue
             if n in truth or (not explicit and n in rooms): continue  # "all N of us" / "N of us" said in a room of N is the room's own "all of us" (headcountLines)
             check(f"T16-headcount-includes-the-player[{t['label']}]", False, f"reply says {said!r}; the engine has {sorted(truth)} in the house (the player included), {sorted(r for r in rooms if r is not None)} in the room", sev)
     held = [t for t in turns if t["label"].startswith("veto-morning") and t["phase"] == "veto-competition" and (t["ds"] or {}).get("due") is False]

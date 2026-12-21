@@ -138,3 +138,13 @@ def test_a_juror_at_the_finale_gets_the_f0_note():
     t = dict(_t("fin-1", "9:00pm, Day 40", "I watch", phase="finale"), spectator="jury")
     f0 = [c for c in _score_all([t]) if c["id"] == "F0-player-is-spectator"]
     assert len(f0) == 1 and f0[0]["ok"] and f0[0]["severity"] == "note" and "not countable" in f0[0]["detail"]
+
+
+def test_t16_unqualified_count_matching_the_premiere_inside_count_is_not_flagged():  # ORW-1771
+    claims = ls.headcount_claims("Thirteen of us are standing in the hall now.")
+    assert claims and not claims[0][3]
+    n, explicit = claims[0][1], claims[0][3]
+    assert ls.headcount_is_inside_count(n, explicit, {"inside": 13})
+    assert not ls.headcount_is_inside_count(n, explicit, {"inside": 9})
+    assert not ls.headcount_is_inside_count(n, explicit, {})
+    assert not ls.headcount_is_inside_count(16, True, {"inside": 16})   # "all 16 of us" names the house outright and is still checked
