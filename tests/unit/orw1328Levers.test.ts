@@ -12,7 +12,7 @@ const KEPT = [
   "Binding ones bind on the player's card confirm; you voice the outcome, never decide it.",
   "You voice the handshake, never the math.",
   "The game bond-gates who buys in",
-  "narrating 'you're in' without it leaves them outside.",
+  "Narrating 'you're in' without it leaves them outside.",
   "an unrecorded scene changes no one's mind and is forgotten",
   "never names off-screen events",
   "Speak them ONLY from this",
