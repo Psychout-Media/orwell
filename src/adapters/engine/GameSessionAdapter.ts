@@ -27092,6 +27092,16 @@ export class GameSessionAdapter implements GameSession {
         perFinalist: f.finalists.map((id) => ({ finalist: ref(id), ballots: reveals.filter((r) => r.votedFor.id === id).length })),
         ballotsRead: reveals.length, jurySize: order.length, toWin: Math.floor(f.jury.length / 2) + 1, // jurySize is the ballots the reveal reads (its own order); toWin is the same strict-majority rule the clinching vote uses
       } } : {}),
+      // ORW-1774: the Q&A facts, questions stage only (indexes, counts, names and the recorded appeal word - nothing hidden).
+      ...(f.stage === "questions" ? { question: {
+        count: f.script.questions.length,
+        ...(q ? { next: { index: f.questionIx + 1, juror: ref(q.juror), finalist: ref(q.finalist) } } : {}),
+        ...(f.questionIx > 0 && f.script.questions[f.questionIx - 1] ? (() => {
+          const d = f.script.questions[f.questionIx - 1]!;
+          const appeal = f.appeals[d.finalist]?.[d.juror];
+          return { answered: { index: f.questionIx, juror: ref(d.juror), finalist: ref(d.finalist), ...(appeal ? { appeal } : {}) } };
+        })() : {}),
+      } } : {}),
       // The crowned winner is a PUBLIC fact only once the season is over — null while staging so the
       // pre-reveal winner never crosses (mirrors gameStatus/seasonRecap/AdvanceView post-finish).
       winner: this.live?.finished ? this.named(this.live.winner) : null,

@@ -2106,6 +2106,15 @@ export interface FinaleView {
    */
   count?: { perFinalist: Array<{ finalist: NamedRef; ballots: number }>; ballotsRead: number; jurySize: number; toWin: number };
   /**
+   * ORW-1774: the questions stage only - the plain facts of the Q&A so a spectator narrator can voice each question and answer. `next` is the question about to be asked (its 1-based index, the total, the asking juror and the finalist asked),
+   * `answered` the last one answered with the appeal WORD recorded (own-game | mend | connect | discredit-rival). Indexes and counts only; no stat, lean or score.
+   */
+  question?: {
+    count: number;
+    next?: { index: number; juror: NamedRef; finalist: NamedRef };
+    answered?: { index: number; juror: NamedRef; finalist: NamedRef; appeal?: string };
+  };
+  /**
    * The crowned winner (name only) — populated ONLY once the season is over (a Vault-free public
    * fact: the same `this.live.winner` broadcast on `AdvanceView`/`seasonRecap`/`gameStatus`).
    * `null` while the finale is still staging, so no pre-reveal winner can ever cross.
