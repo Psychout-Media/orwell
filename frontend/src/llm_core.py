@@ -14,6 +14,8 @@ from typing import Optional, Dict, List, Tuple
 from src.model_context import get_context_length, DEFAULT_CONTEXT
 from urllib.parse import urlparse
 from src import health_turn
+# ORW-1536: modules the stream path imports lazily inside functions; imported here so the first stream does not pay a cold import on the event loop.
+from src import llm_trace, orwell_provider_credit, text_routing  # noqa: F401  (orwell_token_ledger cannot: core/__init__ imports this module, a cycle; app startup preloads it)
 
 logger = logging.getLogger(__name__)
 

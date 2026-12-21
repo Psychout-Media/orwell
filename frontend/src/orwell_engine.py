@@ -13,6 +13,8 @@ import time
 import httpx
 
 from src import engine_read_cache
+# ORW-1536: modules the per-call path imports lazily inside functions; imported here so the first tool call does not pay a cold import on the event loop.
+from src import orwell_recent_seasons, orwell_roster_guard, shadow_extract  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
