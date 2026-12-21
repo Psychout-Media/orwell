@@ -1,6 +1,6 @@
 """ORW-1777 item 4 (ORW-1770): a cast warmed with photos that cannot come reaches move-in without a photos stage, through the REAL path. The cast is pre-seeded by a real engine (the
 built bundle, a fresh pre-game sandbox, read through the FE engine client), its portrait prompts are the engine's own, and whether photos can come is read the way the box reads it: the real
-`image_generation_switched_off` over the real settings and the real endpoint table (a DeepSeek-only install, seeded by the real DeepSeek seed) or the real env kill switch. Nothing on that
+`image_generation_switched_off` over the real settings and the real endpoint table (a DeepSeek-only install: its one enabled endpoint is DeepSeek's own API) or the real env kill switch. Nothing on that
 path is patched. Only the model's casting stages (genesis, identity, card authoring) are stand-ins, since no model runs in CI; they finish each card the way the real ones do. Then the casting
 status (`cast_progress`, the browser projection and the status-line stage), the interview's final readiness check (`ensure_ready`) and the engine's own move-in (`createCharacter`) run.
 No photo is ever attempted. Roles only. Skips cleanly when the engine bundle is not built (`npm run build`)."""
@@ -131,8 +131,15 @@ def test_a_deepseek_only_install_casts_and_moves_in_with_no_photos_stage(engine,
     base, shots = engine
     monkeypatch.delenv("ORWELL_DISABLE_IMAGE_GEN", raising=False)
     from core.database import SessionLocal, ModelEndpoint
-    seed = importlib.import_module("src.deepseek_seed")
-    ep = seed.seed_deepseek_endpoint_from_env({"DEEPSEEK_API_KEY": "sk-test-orw1777"})
+    ep = "orw1777-deepseek"
+    db = SessionLocal()
+    try:   # a DeepSeek-only install: the one enabled endpoint is DeepSeek's own API (rows another test left are switched off for this test and back on after)
+        others = [r.id for r in db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True).all()]  # noqa: E712
+        db.query(ModelEndpoint).filter(ModelEndpoint.id.in_(others)).update({"is_enabled": False}, synchronize_session=False)
+        db.add(ModelEndpoint(id=ep, name="DeepSeek", base_url="https://api.deepseek.com", api_key="sk-test-orw1777", is_enabled=True, model_type="llm"))
+        db.commit()
+    finally:
+        db.close()
     try:
         assert PO.image_generation_switched_off(USER) is True, "a DeepSeek-only install read as able to make photos"
         raw, shown, ready = _warm_and_read()
@@ -141,9 +148,11 @@ def test_a_deepseek_only_install_casts_and_moves_in_with_no_photos_stage(engine,
         db = SessionLocal()
         try:
             db.query(ModelEndpoint).filter(ModelEndpoint.id == ep).delete()
+            db.query(ModelEndpoint).filter(ModelEndpoint.id.in_(others)).update({"is_enabled": True}, synchronize_session=False)
             db.commit()
         finally:
             db.close()
+        PO._NO_ENDPOINT_CACHE.clear()
 
 
 def test_the_env_kill_switch_casts_and_moves_in_with_no_photos_stage(engine, monkeypatch):

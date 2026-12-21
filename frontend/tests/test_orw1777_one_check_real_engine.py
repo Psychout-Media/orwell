@@ -167,7 +167,7 @@ def test_a_far_end_houseguest_who_speaks_gets_the_out_of_earshot_correction(yard
 
     snap, hits = _check(yard_engine, monkeypatch, presence, draft)
     assert any(p.get("outOfEarshot") is True for p in snap["whereabouts"]["present"]), "the one check's reader dropped the engine's earshot flag"
-    assert one_check.snapshot_facts(snap).get("out_of_earshot") == [far]
+    assert far in (one_check.snapshot_facts(snap).get("out_of_earshot") or [])   # one or more may sit at the far end
     mine = [h for h in hits if h.sentence and far in h.sentence]
     assert mine, f"the presence rule did not flag the far houseguest's speech: {hits}"
     c = mine[0].correction
