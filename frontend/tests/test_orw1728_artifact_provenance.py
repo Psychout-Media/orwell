@@ -162,7 +162,10 @@ def test_the_repository_is_compared_without_case(rig):
     assert line == USED, out
     # only the repository part ignores case: a certificate for another ref spelling is not this workflow
     for other_ref in (b"refs/heads/MAIN", b"refs/heads/main2"):   # another spelling or another branch is not this workflow
-        der2 = der.replace(b"refs/heads/main", other_ref).replace(repo_url, repo_url.upper().replace(b"HTTPS://GITHUB.COM", b"https://github.com"))
+        uri = repo_url + b"/.github/workflows/ci.yml@refs/heads/main"
+        uri2 = uri.replace(b"refs/heads/main", other_ref).replace(repo_url, repo_url.upper().replace(b"HTTPS://GITHUB.COM", b"https://github.com"))
+        der2 = der.replace(bytes([len(uri)]) + uri, bytes([len(uri2)]) + uri2)   # a real certificate for that ref: its DER length byte says so
+        assert der2 != der
         good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der2).decode()
         (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
         _not_used(rig, "prov-cert-mismatch", alert=True)
@@ -208,3 +211,21 @@ def test_the_actions_artifact_path_is_unchanged(rig):
     line, out = _use(rig)
     assert line.startswith("==> build artifact: used"), out
     assert _prov_calls(rig) == []
+
+
+def test_the_real_certificate_shape_is_used_and_a_longer_branch_name_is_not(rig):
+    """12-20 prod: every update said prov-cert-mismatch. The real certificate's identity URI is a DER string (length byte in front) and the next DER
+    item follows at once with tag 0x30, the digit 0; the anchor read that 0 as part of the ref. The fixture now has that shape; the length byte is
+    what tells main from main2."""
+    import base64
+    good = attestation(rig, rig.tgz)
+    der = base64.b64decode(good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"])
+    assert b"refs/heads/main0" in der, "the fixture must carry the real shape: the next DER item starts with 0x30 right after the URI"
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
+    line, out = _use(rig)
+    assert line == USED, out
+    # a byte equal to the length but no string tag in front of it (text inside another field) is not the identity
+    hdr = der.index(b"\x86")
+    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der[:hdr] + b"N" + der[hdr + 1:]).decode()
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
+    _not_used(rig, "prov-cert-mismatch", alert=True)
