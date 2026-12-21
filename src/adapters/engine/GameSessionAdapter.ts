@@ -17603,7 +17603,9 @@ export class GameSessionAdapter implements GameSession {
       for (const n of this.house.npcs) lost += 1 - this.reputationOf(n.id, me);
       houseHeardWrong = lost / this.house.npcs.length;
     }
-    return { placement, castSize, playerCompWins, playerEvictionRoles, reachedJury, reachedFinalTwo, juryVoteShare, ...(houseHeardWrong !== undefined ? { houseHeardWrong } : {}) };
+    // ORW-57: the house meetings the player called this season (accusation or plea) take a step in their notoriety: calling the house together reads as playing hard. Absent when none (byte-identical).
+    const meetingsCalled = [...(this.live.houseMeetings ?? []), ...(this.live.housePleas ?? [])].filter((m) => m.caller === me).length;
+    return { placement, castSize, playerCompWins, playerEvictionRoles, reachedJury, reachedFinalTwo, juryVoteShare, ...(houseHeardWrong !== undefined ? { houseHeardWrong } : {}), ...(meetingsCalled > 0 ? { meetingsCalled } : {}) };
   }
 
   // ─── 0091 — TRIGGER SECRETS & HOUSE-EVENT ERUPTIONS ─────────────────────────────────────────────

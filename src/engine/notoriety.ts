@@ -89,6 +89,10 @@ export interface OpenSetSeasonOutcome {
    * people), 0..1. Absent when the flag is off or the game was not played: then it adds nothing (byte-identical). A bounded summary of what spread through the house, never a belief or a name.
    */
   houseHeardWrong?: number;
+  /**
+   * ORW-57: how many house meetings the PLAYER called this season (an accusation or a plea): a public fact the player lived (they were there, they spoke). Absent when none were called, so a season without one is byte-identical.
+   */
+  meetingsCalled?: number;
 }
 
 /** Count the truthy reads of a manner field across the player's recorded eviction roles. */
@@ -112,8 +116,9 @@ function deriveReputation(o: OpenSetSeasonOutcome): ReputationFacets {
   const betrayed = countRoles(o.playerEvictionRoles, "betrayed");
   const juryRespect = (o.reachedFinalTwo ? o.juryVoteShare : o.reachedJury ? 0.4 : 0);
 
+  const meetings = Math.min(Math.max(0, Math.floor(o.meetingsCalled ?? 0)), NOTORIETY.meetingsCounted);
   const competitor = signed(
-    place01 * derive.placementRespect + o.playerCompWins * derive.compWin + juryRespect * derive.juryRespect * 0.4,
+    place01 * derive.placementRespect + o.playerCompWins * derive.compWin + juryRespect * derive.juryRespect * 0.4 + meetings * derive.meetingCalled,
   );
   const treachery = signed((blindsided + betrayed) * derive.treacheryBeat + clamp(o.houseHeardWrong ?? 0, 0, 1) * derive.brokenWord);
   const loyalty = signed(respected * derive.loyaltyBeat - (blindsided + betrayed) * derive.treacheryBeat * 0.5);
@@ -132,6 +137,7 @@ function deriveLegendBeats(o: OpenSetSeasonOutcome, rep: ReputationFacets): stri
   if (o.placement === 1) beats.push("has won a season of this game");
   else if (o.reachedFinalTwo) beats.push("made it all the way to the Final 2 of a past season");
   else if (o.reachedJury) beats.push("made the jury in a past season");
+  if ((o.meetingsCalled ?? 0) >= NOTORIETY.meetingKnownAt) beats.push("had a habit of calling the whole house together");
   if (rep.treachery > 0.4) beats.push("has a reputation for blindsiding their own allies");
   if ((o.houseHeardWrong ?? 0) >= NOTORIETY.brokenWordKnownAt) beats.push("went back on their word to people in the house last time, and word got around");
   if (rep.loyalty > 0.4) beats.push("is known as someone who keeps their word");
