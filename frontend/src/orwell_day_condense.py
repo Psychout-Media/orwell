@@ -41,6 +41,9 @@ KEEP_RECENT_DAYS = 7        # day entries newer than this window are never week-
 WEEK_TRIGGER_TOTAL = 14
 _MAX_ROW_CHARS = 2500
 _MAX_INPUT_CHARS = 14000
+FLOOR_FULL_DAYS = 14        # ORW-1778: the newest closed days with no authored text keep the full engine floor
+FLOOR_OLD_EVENTS = 2        # ORW-1778: older floor-only days share one line with at most this many events
+FLOOR_OLD_THEMES = 2        # and this many themes
 STORY_HEADER = "[Story so far]"
 YESTERDAY_HEADER = "Engine record of yesterday"
 
@@ -126,8 +129,39 @@ def _entry_text(e: dict) -> str:
     return (head.strip() + " " + "; ".join(events)).strip() if (head or events) else "a quiet day."
 
 
+def _day_ranges(nums: list) -> str:
+    """Sorted day numbers as '1-3, 5, 7-8'."""
+    out: list = []
+    for n in sorted(nums):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
+def _old_floor_line(old: list) -> str:
+    """ORW-1778: one bounded line for closed days past FLOOR_FULL_DAYS that have no authored text: the day numbers, the
+    most common themes and the latest events of those days, capped. Only the engine's own record, never invented."""
+    counts: dict = {}
+    for e in old:
+        for t in (str(x) for x in (e.get("themes") or []) if str(x).strip()):
+            counts[t] = counts.get(t, 0) + 1
+    themes = [t for t, _ in sorted(counts.items(), key=lambda kv: -kv[1])][:FLOOR_OLD_THEMES]
+    events: list = []
+    for e in sorted(old, key=lambda x: -x["day"]):
+        events += [str(x) for x in (e.get("events") or []) if str(x).strip()]
+        if len(events) >= FLOOR_OLD_EVENTS:
+            break
+    head = f" ({', '.join(themes)})" if themes else ""
+    tail = "; ".join(events[:FLOOR_OLD_EVENTS]) if events else "quiet days."
+    return f"- Days {_day_ranges([e['day'] for e in old])}{head}: {tail}"
+
+
 def build_story_so_far(ledger: list, up_to_day: int) -> str:
-    """The ``[Story so far]`` block: week-tier entries first, then un-merged day entries (day <= up_to_day)."""
+    """The ``[Story so far]`` block: week-tier entries first, then un-merged day entries (day <= up_to_day).
+    ORW-1778: a day with no authored text keeps its full engine floor for the newest FLOOR_FULL_DAYS days; older
+    floor-only days share ONE bounded line (authored days are never touched)."""
     weeks = [e for e in ledger if isinstance(e, dict) and e.get("tier") == "week"]
     days = [e for e in ledger if isinstance(e, dict) and e.get("tier", "day") == "day"
             and not e.get("merged") and isinstance(e.get("day"), int) and e["day"] <= up_to_day]
@@ -135,7 +169,17 @@ def build_story_so_far(ledger: list, up_to_day: int) -> str:
     for e in sorted(weeks, key=lambda x: (x.get("coversDays") or [x.get("day", 0)])[0]):
         cd = e.get("coversDays") or [e.get("day"), e.get("day")]
         lines.append(f"- Days {cd[0]}-{cd[1]}: {_entry_text(e)}")
-    for e in sorted(days, key=lambda x: x["day"]):
+    ordered = sorted(days, key=lambda x: x["day"])
+    recent = {e["day"] for e in ordered[-FLOOR_FULL_DAYS:]}
+    old_floor = [e for e in ordered if e["day"] not in recent and not _authored_text(e)]
+    old_days = {e["day"] for e in old_floor}
+    merged_line_done = False
+    for e in ordered:
+        if e["day"] in old_days:
+            if not merged_line_done:
+                lines.append(_old_floor_line(old_floor))
+                merged_line_done = True
+            continue
         lines.append(f"- Day {e['day']}: {_entry_text(e)}")
     # ORW-402 layer 1: yesterday's deterministic engine record in full, as a TRAILING block so the day lines above
     # stay an append-only prefix (the record only ever changes at the tail as days close).

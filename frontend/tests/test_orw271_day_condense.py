@@ -496,3 +496,35 @@ def test_orw437_condense_day_heals_only_the_days_it_was_handed():
     attempted.clear()
     _run(dc.condense_day("u", 1, llm_fn=llm, history=hist, ledger_fn=ledger_fn, write_fn=write_fn))
     assert attempted == [1, 2, 3, 4], "no batch given: the old rule (the selected day plus up to HEAL_DAYS_PER_RUN earlier ones)"
+
+
+# ── ORW-1778: the floor-only fallback is bounded past 14 days ──────────────────────────────────
+def _floor_entry(d, n_events=5, n_themes=4):
+    return {"tier": "day", "day": d, "events": [f"ev{d}.{i}" for i in range(n_events)],
+            "themes": [f"th{d}.{i}" for i in range(n_themes)]}
+
+
+def test_recent_floor_days_keep_the_full_floor_and_old_ones_are_bounded():
+    ledger = [_floor_entry(d) for d in range(1, 31)]
+    story = dc.build_story_so_far(ledger, 30)
+    for d in range(17, 31):                                   # the newest 14 days: byte-identical to the old floor text
+        assert f"- Day {d}: {dc._entry_text(ledger[d - 1])}" in story
+    assert "ev17.4" in story and "th17.3" in story
+    line = next(x for x in story.splitlines() if x.startswith("- Days 1-16"))
+    assert line.count("ev") <= dc.FLOOR_OLD_EVENTS and line.count("th") <= dc.FLOOR_OLD_THEMES
+    assert "ev1.0" not in story and "ev16.0" in line         # the latest old days speak, not the oldest
+    assert len(story) < len("\n".join(f"- Day {d}: {dc._entry_text(e)}" for d, e in enumerate(ledger, 1)))
+
+
+def test_authored_old_days_are_never_merged_or_clipped():
+    ledger = [_floor_entry(d) for d in range(1, 31)]
+    ledger[2] = _day_entry(3, "day three written text")
+    story = dc.build_story_so_far(ledger, 30)
+    assert "- Day 3: day three written text" in story
+    assert "Days 1-2, 4-16" in story
+
+
+def test_short_ledgers_are_unchanged():
+    ledger = [_floor_entry(d) for d in range(1, 15)]
+    story = dc.build_story_so_far(ledger, 14)
+    assert story.splitlines()[1:14] == [f"- Day {d}: {dc._entry_text(ledger[d - 1])}" for d in range(1, 14)]
