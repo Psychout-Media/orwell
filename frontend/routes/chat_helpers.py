@@ -2,11 +2,11 @@
 
 import asyncio
 import collections
+import functools
 import json
 import logging
 import os
 import zlib
-import functools
 import re
 from dataclasses import dataclass, field
 from typing import Any, List, NamedTuple, Optional

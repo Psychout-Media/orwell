@@ -2,7 +2,6 @@
 Pure: no model. Roles only (synthetic tokens)."""
 import importlib
 import re
-import time
 
 ch = importlib.import_module("routes.chat_helpers")
 
@@ -50,12 +49,17 @@ NARRATION = (
 )
 
 
-def test_fifteen_name_roster_finishes_fast():
-    t0 = time.perf_counter()
+def test_fifteen_name_roster_compiles_nothing_once_warm(monkeypatch):
+    """Structural, not wall-clock (ORW-1729): the old code asked re to compile ~900 patterns per call (past re's 512-entry cache);
+    the new code compiles per name form once per roster, so a warm call asks re for nothing."""
+    ch._unrecorded_sighting_claims(NARRATION, ROSTER15)  # warm the per-roster patterns
+    calls = []
+    import re._compiler as _rc  # only a cache MISS reaches the compiler
+    real = _rc.compile
+    monkeypatch.setattr(_rc, "compile", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     hits = ch._unrecorded_sighting_claims(NARRATION, ROSTER15)
-    dt = time.perf_counter() - t0
     assert ("Cade Zedc", "Dora Zedd") in hits
-    assert dt < 0.25, f"took {dt * 1000:.0f} ms"
+    assert len(calls) == 0, f"{len(calls)} pattern compiles on a warm call"
 
 
 FIXTURES = [
@@ -72,6 +76,9 @@ FIXTURES = [
     ("Alba Zeda saw Brin Zedb in the kitchen.", ["Alba Zeda", "Brin Zedb"], ("Alba Zeda",)),
     ("Alba Zeda saw Brin Zedb in the kitchen.", ["Alba Zeda", "Brin Zedb"], ("alba",)),
     ("((Alba Zeda saw Brin Zedb in the kitchen.)) Cade Zedc saw Brin Zedb in the bedroom.", ["Alba Zeda", "Brin Zedb", "Cade Zedc"], ()),
+    ("Alba Zeda saw Brin Zedb in the kitchen and noticed Cade Zedc in the kitchen.", ["Alba Zeda", "Brin Zedb", "Cade Zedc"], ()),
+    ("Alba Zeda noticed saw Brin Zedb in the kitchen, spotted Cade Zedc there.", ["Alba Zeda", "Brin Zedb", "Cade Zedc"], ()),
+    ("Alba Zeda sawBrin Zedb in the kitchen; Brin Zedb saw Alba Zeda.", ["Alba Zeda", "Brin Zedb"], ()),
     ("Alba Zeda said hello. Then she saw Brin Zedb in the kitchen.", ["Alba Zeda", "Brin Zedb"], ()),
     ("Alba Zeda " + "x" * 30 + " saw Brin Zedb in the kitchen.", ["Alba Zeda", "Brin Zedb"], ()),
     ("Alba Zeda saw " + "x" * 30 + " Brin Zedb in the kitchen.", ["Alba Zeda", "Brin Zedb"], ()),
