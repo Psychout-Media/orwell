@@ -70,7 +70,7 @@ SENTENCES = {
         "taken.mainPieces (compare the garment[[ex:main-piece]]). "),
     "wardrobe-pieces": (
         "Every piece is ONE garment or accessory a shop sells (a shirt, a jacket, jeans, boots, a watch): no piece that combines two "
-        "things (not \"a vest over a polo\", not \"sneakers with a gold chain\": two pieces), no uniform worn as a style (never "
+        "things (not \"a vest over a polo\", not \"sneakers with a gold chain\", not \"a work jacket with a flannel under it\": two pieces), no uniform worn as a style (never "
         "\"worn like a uniform\"), no costume, no work badge, name tag or lanyard, no bare skin under a blazer, no hand-sewn or DIY "
         "decoration. When the outfit is layered, list the outer layer and leave the shirt under it out (the photo fills it in). "),
     "style-family": (
@@ -83,7 +83,7 @@ SENTENCES = {
     "oncamera": (
         "(3) onCamera: the MOMENT: ONE still moment a photographer captures, chosen for THIS person from their demeanor, identity "
         "concept and voice energy. It says where they are in the house, how they hold themselves, where they look, and one expression, "
-        f"in one to three short sentences of at most {ONCAMERA_MAX_CHARS} characters. It names no room of the house (the room of the photo "
+        f"in one to three short sentences of at most {ONCAMERA_MAX_CHARS} characters in all, a closing read included. It names no room of the house (the room of the photo "
         "is chosen separately), so describe posture, hands, gaze and expression only, with nothing that a room would have to supply (no "
         "counter, sofa, doorway or window to lean on or sit at). Where the eyes go follows the person: on the camera for the open and "
         "bold; off to one side, down, at something in the room or past the lens for the guarded, shy, distracted or busy. Hands at rest "

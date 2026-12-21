@@ -45,8 +45,9 @@ def test_the_engine_and_front_end_family_samples_agree():
 def test_a_dealt_garment_signature_tells_the_writer_the_wardrobe_carries_it():
     for kind in R.signature_categories():
         line = R.render_stance({"signature": kind})
-        carried = "one of the wardrobe pieces" in line
-        assert carried == (kind in R.WORN_SIGNATURE_KINDS), kind
+        assert ("that garment is one of the wardrobe pieces" in line) == (kind in R.WORN_SIGNATURE_KINDS), kind
+        assert ("not one of the 2-3 wardrobe pieces" in line) == (kind in R.LOOK_SIGNATURE_KINDS), kind   # a dealt jewellery signature was written as a 4th piece
+    assert not set(R.WORN_SIGNATURE_KINDS) & set(R.LOOK_SIGNATURE_KINDS)
     # every kind flagged as worn names a garment group the unworn check reads, and the unworn groups are all covered by a flagged kind
     for kind in R.WORN_SIGNATURE_KINDS:
         assert kind in R.signature_categories()
@@ -57,3 +58,9 @@ def test_the_signature_rule_asks_for_the_thing_itself_and_the_garment_in_the_war
     txt = RULES.SENTENCES["signature"]
     assert "with no clause about when, why or how they wear or touch it" in txt
     assert "that same garment is one of the wardrobe pieces" in txt
+
+
+def test_the_on_camera_budget_counts_the_closing_read_and_a_layered_piece_is_named_as_two():
+    wr = "".join(str(v) for v in RULES.SENTENCES.values())
+    assert "characters in all, a closing read included" in wr   # a 245-character moment with its read failed oncamera-scene
+    assert 'a work jacket with a flannel under it' in wr            # a jacket written with the shirt under it failed wardrobe-multi and wardrobe-shape

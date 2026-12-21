@@ -318,6 +318,8 @@ def deal_stances(n: int, key) -> list:
 
 # ORW-1127: the dealt signature kinds the look check requires a wardrobe piece to carry (signature_unworn); jewellery, glasses, a bag, a scarf or tie, nails, hair and facial hair sit outside the pieces
 WORN_SIGNATURE_KINDS = ("headwear", "outerwear", "footwear", "top", "bottom")
+# ... and the kinds that are never a wardrobe piece (a bag, a scarf or tie may be either)
+LOOK_SIGNATURE_KINDS = ("jewellery", "glasses", "facial-hair", "nails-makeup", "hair")
 
 
 def render_stance(stance: dict) -> str:
@@ -341,6 +343,8 @@ def render_stance(stance: dict) -> str:
         sig = "the lookSignature is about: " + plain_label("signature", stance["signature"]).replace("-", " or ")
         if stance["signature"] in WORN_SIGNATURE_KINDS:   # ORW-1127: a dealt garment the 2-3 wardrobe pieces left out was the top first-pass failure (signature-not-worn)
             sig += " (that garment is one of the wardrobe pieces, named the same way)"
+        elif stance["signature"] in LOOK_SIGNATURE_KINDS:   # ORW-1127: a dealt jewellery signature written as a fourth wardrobe piece failed wardrobe-shape
+            sig += " (it is in the look, not one of the 2-3 wardrobe pieces)"
         parts.append(sig)
     return "; ".join(parts)
 
