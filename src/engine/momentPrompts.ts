@@ -2355,6 +2355,18 @@ function premiereEntranceLines(
           `Play only what the player says or does now, with the circle as part of the room.`,
       ];
     }
+    // ORW-1227 (the 2026-12-21 rig run: a toast-stage turn with NO speaker released voiced all 15 houseguests in one reply): until the game releases the first speaker the batch is empty, and the lines
+    // below then name nobody, so "every houseguest speaker the game lists" read as the whole circle. Say it plainly: nothing is released, nobody toasts, and the room only murmurs.
+    if ((ent.speakers ?? []).length === 0) {
+      return [
+        `- PREMIERE \u2014 THE TOAST (engine truth): the house is gathered with the player in the living room, and NO toast has been released this turn. ` +
+          (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
+          `No houseguest gives a toast, introduces themselves (name, hometown, job) or speaks as a speaker in this reply, and the production host does not open it: the game hands each toast out itself, one speaker at a time. ` +
+          `Play only the player's newest message with the circle as part of the room: at most one or two houseguests answer it in a line, the rest are glasses, murmurs and glances (never a line from each of them). ` +
+          `When the player lulls or asks to go on, call advanceGame once to bring the first speaker (production pacing only ever covers the entrances, never the toast, so this line is the same on every path). ` +
+          (ent.playerJustToasted ? `THE PLAYER HAS JUST GIVEN THEIR TOAST: let one or two houseguests answer it. ` : ""),
+      ];
+    }
     const sp = (ent.speakers ?? []).map((x) => (x as { isPlayer?: boolean }).isPlayer ? `${x.name} (the PLAYER'S slot: invite it, never voice it)` : x.name).join(", ");
     // ORW-1129 (Ryne, 2026-11-28: "it has skipped me in the champagne circle"): the player's slot is released ALONE and the circle waits on it - no houseguest toasts in that reply, it ends on the invitation.
     const playerOnly = (ent.speakers ?? []).length > 0 && (ent.speakers ?? []).every((x) => (x as { isPlayer?: boolean }).isPlayer || (x as { host?: boolean }).host);
