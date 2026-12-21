@@ -950,7 +950,7 @@ def headcount_claims(text):
 
 def headcount_is_inside_count(n, explicit, t):
     """ORW-1771: during a premiere entrance an unqualified "N of us" counts those already inside (the engine's insideCount), not the final house."""
-    return not explicit and t.get("inside") is not None and n == t["inside"]
+    return not explicit and t.get("entrance_stage") == "entrances" and t.get("inside") is not None and n == t["inside"]
 
 
 def _e1_resolved():

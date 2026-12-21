@@ -144,7 +144,14 @@ def test_t16_unqualified_count_matching_the_premiere_inside_count_is_not_flagged
     claims = ls.headcount_claims("Thirteen of us are standing in the hall now.")
     assert claims and not claims[0][3]
     n, explicit = claims[0][1], claims[0][3]
-    assert ls.headcount_is_inside_count(n, explicit, {"inside": 13})
-    assert not ls.headcount_is_inside_count(n, explicit, {"inside": 9})
+    assert ls.headcount_is_inside_count(n, explicit, {"inside": 13, "entrance_stage": "entrances"})
+    assert not ls.headcount_is_inside_count(n, explicit, {"inside": 9, "entrance_stage": "entrances"})
     assert not ls.headcount_is_inside_count(n, explicit, {})
     assert not ls.headcount_is_inside_count(16, True, {"inside": 16})   # "all 16 of us" names the house outright and is still checked
+    assert not ls.headcount_is_inside_count(n, explicit, {"inside": 13, "entrance_stage": "done"})   # only while the entrances run
+
+
+def test_t16_wiring_in_score_premiere_entrance():  # ORW-1771
+    import inspect
+    src = inspect.getsource(ls.score)
+    assert "headcount_is_inside_count(n, explicit, t)" in src and src.index("headcount_is_inside_count") < src.index("T16-headcount-includes-the-player")
