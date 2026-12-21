@@ -5216,6 +5216,13 @@ def _checklist_hold(user: Optional[str], held: bool) -> None:
         orwell_season_checklist.mark_hold(user, held)
     except Exception:
         pass
+async def _checklist_hold_async(user: Optional[str], held: bool) -> None:
+    """ORW-1461: `_checklist_hold` run off the event loop (the checklist write is finished before this returns)."""
+    try:
+        from src import orwell_season_checklist
+        await orwell_season_checklist.mark_hold_async(user, held)
+    except Exception:
+        pass
 # One background gate-clear watch per user (exactly-once post-start kicks on clear).
 _HOUSE_READY_WATCHES: dict = {}
 
@@ -5351,6 +5358,17 @@ def begin_house_entry_hold(user: Optional[str], info: Optional[dict] = None) -> 
         pass
 
 
+async def begin_house_entry_hold_async(user: Optional[str], info: Optional[dict] = None) -> None:
+    """ORW-1461: `begin_house_entry_hold` for async callers. The in-process marker is set first with no await before it (the
+    status-poll latch); the checklist write follows off the loop."""
+    try:
+        _HOUSE_ENTRY_GATE_BLOCKS[_safe_user(user)] = {
+            "state": "authoring", **(info or {}), "at": time.time(), "since": _hold_since(user)}
+    except Exception:
+        return
+    await _checklist_hold_async(user, True)
+
+
 def record_house_entry_gate_block(user: Optional[str], info: dict) -> None:
     """Record a LOUD health marker that house entry was refused for `user` (authoring below the
     threshold after the readiness window). Operator-visible; never a silent floor start. The marker
@@ -5361,6 +5379,23 @@ def record_house_entry_gate_block(user: Optional[str], info: dict) -> None:
         _checklist_hold(user, True)
     except Exception:
         pass
+
+
+async def record_house_entry_gate_block_async(user: Optional[str], info: dict) -> None:
+    """ORW-1461: `record_house_entry_gate_block` for async callers (marker first, checklist write off the loop)."""
+    try:
+        _HOUSE_ENTRY_GATE_BLOCKS[_safe_user(user)] = {
+            "state": "authoring", **(info or {}), "at": time.time(), "since": _hold_since(user)}
+    except Exception:
+        return
+    await _checklist_hold_async(user, True)
+
+
+async def clear_house_entry_gate_block_async(user: Optional[str]) -> None:
+    """ORW-1461: `clear_house_entry_gate_block` for async callers (marker cleared first, checklist write off the loop)."""
+    _HOUSE_ENTRY_GATE_BLOCKS.pop(_safe_user(user), None)
+    _GATE_STRAGGLER.pop(_safe_user(user), None)
+    await _checklist_hold_async(user, False)
 
 
 def clear_house_entry_gate_block(user: Optional[str]) -> None:
@@ -5402,8 +5437,8 @@ def kickoff_house_ready_watch(owner: Optional[str],
     if existing is not None and not existing.done():
         return False
 
-    def _release(ready: dict) -> None:
-        clear_house_entry_gate_block(owner)
+    async def _release(ready: dict) -> None:
+        await clear_house_entry_gate_block_async(owner)
         logger.info(
             f'[house-entry-gate] gate CLEARED for {k} — cast authored {ready.get("authored")}/{ready.get("total")}; opening the season and running the deferred post-start kicks')
         if on_ready is not None:
@@ -5425,13 +5460,13 @@ def kickoff_house_ready_watch(owner: Optional[str],
                 timeout=(_HOUSE_READY_WATCH_TIMEOUT_S if timeout is None else timeout),
                 poll_interval=poll_interval)
             if ready.get("ready"):
-                _release(ready)
+                await _release(ready)
             else:
                 # Still below the threshold after the long watch window — stay LOUD (the marker
                 # stays, the overlay keeps reporting the holding state, the operator sees it).
                 logger.error(
                     f'[house-entry-gate] watch expired for {k} — cast still {ready.get("authored")}/{ready.get("total")} authored; house entry remains held (set ORWELL_ALLOW_FLOOR_START=1 to override).')
-                record_house_entry_gate_block(owner, ready)
+                await record_house_entry_gate_block_async(owner, ready)
                 try:  # ORW-971: the expired watch is the stuck-hold alert (RED on /admin/status, a FAIL in the doctor)
                     from src import log_rings
                     log_rings.record_soft_failure(
@@ -5463,7 +5498,7 @@ def kickoff_house_ready_watch(owner: Optional[str],
                         break
                     ready = await await_house_ready(owner, timeout=0, poll_interval=poll_interval)
                     if ready.get("ready"):
-                        _release(ready)
+                        await _release(ready)
                         break
         except Exception as e:  # noqa: BLE001 - background helper never raises
             logger.warning(f"[house-entry-gate] watch failed for {k}: {e}")

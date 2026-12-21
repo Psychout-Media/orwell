@@ -5170,7 +5170,7 @@ async def do_create_character(
         # clear/refuse; the exception handler there also clears a stuck marker.
         if _gate_on and isinstance(res, dict) and res.get("started") and not res.get("createRefused"):
             try:
-                _authoring_gate.begin_house_entry_hold(owner)
+                await _authoring_gate.begin_house_entry_hold_async(owner)
             except Exception:
                 pass
         # D3/E66 + restart-door hygiene: a NEW season must not inherit the finished season's
@@ -5454,13 +5454,13 @@ async def do_create_character(
                     pass
             if _started:  # ORW-970: the durable season-start checklist (a fresh record per genuine start; the steps below report into it)
                 from src import orwell_season_checklist
-                orwell_season_checklist.begin_season(owner, hold=bool(_gate_on))
+                await orwell_season_checklist.begin_season_async(owner, hold=bool(_gate_on))
             if _started and _gate_on:
                 from src import orwell_cast_authoring as _authoring_gate
                 # The engine season is already LIVE the instant create_character commits — mark the
                 # hold BEFORE waiting, so a concurrent /status or /state poll during the wait reports
                 # the authoring/holding state (routes/_house_entry_overlay), never a started game.
-                _authoring_gate.begin_house_entry_hold(owner)
+                await _authoring_gate.begin_house_entry_hold_async(owner)
                 # 2026-07-13 (fast holding card — no dead air): the readiness wait used to run INLINE
                 # for the FULL window (~180s) before ANY holding response reached the player — minutes
                 # of a silently spinning tool. The PO design is card-promptly + background watch: wait
@@ -5473,7 +5473,7 @@ async def do_create_character(
                 ready = await _authoring_gate.await_house_ready(
                     owner, timeout=_authoring_gate.house_ready_inline_budget() if prewarmed else 0.0)
                 if ready.get("ready"):
-                    _authoring_gate.clear_house_entry_gate_block(owner)
+                    await _authoring_gate.clear_house_entry_gate_block_async(owner)
                 else:
                     # HOLDING is the normal path while authoring streams — the LOUD "house entry
                     # refused" failure (error log + strict enrichment ledger) now lives at the
@@ -5483,7 +5483,7 @@ async def do_create_character(
                         "returning the holding card and arming the background gate-clear watch "
                         "(set ORWELL_ALLOW_FLOOR_START=1 to override).",
                         owner, ready.get("authored"), ready.get("total"))
-                    _authoring_gate.record_house_entry_gate_block(owner, ready)
+                    await _authoring_gate.record_house_entry_gate_block_async(owner, ready)
                     # gap #3 belt-fire telemetry (docs/design/undercall-seam-structural.md §5;
                     # note_belt never raises)
                     _sync_ledger_note_belt(owner, "house-entry-gate-hold")
@@ -5546,7 +5546,7 @@ async def do_create_character(
             logger.warning("[house-entry-gate] gate check failed for %s: %s", owner, e)
             try:
                 from src import orwell_cast_authoring as _authoring_gate
-                _authoring_gate.clear_house_entry_gate_block(owner)
+                await _authoring_gate.clear_house_entry_gate_block_async(owner)
             except Exception:
                 pass
         # 0062 — capture the REAL move-in zeitgeist (web_search) in the background, replacing the engine's
