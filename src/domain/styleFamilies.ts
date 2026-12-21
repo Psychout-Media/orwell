@@ -20,7 +20,7 @@ export interface StyleFamily {
 
 export const STYLE_FAMILIES: readonly StyleFamily[] = [
   { id: "rocker", label: "rocker edge", sample: "all black, leather jacket, graphic band tees", keywords: ["rocker", "band tee", "leather jacket", "studded", "biker"] },
-  { id: "punk", label: "DIY punk", sample: "DIY patches, safety pins, plaid and heavy boots", keywords: ["punk", "safety pin", "diy", "spiked", "bondage"] },
+  { id: "punk", label: "DIY punk", sample: "punk plaid, a patched jacket, a spiked belt and heavy boots", keywords: ["punk", "safety pin", "diy", "spiked", "bondage"] },
   { id: "goth", label: "goth", sample: "black lace trim, silver jewelry, dark painted nails", keywords: ["goth", "black lace", "dark lipstick", "silver jewelry", "corset"] },
   { id: "preppy", label: "preppy and buttoned-up", sample: "oxfords, chinos, a crisp cardigan", keywords: ["preppy", "oxford", "chinos", "cardigan", "boat shoes"] },
   { id: "southern", label: "southern Sunday best", sample: "a pressed seersucker blazer or crisp light-blue shirt, loafers, a pocket square", keywords: ["southern", "sunday best", "pearls", "loafers", "seersucker"] },
