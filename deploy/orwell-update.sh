@@ -590,6 +590,17 @@ ci_gate_api() {   # <path> -> the body on stdout; on any HTTP/network failure re
   return 1
 }
 ci_gate_repo() { printf '%s' "${ORWELL_CI_REPO:-$(git -C "$APP_DIR" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"; }
+# ORW-1700: the newest BRANCH commits (newest first, at most $2) from the repository's public atom feed. It is a web page, not the REST API, so it spends none of the
+# 60 anonymous calls an hour. Prints one full sha per line and returns 0; prints nothing and returns 1 for any doubt (the caller then asks the API as before).
+# The feed can lag the tip by a short while; that only means an older commit is picked, and every candidate's ci-gate state is still read from the API.
+ci_gate_atom_list() {   # $1 owner/name · $2 how many
+  local feed shas
+  [[ "${ORWELL_CI_GATE_ATOM:-1}" != 0 && -n "$1" ]] || return 1
+  feed="$(curl -fsS -L --connect-timeout 5 --max-time 15 --max-filesize 2097152 "${ORWELL_CI_WEB:-https://github.com}/${1}/commits/${BRANCH}.atom" 2>/dev/null)" || return 1
+  shas="$(printf '%s' "$feed" | grep -o 'Grit::Commit/[0-9a-f]\{40\}' | sed 's#.*/##' | head -n "${2:-15}")"
+  [[ -n "$shas" ]] || return 1
+  printf '%s\n' "$shas"
+}
 ci_gate_state() {
   local repo body; repo="$(ci_gate_repo)"
   [[ -n "$repo" ]] || { echo "unknown:no repository"; return 0; }
@@ -624,7 +635,9 @@ ci_gate_pick() {
   fi
   rm -f "${TMPDIR:-/tmp}/orwell-api-calls.$$"   # this update's first count: never inherit a file a dead update with the same pid left
   repo="$(ci_gate_repo)"
-  if list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
+  list="$(ci_gate_atom_list "$repo" "$depth")" || list=""   # ORW-1700: the recent-commits list from the public feed first: no API call
+  if [[ -n "$list" ]]; then :
+  elif list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
     list="$(printf '%s' "$list" | python3 -c 'import json,sys
 for c in json.load(sys.stdin): print(c["sha"])' 2>/dev/null)" || list="ERR unreadable reply"
   fi

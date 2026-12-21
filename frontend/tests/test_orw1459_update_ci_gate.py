@@ -20,7 +20,7 @@ def _fn(name):
     return re.search(rf"^{name}\(\) \{{.*?^\}}\n", UPDATE, re.S | re.M).group(0)
 
 
-FUNCS = "\n".join(_fn(n) for n in ("_api_note", "ci_gate_api", "ci_gate_repo", "ci_gate_state", "ci_gate_refuse", "ci_gate_pick", "fetch_target"))
+FUNCS = "\n".join(_fn(n) for n in ("_api_note", "ci_gate_api", "ci_gate_atom_list", "ci_gate_repo", "ci_gate_state", "ci_gate_refuse", "ci_gate_pick", "fetch_target"))
 _EARLY = re.search(r"^# ORW-1459: the CI gate runs BEFORE.*?^fi\n", UPDATE, re.S | re.M).group(0)
 
 
@@ -34,6 +34,7 @@ class _Api:
     def __init__(self):
         self.runs, self.order, self.status, self.calls = {}, [], 200, []
         self.reject_token, self.message = False, ""
+        self.atom_status, self.atom_body, self.atom_calls = 200, None, 0
         api = self
 
         class H(BaseHTTPRequestHandler):
@@ -41,6 +42,11 @@ class _Api:
                 pass
 
             def do_GET(self):
+                if self.path.endswith(".atom"):   # the public feed: a web page, not the REST API (no auth, not in api.calls)
+                    api.atom_calls += 1
+                    feed = api.atom_body if api.atom_body is not None else "<feed>" + "".join(
+                        f"<entry><id>tag:github.com,2008:Grit::Commit/{x}</id></entry>" for x in api.order) + "</feed>"
+                    self.send_response(api.atom_status); self.end_headers(); self.wfile.write(feed.encode()); return
                 api.calls.append((self.path, self.headers.get("Authorization")))
                 if api.reject_token and self.headers.get("Authorization"):
                     self.send_response(401); self.end_headers(); self.wfile.write(b'{"message":"Bad credentials"}'); return
@@ -85,13 +91,14 @@ def box(tmp_path):
     api.srv.shutdown()
 
 
-def _run(box, ref="", skip=0, api_url=None, token="secret-token-value"):
+def _run(box, ref="", skip=0, api_url=None, token="secret-token-value", atom=False):
     script = f'''set -uo pipefail
 APP_DIR="{box["co"]}"; BRANCH=main; REF="{ref}"; SKIP_CI_GATE={skip}; TARGET=""
 {FUNCS}
 fetch_target; rc=$?
 echo "RC=$rc TARGET=$TARGET"'''
-    env = {**os.environ, "ORWELL_CI_API": api_url or box["api"].url, "ORWELL_CI_REPO": "o/r", "GIT_TOKEN": token}
+    env = {**os.environ, "ORWELL_CI_API": api_url or box["api"].url, "ORWELL_CI_REPO": "o/r", "GIT_TOKEN": token,
+           "ORWELL_CI_GATE_ATOM": "1" if atom else "0", "ORWELL_CI_WEB": box["api"].url}
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
     m = re.search(r"RC=(\d+) TARGET=(\S*)", p.stdout)
     return int(m.group(1)), m.group(2), p.stdout + p.stderr
@@ -221,3 +228,35 @@ def test_the_early_check_records_a_refusal_for_the_status_file(box):
     box["api"].status = 403; box["api"].message = "nope"
     rc, out = _early(box, None)
     assert rc == 1 and "refusing to update" in out
+
+
+def test_the_recent_commit_list_comes_from_the_public_feed_and_costs_no_api_call(box):   # ORW-1700
+    s = box["shas"]; box["api"].runs = {s[2]: "running", s[1]: "success"}
+    rc, target, out = _run(box, atom=True)
+    assert rc == 0 and target == s[1]
+    assert box["api"].atom_calls == 1
+    assert not any("/commits?sha=" in path for path, _ in box["api"].calls)          # the list call is gone
+    assert any("/check-runs" in path for path, _ in box["api"].calls)                # every candidate's state is still read from the API
+
+
+def test_a_feed_that_fails_falls_back_to_the_api_list(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "success"}
+    box["api"].atom_status = 404
+    rc, target, out = _run(box, atom=True)
+    assert rc == 0 and target == s[2]
+    assert any("/commits?sha=" in path for path, _ in box["api"].calls)
+
+
+def test_a_feed_with_no_commits_in_it_falls_back_to_the_api_list(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "success"}
+    box["api"].atom_body = "<feed><entry><id>tag:github.com,2008:Grit::Commit/not-a-sha</id></entry></feed>"
+    rc, target, out = _run(box, atom=True)
+    assert rc == 0 and target == s[2]
+    assert any("/commits?sha=" in path for path, _ in box["api"].calls)
+
+
+def test_a_feed_that_lags_the_tip_picks_the_newest_green_commit_it_lists(box):
+    s = box["shas"]; box["api"].runs = {s[1]: "success", s[2]: "success"}
+    box["api"].atom_body = "<feed>" + "".join(f"<entry><id>tag:github.com,2008:Grit::Commit/{x}</id></entry>" for x in (s[1], s[0])) + "</feed>"
+    rc, target, out = _run(box, atom=True)
+    assert rc == 0 and target == s[1]
