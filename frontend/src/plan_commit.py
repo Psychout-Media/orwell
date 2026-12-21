@@ -250,6 +250,25 @@ def remember_partner(user, room: Any, ids: list) -> None:
             _LAST_PARTNER.pop(user or "default", None)
 
 
+_THIS_TURN_SCENE: dict = {}
+_SCENE_TTL_S = 600.0   # a backstop only: every planned message overwrites it
+
+
+def remember_turn_scene(user, room: Any, ids: Any) -> None:
+    """ORW-1288: the houseguests this message's planned scene records (every id, not only a one-to-one partner); an empty list when the message records no scene. Each message overwrites it."""
+    with _LOCK:
+        _THIS_TURN_SCENE[user or "default"] = {"ids": [i for i in (ids or []) if isinstance(i, str)], "room": room, "at": time.monotonic()}
+
+
+def turn_scene(user, room: Any) -> list:
+    """The ids the last planned message's scene recorded in `room`, or [] (another room, too old, or no scene)."""
+    with _LOCK:
+        d = _THIS_TURN_SCENE.get(user or "default")
+    if d and room and d.get("room") == room and time.monotonic() - d.get("at", 0) <= _SCENE_TTL_S:
+        return list(d.get("ids") or [])
+    return []
+
+
 def last_partner(user, room: Any) -> Optional[str]:
     with _LOCK:
         d = _LAST_PARTNER.get(user or "default")
@@ -261,6 +280,7 @@ def last_partner(user, room: Any) -> Optional[str]:
 def reset_partner() -> None:
     with _LOCK:
         _LAST_PARTNER.clear()
+        _THIS_TURN_SCENE.clear()
 
 
 def last_speaker(prev: Any, people: list) -> Optional[str]:
@@ -752,6 +772,7 @@ async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = 
         d = await decide(text, view, call=call, fence=_EXTRACTION_UNTRUSTED_FENCE)
         logger.info("[orwell] plan-commit outcome=%s ms=%.0f scene=%s moves=%d press=%s pledge=%s codes=%s user=%s", d["outcome"], d["latencyMs"], bool(d["scene"]), len(d["moves"]),
                     bool(d.get("confide")), bool(d.get("pledge")), d["codes"], user)
+        remember_turn_scene(user, wa.get("room"), (d["scene"] or {}).get("withIds"))   # ORW-1288: who this message talks with, for an unnamed "come with me"
         if not d["scene"] and not d["moves"]:
             return False
         done = []
@@ -763,6 +784,8 @@ async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = 
                 continue
             if isinstance(res, dict) and res.get("status") == "moved":
                 done.append((hid, room))
+                from src import presence_movers as _pm
+                _pm.note("plan-move")  # ORW-1288: the committed move, counted (the outcome line above counts what was planned)
                 try:
                     _ch._refresh_beat_seq(user, res)
                 except Exception:  # failsoft-ok: telemetry-only

@@ -55,6 +55,14 @@ DECIDING_SITES = ("reading-call", "reading-confirm", "plan-commit", "act-first",
 LOOP_LAG_FRAMES = ("setting_room_conflict", "_connect_stdio")  # ORW-1493
 
 
+def _presence_read():
+    """ORW-1288: the run reader beside this script, loaded by path (this file may itself be loaded by path)."""
+    spec = importlib.util.spec_from_file_location("presence_read", os.path.join(HERE, "presence_read.py"))
+    mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
 def _load_acc():
     spec = importlib.util.spec_from_file_location("orwell_accuracy_report", ACC_PATH)
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
@@ -141,7 +149,7 @@ def ledger_gates(r: dict, rows: list) -> list[dict]:
     # ORW-1288 (a)
     pw, am = _belt_total(rows, "presence-wall"), _belt_total(rows, "auto-move-npc")
     g.append(_gate("ORW-1288", "presence-wall belt fires over turns", n >= 40 and pw / n < PRESENCE_WALL_MAX, "%d of %d (%s)" % (pw, n, _pct(pw / n if n else None)), "< 5%, >= 40 turns"))
-    g.append(_gate("ORW-1288", "auto-move-npc belt", am == 0, str(am), "0"))
+    g.append(_gate("ORW-1288", "auto-move-npc belt", am == 0, str(am) + " (the belt was removed in #4355, so 0 by construction; the live movers are read from the log)", "0"))
     # accuracy readouts (1246/1247/1249/1250/1251/1270/1271/1272/1273/1275/1279)
     g.append(_gate("ORW-1270", "shown replies that contradicted a closed fact", r["contradictionsShown"] == 0 if isinstance(r["contradictionsShown"], int) else None, str(r["contradictionsShown"]), "0"))
     g.append(_gate("ORW-1272", "out-of-sync turns", r["desyncTurns"] == 0, str(r["desyncTurns"]), "0"))
@@ -377,6 +385,12 @@ def log_gates(path: str | None, r: dict, rows: list) -> list[dict]:
             if "look-fallback" in line:
                 looks_fb += 1
     out: list[dict] = []
+    try:   # ORW-1288: the presence-wall share of checked replies, the shown count and the movers by kind, from the same log
+        presence_read = _presence_read()
+        pr = presence_read.read(path)
+        out.append(_gate("ORW-1288", "presence-wall in checked replies, shown, movers", pr["pass"], presence_read.line(pr), "< 5%% of >= %d checked replies, 0 shown" % presence_read.MIN_CHECKED))
+    except OSError:
+        out.append(_gate("ORW-1288", "presence-wall in checked replies, shown, movers", None, "the front-end log could not be read", "< 5%, 0 shown"))
     bar36 = "report only (rewrite_ms has no bar)"
     if not check:
         out.append(_gate("ORW-1536", "check_ms and rewrite_ms", None, "no [one-check] line in the log", bar36))

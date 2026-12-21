@@ -354,6 +354,13 @@ def main():
         except Exception as e_: facts["eviction_leg"] = {"player_evicted": None, "error": repr(e_)[:100]}
         check("L-evicted", facts["eviction_leg"]["player_evicted"], "the player was voted out during the eviction leg (a run can end without it; the leg is a try, not a steer)", "warn")
     score_turn(turns, checks, check, a.turn_limit_secs)
+    try:   # ORW-1288: the removal gate's numbers from this run's front-end log (the presence-wall share, the shown count, the movers): over the bar is a warning, never a failed run
+        import presence_read
+        pr = presence_read.read(f"{a.run_dir}/fe.log")
+        facts["orw1288"] = pr
+        check("PB-1288-presence", pr["pass"] is not False, presence_read.line(pr), "warn" if pr["pass"] is False else "note")
+    except OSError:
+        check("PB-1288-presence", True, "no fe.log in the run folder: the presence-wall share and the movers were not read", "note")
     # the closed-set comp check applies to the veto-competition HOLD only (live_short); here the competition is played, so drop it
     checks[:] = [c for c in checks if not c["id"].startswith("C1-") and c["id"] != "C2-draw-voiced"]
     write(a.run_dir, turns, checks, None)

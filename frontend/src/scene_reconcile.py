@@ -167,6 +167,9 @@ async def regroup(user, room: str, who: Iterable[str], engine, *, reason: str, a
         try:
             res = await engine.move_houseguest(h["id"], room, user=user)
             report["people"].append({"who": w, "id": h.get("id"), "name": h.get("name"), "result": (res or {}).get("status", "error")})
+            if (res or {}).get("status") == "moved":
+                from src import presence_movers as _pm
+                _pm.note("ops-regroup")  # ORW-1288
         except Exception as e:  # failsoft-ok: ops-regroup reports the error per person; the rest continue
             report["people"].append({"who": w, "id": h.get("id"), "name": h.get("name"), "result": "error", "error": type(e).__name__})
     _ops_log(report)
