@@ -1251,7 +1251,8 @@ elif mode == "provatt":
     wf_tail = b"/.github/workflows/ci.yml@refs/heads/main"
     wf_len = len(url) + len(wf_tail)
     wf_len_b = bytes([wf_len]) if wf_len < 128 else bytes([0x81, wf_len])
-    wf_rx = re.compile(re.escape(wf_len_b) + b"(?i:" + re.escape(url.encode()) + b")" + re.escape(wf_tail))
+    # With its tag too (0x86 the SAN URI, 0x0c a Fulcio UTF8String), so a stray byte equal to the length cannot stand in for a header.
+    wf_rx = re.compile(b"[\x86\x0c]" + re.escape(wf_len_b) + b"(?i:" + re.escape(url.encode()) + b")" + re.escape(wf_tail))
     worst = "prov-subject-mismatch"
     # An entry this reader cannot read (no inline bundle: only a bundle_url, a missing bundle, a shape it does not know) may be the one that holds, so
     # with any such entry and none that holds there is no judgement: exit 3, no alert. The artifact is still NOT used (the box builds from source), so

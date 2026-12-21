@@ -224,3 +224,8 @@ def test_the_real_certificate_shape_is_used_and_a_longer_branch_name_is_not(rig)
     (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
     line, out = _use(rig)
     assert line == USED, out
+    # a byte equal to the length but no string tag in front of it (text inside another field) is not the identity
+    hdr = der.index(b"\x86")
+    good["bundle"]["verificationMaterial"]["certificate"]["rawBytes"] = base64.b64encode(der[:hdr] + b"N" + der[hdr + 1:]).decode()
+    (rig.api / "attest.body").write_text(json.dumps({"attestations": [good]}))
+    _not_used(rig, "prov-cert-mismatch", alert=True)
