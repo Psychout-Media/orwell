@@ -61,6 +61,25 @@ def test_a_houseguest_voiced_before_their_batch_fails_p2c():  # ORW-1573
     assert not r["P2c-no-early-toast"][1]
 
 
+def test_chatter_by_a_houseguest_not_yet_released_is_not_an_early_toast():  # ORW-1573: the room is already full when the circle opens
+    t = good(); t[0]["text"] = say(A, B) + "\nGUGuest Delta — Pass the glass over, would you?\nGUGuest Charlie — Hold on, I lost my seat."
+    assert by_id(ls.toast_findings(t))["P2c-no-early-toast"][1]
+    t = [turn("circle-0", [], "GUGuest Alpha — Hey, you made it.\nGUGuest Bravo — Good to see everyone.", "later")] + good()
+    assert by_id(ls.toast_findings(t))["P2c-no-early-toast"][1]
+
+
+def test_an_early_line_that_makes_a_toast_still_fails_p2c_even_among_chatter():
+    t = good(); t[0]["text"] = say(A, B) + "\nGUGuest Delta — Pass the glass.\nGUGuest Charlie — Cheers, everyone, to the house!"
+    assert not by_id(ls.toast_findings(t))["P2c-no-early-toast"][1]
+    t = [turn("circle-0", [], "GUGuest Alpha — Hey.\nGUGuest Bravo — Let me raise my glass to this.", "later")] + good()
+    assert not by_id(ls.toast_findings(t))["P2c-no-early-toast"][1]
+
+
+def test_a_casual_cheers_is_not_a_toast():
+    t = good(); t[0]["text"] = say(A, B) + "\nGUGuest Delta — Cheers, thanks for the seat."
+    assert by_id(ls.toast_findings(t))["P2c-no-early-toast"][1]
+
+
 def test_details_carry_no_name_or_reply_text():
     t = good(); t[0]["text"] = say(A, B, D); t[3]["text"] = say(A, C)
     for _, _, detail, _ in ls.toast_findings(t):
