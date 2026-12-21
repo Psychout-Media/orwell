@@ -3,6 +3,7 @@ import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import type { AdvanceView } from "../../src/ports/GameSession";
+import { MOMENT_PROMPTS } from "../../src/engine/momentPrompts";
 import { FINALE_APPEALS } from "../../src/engine/jury";
 import { resolvePending } from "../../features/support/answerPending";
 
@@ -61,5 +62,9 @@ describe("ORW-1774 - finale question facts", () => {
     const beats = play(1774).filter((c) => c.event?.beat === "finale" && / answers /.test(c.event.content));
     expect(beats.length).toBeGreaterThan(0);
     for (const b of beats) expect(FINALE_APPEALS.some((a) => b.event!.content.includes(`(${a})`))).toBe(true);
+  });
+
+  it("the jury-finale prompt tells the narrator to voice every question from the facts", () => {
+    expect(MOMENT_PROMPTS["jury-finale"]).toContain("When the player is only watching, voice each question and its answer from the `finale.question` facts");
   });
 });
