@@ -255,8 +255,9 @@ def test_a_feed_with_no_commits_in_it_falls_back_to_the_api_list(box):
     assert any("/commits?sha=" in path for path, _ in box["api"].calls)
 
 
-def test_a_feed_that_lags_the_tip_picks_the_newest_green_commit_it_lists(box):
-    s = box["shas"]; box["api"].runs = {s[1]: "success", s[2]: "success"}
+def test_a_feed_that_lags_the_tip_is_not_used_so_the_update_never_rolls_back_to_an_older_commit(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "success", s[1]: "success"}
     box["api"].atom_body = "<feed>" + "".join(f"<entry><id>tag:github.com,2008:Grit::Commit/{x}</id></entry>" for x in (s[1], s[0])) + "</feed>"
     rc, target, out = _run(box, atom=True)
-    assert rc == 0 and target == s[1]
+    assert rc == 0 and target == s[2]                                                  # the newest green one, from the API list
+    assert any("/commits?sha=" in path for path, _ in box["api"].calls)
