@@ -5380,9 +5380,15 @@ _COPULA_NAME_RE = re.compile(
 )
 
 
+@functools.lru_cache(maxsize=128)
+def _owned_place_pattern(name: str):
+    """ORW-1783: the owned-place pattern for one name, compiled once (bounded cache) instead of rebuilt per call on the event loop."""
+    return re.compile(rf"\b{re.escape(name)}(?:['’]s)\s+(?:{_PLACE_MODIFIER}\s+){{0,2}}(?:{_PLACE_OWNED_ALT})\b", re.IGNORECASE)
+
+
 def _mask_owned_places(text: str, name: str) -> str:
     """ORW-1512: `text` with each "<name>'s [modifier] <place>" span blanked ("Bo's HOH room", "Bo's empty chair"); a contraction ("Bo's at the door", "Bo's sitting in his chair") is left."""
-    return re.sub(rf"\b{re.escape(name)}(?:['’]s)\s+(?:{_PLACE_MODIFIER}\s+){{0,2}}(?:{_PLACE_OWNED_ALT})\b", " ", text or "", flags=re.IGNORECASE)
+    return _owned_place_pattern(name).sub(" ", text or "")
 
 
 def _stages_in_scene(narration: str, name: str) -> bool:
