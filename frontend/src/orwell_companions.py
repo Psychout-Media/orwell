@@ -2,7 +2,7 @@
 
 The 11-26 prod audit found five cases where a houseguest who agreed to walk with the player vanished or was swapped the next turn. The engine's `companions` field only lists who shares the
 player's room; nothing recorded that someone had AGREED to come along, so the engine's own presence drift (a held scene-room houseguest still rolls to leave) and an unrequested-arrival drop in
-the narrated-move belt undid it. This module keeps the agreed set per user, registers it from the player's own words plus the narration, re-seats each companion in the player's room through the
+the narrated-move belt undid it. This module keeps the agreed set per user, registers it from the player's own words plus who the engine has them talking with (ORW-1288: never from the narration), re-seats each companion in the player's room through the
 engine's `moveHouseguest` (a legal adjacent move, the engine stays the authority), and hands the narrator an engine-truth steer line. It ends only when the player says so. Deterministic, no model.
 Fail-open: any hiccup skips; the next turn re-checks."""
 from __future__ import annotations
@@ -71,8 +71,10 @@ def steer_line(user) -> str:
             "until the player says they go their own way. Never write them out of the scene, leave them behind, or swap in someone else.")
 
 
-def register(user, last_user: str, present: Iterable[dict], prior_present: Iterable[str], narration: str) -> List[str]:
-    """Pure-ish: apply end and invite rules to the stored set. `present` = [{id, name}] now with the player. Returns the ids added."""
+def register(user, last_user: str, present: Iterable[dict], prior_present: Iterable[str], narration: str, talking: Iterable[str] = ()) -> List[str]:
+    """Pure-ish: apply end and invite rules to the stored set. `present` = [{id, name}] now with the player. Returns the ids added.
+    ORW-1288: an ask that names nobody takes `talking`, the houseguests the ENGINE has the player talking with (the private talk, else this message's recorded scene), never the people
+    the narration shows; with nobody there the player goes alone. The narration is read only for a refusal, which can only keep someone from being added."""
     k = _key(user)
     text = last_user or ""
     roster = {p.get("id"): p.get("name") for p in present if isinstance(p, dict) and p.get("id") and p.get("name")}
@@ -87,8 +89,8 @@ def register(user, last_user: str, present: Iterable[dict], prior_present: Itera
     added: List[str] = []
     if _ACCOMPANY_RE.search(text) and not _REFUSE_RE.search(narration or ""):
         named = [hid for hid, n in roster.items() if _named_in(text, n)]
-        # unnamed ask ("come with me"): the houseguests the narration shows going along
-        pool = named or [hid for hid, n in roster.items() if _named_in(narration or "", n)]
+        # unnamed ask ("come with me"): the houseguests the engine has the player talking with (ORW-1288: never who the narration shows)
+        pool = named or [hid for hid in dict.fromkeys(talking or ()) if hid in roster]
         for hid in pool:
             if hid in store or len(store) >= _MAX_COMPANIONS:
                 continue
@@ -97,6 +99,20 @@ def register(user, last_user: str, present: Iterable[dict], prior_present: Itera
     if not store:
         _COMPANIONS.pop(k, None)
     return added
+
+
+def talking_with(user, w: dict) -> List[str]:
+    """ORW-1288: who the engine has the player talking with right now: the private talk's partner, else the houseguests this message's recorded scene names (the plan's or the reading's).
+    [] when nobody. It fails closed: with no recorded scene (the plan call timed out, the plan commit is off, nothing was recorded) an unnamed ask takes nobody and the player goes alone."""
+    pt = w.get("privateTalk") if isinstance(w, dict) else None
+    lock = ((pt.get("with") or {}).get("id") if isinstance(pt, dict) and isinstance(pt.get("with"), dict) else None)
+    if isinstance(lock, str) and lock:
+        return [lock]
+    try:
+        from src import plan_commit as _pc
+        return _pc.turn_scene(user)
+    except Exception:  # failsoft-ok: no scene record means nobody is taken along
+        return []
 
 
 async def update(user, last_user: str, narration: str, reseat: bool = True) -> int:
@@ -108,8 +124,8 @@ async def update(user, last_user: str, narration: str, reseat: bool = True) -> i
         if not isinstance(w, dict) or not w.get("room"):
             return 0
         k = _key(user)
-        present = [p for p in (w.get("present") or []) if isinstance(p, dict)]
-        register(user, last_user, present, _LAST_PRESENT.get(k) or (), narration)
+        present = [p for p in (w.get("present") or []) if isinstance(p, dict) and not p.get("outOfEarshot")]   # ORW-1288: a houseguest across the yard is not in the conversation
+        register(user, last_user, present, _LAST_PRESENT.get(k) or (), narration, talking_with(user, w))
         moved = await _reseat(user, w) if reseat else 0
         _LAST_PRESENT[k] = {p.get("id") for p in present if p.get("id")} | set(companions_of(user))
         return moved
@@ -150,6 +166,8 @@ async def _reseat(user, w: dict) -> int:
             continue
         if isinstance(res, dict) and res.get("status") == "moved":
             moved += 1
+            from src import presence_movers as _pm
+            _pm.note("companion-seat")  # ORW-1288
         elif isinstance(res, dict) and res.get("status") == "illegal":
             logger.info("[orwell] companion %s could not be re-seated into %s (illegal move); kept for next turn", hid, room)
     if moved and isinstance(res, dict):
