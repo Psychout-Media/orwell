@@ -79,7 +79,6 @@ function play(seed: number, reasons: boolean): { seen: Seen[]; seated: boolean }
     if (v.pending) resolve(sb.session, v.pending);
     if (v.finished) break;
   }
-  // Told on the commit after the beat that showed it: by the crown, every claim a juror came over to make is in the player's knowledge.
   for (const x of seen) if (x.why === "lobby") { const held = claimHeld(sb as never, x.who, x.pickName!); if (held) x.claim = { content: held.content, confidence: held.confidence }; }
   return { seen, seated };
 }
@@ -114,9 +113,7 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
           expect(x.nextSeen! - x.pickSeen!, "their top, or within the stickiness margin of it").toBeLessThanOrEqual(JURY_HOUSE_PACING.pickLead + 1e-9);
           expect(x.line).toMatch(/to say they're backing .+ to win \(their own claim, told to the player; voice it as theirs, never as the outcome or their vote\)/);
           expect(x.line, "the narrator is handed the claim, never a number").not.toMatch(/(?<!npc:)\b\d/);
-          expect(x.claim, "the claim is the player's knowledge, told by the juror").toBeDefined();
-          expect(x.claim!.confidence, "held as a claim, not a truth").toBeLessThan(1);
-          expect(x.claim!.content).not.toMatch(/(?<!npc:)\b\d/);
+          expect(x.claim, "the advance-only driver never talks with a juror: no claim is recorded").toBeUndefined();
         } else {
           plain++;
           expect(x.line).not.toMatch(/fresh from the house|backing/);
@@ -251,12 +248,17 @@ describe("ORW-1782: a juror with fresh news or a pick to lobby for comes over (p
     expect(claimHeld(sb as never, juror, hohName), "a read tells nothing: a prompt built but never played leaves no claim").toBeUndefined();
     sb.session.getMomentPrompt({});
     expect(claimHeld(sb as never, juror, hohName), "nor a second read of the same beat").toBeUndefined();
-    const v = sb.session.advanceGame(); if (v.pending) resolve(sb.session, v.pending); // the turn that voiced it commits
+    // An unrelated commit tells nothing (a write-back, another window's turn).
+    (sb.session as never as { persist(): void }).persist();
+    expect(claimHeld(sb as never, juror, hohName), "an unrelated commit tells nothing").toBeUndefined();
+    const other = st.juryHouse!.jurors.find((j) => j.id !== juror);
+    if (other) { sb.session.askJuror(other.id); expect(claimHeld(sb as never, juror, hohName), "nor a talk with another juror").toBeUndefined(); }
+    sb.session.askJuror(juror); // the player talks with the juror who came over
     const held = claimHeld(sb as never, juror, hohName);
-    expect(held, "the player's journal holds the juror's claim once the turn commits").toBeDefined();
-    const v2 = sb.session.advanceGame(); if (v2.pending) resolve(sb.session, v2.pending);
+    expect(held, "the player's journal holds the juror's claim once they talk").toBeDefined();
+    sb.session.askJuror(juror);
     expect(sb.engine.knowledge.knownTo(PLAYER).filter((f) => f.pathway === `told-by:${juror}` && f.content.includes(`backing ${hohName}`)).length, "told once").toBe(1);
-    expect(sb.session.snapshot().live!.juryPacing?.approach?.told, "saved with the commit").toBe(true);
+    expect(sb.session.snapshot().live!.juryPacing?.approach?.told, "kept in the saved state").toBe(true);
     expect(held!.confidence).toBeLessThan(1);
     expect(held!.content).not.toMatch(/\d|trust|affinity/);
     // The engine-wide Vault-wall check: no edge value is in the claim or the player's view.

@@ -4821,7 +4821,6 @@ export class GameSessionAdapter implements GameSession {
    */
   bumpBeatSeq(): void {
     this.beatSeq++;
-    this.tellJurorClaim(); // ORW-1782: before the candidate is exported, so the claim is saved with the commit
     // ORW-439 - DIAGNOSTIC ONLY: name the tool whose call caused this bump (tool name, counter value, timestamp - nothing else).
     // In memory, never persisted, never read by game logic; it cannot change the counter, the snapshot or any result.
     this.beatLogRing.push({ seq: this.beatSeq, tool: currentBeatCause(), at: Date.now() });
@@ -22228,6 +22227,7 @@ export class GameSessionAdapter implements GameSession {
       if (p.talkDay !== day) { p.talkDay = day; p.talksUsed = 0; }
       if ((p.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return { told: false, bearing: juror.bearing, refused: "wrapped-up-for-the-day", reason: JURY_HOUSE_PACING.wrappedUpReason };
       p.talksUsed = (p.talksUsed ?? 0) + 1;
+      this.tellJurorClaim(jurorId, day); // ORW-1782: the juror who came over to say who they're backing says it in this talk
       this.persist();
     }
     const chance = { warm: 1, even: 0.75, cool: 0.4, sour: 0 }[juror.bearing];
@@ -22415,13 +22415,14 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /**
-   * ORW-1782: told, not read. A juror who came over to say who they're backing tells the player on the first COMMIT after the beat that showed it (the turn that voiced it), never on the
-   * read itself: a prompt that was built but never played tells nothing, and the claim is saved with the commit. It reaches the player's knowledge through the told-by pathway (a claim held
-   * with a source at `pickClaimConfidence`, not a truth); once per approach.
+   * ORW-1782: told, not read. The juror who came over today to say who they're backing tells the player when the player TALKS with them (`askJuror`, the lever the approach line names;
+   * a committed exchange with that juror), never on the read that showed the approach and never on an unrelated commit: a prompt built but never played, or a narrator who skipped the
+   * talk, leaves no claim. It reaches the player's knowledge through the told-by pathway (a claim held with a source at `pickClaimConfidence`, not a truth); once per approach. The visit
+   * itself is spent when shown, as ORW-1390's approach is: a visit the narrator never voiced is simply a juror who did not come over, never a claim the player did not hear.
    */
-  private tellJurorClaim(): void {
+  private tellJurorClaim(jurorId: EntityId, day: number): void {
     const a = this.live?.juryPacing?.approach;
-    if (!a || a.why !== "lobby" || !a.pick || a.told || a.seq >= this.beatSeq) return;
+    if (!a || a.why !== "lobby" || !a.pick || a.told || a.who !== jurorId || a.day !== day) return;
     a.told = true;
     this.onConfide?.(a.who, `${this.nameOf(a.who)} says they're backing ${this.nameOf(a.pick)} to win.`, JURY_HOUSE_PACING.pickClaimConfidence);
   }
