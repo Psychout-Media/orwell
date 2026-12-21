@@ -7,8 +7,6 @@ from pathlib import Path
 import routes.chat_helpers as ch
 from core.database import SessionLocal, Session as DBSession
 
-_ROUTES = Path(ch.__file__).resolve().parent
-
 
 def _seed(sid, tin=0, tout=0):
     db = SessionLocal()
@@ -29,7 +27,26 @@ def _totals(sid):
         db.close()
 
 
-def test_usage_commit_never_blocks_the_loop(monkeypatch):
+
+class _Sess:
+    def __init__(self, sid):
+        self.id, self.model, self.endpoint_url, self.headers = sid, "m", "", {}
+        self.history, self.name = [], "a stable, already-named session"
+
+
+class _Hooks:
+    def __init__(self):
+        self.fired = 0
+
+    async def fire(self, *a, **k):
+        self.fired += 1
+
+
+def _post(sid, hooks, metrics):
+    ch.run_post_response_tasks(_Sess(sid), None, sid, "hi", "reply", metrics, {}, None, None, hooks, owner="u")
+
+
+def _slow_commit(monkeypatch, seconds=1.0, fail=False):
     real = ch.SessionLocal
 
     class _Slow:
@@ -40,15 +57,26 @@ def test_usage_commit_never_blocks_the_loop(monkeypatch):
             return getattr(self._s, n)
 
         def commit(self):
-            time.sleep(1.0)
+            time.sleep(seconds)
+            if fail:
+                raise RuntimeError("disk")
             return self._s.commit()
 
     monkeypatch.setattr(ch, "SessionLocal", _Slow)
+
+
+async def _drain():
+    while ch._USAGE_TASKS:
+        await asyncio.gather(*list(ch._USAGE_TASKS), return_exceptions=True)
+    await asyncio.sleep(0)
+
+
+def test_usage_commit_never_blocks_the_loop(monkeypatch):
+    _slow_commit(monkeypatch)
     _seed("loop-usage-1", 5, 7)
 
     async def run():
-        worst = 0.0
-        stop = False
+        worst, stop = 0.0, False
 
         async def ticker():
             nonlocal worst
@@ -61,27 +89,67 @@ def test_usage_commit_never_blocks_the_loop(monkeypatch):
 
         t = asyncio.create_task(ticker())
         await asyncio.sleep(0.1)
-        await ch.accumulate_token_usage_off_loop("loop-usage-1", {"input_tokens": 3, "output_tokens": 4})
+        _post("loop-usage-1", _Hooks(), {"input_tokens": 3, "output_tokens": 4})
+        await _drain()
         stop = True
         await t
         return worst
 
     worst = asyncio.run(run())
     assert worst < 0.5, f"the loop was blocked {worst:.2f}s by the usage commit"
-    assert _totals("loop-usage-1") == (8, 11), "committed by the time the await returned"
+    assert _totals("loop-usage-1") == (8, 11)
 
 
-def test_off_loop_rows_match_the_sync_write():
+def test_rows_match_the_inline_write():
     _seed("loop-usage-a", 1, 2)
     _seed("loop-usage-b", 1, 2)
     m = {"input_tokens": 10, "output_tokens": 20}
-    ch.accumulate_token_usage("loop-usage-a", m)
-    asyncio.run(ch.accumulate_token_usage_off_loop("loop-usage-b", m))
+    ch.accumulate_token_usage("loop-usage-a", m)  # the old inline write
+
+    async def run():
+        _post("loop-usage-b", _Hooks(), m)
+        await _drain()
+
+    asyncio.run(run())
     assert _totals("loop-usage-a") == _totals("loop-usage-b") == (11, 22)
 
 
-def test_both_stream_call_sites_commit_off_loop_before_post_tasks():
-    src = (_ROUTES / "chat_routes.py").read_text()
-    pat = re.compile(r"await accumulate_token_usage_off_loop\(session, last_metrics\)[^\n]*\n\s+run_post_response_tasks\(")
-    assert len(pat.findall(src)) == 2
-    assert src.count("usage_accumulated=True") == 2
+def test_no_running_loop_still_writes_inline():
+    _seed("loop-usage-c", 0, 0)
+    ch._schedule_token_usage("loop-usage-c", {"input_tokens": 2, "output_tokens": 3})
+    assert _totals("loop-usage-c") == (2, 3)
+
+
+def test_a_failing_usage_write_does_not_stop_the_post_tasks(monkeypatch):
+    _slow_commit(monkeypatch, seconds=0.0, fail=True)
+    _seed("loop-usage-f", 0, 0)
+    hooks = _Hooks()
+
+    async def run():
+        _post("loop-usage-f", hooks, {"input_tokens": 1, "output_tokens": 1})
+        await _drain()
+
+    asyncio.run(run())
+    assert hooks.fired == 1
+    assert _totals("loop-usage-f") == (0, 0)
+
+
+def test_cancelling_the_caller_during_the_usage_write_does_not_skip_the_post_tasks(monkeypatch):
+    _slow_commit(monkeypatch, seconds=0.5)
+    _seed("loop-usage-x", 0, 0)
+    hooks = _Hooks()
+
+    async def run():
+        async def caller():
+            _post("loop-usage-x", hooks, {"input_tokens": 4, "output_tokens": 4})
+            await asyncio.sleep(10)
+
+        t = asyncio.create_task(caller())
+        await asyncio.sleep(0.1)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+        await _drain()
+
+    asyncio.run(run())
+    assert hooks.fired == 1
+    assert _totals("loop-usage-x") == (4, 4)

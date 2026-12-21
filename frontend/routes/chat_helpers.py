@@ -13952,11 +13952,27 @@ def accumulate_token_usage(session_id: str, metrics: dict):
         db.close()
 
 
-async def accumulate_token_usage_off_loop(session_id: str, metrics: dict) -> None:
-    """ORW-1536: the same totals write as :func:`accumulate_token_usage`, run on a worker thread so the commit's disk
-    wait never holds the event loop. The sync function opens its OWN short-lived session, so no session crosses threads;
-    the caller awaits it, so the rows are committed before anything after it runs."""
-    await asyncio.to_thread(accumulate_token_usage, session_id, metrics)
+_USAGE_TASKS: set = set()
+
+
+async def _accumulate_token_usage_bg(session_id: str, metrics: dict) -> None:
+    try:
+        await asyncio.to_thread(accumulate_token_usage, session_id, metrics)
+    except Exception:  # failsoft-ok: a usage-total write must never break the turn
+        logger.warning("token usage write failed for %s", session_id, exc_info=True)
+
+
+def _schedule_token_usage(session_id: str, metrics: dict) -> None:
+    """ORW-1536: write the usage totals on a worker thread so the commit never holds the event loop. Fire-and-forget
+    (nothing suspends the caller, a failure only logs); with no running loop, write inline as before."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        accumulate_token_usage(session_id, metrics)
+        return
+    t = loop.create_task(_accumulate_token_usage_bg(session_id, metrics))
+    _USAGE_TASKS.add(t)
+    t.add_done_callback(_USAGE_TASKS.discard)
 
 
 def _normalize_thinking(text: str) -> str:
@@ -14679,7 +14695,6 @@ def run_post_response_tasks(
     owner: str = None,
     extract_skills: bool = True,
     allow_background_extraction: bool = True,
-    usage_accumulated: bool = False,
 ):
     """Fire background tasks after a completed response: memory extraction, webhooks, auto-name, skill extraction."""
     # Memory extraction — only every 4th message pair to avoid excess LLM calls
@@ -14753,9 +14768,8 @@ def run_post_response_tasks(
             ))
 
     # Token accumulation
-    # ORW-1536: an async caller has already committed this off the event loop (accumulate_token_usage_off_loop) and says so.
-    if last_metrics and not usage_accumulated:
-        accumulate_token_usage(session_id, last_metrics)
+    if last_metrics:
+        _schedule_token_usage(session_id, last_metrics)
 
     # Webhook
     if webhook_manager and not compare_mode:
