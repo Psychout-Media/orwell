@@ -12445,7 +12445,8 @@ async def _stream_agent_loop_impl(
                 # ONE non-streaming continuation from exactly where the shown text ends; it then flows through the SAME guard chain below (the flush site).
                 _redo = ""
                 if _pd_whole:
-                    _pd_whole_detail = next((c.detail for c in _pd_rw_pending.conflicts if c.detail), "")
+                    from src.predisplay_check import FACT_ABSENT as _pd_fa  # ORW-1235: only the absent-person conflict's detail is a name list; another conflict's detail (a sleeper, a room, a veto label) would read as "X is the only one here with you"
+                    _pd_whole_detail = next((c.detail for c in _pd_rw_pending.conflicts if c.fact == _pd_fa and c.detail), "")
                 _note_counter(owner, "reply-redo")  # ORW-1252: the reply is written a second time
                 async for _pd_beat, _pd_val in _pd_redo_with_keepalive(
                         messages, "" if _pd_whole else _round_emitted_text, _pd_rw_pending, endpoint_url, model, headers, _effective_max_tokens, owner):
