@@ -96,7 +96,7 @@ _HARNESS = """
 # Open the sidebar + backdrop, then open a REAL session-row-style kit menu
 # anchored inside the sidebar (danger row included, mirroring the session menu).
 _OPEN_MENU_JS = """
-() => {
+async () => {
   const sb = document.getElementById('sidebar');
   sb.classList.remove('hidden');
   const bd = document.getElementById('sidebar-backdrop');
@@ -108,6 +108,11 @@ _OPEN_MENU_JS = """
       { label: 'Delete', danger: true, onSelect: () => {} },
     ],
   });
+  // bindMenuDismiss attaches its outside-click listener in a setTimeout(0) (so the opening click cannot close
+  // the menu). A real tap can never beat that timer, but a scripted click right after open can, under load: the
+  // tap then finds no dismiss listener. Timers of equal delay fire in order, so awaiting one queued AFTER the
+  // kit's guarantees the listener is attached before the test taps.
+  await new Promise((r) => setTimeout(r, 0));
   return {
     menuOpen: !!document.querySelector('.ow-popover[role="menu"]'),
     sidebarHidden: sb.classList.contains('hidden'),
