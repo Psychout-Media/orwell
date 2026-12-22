@@ -22,8 +22,11 @@ describe("ORW-1766 / ORW-1768 - the finale's running count and the clinching vot
     const jury = fin.reveals.length; // the closing view carries every ballot
     expect(jury).toBeGreaterThan(2);
     const toWin = Math.floor(jury / 2) + 1;
-    expect(beats.length, "reveal beats are played up to the clinch, not all the ballots").toBeGreaterThanOrEqual(Math.floor(jury / 2));
-    expect(beats.length).toBeLessThan(jury);
+    // the clinching ballot, derived from the recorded ballots in reveal order: the first one that gives a finalist a strict majority
+    const running = (n: number): number => { const m = new Map<string, number>(); for (const r of fin.reveals.slice(0, n)) m.set(r.votedFor.id, (m.get(r.votedFor.id) ?? 0) + 1); return Math.max(0, ...m.values()); };
+    const clinchAt = Array.from({ length: jury }, (_, i) => i + 1).find((n) => running(n) >= toWin)!;
+    expect(clinchAt, "some ballot clinches").toBeDefined();
+    expect(beats.length, "reveal beats are played up to the ballot before the clinch, and no further").toBe(clinchAt - 1);
     beats.forEach((v, i) => {
       const f = v.finale as Fin;
       expect(f.winner, "no winner before the crowning").toBeNull();

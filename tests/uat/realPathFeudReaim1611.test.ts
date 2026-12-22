@@ -15,17 +15,26 @@ function walk(seed: number, sandbox: string) {
   const g = playedGame({ seed, user: sandbox });
   const s = g.s as Any;
   const trail = new Map<string, string[]>(); // feud -> the clash ids it was aimed at, in order
+  const problems: string[] = []; // each clash checked as it is FIRST seen as a feud's aim
   for (let i = 0; i < 20_000; i++) {
     const v = g.turn();
-    s.getMomentPrompt({}); // what the narrator is handed (a read)
     for (const [key, rec] of Object.entries((s.live.choreFeuds ?? {}) as Record<string, Any>)) {
       if (rec.clashId === undefined || rec.clashId === "") continue;
       const t = trail.get(key) ?? [];
-      if (t[t.length - 1] !== rec.clashId) { t.push(rec.clashId); trail.set(key, t); }
+      if (t[t.length - 1] !== rec.clashId) {
+        t.push(rec.clashId); trail.set(key, t);
+        const [a, b] = key.split("|");
+        const clash = (s.record.events() as Any[]).find((e) => e.id === rec.clashId);
+        if (!clash) { problems.push(`${key}: clash ${rec.clashId} is not on the record`); continue; }
+        if (clash.hidden) problems.push(`${key}: ${rec.clashId} is hidden`);
+        if (!clash.witnessSet.includes(a) || !clash.witnessSet.includes(b)) problems.push(`${key}: ${rec.clashId} not witnessed by both`);
+        if (!["conflict", "betrayal"].includes(clash.interactionKind ?? clash.type)) problems.push(`${key}: ${rec.clashId} is a ${clash.interactionKind ?? clash.type}`);
+        if (clash.feud !== undefined || clash.houseLife?.action === "chore-fight") problems.push(`${key}: ${rec.clashId} is a chore spat`);
+      }
     }
     if (v.finished) break;
   }
-  return { g, trail };
+  return { g, trail, problems };
 }
 
 describe("ORW-1611 - a later clash re-aims a chore feud, once per clash, in played seasons", () => {
@@ -35,7 +44,8 @@ describe("ORW-1611 - a later clash re-aims a chore feud, once per clash, in play
       const hit = Object.values((r.g.s as Any).live.choreFeuds ?? {}).some((x: Any) => x.startedWith !== undefined && x.fromHistory);
       return hit ? r : undefined;
     }, { from: 1, to: 12, hint: [2, 8, 11, 3], sandbox: (n) => `fr1611-${n}`, what: "a played season where a feud formed on routines is later aimed at a real clash" });
-    const { g, trail } = f.at;
+    const { g, trail, problems } = f.at;
+    expect(problems, "every clash a feud was aimed at was a real public witnessed conflict or betrayal, checked when first seen").toEqual([]);
     const s = g.s as Any;
     const events = s.record.events() as Any[];
     const at = (id: string): number => events.findIndex((e) => e.id === id);
@@ -43,14 +53,6 @@ describe("ORW-1611 - a later clash re-aims a chore feud, once per clash, in play
     for (const [key, rec] of Object.entries((s.live.choreFeuds ?? {}) as Record<string, Any>)) {
       if (rec.startedWith === undefined) continue;
       reaimed++;
-      const [a, b] = key.split("|");
-      const clash = events.find((e) => e.id === rec.clashId);
-      expect(clash, "the clash it is aimed at is on the record").toBeDefined();
-      expect(clash.hidden, "public").toBeFalsy();
-      expect(clash.witnessSet).toEqual(expect.arrayContaining([a, b]));
-      expect(["conflict", "betrayal"]).toContain(clash.interactionKind ?? clash.type);
-      expect(clash.feud, "never a feud's own chore fight").toBeUndefined();
-      expect(clash.houseLife?.action, "never a chore spat").not.toBe("chore-fight");
       expect(rec.startedWith, "the old subject is kept").toBeTruthy();
       expect(rec.startedWith).not.toBe(rec.subject);
       expect(rec.n, "the clash count is never lost").toBeGreaterThan(0);
@@ -59,6 +61,7 @@ describe("ORW-1611 - a later clash re-aims a chore feud, once per clash, in play
     for (const [key, ids] of trail) {
       expect(new Set(ids).size, `${key}: once per clash, never back to one it already took`).toBe(ids.length);
       const idx = ids.map(at);
+      idx.forEach((x, i) => expect(x, `${key}: clash ${ids[i]} is on the record`).toBeGreaterThanOrEqual(0));
       for (let i = 1; i < idx.length; i++) expect(idx[i]!, `${key}: only to a later clash`).toBeGreaterThan(idx[i - 1]!);
     }
   }, 1_800_000);

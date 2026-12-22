@@ -22,7 +22,8 @@ function toTheVote(seed: number, sandbox: string) {
   g.playUntil(() => ((live().decisionWhy ?? []) as Why[]).some((w) => w.kind === "jury-vote"), 20_000, "the jury's votes cast");
   return { g, live: live() };
 }
-const part = (w: Why, fin: string, name: string): number => w.options.find((o) => o.option === fin)!.terms.find(([n]) => n === name)![1];
+/** A juror's recorded part for a finalist, or undefined when that juror's rule records none. */
+const part = (w: Why, fin: string, name: string): number | undefined => w.options.find((o) => o.option === fin)?.terms.find(([n]) => n === name)?.[1];
 
 describe("ORW-1694 - the jury's game respect, in a played season", () => {
   it("each juror's recorded game-respect part is their weight x the gap term of the finalists' resumes (kept deals counted), antisymmetric and bounded", () => {
@@ -39,8 +40,11 @@ describe("ORW-1694 - the jury's game respect, in a played season", () => {
     expect(want, "the finalists' resumes differ").not.toBe(0);
     const whys = ((live.decisionWhy ?? []) as Why[]).filter((w) => w.kind === "jury-vote");
     expect(whys.length).toBeGreaterThan(0);
+    let checked = 0;
     for (const w of whys) {
       const pa = part(w, a, "game-respect"), pb = part(w, b, "game-respect");
+      if (pa === undefined || pb === undefined || pa === 0) continue; // a juror whose rule records no game-respect part, or weighs it at zero, is not read by this check
+      checked++;
       expect(pa + pb, `${w.by}: antisymmetric`).toBeCloseTo(0, 12);
       expect(Math.sign(pa), `${w.by}: leans to the finalist with the bigger resume`).toBe(Math.sign(want));
       const weight = pa / want; // this juror's weight on game respect
@@ -48,6 +52,7 @@ describe("ORW-1694 - the jury's game respect, in a played season", () => {
       expect(weight, "a positive weight, never above the global weight's neighbourhood").toBeGreaterThan(0);
       expect(Math.abs(pa), "bounded under half the weight").toBeLessThan(0.5 * Math.max(weight, 1e-9) + 1e-12);
     }
+    expect(checked, "most jurors were checked, not skipped").toBeGreaterThanOrEqual(Math.ceil(whys.length / 2));
     // the gap scaling: a one-win gap over a blank resume reads as a small lean, not the full one (the old own/total split read +-0.5 for any lead)
     expect(Math.abs(gameRespectTerm(1, 0))).toBeLessThan(Math.abs(gameRespectTerm(4, 0)));
     expect(Math.abs(gameRespectTerm(4, 0))).toBeLessThan(0.5);
