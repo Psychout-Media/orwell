@@ -50,7 +50,7 @@ async function privateWordsAllDay(seed: number): Promise<Season> {
 }
 
 /** The seasons are scanned in order, up to a bound, until the evidence is in. */
-const SCAN_TO = 8, WANT_TALKS = 10;
+const SCAN_TO = 16, WANT_TALKS = 10; // ORW-1784: 16 (the seeded games moved; seeds 1-8 hold no ally walk-in)
 
 describe("private talks, played: the break-in rate (ORW-1535) and who is drawn in (ORW-1604)", () => {
   it("a minority of private talks is walked in on by a want, and nobody drawn in is also asked to go", async () => {
