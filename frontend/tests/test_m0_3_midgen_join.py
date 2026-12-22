@@ -276,12 +276,13 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
     except RuntimeError as exc:
         _close_stub()
         raise AssertionError(f"engine never came up: {exc}")
+    fe_db = os.path.join(tempfile.mkdtemp(prefix="orwell-m03-fe-"), "app.db")  # ORW-1054: exposed as the stack's `fe_db`, so a tool reads THIS run's database, never a glob of /tmp
     fe_env = dict(
         os.environ,
         ORWELL_GAME_BUILD="1", AUTH_ENABLED=("true" if auth_user else "false"), LOCALHOST_BYPASS=("false" if auth_user else "true"),
         ORWELL_ENGINE_MCP_URL=ebase,
         PLAYWRIGHT_BROWSERS_PATH=os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/opt/pw-browsers"),
-        DATABASE_URL="sqlite:///" + os.path.join(tempfile.mkdtemp(prefix="orwell-m03-fe-"), "app.db"),
+        DATABASE_URL="sqlite:///" + fe_db,
         ORWELL_DATA_DIR_FE=fe_data,
     )
     fe_logs = []
@@ -365,7 +366,7 @@ def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, a
                 raise RuntimeError(f"createCharacter failed: {r}")
 
         yield {"fe": fbase, "engine": ebase, "settings": sfile, "prior": prior_settings,
-               "endpoint_id": ep["id"], "fe_data": fe_data, "fe_log": fe_log, "auth": auth,
+               "endpoint_id": ep["id"], "fe_data": fe_data, "fe_db": fe_db, "fe_log": fe_log, "auth": auth,
                "engine_data": engine_data, "engine_ref": engine_ref, "engine_spawn": _spawn_engine}
     finally:
         # Restore the shared settings file — the stub endpoint/model must not leak into
