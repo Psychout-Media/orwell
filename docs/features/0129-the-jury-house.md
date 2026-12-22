@@ -110,7 +110,7 @@ ORWELL_JURY_ROUNDTABLE (built ORW-1609, default ON) = NPC-juror vote nudging (ca
 
 ## 6. Definition of Done (when built)
 
-> **Status (AMEND 2026-12-13):** slices 1–4 are built and unit-tested (roster with bearing, jurors voiced from their own knowledge, `askJuror`, the finale juror-vote card). Slice 4 is confirmed as built, with no regard on the card (coordinator 2026-12-13, ORW-1609). Since built: rolling updates as new evictees arrive and the ceremony catch-up (ORW-745 / ORW-1390), jury gossip (slice 5, ORW-1609), and the roundtable (`ORWELL_JURY_ROUNDTABLE`, slice 6, ORW-1609, default ON). **Still @pending:** the jurors-approach scenario (ORW-1390's unit gate covers the approach). Boxes stay unticked until each item is verified in a live game. (ORW-745)
+> **Status (AMEND 2026-12-13):** slices 1–4 are built and unit-tested (roster with bearing, jurors voiced from their own knowledge, `askJuror`, the finale juror-vote card). Slice 4 is confirmed as built, with no regard on the card (coordinator 2026-12-13, ORW-1609). Since built: rolling updates as new evictees arrive and the ceremony catch-up (ORW-745 / ORW-1390), jury gossip (slice 5, ORW-1609), and the roundtable (`ORWELL_JURY_ROUNDTABLE`, slice 6, ORW-1609, default ON). Both jurors-approach scenarios run in the BDD gate (AMEND 2026-12-22, ORW-1787): the daily approach (ORW-1390, wired by ORW-1781) and the news-or-lobby approach (ORW-1782); no 0129 scenario is @pending. Boxes stay unticked until each item is verified in a live game. (ORW-745)
 
 - [ ] **The jury is a room:** while a juror, the player sees the other jurors and can talk to any of them;
       jurors also approach the player.
