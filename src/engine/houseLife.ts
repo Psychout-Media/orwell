@@ -511,7 +511,12 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
     case "protect-my-person": return t ? pick(among(["check-in", "comfort", "tell-stories", "cook"] as const), [t]) : undefined;
     case "long-con": return t ? (v.nominees.includes(t) ? pick("flip-a-vote", earsFor(t), t) : pick(among(["check-in", "comfort", "tell-stories", "game-of-cards"] as const), [t], t)) : undefined;
     // ORW-1758: with a target, a belief the holder is unsure of is tested rather than fished for (no target: the rumour test, as before)
-    case "find-out": return pick(t ? (v.unsureOn?.(t) ? "test-a-rumor" : "fish") : "test-a-rumor", byScore(pool.filter((p) => p !== t), aff), t);
+    case "find-out": {
+      // ORW-702: with a stranger or an acquaintance (not yet warm: below the ally line) who is no known rival (a threat under the rival bar), the way to find something out is to ask THEM, getting to know them (a bonding scene
+      // with the target). Asking third parties about someone is for a known rival, or when the target is not here (asleep, away): the old fish / test-a-rumor step. No dealt list: read from the holder's own view of the target.
+      if (t && pool.includes(t) && aff(t) < HOUSE_LIFE.sureLeakAllyAffinity && thr(t) < HOUSE_LIFE.sureLeakRivalThreat) return pick("tell-stories", [t]);
+      return pick(t ? (v.unsureOn?.(t) ? "test-a-rumor" : "fish") : "test-a-rumor", byScore(pool.filter((p) => p !== t), aff), t);
+    }
     case "win-power": return { kind: "study-for-comps", with: [], goalId: goal.id, goalKind: goal.kind };
     case "keep-my-secret": return undefined; // a secret is kept by what they DON'T do: it shapes speech (themes 2 and 4), not an hourly action
     case "last-alliance-standing": return v.mates.length ? pick(among(["split-roles", "check-in", "count-votes", "confirm"] as const), byScore([...v.mates].filter((m) => pool.includes(m)), aff)) : undefined;

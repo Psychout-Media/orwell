@@ -48,8 +48,9 @@ describe("ORW-702: the get-them-out step is read from the state", () => {
     expect(kinds(g, view(g, { hoh: HOLDER, unsureOn: () => true }))).toEqual(ONE("plant")); // nothing held: nothing to test
     // find-out with a target: an unsure belief about them is tested, otherwise fished for; with no target the rumour test is the step, as before
     const f = goalOf("find-out");
-    expect(kinds(f, view(f, { unsureOn: () => true }))).toEqual(ONE("test-a-rumor"));
-    expect(kinds(f, view(f, { unsureOn: () => false }))).toEqual(ONE("fish"));
+    const rival = { threat: new Map([[TARGET, 0.7]]) }; // ORW-702: a known rival is asked about through third parties (a stranger is asked directly, see findOutDirect702)
+    expect(kinds(f, view(f, { ...rival, unsureOn: () => true }))).toEqual(ONE("test-a-rumor"));
+    expect(kinds(f, view(f, { ...rival, unsureOn: () => false }))).toEqual(ONE("fish"));
     const nf = { ...f, target: undefined } as Goal;
     expect(kinds(nf, view(nf))).toEqual(ONE("test-a-rumor"));
   });
@@ -59,7 +60,7 @@ describe("ORW-702: the get-them-out step is read from the state", () => {
       expect(seen.has("fish")).toBe(false);
       expect(seen.has("test-a-rumor")).toBe(false);
     }
-    expect([...kinds(goalOf("find-out"), view(goalOf("find-out")))]).toEqual(["fish"]);
+    expect([...kinds(goalOf("find-out"), view(goalOf("find-out"), { threat: new Map([[TARGET, 0.7]]) }))]).toEqual(["fish"]);
   });
   it("a revenge goal works the feud from the state too: a wedge on a close bond, a frame on a belief held, a planted story otherwise; never a dealt list or a fishing trip", () => {
     const r = goalOf("revenge");
