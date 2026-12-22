@@ -27702,6 +27702,7 @@ export class GameSessionAdapter implements GameSession {
     const facts = this.turnFacts({ snapshotId });
     const wa = view.whereabouts;
     if (!facts || !this.house) return undefined;
+    if (!facts.room) return undefined; // ORW-1320: a player who is out of the house (evicted, at their goodbye) has no room: no world block, the prompt is built as it is without one
     const room = facts.room as Room;
     const zoned = isZonedRoom(room);
     const named = (id: string): string => this.nameOf(id as EntityId);
