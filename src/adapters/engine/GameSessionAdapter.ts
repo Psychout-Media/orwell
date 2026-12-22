@@ -2031,7 +2031,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.sendOccupancy && (moved.length > 0 || stepped.length > 0)) this.sendOccupancy = new Map([...this.sendOccupancy, ...[...moved, ...stepped.map((m) => m.id)].map((mid) => [mid, this.presence!.get(mid) as Room] as const)]) as Occupancy; // an arrival the player is shown this turn is in the room for this turn's scenes (witnessing follows what the player saw)
     this.settling = true;
     try { this.gatherForCeremony(); } finally { this.settling = false; } // the same seating `whereabouts` runs first, so the snapshot and the board are one read
-    const room = this.presence.get(me) as Room;
+    const room = this.presence.get(me); // ORW-1320: undefined when the player is out of the house (evicted): nothing below is then "the player's room"
     const mustVoice: TurnFactsView["mustVoice"] = [];
     const sides: Record<string, EntityId[]> = {};
     for (const mid of new Set([...moved, ...stepped.map((m) => m.id)])) {
@@ -2049,7 +2049,7 @@ export class GameSessionAdapter implements GameSession {
       for (const x of ids) mustVoice.push({ id: x, kind, ...(ids.length >= 3 ? { groupId: key } : {}), ...(kind === "departure" ? exitOf(x) : {}) });
     }
     // S5: production's call of someone in the shown room to the Diary Room is an exit too (nobody leaves the player's room unseen): a houseguest who was in the picture and is now away is a departure with production's cue.
-    if (this.minuteMapOn() && !this.houseEventInSession() && this.shownRoom === room) {
+    if (room !== undefined && this.minuteMapOn() && !this.houseEventInSession() && this.shownRoom === room) {
       const away = this.notInHouseNow();
       for (const x of [...this.shownHere].sort()) {
         if (!away?.has(x) || mustVoice.some((m) => m.id === x)) continue;
@@ -2064,7 +2064,7 @@ export class GameSessionAdapter implements GameSession {
       for (const x of [...this.diaryAwayPartners].sort()) {
         if (gone?.has(x)) continue; // still away
         this.diaryAwayPartners.delete(x);
-        if (this.presence.get(x) !== room || this.awakeNow()?.has(x) === false || mustVoice.some((m) => m.id === x)) continue;
+        if (room === undefined || this.presence.get(x) !== room || this.awakeNow()?.has(x) === false || mustVoice.some((m) => m.id === x)) continue;
         this.recordRoomMove(x, "diary-room", room, "show-pacing", "production", DIARY_RETURN_CUE);
         mustVoice.push({ id: x, kind: "arrival", cue: DIARY_RETURN_CUE });
       }
@@ -2084,7 +2084,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.minuteMapOn()) { const pre = this.preExitCues(); if (pre.length > 0) snap.preExit = pre; } // S5 (Q16): a scheduled call a few minutes ahead gives each partner in the room an optional cue
     this.frozen = snap;
     this.shownHere = new Set(snap.here);
-    this.shownRoom = snap.room as Room;
+    this.shownRoom = snap.room;
     this.facts = [...this.facts, snap].slice(-2);
     this.moveTally(); // ORW-1282: a day that ended since the last message is finished now, moves or not
     const view: SettleWorldView = { snapshotId: snap.snapshotId, minutes: this.worldFirstMinutes, deferredApplied: moved.length, ...(this.closedMoveDay ? { moveDay: structuredClone(this.closedMoveDay) } : {}) };
@@ -2184,7 +2184,7 @@ export class GameSessionAdapter implements GameSession {
   /** The picture of the house as of now, ids and public words only. */
   private buildSnapshot(messageId: string, mustVoice: TurnFactsView["mustVoice"]): TurnFactsView {
     const me = this.house!.player.id;
-    const room = this.presence!.get(me) as Room;
+    const room = this.presence!.get(me);
     const away = this.notInHouseNow(); // the same "not in the house" read `whereabouts` uses (un-arrived during the entrances, away in the diary room)
     const awakeSet = this.awakeNow();
     const present = this.presenceActive().filter((x) => x !== me && !away?.has(x)).sort();
@@ -27703,7 +27703,7 @@ export class GameSessionAdapter implements GameSession {
     const wa = view.whereabouts;
     if (!facts || !this.house) return undefined;
     if (!facts.room) return undefined; // ORW-1320: a player who is out of the house (evicted, at their goodbye) has no room: no world block, the prompt is built as it is without one
-    const room = facts.room as Room;
+    const room = facts.room;
     const zoned = isZonedRoom(room);
     const named = (id: string): string => this.nameOf(id as EntityId);
     const inViewIds = new Set<string>((wa?.nearby ?? []).flatMap((n) => n.present.map((p) => p.id as string)));

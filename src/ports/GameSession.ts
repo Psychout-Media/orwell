@@ -2544,7 +2544,8 @@ export type RecordHeldAssuranceResult = { accepted: boolean; reason?: "off" | "n
 
 export type TurnFactsView = {
   snapshotId: string;
-  room: string;
+  /** The player's room; ABSENT when the player is out of the house (evicted: no room to name). A reader must skip what depends on a room, never invent one. */
+  room: Room | undefined;
   here: EntityId[];
   awake: EntityId[];
   asleep: EntityId[];
