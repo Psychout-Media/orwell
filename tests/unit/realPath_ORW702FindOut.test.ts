@@ -6,7 +6,7 @@ import { playedGame } from "../support/playedGame";
  * small share of the house-life scenes of weeks 1-3, and the asking-directly scene (a bonding scene with the target) takes its place. Roles only.
  */
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const SEEDS = (process.env.RP702F_SEEDS ?? "1,2,3").split(",").map(Number);
+const SEEDS = (process.env.RP702F_SEEDS ?? "1,2,3,4,5,6,7,8").split(",").map(Number);
 
 describe("ORW-702 - find-out asks the stranger first (played)", () => {
   it("in weeks 1-3 asking third parties (fish) is a small share of the scenes", () => {
@@ -27,6 +27,6 @@ describe("ORW-702 - find-out asks the stranger first (played)", () => {
     }
     expect(n, "scenes were played").toBeGreaterThan(300);
     const f = (100 * fish) / n;
-    expect(f, `fish share ${f.toFixed(1)}% (${fish} of ${n})`).toBeLessThanOrEqual(4.4); // this played house reads 3.8% with the rule and 5.0% without it (the nightly player reads about 10% before)
+    expect(f, `fish share ${f.toFixed(1)}% (${fish} of ${n})`).toBeLessThanOrEqual(4.1); // eight pooled played seeds (about 7,300 scenes) read 3.4% with the rule and 4.7% without it; the bound sits between them
   }, 1_200_000);
 });
