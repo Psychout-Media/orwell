@@ -29,23 +29,32 @@ const occupants = (sess: any): string[] => { const me = sess.house.player.id; co
 describe("plan walks while the picture is frozen", () => {
   it("never change who is in the player's room between two settles; they wait as plan-walk moves and the next settle voices them", async () => {
     if (!MINUTE_MAP) return; // the old per-tick re-seat (a test-only mode) moves the player-facing map in the tick's own weighted pass; the shipped setting is the minute map
-    let waited = 0, applied = 0;
+    let waited = 0, applied = 0, checked = 0, exact = 0;
     for (const seed of [32, 35, 37, 41]) {
       const { mcp, sess } = await start(seed, `pw-${seed}`);
       await mcp.callTool("noteMessage", { messageId: "warm" });
       calm(sess); sess.live.playedGame = true;
       for (let i = 1; i <= 40; i++) {
         const board = occupants(sess);
+        const queuedBefore = new Set(sess.deferredRoomMoves);
         await mcp.callTool("noteMessage", open(`m${i}`)); // the opted-in message's own tick runs here, behind the previous picture
         const plan = sess.deferredRoomMoves.filter((d: any) => d.cause.source === "plan-walk");
         waited += plan.length;
-        for (const d of plan) { expect(d.cause.category).toBeTruthy(); if (String(d.queuedAt).endsWith(`:m${i}`)) expect(sess.presenceBase.get(d.id), "the society's base map has the walk at once (a walk queued by an earlier message may since have been moved on by the society, ORW-702)").toBe(d.to); }
+        for (const d of plan) expect(d.cause.category).toBeTruthy();
+        // The walks THIS message queued: the society's base map took the walk at once, or (ORW-702: a later society re-seat of the same houseguest in the same tick) has moved them on since; it never still shows them where the walk started.
+        for (const d of plan.filter((x: any) => !queuedBefore.has(x))) {
+          const base = sess.presenceBase.get(d.id);
+          checked++; if (base === d.to) exact++;
+          expect(base === d.to || base !== d.from, "the society's base map has the walk at once (or the society has moved them on since)").toBe(true);
+        }
         for (let k = 0; k < 3; k++) sess.presenceTick(); // more ticks behind the frozen picture
         if (i > 1) expect(occupants(sess), `seed ${seed} message ${i}: the player's room changed behind the picture`).toEqual(board); // nothing is frozen before the first settle
         const v = sess.settleWorld(open(`m${i}`));
         applied += v.deferredApplied;
       }
     }
+    expect(checked, "walks queued by a message were checked").toBeGreaterThan(0);
+    expect(exact, "most walks are in the base map exactly").toBeGreaterThan(checked / 2);
     expect(waited, "the generator really held planned walks").toBeGreaterThan(0);
     expect(applied).toBeGreaterThan(0);
   });
