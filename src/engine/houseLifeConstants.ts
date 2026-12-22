@@ -63,6 +63,14 @@ export const HOUSE_LIFE = {
   } as Readonly<Record<Archetype, number>>,
   /** ORW-324: chance a free hour with company turns to gossip about someone not in the room (the house's ordinary talk). */
   gossipChance: 0.58,
+  /** ORW-1784: the per-free-hour chance that a houseguest of average leakiness (0.3) who is SURE of something passes it on when it pays them (a gift to an ally, or damage to a rival). Scaled by their style's leakiness (a gossip about 2x, a vault-type about a third). The one pacing tunable. */
+  sureLeakChance: 0.03,
+  /** ORW-1784: the leakiness the sure-leak chance is measured against (the unremarkable style). */
+  sureLeakRefLeakiness: 0.3,
+  /** ORW-1784: an ally for a gift: affinity at least this (or in their alliance). */
+  sureLeakAllyAffinity: 0.55,
+  /** ORW-1784: a rival for damage: threat at least this (or affinity under the friction line). */
+  sureLeakRivalThreat: 0.5,
   /** Chance a light free hour with company is a prank. */
   prankChance: 0.15,
   /** Scheming speech (a long con, a frame, a plant) is false this much more often than the holder's normal candor. */
