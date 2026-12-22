@@ -1193,6 +1193,9 @@ function napSpanWords(hours: number): string {
 /** ORW-1076: how warm the HOH's own read of the player (trust and affinity, averaged) must be to open the door to an uninvited knock. An ordinary stranger-neutral read clears it; a soured one does not. */
 const HOH_DOOR_WELCOME = 0.4;
 
+/** ORW-1788: the longest a left player's wait for the next event may run: a whole day, since they have no bedtime to stop it (a player in the house keeps HANGOUT.maxUntilEventMinutes). */
+const LEFT_PLAYER_UNTIL_EVENT_MINUTES = 24 * 60;
+
 export class GameSessionAdapter implements GameSession {
   private house: GameHouse | null = null;
   /**
@@ -23374,7 +23377,10 @@ export class GameSessionAdapter implements GameSession {
     const refuse = (reason: NonNullable<HangOutView["reason"]>): HangOutView => ({ ok: false, reason, beats: 0, minutes: 0, beatSeq: this.beatSeq });
     if (!this.hangOutEnabled) return refuse("disabled");
     if (!this.house || !this.live) return refuse("no-game");
-    if (this.live.finished || playerHasLeft(this.live, PLAYER)) return refuse("no-game");
+    if (this.live.finished) return refuse("no-game");
+    // ORW-1788: a player who has LEFT the house (evicted: a juror, or a spectator watching the season) waits the same way: the lever runs the clock to the next scheduled event. They have no room, no bedtime and no
+    // houseguest who approaches them, so every stop below that belongs to a player in the house is off for them; only the event coming due (or the span's own bound) ends the wait.
+    const left = playerHasLeft(this.live, PLAYER);
     if (!this.perConversationClockLive()) return refuse("clock-off");
     if (this.live.pending) return refuse("pending-decision");
     if (!this.scheduleGateBypass && this.live.playedGame === true && this.live.premiereEntrance?.stage === "toast") return refuse("clock-off"); // ORW-1557: the champagne circle is under way; no time is skipped past it
@@ -23412,10 +23418,10 @@ export class GameSessionAdapter implements GameSession {
       if ((req.untilEvent === true || bareNext) && statedMinutes === null) { // a player-stated length, band or clock time keeps its own (3 h) bound
         const hrs = hoursUntilDue(live);
         // ORW-1584: when the next scheduled thing is TOMORROW, waiting for a call does not run the rest of the day to bedtime (the player owns their bedtime): it is the ordinary hang-out.
-        if (hrs !== null && hrs > 1e-6 && (bareNext || !dueTomorrow(live))) {
-          const m = Math.min(hrs * 60 + 2, HANGOUT.maxUntilEventMinutes); // two minutes of slack: every beat is clamped to the event, so the wait ends ON it, never a float remainder short of it
+        if (hrs !== null && hrs > 1e-6 && (bareNext || left || !dueTomorrow(live))) { // ORW-1788: a left player has no bedtime to protect, so tomorrow's event is what they wait for
+          const m = Math.min(hrs * 60 + 2, left ? LEFT_PLAYER_UNTIL_EVENT_MINUTES : HANGOUT.maxUntilEventMinutes); // two minutes of slack: every beat is clamped to the event, so the wait ends ON it, never a float remainder short of it
           statedMinutes = statedMinutes === null ? m : Math.min(statedMinutes, m);
-          untilEventCap = HANGOUT.maxUntilEventMinutes;
+          untilEventCap = left ? LEFT_PLAYER_UNTIL_EVENT_MINUTES : HANGOUT.maxUntilEventMinutes;
         }
       }
       // ORW-1557: during the premiere's entrances the next thing that happens is the next arrival, so no wait runs past it (without this, "until everyone is in" ran to tomorrow's competition).
@@ -23442,14 +23448,15 @@ export class GameSessionAdapter implements GameSession {
         hoursUntilEvent: () => hoursUntilDue(live), // exact hours: the minute-rounded value could overshoot the event by up to a minute
         eventDue: () => milestoneDueOf(live),
         // PO: the night block (20-24) is prime social time and late night is the sleep-debt mechanic - stop at midnight, or sooner once the house has thinned to the player plus at most one person awake.
-        bedtime: () => hangOutBedtime(live.nightDepth ?? WAKE_HOUR, awakeNpcs().length, CLOCK.phaseStartsHour.night, CLOCK.midnightHour),
+        bedtime: () => !left && hangOutBedtime(live.nightDepth ?? WAKE_HOUR, awakeNpcs().length, CLOCK.phaseStartsHour.night, CLOCK.midnightHour),
         pulled: (r) => {
-          if (statedWait || !started || live.hangOutPulledDay === day) return null;
+          if (left || statedWait || !started || live.hangOutPulledDay === day) return null;
           if (r.next() >= HANGOUT_PULL_P) return null;
           live.hangOutPulledDay = day;
           return { by: r.next() < 0.5 ? "diary-room" : "production" };
         },
         approach: (r) => {
+          if (left) return null; // ORW-1788: nobody comes over to a player who is not in the house
           if (this.desireClockEnabled) {
             // A8: the NPC whose own desire clock has crossed its threshold approaches (no flat roll); recorded for the hours-based cooldown.
             const hit = approachOpen && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) ? this.desireApproach(awakeNpcs()) : null; // ORW-1319: a wait never raises a second approach on a player turn that already had one
@@ -23475,6 +23482,7 @@ export class GameSessionAdapter implements GameSession {
           return top ? { npc: this.nameOf(top.npc) } : null;
         },
         observed: (r) => {
+          if (left) return null; // ORW-1788: a left player sees nothing in the house
           if (bareNext && this.presence && !this.houseEventInSession()) { // a gathered house: nobody walks in, and a tick would move the player
             this.presenceTick(); // the house moves while the time passes, so somebody can actually walk in
             const awakeNow = new Set(awakeNpcs());
@@ -23525,7 +23533,7 @@ export class GameSessionAdapter implements GameSession {
       this.hangOutSkipStepAt = hour;
       this.hangOutPendingHours = result.minutes / 60;
       const walkedIn = this.releaseProductionDue().map((e) => e.detail as { arriver?: { id: EntityId; name: string }; playerEntrance?: boolean } | undefined) // ORW-1524: a wait spends game minutes, so whoever fell due in them walks in
-        .flatMap((d) => (d?.arriver && !d.playerEntrance && this.presence?.get(d.arriver.id) === this.presence?.get(PLAYER) ? [d.arriver.name] : [])); // only someone placed in the player's room "comes into the room"
+        .flatMap((d) => (d?.arriver && !d.playerEntrance && !left && this.presence?.get(d.arriver.id) === this.presence?.get(PLAYER) ? [d.arriver.name] : [])); // only someone placed in the player's room "comes into the room"
       if (walkedIn.length) { result.stopReason = "observed"; result.detail = { kind: "someone-entered", who: walkedIn }; } // ORW-1557: that arrival IS the stop; never "nobody came over"
       const stopLine = hangOutStopLine(result);
       // ORW-22: the stops that had no witnessed record (approach / pulled / bedtime) get one - public and content-free, so the player-visible record shows EVERY stop (observed records itself in its probe; event-due is the ceremony's own record).

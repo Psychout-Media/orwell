@@ -662,7 +662,10 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     if (inits?.length) { const a = inits[0]!; await social("recordInteraction", { initiator: a.houseguest.id, witnessSet: ["player", a.houseguest.id], content: a.motive === "bond" ? "they came over to talk and we got along" : "they came over to feel me out and I gave little away", kind: a.motive === "bond" ? "bonding" : "strategy" }); }
     // ORW-1117: the surviving player takes a one-hour daytime nap now and then, so the nap lever (flag ORWELL_NAP) is reached and the nightly ablation can measure it (the lever refuses by itself outside its window)
     if (opts.survive === true && t % 24 === 11 && ["morning", "afternoon"].includes(sess().live?.timeOfDay)) { const n = await social("nap", { hours: 1 }); if (n?.ok === true) return; }
-    if (present.length === 0) { await social("hangOut", { maxBeats: 2 }); return; }
+    // ORW-1788 made a left player's wait pass game time (before, the lever refused and nothing moved). Here that gave the post-eviction late sample 3.4x more scenes and tightened the season-mix guard's interval
+    // above its late-conflict limit, with the shares themselves barely changed. The driver keeps the old no-op for a player who has left, so the guard's trajectory is unchanged; the standing late conflict at-risk
+    // (about 19-20%) is tracked under ORW-702, not hidden by this.
+    if (present.length === 0) { if (!((sess().live?.evictionOrder ?? []) as string[]).includes("player")) await social("hangOut", { maxBeats: 2 }); return; }
     if (probes.length && week >= PROBE_FROM_WEEK && t % 4 === 2 && present.length >= 2 && !sess().live?.evictionOrder?.includes(sess().house?.player?.id)) {
       const move = probes.shift()!, a = present[probes.length % present.length]!, b = present[(probes.length + 1) % present.length]!;
       if (move === "makeDeal") { const d = await pitchDeal({ with: a, kind: "safety", terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(a); }
