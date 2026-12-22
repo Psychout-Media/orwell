@@ -158,20 +158,24 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
 
   it("a line they meant to say is kept through the wait, including when the entrance has to queue", async () => {
     // the case needs a plan that carries a spoken line to the player (a cook or a comfort carries none), and the engine's own rule for which kinds speak
-    const { at: r } = await firstSeedWhere((seed) => reachHeld(seed, (x) => !!speechActionOf(x.d.plan.kind)), scan("a visitor is held back whose plan is a spoken line to the player", [67]));
-    const goalId = r.d.plan.goalId!;
-    expectHeldOutside(r, goalId);
-    // read the line as the held approach is raised, which is when they land (the planner may set the same goal with its own line while they are still on the way)
-    let raisedAs: unknown;
-    const raise = r.s.raiseDeferredApproach.bind(r.s); // observed, not changed
-    r.s.raiseDeferredApproach = (id: string): void => {
-      const held = id === r.d.visitor && r.s.live.talkHold?.deferredApproach?.[id];
-      raise(id);
-      if (held) raisedAs = structuredClone(r.s.live.goalApproaches?.[id]);
-    };
-    for (let i = 0; i < 12 && raisedAs === undefined; i++) await r.msg();
-    expect(raisedAs).toMatchObject({ goalId, say: { kind: r.d.plan.kind, truthful: r.d.plan.truthful } });
-    await waitForEntrance(r);
+    // ORW-1786: the claim is about a visitor whose line is raised AND who comes in; a seed where the talk ends first (held, then never arrives) is a different case, so the wait is played inside the scan and such a seed does not qualify (as the court case below does)
+    const { at: r } = await firstSeedWhere((seed) => reachHeld(seed, async (x) => {
+      if (!speechActionOf(x.d.plan.kind)) return false;
+      const goalId = x.d.plan.goalId!;
+      expectHeldOutside(x, goalId);
+      // read the line as the held approach is raised, which is when they land (the planner may set the same goal with its own line while they are still on the way)
+      let raisedAs: unknown;
+      const raise = x.s.raiseDeferredApproach.bind(x.s); // observed, not changed
+      x.s.raiseDeferredApproach = (id: string): void => {
+        const held = id === x.d.visitor && x.s.live.talkHold?.deferredApproach?.[id];
+        raise(id);
+        if (held) raisedAs = structuredClone(x.s.live.goalApproaches?.[id]);
+      };
+      for (let i = 0; i < 12 && raisedAs === undefined; i++) await x.msg();
+      expect(raisedAs).toMatchObject({ goalId, say: { kind: x.d.plan.kind, truthful: x.d.plan.truthful } });
+      await waitForEntrance(x);
+      return x.inPlayersRoom(x.d.visitor);
+    }), scan("a visitor is held back whose plan is a spoken line to the player, kept through the wait, and who then comes in", [67]));
     expect(r.inPlayersRoom(r.d.visitor), `they came in ${entranceState(r)}`).toBe(true);
     expect(r.s.live.goalApproaches?.[r.d.visitor]?.say).toBeDefined();
   }, 900_000);
