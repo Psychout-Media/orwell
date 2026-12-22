@@ -23,10 +23,15 @@ trap cleanup EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
 git -C "$RIG_HOME/orwell" fetch -q origin main; SHA=$(git -C "$RIG_HOME/orwell" rev-parse --short=8 origin/main)
 "$KIT/stage2.sh" > "$STATE/stage$RIG_SUFFIX.log" 2>&1 || { echo "L3 COULD-NOT-RUN $SHA stage failed"; exit 2; }
 RUN=$(cat $RIG_RUN_PTR)
+export L3_SETTINGS_START="$RUN/gate-settings-start.json"
 # the dev season runs on the dev defaults: shadow extractors and the shadowed judge on, images off (a non-production data dir turns the shadows on by itself)
 python3 - "$WT/frontend/data/settings.json" <<'P' || { echo "L3 COULD-NOT-RUN $SHA could not switch images off"; exit 2; }
-import json, sys
-f = sys.argv[1]; d = json.load(open(f)); d["image_gen_enabled"] = False; json.dump(d, open(f, "w"))
+import json, os, sys
+f = sys.argv[1]; d = json.load(open(f)); d["image_gen_enabled"] = False
+d.update(json.loads(os.environ.get("L3_SETTINGS") or "{}"))  # gate_runs.py (ORW-1248): non-secret dev dials only, e.g. overseer_mode shadow
+json.dump(d, open(f, "w"))
+if os.environ.get("L3_SETTINGS_START"):  # gate_runs.py: the dials as written, kept in the run dir for the start-of-season read (no secrets: two keys)
+    json.dump({k: d.get(k) for k in ("overseer_mode", "game_shadow_extractors")}, open(os.environ["L3_SETTINGS_START"], "w"))
 P
 export TMPDIR=${TMPDIR:-$RIG_HOME/.cache/a9chrome-tmp}; mkdir -p "$TMPDIR"
 "$RIG_HOME/orwell/frontend/.venv/bin/python3" "$HERE/live_week.py" --season ${L3_EVICTION_LEG:+--eviction-leg} --fe "$RIG_BASE" --engine "$RIG_ENGINE_URL" --run-dir "$RUN" > "$RUN/live_season.out" 2>&1 & PY=$!
