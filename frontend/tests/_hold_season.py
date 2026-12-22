@@ -13,7 +13,7 @@ Env: HOLD_SEED (the season), HOLD_MAX_MSGS (cap on player messages), HOLD_OUT_DI
 """
 from __future__ import annotations
 
-import glob
+import json
 import os
 import random
 import shutil
@@ -46,64 +46,69 @@ def test_one_season(_stack):  # collected only when named by path
     sid = _session(_stack, f"hold-{seed}")
     t0 = time.time()
     _start_day(_stack, sid, quick=False)
-    n, ff, talk_left, waits, stats = 0, 0, _draw(rng), 0, {}
-    seen_sig = None
-    evening_left = None
+    n, waits, talk_left = 0, 0, _draw(rng)
+    seen_sig, evening_left, pend_sig, pend_run = None, None, None, 0
     prog = open(os.path.join(outdir, f"progress-{seed}.txt"), "w")
-    while n < cap:
-        s, st = _schedule(_stack)
-        if st.get("finished"):
-            break
-        if (st.get("player") or {}).get("status") not in (None, "active"):
-            break  # the player has left the house: the in-house weeks are done (the spectator regime is not measured)
-        pend = st.get("pending")
-        if pend:
-            _decide(_stack, pend)
-            continue
-        if st.get("timeOfDay") in ("night", "late-night"):
-            _engine(_stack, "turnIn")
-            _send(_stack, sid, f"Good morning {n}.", f"h-wake-{n}")
-            n += 1
-            continue
-        sig = (st.get("week"), str(st.get("phase")).lower())
-        if sig != seen_sig:
-            seen_sig, talk_left = sig, _draw(rng)  # one talk budget per held phase (the real sample's unit), spent before the waits
-        if isinstance(s, dict) and not s.get("due"):
-            if talk_left > 0:
-                talk_left -= 1
-                _send(_stack, sid, f"Plain chat line {n}.", f"h-{n}")
+    try:
+        while n < cap:
+            s, st = _schedule(_stack)
+            if st.get("finished"):
+                break
+            if (st.get("player") or {}).get("status") not in (None, "active"):
+                break  # the player has left the house: the in-house weeks are done (the spectator regime is not measured)
+            pend = st.get("pending")
+            if pend:
+                psig = json.dumps(pend, sort_keys=True, default=str)
+                pend_run = pend_run + 1 if psig == pend_sig else 1
+                pend_sig = psig
+                assert pend_run <= 50, f"a pending card was answered {pend_run} times and is still open: {str(pend.get('kind'))}"  # an unresolved card must fail the run, not spin it
+                _decide(_stack, pend)
+                continue
+            pend_sig, pend_run = None, 0
+            if st.get("timeOfDay") in ("night", "late-night"):
+                evening_left = None
+                _engine(_stack, "turnIn")
+                _send(_stack, sid, f"Good morning {n}.", f"h-wake-{n}")
                 n += 1
-            elif st.get("timeOfDay") in ("evening", "night", "late-night"):
-                # the real-sample evening: a few messages, then ONE wait (no still-up messages through the night); the engine passes the night, the first line of the morning is the wake
-                if evening_left is None:
-                    evening_left = rng.randint(3, 6)
-                if evening_left > 0:
-                    evening_left -= 1
+                continue
+            sig = (st.get("week"), str(st.get("phase")).lower())
+            if sig != seen_sig:
+                seen_sig, talk_left, evening_left = sig, _draw(rng), None  # one talk budget per held phase (the real sample's unit), spent before the waits
+            if isinstance(s, dict) and not s.get("due"):
+                if talk_left > 0:
+                    talk_left -= 1
                     _send(_stack, sid, f"Plain chat line {n}.", f"h-{n}")
                     n += 1
+                elif st.get("timeOfDay") in ("evening", "night", "late-night"):
+                    # the real-sample evening: a few messages, then ONE wait (no still-up messages through the night); the engine passes the night, the first line of the morning is the wake
+                    if evening_left is None:
+                        evening_left = rng.randint(3, 6)
+                    if evening_left > 0:
+                        evening_left -= 1
+                        _send(_stack, sid, f"Plain chat line {n}.", f"h-{n}")
+                        n += 1
+                    else:
+                        evening_left = None
+                        _send(_stack, sid, "I'll wait around for the ceremony.", f"h-w-{n}")
+                        n += 1
+                        waits += 1
+                        r = _engine(_stack, "turnIn")
+                        if not (isinstance(r, dict) and r.get("held")):
+                            _send(_stack, sid, f"Good morning {n}.", f"h-wake-{n}")
+                            n += 1
                 else:
-                    evening_left = None
-                    _send(_stack, sid, "I'll wait around for the ceremony.", f"h-w-{n}")
+                    kind = "competition" if "competition" in str(s.get("next") or "") else "ceremony"
+                    _send(_stack, sid, f"I'll wait around for the {kind}.", f"h-w-{n}")
                     n += 1
                     waits += 1
-                    r = _engine(_stack, "turnIn")
-                    if not (isinstance(r, dict) and r.get("held")):
-                        _send(_stack, sid, f"Good morning {n}.", f"h-wake-{n}")
-                        n += 1
-            else:
-                kind = "competition" if "competition" in str(s.get("next") or "") else "ceremony"
-                _send(_stack, sid, f"I'll wait around for the {kind}.", f"h-w-{n}")
-                n += 1
-                waits += 1
-            continue
-        # due (or no schedule): one line lets production call it
-        _send(_stack, sid, f"Ready {n}.", f"h-due-{n}")
-        n += 1
-        if n % 25 == 0:
-            prog.write(f"{n} msgs, {waits} waits, week {st.get('week')} phase {st.get('phase')}, {int(time.time()-t0)}s\n"); prog.flush()
-    prog.write(f"END {n} msgs, {waits} waits, finished={bool(_schedule(_stack)[1].get('finished'))}, {int(time.time()-t0)}s\n"); prog.close()
-    shutil.copy(_stack["fe_log"], os.path.join(outdir, f"fe-{seed}.log"))
-    dbs = sorted(glob.glob("/tmp/orwell-m03-fe-*/app.db"), key=os.path.getmtime)
-    if dbs:
+                continue
+            # due (or no schedule): one line lets production call it
+            _send(_stack, sid, f"Ready {n}.", f"h-due-{n}")
+            n += 1
+            if n % 25 == 0:
+                prog.write(f"{n} msgs, {waits} waits, week {st.get('week')} phase {st.get('phase')}, {int(time.time()-t0)}s\n"); prog.flush()
+    finally:  # written even when the run dies, so the report can still read what was played
+        prog.write(f"END {n} msgs, {waits} waits, finished={bool(_schedule(_stack)[1].get('finished'))}, {int(time.time()-t0)}s\n"); prog.close()
+        shutil.copy(_stack["fe_log"], os.path.join(outdir, f"fe-{seed}.log"))
         import sqlite3  # the live db is WAL: a file copy would miss the uncheckpointed rows, the backup API reads them
-        src = sqlite3.connect(f"file:{dbs[-1]}?mode=ro", uri=True); dst = sqlite3.connect(os.path.join(outdir, f"app-{seed}.db")); src.backup(dst); dst.close(); src.close()
+        src = sqlite3.connect(f"file:{_stack['fe_db']}?mode=ro", uri=True); dst = sqlite3.connect(os.path.join(outdir, f"app-{seed}.db")); src.backup(dst); dst.close(); src.close()
