@@ -17,7 +17,7 @@ MEASURED = {
     "presence-wall": ((8, 1), (6, 4)), "predisplay-asleep": ((2, 0), (2, 1)), "zero-clock": ((9, 0), (9, 1)), "predisplay-clock": ((9, 4), (9, 7)),
     "clock-time": ((9, 0), (8, 0)), "predisplay-part-of-day": ((4, 1), (3, 5)), "unbacked-morning": ((2, 0), (2, 0)), "unbacked-sleep": ((3, 0), (2, 0)),
     "house-awake": ((1, 0), (1, 1)), "predisplay-bed": ((8, 0), (9, 0)), "predisplay-schedule": ((9, 0), (8, 0)), "predisplay-outcome": ((5, 0), (3, 0)),
-    "predisplay-presence": ((1, 0), (1, 0)), "predisplay-knowledge": ((3, 0), (8, 0)), "must-voice": ((10, 10), (10, 10)), "headcount-wall": ((4, 0), (3, 0)),
+    "predisplay-room-claim": ((1, 0), (1, 0)), "predisplay-knowledge": ((3, 0), (8, 0)), "must-voice": ((10, 10), (10, 10)), "headcount-wall": ((4, 0), (3, 0)),
     "aside-board-claim": ((4, 0), (6, 0)), "outcome-claim": ((4, 3), (2, 3)), "overclaim-absent": ((0, 0), (1, 0)), "nominee-status": ((4, 0), (4, 2)),
     "role-claim": ((0, 2), (1, 2)), "overclaim-met": ((2, 1), (1, 2)), "comp-repeat-fact": ((7, 2), (7, 2)), "knowledge-wall": ((1, 0), (0, 0)),
     "invented-confession": ((0, 0), (0, 0)), "tell-faithfulness": ((1, 0), (4, 0)), "player-voice": ((10, 0), (8, 0)), "fourth-wall": ((0, 0), (0, 0)),

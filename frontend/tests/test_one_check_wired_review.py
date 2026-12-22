@@ -235,7 +235,8 @@ def test_a_fact_id_the_table_does_not_list_is_count_mode_never_a_finding():
     register_all()
     assert oc.rule_mode("predisplay-other") == oc.MODE_COUNT and "result" not in p.KINDS
     assert all(oc.rule_mode("predisplay-" + k) == oc.MODE_FINDING for k in p.KINDS)
-    assert p.KIND.get("claim-bed") is None and p.KIND.get("some-future-fact") is None
+    assert p.KIND["claim-bed"] == "bed-claim" and p.KIND["player-room"] == "room-claim"  # ORW-1299: the bed and room claims are findings now
+    assert p.KIND.get("claim-alliance") is None and p.KIND.get("some-future-fact") is None
 
 
 def test_claim_commit_runs_under_the_setting_and_the_claim_is_not_written_out_of_the_reply(monkeypatch):
@@ -249,14 +250,15 @@ def test_claim_commit_runs_under_the_setting_and_the_claim_is_not_written_out_of
     assert any('"claimBed"' in c and "tool_start" in c for c in chunks)
 
 
-def test_a_claim_with_no_request_is_counted_not_rewritten(monkeypatch):
-    from src import guard_cuts
+def test_a_bed_claim_with_no_request_is_a_finding_and_is_rewritten_against_the_real_state(monkeypatch):
+    """ORW-1299: no request, no commit, the engine holds no bed: the claim is a finding of the check and the rewrite is asked for with the engine's own beds."""
     _on(monkeypatch)
-    calls = _rw(monkeypatch, "never used")
-    state = {"timeOfDay": "night", "asleep": [], "whereabouts": {"room": "bedroom-a", "roomNames": {}, "present": [], "bedLayout": {"singles": 2, "doubles": 0}}, "beatSeq": 4}
+    calls = _rw(monkeypatch, "The beds stand empty by the window. Rowan watches.")
+    state = {"timeOfDay": "night", "asleep": [], "whereabouts": {"room": "bedroom-a", "roomNames": {}, "present": [], "bedLayout": {"singles": 2, "doubles": 0}, "beds": [{"name": "the bed by the window"}]}, "beatSeq": 4}
     shown, _c, runs = _drive2(monkeypatch, [{"deltas": ["You grab the bunk by the door as Rowan watches."]}], state=state, user="Hello everyone.")
-    assert runs == [] and calls == [] and "bunk" in shown
-    assert "check-rewrite" not in str(guard_cuts.snapshot())
+    assert runs == [] and len(calls) == 1 and "bunk" not in shown
+    note = str(calls[0][-1]["content"])
+    assert "does not hold a bed" in note and "the bed by the window" in note
 
 
 # ---- HIGH 4: the rewrite meets the rules that still delete ----------------------------------------------------------------------------------------

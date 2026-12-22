@@ -41,7 +41,7 @@ FAMILY_RULES = {
     "presence": ("presence-wall",), "asleep": ("predisplay-asleep",), "clock_narration": ("zero-clock", "predisplay-clock"), "wrong_time_stated": ("clock-time",),
     "part_of_day": ("predisplay-part-of-day",), "night_passes": ("predisplay-part-of-day",), "morning_claim": ("unbacked-morning",), "player_asleep": ("unbacked-sleep",),
     "house_awake": ("house-awake",), "bed_word": ("predisplay-bed",), "schedule": ("predisplay-schedule",), "event_room": ("predisplay-schedule",), "veto_result": ("predisplay-outcome",),
-    "evictee": ("predisplay-outcome",), "player_room": ("predisplay-presence",), "deal": ("predisplay-knowledge",), "meeting_answer": ("predisplay-knowledge",), "must_voice": ("must-voice",),
+    "evictee": ("predisplay-outcome",), "player_room": ("predisplay-room-claim",), "deal": ("predisplay-knowledge",), "meeting_answer": ("predisplay-knowledge",), "must_voice": ("must-voice",),
     "headcount": ("headcount-wall",), "aside_board": ("aside-board-claim",), "outcome": ("outcome-claim", "overclaim-absent"), "nominee_status": ("nominee-status",),
     "role_title": ("role-claim",), "met_everyone": ("overclaim-met",), "comp_repeat": ("comp-repeat-fact",), "secret": ("knowledge-wall",), "confession": ("invented-confession",),
     "mood_contradiction": ("tell-faithfulness",), "player_voice": ("player-voice",), "fourth_wall": ("fourth-wall",), "refusal": ("refusal",), "broken_paragraph": ("seam",),
