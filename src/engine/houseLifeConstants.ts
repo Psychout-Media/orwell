@@ -3,6 +3,7 @@
  */
 import type { Archetype } from "./characterFactory";
 import type { TimeOfDay } from "./timeOfDay";
+import { RELATIONSHIP_CONSTANTS } from "./relationshipConstants";
 
 /** A houseguest's everyday habits (kept here so houseLife.ts and this table share it without an import cycle). */
 export type Habit = "early-riser" | "night-owl" | "gym-rat" | "house-cook" | "neat-freak" | "napper" | "devout" | "camera-talker" | "storyteller" | "card-shark" | "sun-seeker";
@@ -54,8 +55,12 @@ export const HOUSE_LIFE = {
   bedPartnerPull: 0.6,
   /** Base chance a free hour with someone they don't warm to turns into a chore fight (scaled by dislike, temper and mood; ORW-324). */
   frictionChance: 0.33,
-  /** ORW-324: affinity below this counts as dislike for friction (was 0.3: friction only between enemies made the house 99% friendly). */
-  frictionAffinity: 0.45,
+  /** ORW-324: affinity below this counts as dislike for friction (was 0.3: friction only between enemies made the house 99% friendly).
+   *  ORW-702: the line is the STRANGER baseline (a pair who have not yet bonded or clashed sit exactly on it), not 0.45 above it: every stranger pair started in 'dislike', so a fifteen-stranger house opened with chore fights and grudges
+   *  (conflict 12% against a 4-9 band; the grudges seeded revenge goals: 18% of early scenes). Only someone who has fallen BELOW the baseline is disliked. Also the line below which they will not gossip with a partner (a stranger is not a confidant). */
+  frictionAffinity: RELATIONSHIP_CONSTANTS.baseline.affinity,
+  /** ORW-702: the scale a point below the friction line is worth for dislike and soreness. It stays what it was when the line was 0.45 (the divisor was the line), so moving the line to the baseline moves WHO is disliked, not how steeply dislike grows below it. */
+  frictionScale: 0.45,
   /** ORW-324: how quick each archetype is to direct friction (confronting a target, a chore fight). */
   temper: {
     hothead: 0.75, wildcard: 0.6, villain: 0.5, "comp-beast": 0.45, mastermind: 0.25, analyst: 0.2, flirt: 0.3, floater: 0.15,

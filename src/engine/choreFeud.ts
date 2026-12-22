@@ -1,6 +1,5 @@
 import { cleanRoutineWords, type Routine } from "./routines";
 import { RELATIONSHIP_CONSTANTS, type EdgeSignals } from "./relationshipConstants";
-import { HOUSE_LIFE } from "./houseLifeConstants";
 
 /** ORW-48: what a pair's chore quarrel is about, and when it boils over. Pure data and keyed picks: no rng stream, no I/O, no Vault. */
 export const CHORE_FEUD = {
@@ -11,10 +10,12 @@ export const CHORE_FEUD = {
   /** ORW-1611: the spark a pair's boiling-over hands the 0091 trigger check, for each of the two (a betrayal scene is 1, a conflict scene 0.8). */
   blowUpSpark: 1,
   /**
-   * ORW-1611 slice 2: the feud's step is read, not stored: the clashes on the subject plus the pair's own reads of each other. A read is sore below the house-life friction line
-   * (`HOUSE_LIFE.frictionAffinity`) and threatened above the threat a houseguest starts with; `readWeight` is how many clashes a full point of that is worth; the heat is held between
+   * ORW-1611 slice 2: the feud's step is read, not stored: the clashes on the subject plus the pair's own reads of each other. A read is sore below the sore line
+   * (`soreLine`) and threatened above the threat a houseguest starts with; `readWeight` is how many clashes a full point of that is worth; the heat is held between
    * `heatFloor` and `heatCeiling`. The blow-up still never comes before the third clash (`feudBoilsOver`); a pair whose reads recovered can stay under it for good.
    */
+  /** ORW-702: the affinity a read is sore BELOW, for the feud's heat: it stays 0.45 (the old house-life friction line) so the heat scale is what it was when ORW-1611 tuned it; the house-life line itself moved to the stranger baseline. */
+  soreLine: 0.45,
   readWeight: 4,
   heatFloor: -2,
   heatCeiling: 6,
@@ -32,7 +33,7 @@ export type FeudRead = Pick<EdgeSignals, "affinity" | "threat">;
 export function feudStep(n: number, reads: readonly FeudRead[]): number {
   if (!reads.length) return n;
   const c = CHORE_FEUD;
-  const sore = reads.reduce((acc, r) => acc + (HOUSE_LIFE.frictionAffinity - r.affinity) + (r.threat - RELATIONSHIP_CONSTANTS.baseline.threat), 0) / reads.length;
+  const sore = reads.reduce((acc, r) => acc + (c.soreLine - r.affinity) + (r.threat - RELATIONSHIP_CONSTANTS.baseline.threat), 0) / reads.length;
   return n + Math.max(c.heatFloor, Math.min(c.heatCeiling, c.readWeight * sore));
 }
 

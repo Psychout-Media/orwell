@@ -53,14 +53,16 @@ async function turnWith(s: S, npc: () => string | undefined, extra: (npc: string
   if (who) await s.talk(who, extra(who));
 }
 /** The player stays and keeps talking coldly to `npc` (their own messages move the clock) until the arc is at least this cold. */
-async function coldRun(s: S, npc: () => string | undefined, to: number): Promise<void> {
+async function coldRun(s: S, npc: () => string | undefined, to: number, soft = false): Promise<boolean> {
   let n = 0;
   for (let i = 0; i < 400 && !(s.arc(npc()!) <= -to); i++) {
     const who = npc()!;
     s.g.s.noteMessage({ messageId: `linger-${who}-${i}-${s.talks.length}` });
     if (await s.talk(who, cold(who))) { if (++n % 4 === 0) await s.talk(who, cold(who)); } else s.g.turn();
   }
+  if (soft) return s.arc(npc()!) <= -to;
   expect(s.arc(npc()!)).toBeLessThanOrEqual(-to);
+  return true;
 }
 /** The houseguest the player keeps going back to: the same one while they are in the house. */
 const chosen = (s: S, k: number) => { let who: string | undefined; return () => { const l = s.living(); if (!who || !l.includes(who)) who = l[k % l.length]; return who; }; };
@@ -113,8 +115,10 @@ describe.each([11, 23])("momentum toward the player, a played season (seed %i)",
   it("fades: left alone, every arc is gone within the limit", async () => {
     const s = season(seed);
     settleIn(s);
-    const foe = chosen(s, 3);
-    await coldRun(s, foe, 0.3);
+    // ORW-702: the guest is the first one (from the fourth) the player can keep at until the arc is cold; which guest that is moves whenever the played house does, so it is found by that property, not by index
+    let foe = chosen(s, 3);
+    for (let k = 3; k < 9 && !(await coldRun(s, foe, 0.3, true)); k++) foe = chosen(s, k + 1);
+    expect(s.arc(foe()!), "a guest the player could keep at until the arc was cold").toBeLessThanOrEqual(-0.3);
     const who = foe()!;
     const start = s.arc(who);
     const hour = () => s.g.s.inGameAbsHour()!;

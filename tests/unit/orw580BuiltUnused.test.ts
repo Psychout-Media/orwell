@@ -29,7 +29,7 @@ describe("ORW-580 house-life actions that were never picked", () => {
   it("bargain: a nominee with only a lukewarm swing voter trades for the vote", () => {
     const v = hv({ agenda: agenda(goal("stay-safe", undefined)), nominees: [HOLDER], affinity: new Map([[FRIEND, 0.5], [VOTER, 0.5]]) });
     expect(kinds(v).has("bargain")).toBe(true);
-    const cold = hv({ agenda: agenda(goal("stay-safe", undefined)), nominees: [HOLDER], affinity: new Map([[FRIEND, 0.2], [VOTER, 0.2]]) });
+    const cold = hv({ agenda: agenda(goal("stay-safe", undefined)), nominees: [HOLDER], affinity: new Map([[FRIEND, 0.2], [VOTER, 0.2], [HOH, 0.1], [TARGET, 0.1]]) }); // ORW-702: cold now means below the stranger baseline for EVERYONE the nominee could ask (the unlisted default of 0.4 used to sit under the old 0.45 line)
     expect(kinds(cold).has("bargain")).toBe(false);
     expect(kinds(cold).has("beg")).toBe(true);
   });
