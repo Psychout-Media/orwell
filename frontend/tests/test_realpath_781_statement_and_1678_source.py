@@ -6,6 +6,8 @@ import json
 
 import pytest
 
+pytestmark = pytest.mark.browser  # needs the BUILT engine (dist/main.js): runs in the fe-browser-tests lane, where a missing bundle is red, not a silent skip
+
 import _realpath_reading as rp
 from _realpath_reading import prop
 

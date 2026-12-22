@@ -2,6 +2,8 @@
 into a REAL engine. What counts as the player's own promise is the engine's record (`disposePromise` answer) and what counts as an offer is the engine's deal list. Roles only."""
 import pytest
 
+pytestmark = pytest.mark.browser  # needs the BUILT engine (dist/main.js): runs in the fe-browser-tests lane, where a missing bundle is red, not a silent skip
+
 import _realpath_reading as rp
 from _realpath_reading import prop
 

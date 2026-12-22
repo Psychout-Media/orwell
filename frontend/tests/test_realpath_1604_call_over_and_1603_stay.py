@@ -2,6 +2,8 @@
 real `reading_dispose` and answered by a REAL engine. Roles only. Needs `npm run build`."""
 import pytest
 
+pytestmark = pytest.mark.browser  # needs the BUILT engine (dist/main.js): runs in the fe-browser-tests lane, where a missing bundle is red, not a silent skip
+
 import _realpath_reading as rp
 from _realpath_reading import prop
 

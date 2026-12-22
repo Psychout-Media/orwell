@@ -2,6 +2,8 @@
 client into a REAL engine process; the assertion is the engine's own state (`whereabouts`) and answer. Roles only. Needs `npm run build`."""
 import pytest
 
+pytestmark = pytest.mark.browser  # needs the BUILT engine (dist/main.js): runs in the fe-browser-tests lane, where a missing bundle is red, not a silent skip
+
 import _realpath_reading as rp
 from _realpath_reading import prop
 

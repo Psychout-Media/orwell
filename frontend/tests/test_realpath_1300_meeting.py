@@ -2,6 +2,8 @@
 `getGameState.houseMeetingHeard`. The hand-off is a side channel keyed by the client message id (`note_meeting_read` -> `move:<id>`), the kind of seam a faked engine cannot test. Roles only."""
 import pytest
 
+pytestmark = pytest.mark.browser  # needs the BUILT engine (dist/main.js): runs in the fe-browser-tests lane, where a missing bundle is red, not a silent skip
+
 import _realpath_reading as rp
 from _realpath_reading import prop
 
