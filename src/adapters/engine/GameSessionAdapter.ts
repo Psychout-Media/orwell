@@ -2036,6 +2036,7 @@ export class GameSessionAdapter implements GameSession {
     const sides: Record<string, EntityId[]> = {};
     for (const mid of new Set([...moved, ...stepped.map((m) => m.id)])) {
       const from = wasHere.get(mid), now = this.presence.get(mid);
+      if (room === undefined) continue; // ORW-1320: no room, no arrival and no departure (a houseguest with no place is not "in" a room that does not exist)
       if (now === room && from !== room) (sides[`arrival:${from}`] ??= []).push(mid);
       else if (from === room && now !== room) (sides[`departure:${now}`] ??= []).push(mid);
     }
@@ -2071,7 +2072,7 @@ export class GameSessionAdapter implements GameSession {
     }
     for (const p of this.pendingProduction) { const ev = partnersBefore.has(p.id) ? [...this.roomEvents].reverse().find((e) => e.id === p.id) : undefined; mustVoice.push({ id: p.id, kind: "production", ...(this.pendingProduction.length >= 3 ? { groupId: p.groupId } : {}), ...(partnersBefore.has(p.id) ? { wasPartner: true as const } : {}), ...(ev ? { cue: ev.cue } : {}) }); } // S5 (review M2): a partner taken by a ceremony or house gather says so and carries its public cue like every other partner exit
     this.pendingProduction = [];
-    for (const m of mustVoice) { if (m.kind === "production") continue; const here = this.presence.get(m.id) === room; if ((m.kind === "arrival") !== here) { this.deferredStats.presenceMismatches++; console.warn("[world-first] presence mismatch: a must-voice item disagrees with the record"); } } // ORW-1421 (4): what the player is told must match the one occupancy record
+    for (const m of mustVoice) { if (m.kind === "production") continue; const here = room !== undefined && this.presence.get(m.id) === room; if ((m.kind === "arrival") !== here) { this.deferredStats.presenceMismatches++; console.warn("[world-first] presence mismatch: a must-voice item disagrees with the record"); } } // ORW-1421 (4): what the player is told must match the one occupancy record
     const snap = this.buildSnapshot(id, mustVoice);
     this.tellHeld(id);
     const hr = this.hohRoomShow;
@@ -2193,8 +2194,8 @@ export class GameSessionAdapter implements GameSession {
     const gathered = this.houseEventInSession() !== null;
     return {
       snapshotId: `${this.beatSeq}:${messageId}`,
-      room,
-      here: awake.filter((x) => gathered || this.presence!.get(x) === room),
+      ...(room !== undefined ? { room } : {}),
+      here: room === undefined ? [] : awake.filter((x) => gathered || this.presence!.get(x) === room), // ORW-1320: no room, nobody is "here"
       awake,
       asleep: present.filter((x) => !awake.includes(x)),
       partOfDay: String(this.live?.timeOfDay ?? ""),
