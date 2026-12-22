@@ -172,6 +172,7 @@ describe("ORW-1629 through play: a visitor the arrival window holds back comes i
         if (held) raisedAs = structuredClone(x.s.live.goalApproaches?.[id]);
       };
       for (let i = 0; i < 12 && raisedAs === undefined; i++) await x.msg();
+      if (raisedAs === undefined) throw new NotReached(`held, but the talk ended before the line was raised`); // not this case's seed (the claim below is about a raised line)
       expect(raisedAs).toMatchObject({ goalId, say: { kind: x.d.plan.kind, truthful: x.d.plan.truthful } });
       await waitForEntrance(x);
       return x.inPlayersRoom(x.d.visitor);
