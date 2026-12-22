@@ -8,6 +8,7 @@
  * without zones `here` is the one list. The wording of that sentence is the same as the narrator prompt's OUT OF EARSHOT line (audit/zones), so the two agree when both are on main.
  */
 import { neutralizeForPrompt } from "./castingIntake";
+import { EARSHOT_ITEM_SEPARATOR, EARSHOT_LINE_PREFIX } from "./earshot";
 import type { AskTopic } from "../ports/GameSession";
 import { FEELING_PHRASES, type FeelingWord } from "./askAnswer";
 import type { HeldVoicing } from "./heldVoicing";
@@ -314,7 +315,7 @@ export function renderWorldBlock(b: WorldBlock): string {
       return `${v.roomName}: ${names}${mv}`;
     });
     if (view.length) L.push(`In view (noticeable, not required): ${view.join("; ")}.`);
-    if (b.earshot?.length) L.push(`Within earshot (noticeable, not required): ${b.earshot.join("; ")}.`);
+    if (b.earshot?.length) L.push(`${EARSHOT_LINE_PREFIX}${b.earshot.join(EARSHOT_ITEM_SEPARATOR)}.`);
     if (opts.beds && b.beds) L.push(`Beds: ${b.beds}`);
     if (opts.upcoming && b.upcoming) L.push(`Coming up: ${b.upcoming}`);
     L.push(`Rule: ${b.rule}`);

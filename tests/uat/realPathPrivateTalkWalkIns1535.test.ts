@@ -12,6 +12,7 @@ import { NotReached } from "../support/firstSeedWhere";
  * and its reason is not recorded, so what is asserted is the exact part: some houseguest is drawn in, and nobody drawn in is also asked to go. Seasons are scanned in order, up to a bound,
  * until there are at least ten talks, a break-in and a draw-in. Roles only.
  */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 const evictionMorning = (s: Stop): boolean => {
   const g = s.sess.getGameState() as { daySchedule?: { due: boolean }; pending?: unknown };
   const noms = (s.sess.ceremony?.nominees ?? []) as string[];
