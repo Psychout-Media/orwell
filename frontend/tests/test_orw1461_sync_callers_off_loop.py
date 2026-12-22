@@ -67,6 +67,29 @@ def test_premiere_back_to_back_saves_end_with_the_second(tmp_path, monkeypatch):
     assert PS.load("u")["named"] == ["a", "b"]
 
 
+@pytest.fixture
+def quiet_belt_saver():
+    """The belt-state saver is process-global: any earlier test that ran an agent turn left a `save_soon` debounce Timer (a daemon thread that
+    calls `save_now` ~1 s later), and that thread lands in whichever test is running then, calling the stubbed write/snapshot of the test under
+    way (`calls == 2`, `n == 3`). Cancel the pending timer and join any that already fired before the test installs its stubs, and drop retry
+    tasks an earlier closed loop left behind."""
+    import threading
+    for _ in range(100):
+        with BP._LOCK:
+            t = BP._TIMER
+            if t is not None:
+                t.cancel()
+                BP._TIMER = None
+        stray = [th for th in threading.enumerate() if isinstance(th, threading.Timer) and getattr(th, "function", None) is BP._timer_fire]
+        for th in stray:
+            th.join(timeout=10)
+        if not stray:
+            break
+    BP._RETRY_TASKS.clear()
+    yield
+
+
+@pytest.mark.usefixtures("quiet_belt_saver")
 def test_belt_state_reset_save_does_not_hold_the_loop(tmp_path, monkeypatch):
     from routes import chat_helpers as CH
     monkeypatch.setattr(BP, "BELT_STATE_PATH", tmp_path / "belt.json")
@@ -85,6 +108,7 @@ def test_belt_state_reset_save_does_not_hold_the_loop(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "belt.json").read_text())["v"] == 1
 
 
+@pytest.mark.usefixtures("quiet_belt_saver")
 def test_belt_state_off_loop_bytes_and_order(tmp_path, monkeypatch):
     monkeypatch.setattr(BP, "BELT_STATE_PATH", tmp_path / "belt.json")
     monkeypatch.setattr(BP, "snapshot", lambda: {"v": 1, "n": len(BP._RETRY_TASKS), "t": 1})
