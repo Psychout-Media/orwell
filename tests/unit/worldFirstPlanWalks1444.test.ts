@@ -39,7 +39,7 @@ describe("plan walks while the picture is frozen", () => {
         await mcp.callTool("noteMessage", open(`m${i}`)); // the opted-in message's own tick runs here, behind the previous picture
         const plan = sess.deferredRoomMoves.filter((d: any) => d.cause.source === "plan-walk");
         waited += plan.length;
-        for (const d of plan) { expect(d.cause.category).toBeTruthy(); expect(sess.presenceBase.get(d.id), "the society's base map has the walk at once").toBe(d.to); }
+        for (const d of plan) { expect(d.cause.category).toBeTruthy(); if (String(d.queuedAt).endsWith(`:m${i}`)) expect(sess.presenceBase.get(d.id), "the society's base map has the walk at once (a walk queued by an earlier message may since have been moved on by the society, ORW-702)").toBe(d.to); }
         for (let k = 0; k < 3; k++) sess.presenceTick(); // more ticks behind the frozen picture
         if (i > 1) expect(occupants(sess), `seed ${seed} message ${i}: the player's room changed behind the picture`).toEqual(board); // nothing is frozen before the first settle
         const v = sess.settleWorld(open(`m${i}`));
