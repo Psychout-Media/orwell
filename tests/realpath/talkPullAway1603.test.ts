@@ -77,22 +77,26 @@ describe("a houseguest who broke in takes the partner away, if the partner agree
   // eviction morning is skipped. ONE scan for any pull of either kind (hint 16 then 2, the default bound, sandbox `wf-<seed>`): a 'went' is rare (a few percent of seasons) and a scan that needs one stops being reachable when the
   // played seasons shift, so this file checks whichever kinds the season shows. The rare branch and the player's-words flip are proven in the unit lane, on a prepared close case driven through the same session code
   // (tests/unit/talkPullAwayWired1603.test.ts): went end to end (same other room, no hold left, the witnessed event, the narrator's takeAway), the same case going without the words and staying with them, and a partner never asked unmoved.
-  const shown: number[] = [];
+  // ORW-1786: each test finds its own season (no module state, so either runs alone, in any order), and the scan is `wide`: a pull shows in few seasons, and reversed from seed 60 the default five-season bound ran out
+  // before one (the nightly seed-reverse run, 2026-12-21).
+  const WIDE = { maxSeasons: 60, budgetMs: 900_000, reason: "a pull needs a break-in by one bonded to the partner and then the partner's own answer, which a few percent of played seasons show; in reverse order the default five-season bound ends before one" } as const;
+  const pullSeed = (kinds?: Set<string>) => firstSeedWhere(async (sd) => {
+    const r = await play(sd, true); // the sandbox is `wf-${sd}`, the name the scan passes below
+    if (!r) throw new NotReached(`seed ${sd}: no eviction morning`);
+    if (r.pulls.length === 0) return undefined;
+    for (const p of r.pulls) { check(r.at, p); kinds?.add(p.pull); }
+    return sd;
+  }, { from: 1, to: 60, hint: [16, 2], sandbox: (sd) => `wf-${sd}`, what: "a break-in whose partner was asked to go with the asker and answered (went or stayed)", wide: WIDE });
+
   it("flag ON: a pull that was answered (went or stayed) passes the checks for its kind (shown in a played season)", async () => {
     const kinds = new Set<string>();
-    const found = await firstSeedWhere(async (sd) => {
-      const r = await play(sd, true); // the sandbox is `wf-${sd}`, the name the scan passes below
-      if (!r) throw new NotReached(`seed ${sd}: no eviction morning`);
-      if (r.pulls.length === 0) return undefined;
-      for (const p of r.pulls) { check(r.at, p); kinds.add(p.pull); }
-      return sd;
-    }, { from: 1, to: 60, hint: [16, 2], sandbox: (sd) => `wf-${sd}`, what: "a break-in whose partner was asked to go with the asker and answered (went or stayed)" });
-    shown.push(found.seed);
+    await pullSeed(kinds);
     expect(kinds.size, "at least one pull was answered").toBeGreaterThan(0);
   }, 2_400_000);
 
   it("flag OFF: on the seasons where a pull showed, a break-in never moves the partner (as slice 1)", async () => {
-    expect(shown.length, "the flag-on test ran first").toBeGreaterThan(0);
-    for (const seed of shown) expect((await play(seed, false))?.pulls ?? []).toEqual([]);
-  }, 900_000);
+    const found = await pullSeed(); // the season where the flag-on game shows a pull, found here and not carried from the other test
+    expect(found.seed).toBeGreaterThan(0);
+    expect((await play(found.seed, false))?.pulls ?? []).toEqual([]);
+  }, 2_400_000);
 });
