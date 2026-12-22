@@ -72,3 +72,17 @@ def test_the_correction_holds_no_number_and_only_closed_names():
     _res, fs = _run(BED_DRAFT, _wh(playerBedRoom=None))
     assert not any(ch.isdigit() for ch in fs[0].correction)
     assert set(fs[0].engine_fact) <= set(oc.WHITELIST["bed-claim"])
+
+
+def test_the_unbacked_claim_kinds_are_live_in_the_shipped_default_and_the_old_default_migrates():
+    """ORW-1299 (Coordinator: built means on): option B is only in effect if the two kinds act by default; the version moved so an untouched install gets them and a hand-edited list stands."""
+    import src.settings as st
+    d = st.DEFAULT_SETTINGS["game_one_check_go_live_rules"]
+    assert "predisplay-bed-claim" in d and "predisplay-room-claim" in d
+    assert st.DEFAULT_SETTINGS["game_one_check_go_live_rules_version"] == 6
+    outgoing = [r for r in d if r not in ("predisplay-bed-claim", "predisplay-room-claim")]
+    assert set(outgoing) in [set(x) for x in st._PRIOR_GO_LIVE_DEFAULTS]
+    up = st._migrate_go_live_rules({"game_one_check_go_live_rules": outgoing, "game_one_check_go_live_rules_version": 5})
+    assert set(up["game_one_check_go_live_rules"]) == set(d)
+    hand = st._migrate_go_live_rules({"game_one_check_go_live_rules": ["fact-judge"], "game_one_check_go_live_rules_version": 5})
+    assert hand["game_one_check_go_live_rules"] == ["fact-judge"]
