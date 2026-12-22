@@ -175,7 +175,9 @@ def test_failures_retry_with_growing_delay_then_end_failed_with_an_alert(monkeyp
 
     async def _go():
         zg.kickoff_capture(OWNER)
-        assert await _until(lambda: _status()["world_snapshot"] == "failed")
+        # `failed` is written off-loop (asyncio.to_thread) and the alert is raised AFTER that write returns, so the
+        # status alone is not "done": wait for the alert too, or a poll between the two sees `failed` with no alert.
+        assert await _until(lambda: _status()["world_snapshot"] == "failed" and bool(alerts))
     _run(_go())
     st = sc.get_record(OWNER)["steps"]["world_snapshot"]
     assert calls["world_snapshot"] == 3 and st["attempts"] == 3 and st["reason"] == "llm-failed"
