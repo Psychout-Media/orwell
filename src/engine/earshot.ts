@@ -11,6 +11,9 @@ import type { HeardTone } from "./overheardSound";
 export interface EarshotCue { room: Room; tone: HeardTone }
 
 export const EARSHOT_MAX_ITEMS = 3;
+/** The world block's earshot line: this prefix, then the items joined by the separator, then a full stop. */
+export const EARSHOT_LINE_PREFIX = "Within earshot (noticeable, not required): ";
+export const EARSHOT_ITEM_SEPARATOR = "; ";
 
 const SOUND_OF: Partial<Record<HeardTone, string>> = {
   raised: "raised voices",

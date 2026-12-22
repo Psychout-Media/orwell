@@ -27,7 +27,7 @@ export interface PlayedGame {
 }
 
 /** `from`: a save (`snapshot()`) of a played game to load instead of casting a new one: the persistence path, so two copies of one played moment can be played on differently. */
-export function playedGame(opts: { seed: number; user?: string; /** what the player recorded about themselves in casting */ genderPresentation?: string; before?: (s: GameSessionAdapter) => void; policy?: AnswerPolicy; from?: unknown }): PlayedGame {
+export function playedGame(opts: { seed: number; user?: string; /** the front end's world-first turn: each message is announced world-first, and `onMessage` runs right after it, before the advance (settle the world, read the prompt) */ worldFirst?: boolean; onMessage?: (messageId: string) => void; /** what the player recorded about themselves in casting */ genderPresentation?: string; before?: (s: GameSessionAdapter) => void; policy?: AnswerPolicy; from?: unknown }): PlayedGame {
   const reg = new GameSessionRegistry();
   const sb = reg.sandboxFor(opts.user ?? `played-${opts.seed}`);
   const s = sb.session;
@@ -40,9 +40,9 @@ export function playedGame(opts: { seed: number; user?: string; /** what the pla
     reg, sb, s,
     answer: (p) => answerPending(p, opts.policy),
     turn(): AdvanceView {
-      if (playing) s.noteMessage({ messageId: `turn-${msg++}` });
+      if (playing) { const messageId = `turn-${msg++}`; s.noteMessage({ messageId, ...(opts.worldFirst ? { worldFirst: true } : {}) }); opts.onMessage?.(messageId); }
       const v = s.advanceGame();
-      if (!playing && v.started && v.status?.phase !== "premiere") { s.noteMessage({ messageId: `turn-${msg++}` }); playing = true; }
+      if (!playing && v.started && v.status?.phase !== "premiere") { const messageId = `turn-${msg++}`; s.noteMessage({ messageId, ...(opts.worldFirst ? { worldFirst: true } : {}) }); opts.onMessage?.(messageId); playing = true; }
       if (v.finished) { finished = true; return v; }
       if (v.pending) { const req = g.answer(v.pending); if (req) s.submitDecision(req); return v; }
       if (v.held) {
