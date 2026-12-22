@@ -72,7 +72,8 @@ describe("NPC deal consent REAL PATH: the engine decides from each houseguest's 
     // the tool boundary: a refusal, asked the way the front end asks. ORW-1757: asked in a FRESH game of the same seed, walking the houseguests in the same order, before any
     // deal is struck. The houseguests who agreed above changed the house (their deals fold into it), so asking the earlier refuser again in THIS game can find a read that has
     // moved across the line; the first refusal of a fresh walk is the same ask in the same house as the one recorded above, whichever seed the scan lands on.
-    const fresh = weekTwo(seed, `dcl-tool-${seed}`);
+    // ORW-1757: the sandbox name is part of what the house is built from (the same seed under two names plays two different houses, since #4833 moved the draws), so the fresh game reuses the scanned game's own name
+    const fresh = weekTwo(seed, `dcl-on-${seed}`);
     let viaTool: DealRefusal | undefined;
     for (const npc of fresh.s.livingIds().filter((id) => id !== PLAYER)) {
       const r = (await fresh.sb.mcp.player.callTool("makeDeal", { with: npc, kind: "safety", terms: "t" })) as DealRefusal | DealView;
