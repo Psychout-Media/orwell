@@ -42,7 +42,7 @@ export function playedGame(opts: { seed: number; user?: string; /** the front en
     turn(): AdvanceView {
       if (playing) { const messageId = `turn-${msg++}`; s.noteMessage({ messageId, ...(opts.worldFirst ? { worldFirst: true } : {}) }); opts.onMessage?.(messageId); }
       const v = s.advanceGame();
-      if (!playing && v.started && v.status?.phase !== "premiere") { s.noteMessage({ messageId: `turn-${msg++}` }); playing = true; }
+      if (!playing && v.started && v.status?.phase !== "premiere") { const messageId = `turn-${msg++}`; s.noteMessage({ messageId, ...(opts.worldFirst ? { worldFirst: true } : {}) }); opts.onMessage?.(messageId); playing = true; }
       if (v.finished) { finished = true; return v; }
       if (v.pending) { const req = g.answer(v.pending); if (req) s.submitDecision(req); return v; }
       if (v.held) {
