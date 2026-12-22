@@ -1,0 +1,82 @@
+import { describe, it, expect } from "vitest";
+import { AGENDA } from "../../src/engine/agendaConstants";
+import { BOND } from "../../src/engine/bondRecord";
+import { playedGame } from "../support/playedGame";
+
+/**
+ * ORW-702, reached by PLAYING whole seasons (no state set by hand): (1) a feud burns out. A revenge goal is seen ACTIVE on one turn and later let go with the engine's own note once the holder's felt
+ * grudge on the target has cooled below `revengeLetGo` (the engine's own view of that grudge, read at the turn it was let go); it stays in the holder's history, and no active revenge goal on that target
+ * is left. (2) Warm time eases a grudge. On a turn inside one day (so the night's fade is not at work), a pair whose ONLY scenes that turn were a two-person bonding scene (plus talk that moves no bond) has
+ * less resentment in both directions than before, never more. Deleting the let-go rule or the bonding repair fails these. Roles only.
+ */
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const FELT_ONLY_TALK = new Set(["bonding", "gossip", "strategy"]);
+
+function walk(seed: number): { burned: Array<{ owner: string; target: string; felt: number; stillActive: boolean; inHistory: boolean; wasActive: boolean }>; eased: number; worse: string[] } {
+  const g = playedGame({ seed, user: `fb702-${seed}` });
+  const s = g.s as Any;
+  const burned: ReturnType<typeof walk>["burned"] = [];
+  const everActive = new Set<string>(), done = new Set<string>();
+  let prev: Record<string, number> = {}, day = -1, evN = 0, eased = 0;
+  const worse: string[] = [];
+  for (let i = 0; i < 20_000; i++) {
+    const v = g.turn();
+    const events: Any[] = s.record.events(); const fresh = events.slice(evN); evN = events.length;
+    // (1) revenge goals this turn
+    for (const [owner, ag] of Object.entries((s.live.agendas ?? {}) as Record<string, Any>)) {
+      for (const goal of ag.goals ?? []) if (goal.kind === "revenge" && goal.status === "active") everActive.add(goal.id);
+      for (const h of ag.history ?? []) {
+        if (h.kind !== "revenge" || done.has(h.id) || !/let it go/.test(h.endNote ?? "")) continue;
+        done.add(h.id);
+        const view = s.agendaView(owner) as Any;
+        const felt = Math.max(view?.grudges?.find((x: Any) => x.toward === h.target)?.salience ?? 0, ...(view?.believedGrievances ?? []).filter((b: Any) => b.toward === h.target).map((b: Any) => b.strength));
+        burned.push({
+          owner, target: h.target, felt, wasActive: everActive.has(h.id),
+          stillActive: (ag.goals as Any[]).some((x) => x.kind === "revenge" && x.target === h.target && x.status === "active"),
+          inHistory: (s.live.agendas[owner].history as Any[]).some((x) => x.id === h.id),
+        });
+      }
+    }
+    // (2) a bonding scene eases resentment inside one day
+    const cur: Record<string, number> = {};
+    for (const [k, r] of Object.entries((s.live.bonds ?? {}) as Record<string, Any>)) cur[k] = r.resentment;
+    if (s.live.dayNumber === day) {
+      for (const e of fresh.filter((x) => x.type === "bonding" && x.witnessSet.length === 2)) {
+        const [a, b] = e.witnessSet as [string, string];
+        const same = fresh.filter((x) => x.witnessSet.includes(a) && x.witnessSet.includes(b));
+        if (!same.every((x) => FELT_ONLY_TALK.has(x.type))) continue;
+        for (const k of [`${a}|${b}`, `${b}|${a}`]) {
+          if (prev[k] === undefined || cur[k] === undefined) continue;
+          if (cur[k]! > prev[k]! + 1e-9) worse.push(`${k}: ${prev[k]} -> ${cur[k]}`);
+          else if (prev[k]! >= BOND.repairResentPerBond * BOND.sceneScaleMin * Math.min(1, BOND.initiatorShare) * 2) {
+            // the scene's own repair is at least its credit at the smallest scene scale and initiator share
+            if (cur[k]! > prev[k]! - BOND.repairResentPerBond * BOND.sceneScaleMin * Math.min(1, BOND.initiatorShare) + 1e-9) worse.push(`${k}: ${prev[k]} -> ${cur[k]} (no repair)`); else eased++;
+          }
+        }
+      }
+    }
+    day = s.live.dayNumber; prev = cur;
+    if (v.finished) break;
+  }
+  return { burned, eased, worse };
+}
+
+describe("ORW-702 - feuds burn out and warm time eases a grudge, in played seasons", () => {
+  it("a revenge goal seen active is later let go with the grudge cooled below the bar (history kept), and a bonding scene never raises and sometimes lowers a pair's resentment", () => {
+    let burnedOne = false, easedSome = false;
+    for (const seed of [1, 2, 3, 4]) {
+      const r = walk(seed);
+      expect(r.worse, `seed ${seed}: a bonding-only turn raised resentment`).toEqual([]);
+      for (const b of r.burned) {
+        expect(b.wasActive, "it was an active feud before it was let go").toBe(true);
+        expect(b.felt, "the grudge has cooled below the let-go bar").toBeLessThan(AGENDA.revengeLetGo);
+        expect(b.inHistory, "the history keeps it").toBe(true);
+        expect(b.stillActive, "no live revenge goal on that target is left").toBe(false);
+      }
+      burnedOne ||= r.burned.length > 0; easedSome ||= r.eased > 0;
+      if (burnedOne && easedSome) break;
+    }
+    expect(burnedOne, "a feud burned out in play").toBe(true);
+    expect(easedSome, "a bonding scene eased a grudge in play").toBe(true);
+  }, 1_800_000);
+});
