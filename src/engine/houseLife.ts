@@ -310,6 +310,8 @@ export interface HourView {
   holdsOn?: (target: EntityId) => boolean;
   /** ORW-1784: whether the holder is SURE of a belief about the target (held, true, not refuted, above the unsure ceiling): something to pass on without waiting for a goal. Absent = no sure leak. */
   sureOn?: (target: EntityId) => boolean;
+  /** ORW-1784: one bond between two others as the holder reads it (0..1, the scale `closeBond` is written on): a sure leak is not told to the subject's close bond. Absent = no read. */
+  bondOf?: (a: EntityId, b: EntityId) => number;
   /** ORW-1784: how loose-lipped the holder's style is (0..~0.9, the disclosure engine's own leakiness table). Absent = the unremarkable style. */
   leakiness?: number;
   /** ORW-1758: whether the holder holds a belief about the target they are unsure of (held, none of them sure): something to test before it is leaked. Absent = no read (a leak stays the pick). */
@@ -615,16 +617,19 @@ function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): Pla
   const ordered = [...goals].sort((a, b) => Math.pow(roll(`pick:${b.id}`), 1 / driveOf(b)) - Math.pow(roll(`pick:${a.id}`), 1 / driveOf(a)) || a.id.localeCompare(b.id));
   // ORW-1784: a belief the holder is SURE of can be passed on when it pays them: told to an ally as a gift, or aimed at a rival to damage them. It does not wait on a goal (the vote work and the wedge come first in the
   // get-them-out chain, so the leak all but vanished); how soon is the holder's own nature (the disclosure table's leakiness: a gossip sooner, a vault-type rarely). One keyed roll; the partner must be in the room.
-  if (v.sureOn && v.timeOfDay !== "late-night" && roll("sure-leak") < HOUSE_LIFE.sureLeakChance * cGossip * ((v.leakiness ?? HOUSE_LIFE.sureLeakRefLeakiness) / HOUSE_LIFE.sureLeakRefLeakiness)) {
+  // It respects the goal-hour gate (`lifeHour`): an hour the ceiling set aside for ordinary life stays ordinary life, so the goal-hour ceiling's tuning holds.
+  if (v.sureOn && !lifeHour && v.timeOfDay !== "late-night" && roll("sure-leak") < HOUSE_LIFE.sureLeakChance * cGossip * ((v.leakiness ?? HOUSE_LIFE.sureLeakRefLeakiness) / HOUSE_LIFE.sureLeakRefLeakiness)) {
     const mine = new Set(v.mates);
     const aff = (p: EntityId): number => v.affinity.get(p) ?? 0.4, thr = (p: EntityId): number => v.threat.get(p) ?? 0.3;
     const ally = (p: EntityId): boolean => mine.has(p) || aff(p) >= HOUSE_LIFE.sureLeakAllyAffinity;
     const rival = (p: EntityId): boolean => !mine.has(p) && (thr(p) >= HOUSE_LIFE.sureLeakRivalThreat || aff(p) < HOUSE_LIFE.frictionAffinity);
+    // The recipient is not hostile to the teller (affinity at or above the friction bar) and is not the subject's close bond; with nobody fit in the room, no leak this hour.
+    const fit = (p: EntityId, about: EntityId): boolean => aff(p) >= HOUSE_LIFE.frictionAffinity && (v.bondOf?.(about, p) ?? 0) < HOUSE_LIFE.closeBond;
     const told = byScore(here.filter((p) => p !== PLAYER), aff);
     let best: { to: EntityId; about: EntityId; score: number } | undefined;
     for (const about of byScore(pool.filter((p) => p !== PLAYER && !mine.has(p)), (p) => thr(p) - aff(p))) {
       if (!v.sureOn(about)) continue;
-      const to = told.find((p) => p !== about && (ally(p) || rival(about)));
+      const to = told.find((p) => p !== about && fit(p, about) && (ally(p) || rival(about)));
       if (to === undefined) continue;
       const score = (rival(about) ? thr(about) + 0.5 : 0) + (ally(to) ? aff(to) : 0);
       if (!best || score > best.score) best = { to, about, score };

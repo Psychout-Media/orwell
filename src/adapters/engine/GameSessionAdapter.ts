@@ -20318,7 +20318,8 @@ export class GameSessionAdapter implements GameSession {
         closestBondOf: (target: EntityId) => this.closestBondBelieved(id, target), // ORW-702 (lazy: read only by a get-them-out step); ORW-1708: as the schemer reads it
         holdsOn: (target: EntityId) => claimsOf(s.beliefs, id).some((b) => b.subject === target && b.value && !b.refuted), // ORW-702
         sureOn: (target: EntityId) => claimsOf(s.beliefs, id).some((b) => b.subject === target && b.value && !b.refuted && b.confidence > GOSSIP_CONSEQUENCE.confidenceCeiling), // ORW-1784: held, true and sure
-        leakiness: LEAKY[character.strategyStyle] ?? 0.3, // ORW-1784: the disclosure engine's own table
+        leakiness: (LEAKY[character.strategyStyle] ?? 0.3) + 0.2 * (this.soulObj(id)?.volatility ?? 0.3), // ORW-1784: the disclosure engine's own leakiness (the style table plus a fifth of their volatility, as at the slip and dodge sites)
+        bondOf: (a: EntityId, b: EntityId) => this.bondBelieved(id, a, b), // ORW-1784: for a leak's recipient (not the subject's close bond)
         unsureOn: (target: EntityId) => { const held = claimsOf(s.beliefs, id).filter((b) => b.subject === target && b.value && !b.refuted); return held.length > 0 && held.every((b) => b.confidence <= GOSSIP_CONSEQUENCE.confidenceCeiling); }, // ORW-1758: held, and none of it sure
         ...(!room && this.strategicGroupsEnabled && s.playedGame === true ? { groupTalks: true } : {}),
         ...(!room && habitsOf.get(id) ? { pairHabits: habitsOf.get(id)! } : {}),
@@ -25916,10 +25917,14 @@ export class GameSessionAdapter implements GameSession {
    */
   private closestBondBelieved(schemer: EntityId, target: EntityId): number {
     const others = this.livingIds().filter((x) => x !== target && x !== schemer);
-    if (!this.perceivedBondsEnabled) return Math.max(0, ...others.map((x) => this.rel.edge(target, x).affinity));
+    return Math.max(0, ...others.map((x) => this.bondBelieved(schemer, target, x)));
+  }
+  /** One bond between two others as the schemer reads it, on the 0..1 scale `closeBond` is written on (ORW-1784: the same read `closestBondBelieved` takes the best of). */
+  private bondBelieved(schemer: EntityId, a: EntityId, b: EntityId): number {
+    if (!this.perceivedBondsEnabled) return this.rel.edge(a, b).affinity;
     // A read of two OTHERS tops out at the baseline plus `floaterBondSpan` (0.60), so it is put on the 0..1 scale `closeBond` is written on: the share of the way from the baseline to the most a read can show (`edgeStrength`, ORW-636).
     const base = (RELATIONSHIP_CONSTANTS.baseline.trust + RELATIONSHIP_CONSTANTS.baseline.affinity) / 2;
-    return Math.max(0, ...others.map((x) => clamp01((this.perceivedBond(schemer, target, x) - base) / DECISION.nomination.floaterBondSpan)));
+    return clamp01((this.perceivedBond(schemer, a, b) - base) / DECISION.nomination.floaterBondSpan);
   }
   private perceivedBond(holder: EntityId, from: EntityId, to: EntityId): number {
     const own = this.ownViewOn();
