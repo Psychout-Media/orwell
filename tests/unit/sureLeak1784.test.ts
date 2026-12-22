@@ -23,26 +23,40 @@ const leaksOf = (over: Partial<HourView>, seed = 7): Array<{ with: string[]; abo
 
 describe("ORW-1784: a sure belief leaks by the holder's nature", () => {
   it("a loose-lipped holder leaks clearly more often than a vault-type; the same everything else", () => {
-    const loose = leaksOf({ leakiness: 0.9 }).length, vault = leaksOf({ leakiness: 0.1 }).length;
+    const loose = leaksOf({ leakiness: () => 0.9 }).length, vault = leaksOf({ leakiness: () => 0.1 }).length;
     expect(loose, `loose ${loose}, vault ${vault}`).toBeGreaterThan(vault * 3);
     expect(vault).toBeGreaterThan(0);
   });
   it("nothing to be sure of, or a house with no appetite for gossip, gives no leak", () => {
-    expect(leaksOf({ leakiness: 0.9, sureOn: () => false })).toHaveLength(0);
-    expect(leaksOf({ leakiness: 0.9, culture: { gossip: 0 } as never })).toHaveLength(0);
-    expect(leaksOf({ leakiness: 0.9, sureOn: undefined })).toHaveLength(0);
+    expect(leaksOf({ leakiness: () => 0.9, sureOn: () => false })).toHaveLength(0);
+    expect(leaksOf({ leakiness: () => 0.9, culture: { gossip: 0 } as never })).toHaveLength(0);
+    expect(leaksOf({ leakiness: () => 0.9, sureOn: undefined })).toHaveLength(0);
   });
   it("the leak is told to a fit person in the room, about the subject", () => {
-    const l = leaksOf({ leakiness: 0.9 });
+    const l = leaksOf({ leakiness: () => 0.9 });
     expect(l.length).toBeGreaterThan(0);
     for (const x of l) { expect(x.about).toBe(RIVAL); expect(x.with).toEqual([ALLY]); }
   });
   it("a recipient who is hostile to the teller gets no leak", () => {
     const only = { whereabouts: new Map<string, Room>([[HOLDER, "living-room"], [ENEMY, "living-room"], [RIVAL, "kitchen"]]), affinity: new Map([[ENEMY, HOUSE_LIFE.frictionAffinity - 0.05], [RIVAL, 0.2]]) };
-    expect(leaksOf({ leakiness: 0.9, ...only })).toHaveLength(0);
+    expect(leaksOf({ leakiness: () => 0.9, ...only })).toHaveLength(0);
   });
   it("a recipient who is the subject's close bond gets no leak", () => {
-    expect(leaksOf({ leakiness: 0.9, bondOf: (a, b) => (a === RIVAL && b === ALLY ? HOUSE_LIFE.closeBond : 0) })).toHaveLength(0);
-    expect(leaksOf({ leakiness: 0.9, bondOf: () => 0 }).length).toBeGreaterThan(0);
+    expect(leaksOf({ leakiness: () => 0.9, bondOf: (a, b) => (a === RIVAL && b === ALLY ? HOUSE_LIFE.closeBond : 0) })).toHaveLength(0);
+    expect(leaksOf({ leakiness: () => 0.9, bondOf: () => 0 }).length).toBeGreaterThan(0);
+  });
+  it("a subject in the room (who would overhear) gets no leak told about them", () => {
+    const inRoom = new Map<string, Room>([[HOLDER, "living-room"], [ALLY, "living-room"], [RIVAL, "living-room"]]);
+    expect(leaksOf({ leakiness: () => 0.9, whereabouts: inRoom })).toHaveLength(0);
+  });
+  it("nobody leaks about someone they like, but a rival or a disliked absent subject still can", () => {
+    const FRIEND = "npc:5", NEUTRAL = "npc:6";
+    const where = new Map<string, Room>([[HOLDER, "living-room"], [ALLY, "living-room"], [FRIEND, "kitchen"], [NEUTRAL, "kitchen"]]);
+    const aff = new Map([[ALLY, 0.8], [FRIEND, 0.9], [NEUTRAL, HOUSE_LIFE.sureLeakAllyAffinity - 0.1]]);
+    expect(leaksOf({ leakiness: () => 0.9, whereabouts: where, affinity: aff, threat: new Map(), sureOn: (t) => t === FRIEND })).toHaveLength(0);
+    const disliked = leaksOf({ leakiness: () => 0.9, whereabouts: where, affinity: aff, threat: new Map(), sureOn: (t) => t === NEUTRAL });
+    expect(disliked.length).toBeGreaterThan(0);
+    for (const x of disliked) expect(x.about).toBe(NEUTRAL);
+    expect(leaksOf({ leakiness: () => 0.9 }).length, "a rival (the base view)").toBeGreaterThan(0);
   });
 });

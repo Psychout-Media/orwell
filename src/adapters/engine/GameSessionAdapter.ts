@@ -20318,7 +20318,7 @@ export class GameSessionAdapter implements GameSession {
         closestBondOf: (target: EntityId) => this.closestBondBelieved(id, target), // ORW-702 (lazy: read only by a get-them-out step); ORW-1708: as the schemer reads it
         holdsOn: (target: EntityId) => claimsOf(s.beliefs, id).some((b) => b.subject === target && b.value && !b.refuted), // ORW-702
         sureOn: (target: EntityId) => claimsOf(s.beliefs, id).some((b) => b.subject === target && b.value && !b.refuted && b.confidence > GOSSIP_CONSEQUENCE.confidenceCeiling), // ORW-1784: held, true and sure
-        leakiness: (LEAKY[character.strategyStyle] ?? 0.3) + 0.2 * (this.soulObj(id)?.volatility ?? 0.3), // ORW-1784: the disclosure engine's own leakiness (the style table plus a fifth of their volatility, as at the slip and dodge sites)
+        leakiness: () => (LEAKY[character.strategyStyle] ?? 0.3) + 0.2 * (this.soulObj(id)?.volatility ?? 0.3), // (read lazily) ORW-1784: the disclosure engine's own leakiness (the style table plus a fifth of their volatility, as at the slip and dodge sites)
         bondOf: (a: EntityId, b: EntityId) => this.bondBelieved(id, a, b), // ORW-1784: for a leak's recipient (not the subject's close bond)
         unsureOn: (target: EntityId) => { const held = claimsOf(s.beliefs, id).filter((b) => b.subject === target && b.value && !b.refuted); return held.length > 0 && held.every((b) => b.confidence <= GOSSIP_CONSEQUENCE.confidenceCeiling); }, // ORW-1758: held, and none of it sure
         ...(!room && this.strategicGroupsEnabled && s.playedGame === true ? { groupTalks: true } : {}),
