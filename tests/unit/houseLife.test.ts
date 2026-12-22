@@ -181,7 +181,7 @@ describe("ORW-324: friction and honest folds (the house was 73% alliance, under 
   });
 
   it("mild dislike is enough for a short-tempered houseguest to pick a chore fight; a calm, content one rarely does", () => {
-    const fights = (k: Archetype, emotional: number) => hours(hv({ character: char(k), emotional, affinity: new Map([[FRIEND, 0.4]]), room: "kitchen",
+    const fights = (k: Archetype, emotional: number) => hours(hv({ character: char(k), emotional, affinity: new Map([[FRIEND, 0.15]]), room: "kitchen", // ORW-702: dislike is a fall below the stranger baseline (0.25), so the fixture sits at 0.15 (it was 0.4 under the old 0.45 line)
       whereabouts: new Map<string, Room>([[HOLDER, "kitchen"], [FRIEND, "kitchen"]]) }), 200).filter((p) => p.kind === "chore-fight").length;
     expect(fights("hothead", 0.5), "temper, same mood").toBeGreaterThan(fights("peacemaker", 0.5) + 5);
     expect(fights("loyalist", 0.32), "a bad mood, same temper").toBeGreaterThan(fights("loyalist", 0.6) + 3);

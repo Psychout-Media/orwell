@@ -21,6 +21,7 @@
 import { DAY_LOAD } from "./dayLoad";
 import type { HeardScene, HeardTone } from "./overheardSound";
 import { TERRITORY } from "./territory";
+import { RELATIONSHIP_CONSTANTS } from "./relationshipConstants";
 import { PLAYER } from "../domain/ids";
 import type { EntityId } from "../domain/ids";
 import type { Room } from "../domain/house";
@@ -728,7 +729,7 @@ function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): Pla
         if (step && step.with.length > 0 && (v.nightOwl.playerUp || !step.with.includes(PLAYER))) return { ...finish(step), nightOwl: true };
       }
       const aff = v.affinity.get(buddy) ?? 0.4;
-      const sore = Math.max(Math.max(0, HOUSE_LIFE.frictionAffinity - aff) / HOUSE_LIFE.frictionAffinity, v.rivalry?.get(buddy) ?? 0);
+      const sore = Math.max(Math.max(0, HOUSE_LIFE.frictionAffinity - aff) / HOUSE_LIFE.frictionScale, v.rivalry?.get(buddy) ?? 0);
       // a fight: dislike, a short temper and a low mood (the same friction shape as ordinary life, but the small hours rub raw)
       if (sore > 0 && roll("owl-fight") < HOUSE_LIFE.frictionChance * cConflict * (0.5 + sore) * (0.5 + temperOf(v.character)) * (1 + Math.max(0, 0.5 - v.emotional) * 2)) return withPlayer("confront", buddy);
       if (v.emotional < HOUSE_LIFE.nightOwlConfessMood) return withPlayer("homesick-talk", buddy);
@@ -750,7 +751,7 @@ function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): Pla
       const mate = v.bedPartner && roomies.includes(v.bedPartner) && roll("bedmate") < HOUSE_LIFE.bedPartnerPull
         ? v.bedPartner
         : byScore(roomies, (p) => (v.affinity.get(p) ?? 0.4) + roll(`roomie:${p}`) * 0.3)[0]!;
-      const sore = Math.max(Math.max(0, HOUSE_LIFE.frictionAffinity - (v.affinity.get(mate) ?? 0.4)) / HOUSE_LIFE.frictionAffinity, v.rivalry?.get(mate) ?? 0); // ORW-622: a grudge strand rubs too
+      const sore = Math.max(Math.max(0, HOUSE_LIFE.frictionAffinity - (v.affinity.get(mate) ?? 0.4)) / HOUSE_LIFE.frictionScale, v.rivalry?.get(mate) ?? 0); // ORW-622: a grudge strand rubs too
       const rub = sore > 0 && roll("roomie-friction") < HOUSE_LIFE.frictionChance * feudHeat(v, mate) * cConflict * (0.5 + sore) * (0.5 + temperOf(v.character)) * (1 + Math.max(0, 0.5 - v.emotional) * 2);
       return finish({ kind: rub ? "chore-fight" : v.timeOfDay === "late-night" || roll("roomie-talk") < 0.7 ? "bed-talk" : "homesick-talk", with: [mate], place: v.bedroom });
     }
@@ -759,11 +760,11 @@ function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): Pla
   if (!partner) return finish({ kind: v.timeOfDay === "late-night" || v.timeOfDay === "night" ? "mull" : "nap", with: [], ...(v.bedroom && v.timeOfDay !== "late-night" && v.timeOfDay !== "night" ? { place: v.bedroom } : {}) });
   // ORW-324: friction is not only between enemies. Mild dislike plus a short temper or a bad mood is enough for a chore fight.
   // ORW-622: a grudge strand rubs at dinner even with someone they are warm toward (a pact can still protect them at the vote).
-  const dislike = Math.max(Math.max(0, HOUSE_LIFE.frictionAffinity - (v.affinity.get(partner) ?? 0.4)) / HOUSE_LIFE.frictionAffinity, v.rivalry?.get(partner) ?? 0);
+  const dislike = Math.max(Math.max(0, HOUSE_LIFE.frictionAffinity - (v.affinity.get(partner) ?? 0.4)) / HOUSE_LIFE.frictionScale, v.rivalry?.get(partner) ?? 0);
   const friction = dislike > 0 && roll("friction") < HOUSE_LIFE.frictionChance * feudHeat(v, partner) * cConflict * (0.5 + dislike) * (0.5 + temperOf(v.character)) * (1 + Math.max(0, 0.5 - v.emotional) * 2);
-  // ORW-324: talking about whoever isn't in the room is half of Big Brother downtime (the house's ordinary gossip, not a scheme).
+  // ORW-324: talking about whoever isn't in the room is half of Big Brother downtime (the house's ordinary gossip, not a scheme). ORW-702: with a stranger (no warmer than the baseline) they get to know each other instead.
   const absent = [...v.threat.keys()].filter((p) => p !== partner && roomOf(v, p) !== v.room).sort((a, b) => (v.threat.get(b) ?? 0) - (v.threat.get(a) ?? 0) || a.localeCompare(b));
-  if (!friction && absent.length > 0 && v.timeOfDay !== "late-night" && roll("gossip") < HOUSE_LIFE.gossipChance * cGossip * (v.timeOfDay === "night" ? 0.6 : 1)) {
+  if (!friction && absent.length > 0 && (v.affinity.get(partner) ?? RELATIONSHIP_CONSTANTS.baseline.affinity) > HOUSE_LIFE.frictionAffinity && v.timeOfDay !== "late-night" && roll("gossip") < HOUSE_LIFE.gossipChance * cGossip * (v.timeOfDay === "night" ? 0.6 : 1)) {
     return finish({ kind: "gossip", with: [partner], about: absent[Math.floor(roll("gossip-about") * Math.min(3, absent.length))]! });
   }
   const pickLife: ActionKind = friction ? "chore-fight"

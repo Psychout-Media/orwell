@@ -41,7 +41,7 @@ describe("ORW-1611 - a later clash re-aims a chore feud, once per clash, in play
   it("every re-aimed feud points at a real, public, witnessed clash of the pair, keeps what it started with, and only ever moves to a later clash", () => {
     const f = firstSeedWhereSync((seed, sandbox) => {
       const r = walk(seed, sandbox);
-      const hit = Object.values((r.g.s as Any).live.choreFeuds ?? {}).some((x: Any) => x.startedWith !== undefined && x.fromHistory);
+      const hit = Object.values((r.g.s as Any).live.choreFeuds ?? {}).some((x: Any) => x.startedWith !== undefined && x.fromHistory && x.picks !== undefined); // ORW-702: a feud that FORMED on routines (it kept its picks), later aimed at a real clash
       return hit ? r : undefined;
     }, { from: 1, to: 12, hint: [2, 8, 11, 3], sandbox: (n) => `fr1611-${n}`, what: "a played season where a feud formed on routines is later aimed at a real clash" });
     const { g, trail, problems } = f.at;
@@ -54,7 +54,8 @@ describe("ORW-1611 - a later clash re-aims a chore feud, once per clash, in play
       if (rec.startedWith === undefined) continue;
       reaimed++;
       expect(rec.startedWith, "the old subject is kept").toBeTruthy();
-      expect(rec.startedWith).not.toBe(rec.subject);
+      // ORW-702: only a feud that formed on routines has a first subject that must differ; one that formed on a real clash and was re-aimed at a later one can word both alike (withStartedWith drops the repeat)
+      if (rec.picks !== undefined) expect(rec.startedWith).not.toBe(rec.subject);
       expect(rec.n, "the clash count is never lost").toBeGreaterThan(0);
     }
     expect(reaimed, "a feud was re-aimed").toBeGreaterThan(0);
