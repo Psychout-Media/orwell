@@ -9,6 +9,7 @@ Rig order (each is one played season through l3_season.sh, same slot, lock and s
     python3 scripts/live-run/gate_runs.py --read-only FE_DATA_DIR [--session ID] --season shadow|stitch   re-read a finished run's ledger
     python3 scripts/live-run/gate_runs.py --dry-run [--fixture REPORT.json]              validate arguments, print the plan, parse a fixture report; no rig
 
+ORW-1310 also reads overseer_mode back from the run's settings at the start (the dials l3_season.sh wrote, kept in the run dir) and at the end of the season; PASS needs shadow at both.
 The gate numbers come from the accuracy report (frontend/src/orwell_accuracy_report.py: shadowMiss, overseerWouldPull, sentencesCut, redoTurns). Only non-secret dev dials are
 written, through l3_season.sh's L3_SETTINGS merge into the rig's frontend/data/settings.json; data/.env and keys are never read or written.
 Exit 0 when every gate asked for PASSes, 1 when any FAILs, 2 when something could not be measured or run.
@@ -63,8 +64,30 @@ def _row(card: str, gate: str, status: str, value: str, bar: str, branch: str) -
     return {"card": card, "gate": gate, "status": status, "value": value, "threshold": bar, "releases": branch}
 
 
-def gates_for(season: str, r: dict) -> list[dict]:
-    """The gate rows one season's accuracy report decides. status is PASS, FAIL or NOT-MEASURED (never a pass when the data cannot say)."""
+def overseer_reads_problem(start, end) -> str | None:
+    """ORW-1310: why the shadow overseer cannot be vouched for (None when `overseer_mode` read back as shadow at BOTH the start and the end of the season).
+    The ledger records no overseer mode, so the run's own settings are the only source."""
+    for label, v in (("start", start), ("end", end)):
+        if v is None:
+            return "overseer_mode missing at the %s of the season" % label
+        if v != "shadow":
+            return "overseer_mode was %r at the %s of the season (not shadow)" % (v, label)
+    return None
+
+
+def read_mode(path: str):
+    """`overseer_mode` from a settings JSON file; None when the file or the key is missing or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            v = json.load(f).get("overseer_mode")
+        return v if isinstance(v, str) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def gates_for(season: str, r: dict, mode_reads: tuple = ("shadow", "shadow")) -> list[dict]:
+    """The gate rows one season's accuracy report decides. status is PASS, FAIL or NOT-MEASURED (never a pass when the data cannot say).
+    `mode_reads` = (overseer_mode at start, at end) of the shadow season; ORW-1310 is PASS only when both are shadow and nothing was left unhandled."""
     out: list[dict] = []
     if season == "shadow":
         st = r.get("shadowTurns") or 0
@@ -80,7 +103,10 @@ def gates_for(season: str, r: dict) -> list[dict]:
             out.append(_row("ORW-1299", "shadow miss: " + label, "PASS" if worst < SHADOW_MAX else "FAIL", "%s (%d of %d turns)" % (_pct(worst), turns, st), bar, branch))
         ow = {k: v for k, v in (r.get("overseerWouldPull") or {}).items() if v}
         gate, b = "unhandled levers (overseer-would:*)", BR + "orw1310-remove-overseer"
-        if not (r.get("turns") or 0):
+        why = overseer_reads_problem(*mode_reads)
+        if why:
+            out.append(_row("ORW-1310", gate, "NOT-MEASURED", why, "0", b))
+        elif not (r.get("turns") or 0):
             out.append(_row("ORW-1310", gate, "NOT-MEASURED", "no turns", "0", b))
         else:
             out.append(_row("ORW-1310", gate, "FAIL" if ow else "PASS",
@@ -149,6 +175,18 @@ def rig_fe_data(slot: str) -> str:
     return os.path.join(out, "frontend", "data")
 
 
+def rig_paths(slot: str) -> tuple[str, str]:
+    """(the slot's settings.json, its run dir), resolved by the kit's own slot.sh."""
+    out = subprocess.run(["bash", "-c", '. "$1/slot.sh" && printf "%s\\n%s" "$WT" "$RIG_RUN_PTR"', "_", KIT], env={**os.environ, "RIG_SLOT": slot},
+                         capture_output=True, text=True, check=True).stdout.split("\n")
+    run = ""
+    try:
+        run = open(out[1], "r", encoding="utf-8").read().strip()
+    except OSError:
+        pass
+    return os.path.join(out[0], "frontend", "data", "settings.json"), run
+
+
 def play(season: str, slot: str) -> int:
     env = {**os.environ, "RIG_SLOT": slot, "L3_SETTINGS": json.dumps(SEASONS[season]["settings"])}
     return subprocess.run(["bash", os.path.join(HERE, "l3_season.sh")], env=env).returncode
@@ -180,24 +218,28 @@ def main(argv: list[str]) -> int:
         except (OSError, ValueError) as e:
             print("fixture unreadable: %s" % e, file=sys.stderr)
             return 2
-        rows = [g for s in seasons for g in gates_for(s, r)]
+        rows = [g for s in seasons for g in gates_for(s, r, ("shadow", "shadow"))]  # a fixture has no settings to read back: both reads assumed shadow
     else:
         rows = []
         for s in seasons:
+            reads = (None, None)  # overseer_mode (start, end): a read-only re-read has no start read, so ORW-1310 is NOT-MEASURED there
             if a.read_only:
                 fe_data = a.read_only
+                reads = (None, read_mode(os.path.join(fe_data, "settings.json")))
             else:
                 rc = play(s, a.slot)
                 if rc > 1:
                     print("season %s could not run (l3_season.sh exit %d)" % (s, rc), file=sys.stderr)
-                    rows += gates_for(s, {})
+                    rows += gates_for(s, {}, (None, None))
                     continue
                 fe_data = rig_fe_data(a.slot)
+                settings, run = rig_paths(a.slot)
+                reads = (read_mode(os.path.join(run, "gate-settings-start.json")) if run else None, read_mode(settings))
             try:
-                rows += gates_for(s, report_from_fe_data(fe_data, a.session))
+                rows += gates_for(s, report_from_fe_data(fe_data, a.session), reads)
             except (OSError, ValueError) as e:
                 print("season %s: %s" % (s, e), file=sys.stderr)
-                rows += gates_for(s, {})
+                rows += gates_for(s, {}, (None, None))
     print(json.dumps(rows, indent=1) if a.json else render(rows))
     if any(r["status"] == "FAIL" for r in rows):
         return 1

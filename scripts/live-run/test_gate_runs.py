@@ -67,4 +67,40 @@ def test_argument_validation(tmp_path):
 def test_read_only_reads_the_newest_season_from_a_ledger(tmp_path):
     rows = [{"ts": 10 + i, "session": "s", "sentencesCut": 0, "counters": {"shadow-turns": 1}} for i in range(120)]
     (tmp_path / "orwell_sync_ledger.json").write_text(json.dumps({"u": rows}))
-    assert g.main(["--read-only", str(tmp_path), "--season", "shadow"]) == 0
+    assert g.main(["--read-only", str(tmp_path), "--season", "stitch"]) == 0
+
+
+def ov(rows):
+    return by(rows, "overseer")[0]
+
+
+def test_overseer_gate_needs_shadow_at_both_reads():
+    ok = ov(g.gates_for("shadow", report(), ("shadow", "shadow")))
+    assert ok["status"] == "PASS"
+    start = ov(g.gates_for("shadow", report(), ("active", "shadow")))
+    assert start["status"] == "NOT-MEASURED" and "start" in start["value"] and "active" in start["value"]
+    end = ov(g.gates_for("shadow", report(), ("shadow", "off")))
+    assert end["status"] == "NOT-MEASURED" and "end" in end["value"]
+    missing = ov(g.gates_for("shadow", report(), (None, "shadow")))
+    assert missing["status"] == "NOT-MEASURED" and "missing" in missing["value"]
+    # a lever pulled while shadow was NOT vouched for is still not a measurement
+    assert ov(g.gates_for("shadow", report(overseerWouldPull={"x": 1}), ("shadow", "off")))["status"] == "NOT-MEASURED"
+    assert ov(g.gates_for("shadow", report(overseerWouldPull={"x": 1}), ("shadow", "shadow")))["status"] == "FAIL"
+
+
+def test_read_mode_from_settings_files(tmp_path):
+    p = tmp_path / "s.json"
+    assert g.read_mode(str(p)) is None
+    p.write_text(json.dumps({"overseer_mode": "shadow"}))
+    assert g.read_mode(str(p)) == "shadow"
+    p.write_text(json.dumps({"other": 1}))
+    assert g.read_mode(str(p)) is None
+    p.write_text("not json")
+    assert g.read_mode(str(p)) is None
+
+
+def test_read_only_has_no_start_read_so_overseer_gate_is_not_measured(tmp_path):
+    rows = [{"ts": 10 + i, "session": "s", "sentencesCut": 0, "counters": {"shadow-turns": 1}} for i in range(120)]
+    (tmp_path / "orwell_sync_ledger.json").write_text(json.dumps({"u": rows}))
+    (tmp_path / "settings.json").write_text(json.dumps({"overseer_mode": "shadow"}))
+    assert g.main(["--read-only", str(tmp_path), "--season", "shadow"]) == 2
