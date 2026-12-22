@@ -693,7 +693,7 @@ function playedDriver(seed: number): PlayedDriver {
 /** The newcomer's arrival has run: they have brought their news, and a read of their own has been retold. */
 const arrivalRan = (nc: EntityId) => (x: UserSandbox): boolean => (x.session.snapshot().live?.juryGossip?.told ?? []).includes(nc) && retoldReadsOf(x, nc).length > 0;
 
-const PINNED_ARRIVAL_SEED: number | undefined = 1; // seed 1: the first of the 1..12 scout whose first newcomer after the player brings news and has a read of their own retold (scouted for ORW-702; set undefined to re-scout 1..12 at about a played season per seed, ORW-414: the pin is what keeps the leg short)
+const PINNED_ARRIVAL_SEED: number | undefined = 2; // seed 2: the first of the 1..12 scout whose first newcomer after the player brings news and has a read of their own retold (re-scouted for the ORW-702 goal-hour ceiling; set undefined to re-scout 1..12 at about a played season per seed, ORW-414: the pin is what keeps the leg short)
 
 Given("the player is a juror and another houseguest is then evicted", function (this: W) {
   // The seed is one where the first newcomer after the player brings news and a read of their own is retold (a scout run); the scenario then replays it and stops BEFORE that arrival

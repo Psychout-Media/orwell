@@ -7,13 +7,15 @@ import { playedGame } from "../support/playedGame";
  * the season is played to the goodbye stage of the player's own eviction, then each moment kind the front end may send is asked for. Roles only.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
+/** ORW-702: the turn cap per season (was 600): the goal-hour ceiling moved the trajectories, and the first seed to reach the goodbye now needs about 1000 turns. */
+const MAX_TURNS = 1600;
 const SCAN_TO = 12; // the seasons are scanned in order until the player is evicted (`playedGame` plays the player passively)
 /** Plays seasons until one is left, after a turn, at the goodbye stage of the player's own eviction; then the player sends a message there, announced world-first as the front end does. Returns the session and that message. */
 function toGoodbye(): { s: any; messageId: string; seed: number } | null {
   for (let seed = 1; seed <= SCAN_TO; seed++) {
     const g = playedGame({ seed, user: `evicted-world-block-1320-${seed}` });
     const s = g.s as any;
-    for (let i = 0; i < 600; i++) {
+    for (let i = 0; i < MAX_TURNS; i++) {
       if (g.turn().finished) break;
       const gs = s.getGameState();
       if (gs.player?.status === "evicted" && gs.eviction?.stage === "goodbye") {
