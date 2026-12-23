@@ -48,7 +48,8 @@ jobs:
       matrix:
         # 12 and 30 are played by the social player (ACTIVE_SEEDS in tests/support/whatFired/player.ts), which reaches the late weeks in them (ORW-1575)
         # ORW-1683: sixteen seasons, so the player's survival is read as a mean (one night over eight seeds moved by 19 weeks on one extra scripted message)
-        seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 30]
+        # ORW-1790: a second set (31-46) beside the first (SEED_SET_B in tests/support/whatFired/report.ts): the first sixteen no longer reach the late weeks, so the late levers go unplayed on them alone
+        seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
