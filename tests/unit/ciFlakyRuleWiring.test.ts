@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 /** ORW-229 flaky-test rule (docs/CI.md): pins where CI retries once, where flakes are reported, and that only the nightly run un-quarantines. */
@@ -40,6 +41,17 @@ describe("flaky-test rule wiring", () => {
   it("the flake reporter is on in GitHub Actions, and every mirror gate counts a late pass", () => {
     expect(read("vitest.config.ts")).toContain('reporters: process.env.GITHUB_ACTIONS === "true" ? ["default", "./tests/support/flakyReporter.ts"] : ["default"]');
     expect(ci.match(/passed only on attempt \$attempt, counted as a flake/g)?.length).toBe(3);
+  });
+  it("ORW-1789: the nightly front-end season walks do not depend on the quarantine grep, and finding none is a failure", () => {
+    const step = nightly.split("\n      - ").find((b) => b.includes("front-end season walks"))!;
+    expect(step, "the season-walks step exists").toBeDefined();
+    expect(step).not.toContain("steps.which");
+    expect(step).toContain("-m nightly");
+    expect(step, "exit 5 (nothing collected) must fail the step").not.toMatch(/-eq 5/);
+    expect(nightly.split("\n      - ").filter((b) => b.includes("setup-playwright")).every((b) => !b.includes("steps.which.outputs.frontend")), "the browser setup the walks need is not gated on the quarantine grep either").toBe(true);
+    // the marker itself: at least one front-end test carries it, so the set the step runs is not empty
+    const out = execSync("grep -rlE 'pytest\\.mark\\.nightly|mark\\.nightly' frontend/tests --include='*.py' || true", { encoding: "utf8", cwd: fileURLToPath(new URL("../../", import.meta.url)) });
+    expect(out.split("\n").filter((l) => l.trim() !== "" && !l.endsWith("conftest.py")).length, "front-end tests marked nightly").toBeGreaterThan(0);
   });
   it("quarantined tests run only in the nightly workflow", () => {
     expect(ci).not.toContain("ORWELL_RUN_QUARANTINED");
