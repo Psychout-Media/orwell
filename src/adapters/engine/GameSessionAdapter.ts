@@ -1865,6 +1865,12 @@ export class GameSessionAdapter implements GameSession {
   private countsAgainstRoomRate(category: MoveCategory, kind: PublicKind): boolean {
     return category !== "summoned" && category !== "show-pacing" && kind !== "production" && kind !== "summoned" && kind !== "bedtime";
   }
+  /**
+   * ORW-1319 (Coordinator ruling 2026-12-23): a stated wait is EXEMPT from the S4 room-rate bound. S4 limits how many comings and goings one stretch of chat must voice; a wait already stops at its first approach,
+   * so its reply carries at most one entrance however many hours pass, and counting a five-hour wait as one message (ten messages = five game hours of one line per wait) held back about two thirds of a day's
+   * approaches on the real path. Set only around the wait's own approach roll and move; normal chat keeps the two-per-ten-messages bound unchanged.
+   */
+  private roomRateExempt = false;
   /** S4: must this optional move wait? It touches the player's room, counts against the bound, is not a houseguest getting up from bed, and the bound is full. */
   private holdsForRoomRate(id: EntityId, to: Room, cause: MoveCause): boolean {
     if (!this.house || !this.presence || cause.category === undefined) return false;
@@ -1872,7 +1878,7 @@ export class GameSessionAdapter implements GameSession {
     if (!this.countsAgainstRoomRate(cause.category, kind)) return false;
     const mine = this.presence.get(this.house.player.id), from = this.presence.get(id);
     if (mine === undefined || (from !== mine && to !== mine) || from === to) return false;
-    return !this.playerRoomHasRoom();
+    return !this.roomRateExempt && !this.playerRoomHasRoom();
   }
   /** S4: may another entrance or exit of the player's room happen now, by the owners' bound (at most `max.moves` in the last `max.inMessages` opted-in messages, the routine step leaving `reserve` of them to movers that cannot wait)? */
   private playerRoomHasRoom(reserve = 0): boolean {
@@ -16564,7 +16570,7 @@ export class GameSessionAdapter implements GameSession {
       }
       if (!who) return null;
       picked = { npc: who.npc, desire: who.desire, ...(played ? { q: qOf(who.npc, who.desire) } : {}) };
-      if ((played && today >= DESIRE.perDay.max) || streakHolds(live.approachStreak, picked.desire, this.absHour()) || (this.minuteMapOn() && !this.playerRoomHasRoom())) return null;
+      if ((played && today >= DESIRE.perDay.max) || streakHolds(live.approachStreak, picked.desire, this.absHour()) || (!this.roomRateExempt && this.minuteMapOn() && !this.playerRoomHasRoom())) return null;
       picked = { ...picked, breakIn: true as const };
     }
     // ORW-1319: the day's most. Held like a same-purpose streak: the want is spent, the player is not interrupted.
@@ -16572,7 +16578,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-423: in a PLAYED game, after `streakCap` same-purpose approaches in one stretch the next one is marked `capped`: the caller spends the want exactly as before (cooldown, movement, orientation untouched, so the house-life mix is unchanged) but the player is not interrupted.
     if (picked && live.playedGame === true && streakHolds(live.approachStreak, picked.desire, this.absHour())) return { ...picked, capped: true };
     // S4 (world first, the owners' bound): when the player's room has already had its two entrances or exits of the last ten messages, a houseguest's approach is held back the way a same-purpose streak is (they decide from their own sheet whether to come straight back, wait or give up).
-    if (picked && this.minuteMapOn() && live.playedGame === true && !this.playerRoomHasRoom()) return { ...picked, capped: true };
+    if (picked && !this.roomRateExempt && this.minuteMapOn() && live.playedGame === true && !this.playerRoomHasRoom()) return { ...picked, capped: true }; // ORW-1319: not on a stated wait (see roomRateExempt)
     return picked;
   }
 
@@ -17325,6 +17331,7 @@ export class GameSessionAdapter implements GameSession {
    * the per-beat clock.)
    */
   advanceClockPerConversation(opts?: { kind?: ConversationKind; proposedHours?: number }): void {
+    this.roomRateExempt = false; // ORW-1319: the exemption belongs to a wait's own approach roll only; a conversation tick never inherits it
     if (this.hangOutSkipStepAt !== undefined) { // the hang-out already spent this turn's time: skip the follow-up step once (only if the clock has not moved since)
       const at = this.hangOutSkipStepAt; this.hangOutSkipStepAt = undefined;
       if (this.live?.nightDepth === at) return;
@@ -23460,6 +23467,7 @@ export class GameSessionAdapter implements GameSession {
           if (left) return null; // ORW-1788: nobody comes over to a player who is not in the house
           if (this.desireClockEnabled) {
             // A8: the NPC whose own desire clock has crossed its threshold approaches (no flat roll); recorded for the hours-based cooldown.
+            this.roomRateExempt = true; // ORW-1319: a stated wait is exempt from the S4 room-rate bound; cleared right after this block's own approach move (and on the no-hit paths)
             const hit = approachOpen && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) ? this.desireApproach(awakeNpcs()) : null; // ORW-1319: a wait never raises a second approach on a player turn that already had one
             // ORW-1647: before the first ceremony beat the desire clock has no want to act on (its "check-in" urge never reaches the threshold, and it waits for that beat), so the A22
             // Day-1 social morning (approachOpen && !started) never yielded an approach with the desire clock on, as shipped. There the morning keeps the open hang-out's flat approach
@@ -23467,10 +23475,11 @@ export class GameSessionAdapter implements GameSession {
             if (!hit && approachOpen && !started && !statedWait && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) && r.next() < HANGOUT_APPROACH_P) {
               const ids = awakeNpcs();
               const top = ids.length > 0 ? rankApproaches(PLAYER, ids, this.rel, r, undefined, this.approachBiasHook(PLAYER), this.grudgeStanceHook(PLAYER))[0] : undefined;
-              if (top) { this.noteApproach(top.npc, "check-in"); delete live.approachHeld; return { npc: this.nameOf(top.npc), desire: "check-in" }; }
+              if (top) { this.noteApproach(top.npc, "check-in"); this.roomRateExempt = false; delete live.approachHeld; return { npc: this.nameOf(top.npc), desire: "check-in" }; }
             }
-            if (!hit) return null;
+            if (!hit) { this.roomRateExempt = false; return null; }
             this.noteApproach(hit.npc, hit.desire, hit.capped, hit.q);
+            this.roomRateExempt = false;
             if (hit.breakIn && !hit.capped && this.noteBreakIn(hit.npc) === "went") return null; // ORW-1535 / ORW-1603: they took the partner away; nobody is left standing there to approach
             if (hit.capped) { if (live.playedGame === true) live.approachHeld = true; return null; } // ORW-423: the want is spent (3 h cooldown), the player is not stopped; ORW-452: narration-only held flag, as the conversation tick
             delete live.approachHeld; // ORW-452 (cubic): a REAL approach later in the same wait supersedes an earlier hold, so the narrator is never told both "someone approaches" and "no one new steps up"

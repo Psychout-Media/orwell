@@ -28,10 +28,11 @@ function measure(): Promise<Day[]> {
       await playMixGame(seed, 1200, { user: `mixdrv-${seed}`,
         onStep: (sess) => {
           const s = sess as Sess & { noteApproach(npc: string, desire?: string, capped?: boolean, q?: string): void }, d = s.live.dayNumber ?? 0;
-          const it = s.live.interruption;
-          if (it) shown.set(d, (shown.get(d) ?? new Set()).add(`${it.npc}@${it.atHour}`)); // the interruption the conversation tick writes (what realPathApproachBrake counts)
           if (!wrapped) { // an approach is the engine's own record that a houseguest came to the player (the conversation tick shows it as the interruption, a stated wait as the stop); a held one (capped) did not reach them
             wrapped = true;
+            // ORW-1319: `shown` is what the PLAYER sees: an interruption a conversation tick wrote (each tick deletes the last one first, so one present after the tick is new). A hand-sampled `onStep` read missed most of them.
+            const tick = (s as unknown as { advanceClockPerConversation(): void }).advanceClockPerConversation.bind(s);
+            (s as unknown as { advanceClockPerConversation(): void }).advanceClockPerConversation = () => { tick(); const it = s.live.interruption; if (it) { const dd = s.live.dayNumber ?? 0; shown.set(dd, (shown.get(dd) ?? new Set()).add(`${it.npc}@${it.atHour}@${shown.get(dd)?.size ?? 0}`)); } };
             const orig = s.noteApproach.bind(s);
             s.noteApproach = (npc, desire, capped, q) => { if (!capped) { const day = s.live.dayNumber ?? 0; per.set(day, (per.get(day) ?? new Map()).set(`${npc}#${per.get(day)?.size ?? 0}`, desire ?? "")); } orig(npc, desire, capped, q); };
           }
@@ -52,18 +53,19 @@ describe("how often houseguests approach the player, per game day (played)", () 
     expect(days.length, "non-vacuous: several full days were played").toBeGreaterThanOrEqual(30);
     const total = days.reduce((a, d) => a + d.approaches, 0);
     expect(total / days.length, "the mean a full game day").toBeGreaterThanOrEqual(2);
-    expect(Math.max(...days.map((d) => d.shown)), "the bound a day on the approaches that cut into the talk (the count realPathApproachBrake bounds)").toBeLessThanOrEqual(8);
+    expect(Math.max(...days.map((d) => d.shown)), "the bound a day on the approaches that cut into the talk (the count realPathApproachBrake bounds)").toBeLessThanOrEqual(DESIRE.perDay.max);
     for (const d of days) for (const x of d.desires) expect(DESIRES, "every approach carries a closed desire").toContain(x);
     expect(days.filter((d) => d.approaches >= 2).length / days.length, "most full days have several").toBeGreaterThan(0.5);
   }, 900_000);
 
   it("a full game day has 3 to 5 approaches, the eviction day and the new Head of Household's day included; never over 5, never under 2", async () => {
     const days = await measure();
-    console.log("APPROACH-PER-DAY " + JSON.stringify(days.map((d) => `${d.seed}/${d.day}:${d.approaches}/${d.shown}`)));
+    console.log("APPROACH-PER-DAY " + JSON.stringify(days.map((d) => `${d.seed}/${d.day}:shown ${d.shown} recorded ${d.approaches}`)));
     console.log("APPROACH-DESIRES " + JSON.stringify(days.flatMap((d) => d.desires).reduce<Record<string, number>>((m, x) => ({ ...m, [x]: (m[x] ?? 0) + 1 }), {})));
-    const outside = days.filter((d) => d.approaches < 2 || d.approaches > DESIRE.perDay.max);
-    expect(outside.map((d) => `${d.seed}/${d.day}:${d.approaches}`)).toEqual([]);
-    expect(days.filter((d) => d.approaches >= DESIRE.perDay.min).length / days.length, "the share of days inside the band").toBeGreaterThan(0.85);
+    // ORW-1319: the band is read on what the PLAYER sees (`shown`); the recorded count (`approaches`) is the second line, so a gap between them cannot hide again.
+    const outside = days.filter((d) => d.shown < 2 || d.shown > DESIRE.perDay.max);
+    expect(outside.map((d) => `${d.seed}/${d.day}:${d.shown}(recorded ${d.approaches})`)).toEqual([]);
+    expect(days.filter((d) => d.shown >= DESIRE.perDay.min).length / days.length, "the share of days inside the band, seen by the player").toBeGreaterThan(0.85);
     expect(days.some((d) => d.desires.includes("gossip")), "some houseguest came with something they had heard").toBe(true);
   }, 900_000);
 });
