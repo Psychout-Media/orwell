@@ -86,4 +86,14 @@ describe("ORW-1421: deferred moves are held and retried", () => {
     for (let i = 2; i <= 5; i++) await next(mcp, sess, i);
     expect(sess.deferredMoveStats().presenceMismatches).toBe(0);
   });
+  it("a houseguest the show calls away from the player's room is a departure, never a presence mismatch (the diary-room overlay leaves the occupancy record where it was)", async () => {
+    const { mcp, sess, w, pr } = await start(32, "d6");
+    await next(mcp, sess, 2);
+    sess.presence.set(w, pr); sess.shownRoom = pr; sess.shownHere = new Set<string>([w]);   // w is in the picture the player was last shown
+    const real = sess.notInHouseNow.bind(sess);
+    sess.notInHouseNow = () => new Set<string>([...(real() ?? []), w]);   // production calls w to the Diary Room: an overlay on the record, not a move of it
+    await next(mcp, sess, 3);
+    expect(sess.presence.get(w)).toBe(pr);                                // the record keeps the room, by design
+    expect(sess.deferredMoveStats().presenceMismatches).toBe(0);
+  });
 });
