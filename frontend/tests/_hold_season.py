@@ -9,6 +9,7 @@ run it by path:
 The player's policy is what the numbers measure: by day, one talk budget per held phase (lognormal, median about 15, capped at 50, the real-play sample the report's bound was set from) and then the one-call
 wait (ORW-1054: `hangOut` with `untilEvent`); in the evening 3-6 messages, then one wait and a turn-in, with no messages through the night; a line when the event is due; every card answered. The season stops
 when the player leaves the house (the spectator regime is a different policy and is not played). Lines are numbered, so the report's repeated-line check has nothing to find here. Roles only.
+HOLD_JUROR=1 keeps playing after the player leaves the house (a juror, or a watcher): the same policy, the player's own evening/night calls, and `trace-<seed>.txt` gets one line per message (week, phase, game clock, schedule, pending, the hang-out steer count) so a long hold can be read message by message (ORW-1788).
 Env: HOLD_SEED (the season), HOLD_MAX_MSGS (cap on player messages), HOLD_OUT_DIR (where `fe-<seed>.log` and `app-<seed>.db` go).
 """
 from __future__ import annotations
@@ -49,13 +50,22 @@ def test_one_season(_stack):  # collected only when named by path
     n, waits, talk_left = 0, 0, _draw(rng)
     seen_sig, evening_left, pend_sig, pend_run = None, None, None, 0
     prog = open(os.path.join(outdir, f"progress-{seed}.txt"), "w")
+    trace = open(os.path.join(outdir, f"trace-{seed}.txt"), "w")
     try:
         while n < cap:
             s, st = _schedule(_stack)
             if st.get("finished"):
                 break
-            if (st.get("player") or {}).get("status") not in (None, "active"):
+            left = (st.get("player") or {}).get("status") not in (None, "active")
+            if left and not os.environ.get("HOLD_JUROR"):
                 break  # the player has left the house: the in-house weeks are done (the spectator regime is not measured)
+            if left:
+                try:
+                    _fe = open(_stack["fe_log"], errors="ignore").read()
+                except Exception:
+                    _fe = ""
+                _ho = _fe.count("_hang_out_steer")
+                trace.write(f"{n} wk{st.get('week')} {str(st.get('phase')).lower()} {st.get('timeOfDay')} clock={st.get('clockLabel')} next={(s or {}).get('next')} due={(s or {}).get('due')} mins={(s or {}).get('minutesUntil')} tmrw={(s or {}).get('tomorrow')} pend={(st.get('pending') or {}).get('kind')} hangout_steers={_ho}\n"); trace.flush()
             pend = st.get("pending")
             if pend:
                 psig = json.dumps(pend, sort_keys=True, default=str)
