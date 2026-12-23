@@ -319,3 +319,29 @@ describe("the player's survival is a mean with a band, not one night's total (OR
     expect(diffSummaries(null, night(sixteen(3).slice(0, 8)), [8, 9, 7].map((m) => night(sixteen(m)))).survivalMoved).toEqual([]); // tonight is an 8-seed night: no verdict
   });
 });
+
+describe("the nightly plays two seed sets and reports survival per set and pooled (ORW-1790)", () => {
+  const withSets = (a: number[], b: number[]) => buildSummary(inputs({ seasons: [...a.map((w, i) => season(i + 1, { week: 14, playerOutWeek: w >= 14 ? undefined : w })), ...b.map((w, i) => season(31 + i, { week: 14, playerOutWeek: w >= 14 ? undefined : w }))] }));
+  it("`survival` stays set A (what the band was built from); set B and the pool are beside it", () => {
+    const s = withSets([2, 4, 6], [8, 10, 12]);
+    expect(s.survival).toMatchObject({ seeds: 3, meanWeeks: 4 });
+    expect(s.survivalB).toMatchObject({ seeds: 3, meanWeeks: 10, reachLate: 2 });
+    expect(s.survivalAll).toMatchObject({ seeds: 6, meanWeeks: 7, reachLate: 2 });
+    expect(renderMarkdown(s, diffSummaries(null, s))).toContain("Seed set B (31-46), 3 seeds: mean 10.0 weeks");
+  });
+  it("a night with no set-B seed has no set-B figures, so older nights still compare", () => {
+    const s = withSets([2, 4, 6], []);
+    expect(s.survivalB).toBeUndefined(); expect(s.survivalAll).toBeUndefined();
+  });
+  it("set B has its own band, read against set-B nights only", () => {
+    const six = (m: number): number[] => Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? m + 2 : m - 2));
+    const night = (a: number, b: number) => withSets(six(a), six(b));
+    const hist = [8, 9, 7, 8.5, 8].map((m) => night(4, m));
+    expect(diffSummaries(hist[0]!, night(4, 8.4), hist).survivalMoved).toEqual([]);
+    const moved = diffSummaries(hist[0]!, night(4, 3), hist).survivalMoved;
+    expect(moved).toHaveLength(1); expect(moved[0]).toContain("seed set B");
+    const oldNights = [8, 9, 7].map((m) => buildSummary(inputs({ seasons: six(m).map((w, i) => season(i + 1, { week: 14, playerOutWeek: w >= 14 ? undefined : w })) })));
+    expect(diffSummaries(null, night(4, 3), oldNights).survivalMoved).toHaveLength(1); // set A (4 against 8) speaks; set B has no history yet
+    expect(diffSummaries(null, night(4, 3), oldNights).survivalMoved[0]).not.toContain("seed set B");
+  });
+});
