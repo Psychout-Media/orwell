@@ -2075,7 +2075,8 @@ export class GameSessionAdapter implements GameSession {
     }
     for (const p of this.pendingProduction) { const ev = partnersBefore.has(p.id) ? [...this.roomEvents].reverse().find((e) => e.id === p.id) : undefined; mustVoice.push({ id: p.id, kind: "production", ...(this.pendingProduction.length >= 3 ? { groupId: p.groupId } : {}), ...(partnersBefore.has(p.id) ? { wasPartner: true as const } : {}), ...(ev ? { cue: ev.cue } : {}) }); } // S5 (review M2): a partner taken by a ceremony or house gather says so and carries its public cue like every other partner exit
     this.pendingProduction = [];
-    for (const m of mustVoice) { if (m.kind === "production") continue; const here = room !== undefined && this.presence.get(m.id) === room; if ((m.kind === "arrival") !== here) { this.deferredStats.presenceMismatches++; console.warn("[world-first] presence mismatch: a must-voice item disagrees with the record"); } } // ORW-1421 (4): what the player is told must match the one occupancy record
+    const awayNow = this.notInHouseNow(); // the diary room and a production call are an overlay on `presence` (the record keeps the room): someone away is not in the room, so their departure is consistent, not a mismatch
+    for (const m of mustVoice) { if (m.kind === "production") continue; const here = room !== undefined && this.presence.get(m.id) === room && !awayNow?.has(m.id); if ((m.kind === "arrival") !== here) { this.deferredStats.presenceMismatches++; console.warn("[world-first] presence mismatch: a must-voice item disagrees with the record"); } } // ORW-1421 (4): what the player is told must match the one occupancy record
     const snap = this.buildSnapshot(id, mustVoice);
     this.tellHeld(id);
     const hr = this.hohRoomShow;
