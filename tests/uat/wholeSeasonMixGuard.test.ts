@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PHASES, poolByPhase, poolSeason, evaluate, fmtShare, bootstrapIntervals, judgeHard, judgeBands } from "../support/wholeSeasonMix";
+import { PHASES, poolByPhase, houseAfterPlayerLeft, evaluate, fmtShare, bootstrapIntervals, judgeHard, judgeBands } from "../support/wholeSeasonMix";
 import { socialBroken } from "../support/brokenBounds";
 import type { MixScene } from "../support/houseMixDriver";
 
@@ -25,7 +25,7 @@ import type { MixScene } from "../support/houseMixDriver";
  */
 // The seeds that FINISH with the scripted player: 1, 2, 3 and 6 end at the crown in about 1-5 minutes each. Seeds 4, 5, 7, 8 and 9 did not finish in 15-40 minutes on the runner (a season that never ends:
 // not a mix finding, a separate card); they are left out until that is fixed, and a hang can no longer wedge the lane because each test has a time limit.
-export const SEEDS = [1, 2, 3, 6];
+export const SEEDS = [7, 10, 14, 15]; // ORW-702: seeds where the scripted player lasts into the late weeks (voted out in weeks 13, 9, 10, 9), so the late band is read on player-in scenes; 1, 2, 3 and 6 had the player out by weeks 2-8 (no late player-in scenes)
 const MIN_SCENES = 100;
 // ORW-832: one limit for every season was wrong both ways (a long season with the player still in is slower than a short one, and a season that never ends had no bound but the clock). Each seed has its own time limit
 // (the default, or its own entry here when a long played season needs more) and every season has a MESSAGE cap: a season past it is stopped and reported as "cap" (and fails the finish check), whatever the clock says.
@@ -82,12 +82,16 @@ describe("whole-season house-life mix guard", () => {
     }
     const playerIn = poolByPhase(all);
     console.log(`MIXWS pooled, player in only (${per.length} seasons; bonding/strategy/gossip/conflict n): ${PHASES.map((p) => `${p} ${fmtShare(playerIn[p])}`).join(" | ")}`);
-    const { shares: pooled, basis } = poolSeason(all);
-    console.log(`MIXWS judged (${per.length} seasons): ${PHASES.map((p) => `${p} ${fmtShare(pooled[p])} [${basis[p]}]`).join(" | ")}`);
+    // ORW-702 (Coordinator ruling 2026-12-23): the bands apply while the player is in the house, so every phase is JUDGED on the player-in scenes; the house after the player left (a realistic, rougher endgame)
+    // is printed as its own line and only the broken bounds apply to it.
+    const pooled = playerIn;
+    const afterLeft = houseAfterPlayerLeft(all);
+    console.log(`MIXWS judged (${per.length} seasons): ${PHASES.map((p) => `${p} ${fmtShare(pooled[p])} [player-in]`).join(" | ")}`);
+    console.log(`MIXWS house after the player left (ungated report; only broken bounds apply): ${PHASES.map((p) => `${p} ${fmtShare(afterLeft[p])}`).join(" | ")}`);
     const results = evaluate(pooled);
     // ORW-702 slice 3: the hard rules and the bands are read on the 90% bootstrap interval across SEASONS (a pooled number alone cannot tell a drift from the noise of a few seasons).
     // A hard rule FAILS the build only when the whole interval is past its limit (the house is certainly past it); a point past a limit with an interval that still reaches it, and every band miss, are warnings.
-    const iv = bootstrapIntervals(bySeason);
+    const iv = bootstrapIntervals(bySeason, 600, 702, 0); // 0: never fall back to the house after the player left
     const hard = judgeHard(pooled, iv), bands = judgeBands(pooled, iv);
     const fmtI = (i: { lo: number; hi: number }): string => `[${i.lo}, ${i.hi}]`;
     for (const h of hard) console.log(`MIXWS hard ${h.status} ${h.id} value ${h.value} interval ${fmtI(h.interval)}`);
@@ -104,6 +108,7 @@ describe("whole-season house-life mix guard", () => {
     for (const p of PHASES) expect(pooled[p].n, `${p} phase has scenes to read (pooled over ${seeds.length} seasons)`).toBeGreaterThan(MIN_SCENES);
     if (ROAMING) return; // a report driver: both views are printed, only the talking player gates
     expect(socialBroken(pooled, MIN_SCENES), "the house-life mix is broken").toEqual([]);
+    expect(socialBroken(afterLeft, MIN_SCENES), "the house after the player left is broken (a kind of scene gone, or one kind over 75%)").toEqual([]);
     expect(hard.filter((h) => h.status === "violated").map((h) => `${h.id}: ${h.what}, read ${h.value} with the whole interval ${fmtI(h.interval)} past the limit`), "a hard rule is certainly broken").toEqual([]);
   }, 1_200_000 * REPLICAS); // ORW-986: replicas share the cores
 });

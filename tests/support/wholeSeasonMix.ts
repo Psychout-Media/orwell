@@ -51,6 +51,15 @@ export function poolSeason(scenes: readonly MixScene[], minPlayerIn = MIN_PLAYER
   return { shares, basis };
 }
 
+/**
+ * ORW-702 (Coordinator ruling 2026-12-23): the bands apply while the PLAYER is in the house. The endgame house after the player has left fights more (about 19% conflict late against about 8% with the
+ * player in: two instruments agreed) and that is realistic, not a defect. This is that reading, kept apart: only the scenes played after the player left, read as the house's own life. A report, never judged
+ * against the bands (only the broken bounds apply to it).
+ */
+export function houseAfterPlayerLeft(scenes: readonly MixScene[]): PhaseShares {
+  return poolByPhase(scenes.filter((x) => x.playerOut).map((x) => ({ ...x, playerOut: false })));
+}
+
 export interface RuleResult { id: string; phase: Phase; pass: boolean; value: number; /** how far outside the limit (0 when it passes) */ miss: number; /** how far inside the limit when it passes (0 when it fails) */ room: number; what: string }
 
 const r1 = (x: number): number => +x.toFixed(1);
@@ -92,11 +101,11 @@ export type PhaseIntervals = Record<Phase, Record<Kind, Interval>>;
  * The 90% bootstrap interval of every kind's share in every phase, resampling whole SEASONS (the unit that varies: a season is one trajectory, its scenes are not independent).
  * Each resample is read the way the real pool is (`poolSeason`), so a phase read from the house after the player left is read the same way here. Deterministic for the same seasons.
  */
-export function bootstrapIntervals(seasons: readonly (readonly MixScene[])[], resamples = 600, seed = 702): PhaseIntervals {
+export function bootstrapIntervals(seasons: readonly (readonly MixScene[])[], resamples = 600, seed = 702, minPlayerIn = MIN_PLAYER_IN_SCENES): PhaseIntervals {
   const rnd = mulberry(seed), draws: Record<Phase, Record<Kind, number[]>> = { early: { bonding: [], strategy: [], gossip: [], conflict: [] }, mid: { bonding: [], strategy: [], gossip: [], conflict: [] }, late: { bonding: [], strategy: [], gossip: [], conflict: [] } };
   for (let b = 0; b < resamples; b++) {
     const pick = Array.from({ length: seasons.length }, () => seasons[Math.floor(rnd() * seasons.length)]!);
-    const { shares } = poolSeason(pick.flat());
+    const { shares } = poolSeason(pick.flat(), minPlayerIn);
     for (const p of PHASES) if (shares[p].n > 0) for (const k of MIX_KINDS) draws[p][k].push(shares[p][k]);
   }
   const out = {} as PhaseIntervals;

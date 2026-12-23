@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { phaseOfWeek, poolByPhase, poolSeason, evaluate, inBand, BANDS, bootstrapIntervals, judgeHard, judgeBands, type PhaseShares, type Share } from "../support/wholeSeasonMix";
+import { phaseOfWeek, poolByPhase, poolSeason, houseAfterPlayerLeft, evaluate, inBand, BANDS, bootstrapIntervals, judgeHard, judgeBands, type PhaseShares, type Share } from "../support/wholeSeasonMix";
 import { BROKEN, socialBroken, seasonsIdentical, poBroken, gradientBroken, juryBroken } from "../support/brokenBounds";
 import type { MixScene } from "../support/houseMixDriver";
 
@@ -150,5 +150,16 @@ describe("ORW-702 slice 3: the hard rules and bands are judged on the interval a
   it("the interval is deterministic for the same seasons", () => {
     const seasons = Array.from({ length: 4 }, (_, i) => season(20 + i * 7));
     expect(bootstrapIntervals(seasons, 200)).toEqual(bootstrapIntervals(seasons, 200));
+  });
+});
+
+describe("ORW-702: the house after the player left is its own reading", () => {
+  it("counts only the scenes played after the player left, apart from the player-in reading the bands judge", () => {
+    const scenes = [...many("bonding", 10, 40), ...many("conflict", 10, 10, true), ...many("gossip", 10, 30, true), ...many("bonding", 2, 5, true)];
+    const after = houseAfterPlayerLeft(scenes);
+    expect(after.late.n).toBe(40); expect(after.late.conflict).toBeCloseTo(25, 5); expect(after.late.gossip).toBeCloseTo(75, 5); expect(after.late.bonding).toBe(0);
+    expect(after.early.n).toBe(5); // a player voted out in week 2 leaves an early scene or two
+    expect(poolByPhase(scenes).late.n).toBe(40); expect(poolByPhase(scenes).late.conflict).toBe(0); // the player-in reading never sees them
+    expect(poolSeason(scenes, 0).basis.late).toBe("player-in"); // minPlayerIn 0: the guard never falls back to the house after the player left
   });
 });
