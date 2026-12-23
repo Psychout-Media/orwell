@@ -82,4 +82,25 @@ describe("ORW-1788 - a left player's wait reaches the next event (played)", () =
     expect(r1.stopReason).toBe("event-due");
     expect(r1.minutes).toBe(0);
   }, 3_600_000);
+
+  it("a JUROR who says goodnight at the evening hold before the HOH competition: the night passes in one call (turnIn was a no-op, a stated wait stops at 3 h)", async () => {
+    const found = await firstSeedWhere(async (seed) => {
+      const at = await playUntil(seed, (s) => juror(s) || !!s.sess.getGameState().finished, { user: `wf-${seed}`, maxMessages: 8000, decide: decide("watch"), survive: true });
+      if (!juror(at)) throw new NotReached(`seed ${seed}: the player did not leave as a juror`);
+      for (let k = 0; k < 60; k++) { // play the juror's weeks as the front end does (an advanceGame, a few messages, the one-call wait) until the evening before an HOH competition that is tomorrow's
+        const ds = dsOf(at);
+        if (at.sess.getGameState().finished || at.sess.getGameState().pending) break;
+        if (ds && ds.due === false && ds.next === "hoh-competition" && (ds as { tomorrow?: boolean }).tomorrow) return at;
+        if (ds && ds.due === false) await at.call("hangOut", { untilEvent: true });
+        await at.call("advanceGame", {});
+        for (let i = 0; i < 2; i++) await at.call("noteMessage", { messageId: `jn-${seed}-${k}-${i}` });
+      }
+      throw new NotReached(`seed ${seed}: no evening hold before an HOH competition`);
+    }, { ...wfScan([5, 1, 3, 4, 6], "a season where the player is a juror and reaches the evening before an HOH competition"), to: 40, wide: { maxSeasons: 40, budgetMs: 3_000_000, reason: "the player leaving as a juror is a minority of seasons (ORW-1007)" } });
+    const at = found.at;
+    const before = dsOf(at)!;
+    expect(before.minutesUntil, "the competition is a night away").toBeGreaterThan(600);
+    await at.call("turnIn", {});
+    expect(at.sess.getGameState().daySchedule?.due, `the night passed and the competition is called (was ${before.minutesUntil} min away)`).toBe(true);
+  }, 3_600_000);
 });
