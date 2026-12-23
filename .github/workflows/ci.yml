@@ -421,7 +421,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        seed: [1, 2, 3, 6] # SEEDS in tests/uat/wholeSeasonMixGuard.test.ts (pinned by tests/unit/seasonMixShards.test.ts)
+        seed: [7, 10, 14, 15] # SEEDS in tests/uat/wholeSeasonMixGuard.test.ts (pinned by tests/unit/seasonMixShards.test.ts)
     name: season-mix-shard (${{ matrix.seed }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

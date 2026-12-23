@@ -14,7 +14,7 @@ import type { MixScene } from "../support/houseMixDriver";
  */
 const RUN = process.env.ORWELL_MIX_NOISE === "1";
 // The guard lane's seeds (tests/uat/wholeSeasonMixGuard.test.ts SEEDS; not imported: importing a test file would run the guard here). Override with ORWELL_MIX_NOISE_SEEDS.
-const SEEDS = (process.env.ORWELL_MIX_NOISE_SEEDS ?? "1,2,3,6").split(",").map(Number);
+const SEEDS = (process.env.ORWELL_MIX_NOISE_SEEDS ?? "7,10,14,15").split(",").map(Number);
 const REPLICAS = Number.parseInt(process.env.ORWELL_MIX_NOISE_REPLICAS ?? "8", 10);
 const PARALLEL = Number.parseInt(process.env.ORWELL_MIX_NOISE_PARALLEL ?? "12", 10);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
