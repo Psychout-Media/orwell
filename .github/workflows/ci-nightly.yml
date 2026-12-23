@@ -91,7 +91,8 @@ jobs:
       - if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
         name: quarantine guard (front end)
         run: cd frontend && python3 -m pytest tests/test_ci_quarantine_guard.py -q
-      - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
+      # ORW-1789: the season walks below carry the `nightly` marker, not the quarantine marker, so neither this setup nor that step may wait on what the quarantine grep found (they ran only because an unrelated test file mentions `mark.quarantine` in a string).
+      - if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
         uses: ./.github/actions/setup-playwright
       - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
         name: front-end quarantined tests, browser and non-browser (serial, no rerun)
@@ -100,12 +101,12 @@ jobs:
           rc=0; python3 -m pytest tests/ -m quarantine -q -rfEs || rc=$?
           # exit 5 = no test carried the marker after all (e.g. it is only mentioned in a comment): nothing to run is not a failure.
           [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
-      - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
+      - if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
         name: "front-end season walks (the nightly marker, minutes each, never on a PR)"
         run: |
           cd frontend
-          rc=0; ORWELL_RUN_NIGHTLY=1 python3 -m pytest tests/ -m nightly -n 0 -q -rfEs --timeout=1500 || rc=$?
-          [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
+          # ORW-1789: exit 5 (no test carries the marker) is a failure here: the walks must exist, so a removed marker or a broken collection turns the night red instead of skipping them silently.
+          ORWELL_RUN_NIGHTLY=1 python3 -m pytest tests/ -m nightly -n 0 -q -rfEs --timeout=1500
 
   # ORW-433 (Ryne: "deep testing on how the turn over going to bed/waking up goes. As well as crossovers from week to week"): the engine-level bed / wake / week-crossover
   # probe (the BDD Auditor's N/W checklist lines), 12 seeds over 3 legs, no model. Nightly only - never on a PR (Ryne: PRs stay fast). A leg fails with the checklist line(s)
