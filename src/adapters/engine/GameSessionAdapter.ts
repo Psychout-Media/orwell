@@ -23297,6 +23297,12 @@ export class GameSessionAdapter implements GameSession {
       // ORW-351 (#2626): an open ceremony WATCH step is answered by the beat itself (advanceGame's Continue), so the goodnight takes that step first - otherwise the fast-forward sees a pending and the call is a silent no-op.
       return remember(this.inOneCommit(() => { if (this.live!.pending?.kind === "ceremony-step") this.advanceOneBeat(); return this.spectatorFastForward(); }));
     }
+    // ORW-1788: a JUROR (left, never offered the spectator choice) who says goodnight ends the night the way a watching player's goodnight does: the clock runs to the next scheduled event (the same wait as `hangOut {untilEvent}`), so the
+    // night passes in one call. Before, the call was a silent no-op, a stated wait stops at its 3 h bound, and the front end's production hold sat at the HOH-competition call until its 150-message cap (a juror turned in at 7 pm, the competition due at noon).
+    if (!this.live.finished && !this.live.pending && !this.live.spectator && playerHasLeft(this.live, PLAYER)) {
+      this.hangOut({ untilEvent: true }); // refuses (no commit) when the clock is off or the event is already due
+      return remember(this.advanceView(null));
+    }
     if (this.live.finished || playerHasLeft(this.live, PLAYER)) return remember(this.advanceView(null));
     // ORW-705 PT-10 (PO ruling 2026-11-19): a player who woke before the house (their own early hour) may go back to bed until the house's wake-up call - never past it, and never refused as 'not bedtime'.
     // Anything open (a decision, an event coming due) falls through to the gate below exactly as before.
