@@ -3,7 +3,7 @@
 
 Rig order (each is one played season through l3_season.sh, same slot, lock and stop rules):
   1. shadow season: main with overseer_mode=shadow and game_shadow_extractors on   -> ORW-1299 (five extractors) and ORW-1310
-  2. dev gate season: the dev defaults (no overseer override)                      -> ORW-1306 (TC-0.12 and TC-0.16)
+  2. dev gate season: the dev defaults written explicitly and read back at both ends -> ORW-1306 (TC-0.12 and TC-0.16)
 
     python3 scripts/live-run/gate_runs.py [--slot 1|2] [--season shadow|stitch|all]      play the season(s) and print the gate table
     python3 scripts/live-run/gate_runs.py --read-only FE_DATA_DIR [--session ID] --season shadow|stitch   re-read a finished run's ledger
@@ -32,10 +32,13 @@ SHADOW_MAX = 0.01          # ORW-1299: miss rate under 1% per extractor (SHADOW_
 REDO_MAX = 0.05            # ORW-1306 TC-0.16: replies written twice under 5% (REDO_MAX_RATE in the accuracy report)
 BR = "overseer-a/"
 
+# The dev defaults of the two dials season 1 turns (frontend/src/settings.py): season 2 writes them back explicitly, so it never inherits season 1's shadow settings.
+DEV_DEFAULTS = {"overseer_mode": "active", "game_shadow_extractors": None}  # None = follow the deployment (on when not production)
+
 # Season profiles, in rig order: the non-secret settings each writes (the settings the repo already uses: overseer_mode, game_shadow_extractors).
 SEASONS = {
     "shadow": {"settings": {"overseer_mode": "shadow", "game_shadow_extractors": True}},
-    "stitch": {"settings": {}},
+    "stitch": {"settings": DEV_DEFAULTS},
 }
 ORDER = ("shadow", "stitch")
 
@@ -85,7 +88,28 @@ def read_mode(path: str):
         return None
 
 
-def gates_for(season: str, r: dict, mode_reads: tuple = ("shadow", "shadow")) -> list[dict]:
+def read_dials(path: str):
+    """The two gate dials (overseer_mode, game_shadow_extractors) from a settings JSON file; None when the file is missing or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return {k: d.get(k) for k in DEV_DEFAULTS} if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def dials_problem(expected: dict, start, end) -> str | None:
+    """ORW-1306: why season 2 cannot be vouched for as a dev-defaults season (None when both reads equal `expected`)."""
+    for label, d in (("start", start), ("end", end)):
+        if d is None:
+            return "dials missing at the %s of the season" % label
+        bad = sorted(k for k in expected if d.get(k) != expected[k])
+        if bad:
+            return "%s was %s at the %s of the season (dev default %s)" % (bad[0], json.dumps(d.get(bad[0])), label, json.dumps(expected[bad[0]]))
+    return None
+
+
+def gates_for(season: str, r: dict, mode_reads: tuple = ("shadow", "shadow"), dev_problem: str | None = None) -> list[dict]:
     """The gate rows one season's accuracy report decides. status is PASS, FAIL or NOT-MEASURED (never a pass when the data cannot say).
     `mode_reads` = (overseer_mode at start, at end) of the shadow season; ORW-1310 is PASS only when both are shadow and nothing was left unhandled."""
     out: list[dict] = []
@@ -114,7 +138,10 @@ def gates_for(season: str, r: dict, mode_reads: tuple = ("shadow", "shadow")) ->
     else:
         n, cut, rt = r.get("turns") or 0, r.get("sentencesCut") or 0, r.get("redoTurns") or 0
         b = BR + "orw1306-remove-stitching"
-        if not n:
+        if dev_problem:
+            out.append(_row("ORW-1306", "TC-0.12 sentences cut", "NOT-MEASURED", dev_problem, "0", b))
+            out.append(_row("ORW-1306", "TC-0.16 replies written twice", "NOT-MEASURED", dev_problem, "< 5%", b))
+        elif not n:
             out.append(_row("ORW-1306", "TC-0.12 sentences cut", "NOT-MEASURED", "no turns", "0", b))
             out.append(_row("ORW-1306", "TC-0.16 replies written twice", "NOT-MEASURED", "no turns", "< 5%", b))
         else:
@@ -223,23 +250,27 @@ def main(argv: list[str]) -> int:
         rows = []
         for s in seasons:
             reads = (None, None)  # overseer_mode (start, end): a read-only re-read has no start read, so ORW-1310 is NOT-MEASURED there
+            dials = (None, None)  # both gate dials (start, end): the same for ORW-1306, whose season must run on the dev defaults
             if a.read_only:
                 fe_data = a.read_only
                 reads = (None, read_mode(os.path.join(fe_data, "settings.json")))
+                dials = (None, read_dials(os.path.join(fe_data, "settings.json")))
             else:
                 rc = play(s, a.slot)
                 if rc > 1:
                     print("season %s could not run (l3_season.sh exit %d)" % (s, rc), file=sys.stderr)
-                    rows += gates_for(s, {}, (None, None))
+                    rows += gates_for(s, {}, (None, None), "season did not run")
                     continue
                 fe_data = rig_fe_data(a.slot)
                 settings, run = rig_paths(a.slot)
                 reads = (read_mode(os.path.join(run, "gate-settings-start.json")) if run else None, read_mode(settings))
+                dials = (read_dials(os.path.join(run, "gate-settings-start.json")) if run else None, read_dials(settings))
+            dev = dials_problem(DEV_DEFAULTS, *dials) if s == "stitch" else None
             try:
-                rows += gates_for(s, report_from_fe_data(fe_data, a.session), reads)
+                rows += gates_for(s, report_from_fe_data(fe_data, a.session), reads, dev)
             except (OSError, ValueError) as e:
                 print("season %s: %s" % (s, e), file=sys.stderr)
-                rows += gates_for(s, {}, (None, None))
+                rows += gates_for(s, {}, (None, None), "no report")
     print(json.dumps(rows, indent=1) if a.json else render(rows))
     if any(r["status"] == "FAIL" for r in rows):
         return 1

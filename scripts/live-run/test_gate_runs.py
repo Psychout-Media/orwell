@@ -67,7 +67,8 @@ def test_argument_validation(tmp_path):
 def test_read_only_reads_the_newest_season_from_a_ledger(tmp_path):
     rows = [{"ts": 10 + i, "session": "s", "sentencesCut": 0, "counters": {"shadow-turns": 1}} for i in range(120)]
     (tmp_path / "orwell_sync_ledger.json").write_text(json.dumps({"u": rows}))
-    assert g.main(["--read-only", str(tmp_path), "--season", "stitch"]) == 0
+    (tmp_path / "settings.json").write_text(json.dumps(g.DEV_DEFAULTS))
+    assert g.main(["--read-only", str(tmp_path), "--season", "stitch"]) == 2  # a re-read has no start read of the dials, so ORW-1306 is NOT-MEASURED
 
 
 def ov(rows):
@@ -104,3 +105,32 @@ def test_read_only_has_no_start_read_so_overseer_gate_is_not_measured(tmp_path):
     (tmp_path / "orwell_sync_ledger.json").write_text(json.dumps({"u": rows}))
     (tmp_path / "settings.json").write_text(json.dumps({"overseer_mode": "shadow"}))
     assert g.main(["--read-only", str(tmp_path), "--season", "shadow"]) == 2
+
+
+def test_season_two_writes_the_dev_defaults_explicitly():
+    assert g.SEASONS["stitch"]["settings"] == {"overseer_mode": "active", "game_shadow_extractors": None}
+
+
+def test_dev_defaults_read_back_at_both_ends_pass_the_stitch_gates():
+    assert g.dials_problem(g.DEV_DEFAULTS, dict(g.DEV_DEFAULTS), dict(g.DEV_DEFAULTS)) is None
+
+
+def test_shadow_left_on_at_either_end_makes_the_stitch_gates_not_measured():
+    on = {"overseer_mode": "shadow", "game_shadow_extractors": None}
+    for start, end, label in ((on, dict(g.DEV_DEFAULTS), "start"), (dict(g.DEV_DEFAULTS), on, "end")):
+        why = g.dials_problem(g.DEV_DEFAULTS, start, end)
+        assert why and label in why
+        rows = g.gates_for("stitch", {"turns": 120, "sentencesCut": 0, "redoTurns": 0}, dev_problem=why)
+        assert [x["status"] for x in rows] == ["NOT-MEASURED", "NOT-MEASURED"]
+
+
+def test_a_missing_dials_read_makes_the_stitch_gates_not_measured():
+    assert "missing" in g.dials_problem(g.DEV_DEFAULTS, None, dict(g.DEV_DEFAULTS))
+
+
+def test_read_dials_missing_file_and_bad_json(tmp_path):
+    assert g.read_dials(str(tmp_path / "none.json")) is None
+    p = tmp_path / "s.json"; p.write_text("not json")
+    assert g.read_dials(str(p)) is None
+    p.write_text(json.dumps({"overseer_mode": "active"}))
+    assert g.read_dials(str(p)) == {"overseer_mode": "active", "game_shadow_extractors": None}
