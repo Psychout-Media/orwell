@@ -47,10 +47,11 @@ describe("flaky-test rule wiring", () => {
     expect(step, "the season-walks step exists").toBeDefined();
     expect(step).not.toContain("steps.which");
     expect(step).toContain("-m nightly");
-    expect(step, "exit 5 (nothing collected) must fail the step").not.toMatch(/-eq 5/);
+    expect(step, "exit 5 (nothing collected) must fail the step").not.toMatch(/-eq 5|-ne 5|\|\| *(true|rc=|:|\[)/);
+    expect(step).toContain("ORWELL_RUN_NIGHTLY=1 python3 -m pytest tests/ -m nightly");
     expect(nightly.split("\n      - ").filter((b) => b.includes("setup-playwright")).every((b) => !b.includes("steps.which.outputs.frontend")), "the browser setup the walks need is not gated on the quarantine grep either").toBe(true);
     // the marker itself: at least one front-end test carries it, so the set the step runs is not empty
-    const out = execSync("grep -rlE 'pytest\\.mark\\.nightly|mark\\.nightly' frontend/tests --include='*.py' || true", { encoding: "utf8", cwd: fileURLToPath(new URL("../../", import.meta.url)) });
+    const out = execSync("grep -rlE '^[[:space:]]*(@pytest\\.mark\\.nightly|pytestmark[[:space:]]*=.*pytest\\.mark\\.nightly)' frontend/tests --include='*.py' || true", { encoding: "utf8", cwd: fileURLToPath(new URL("../../", import.meta.url)) });
     expect(out.split("\n").filter((l) => l.trim() !== "" && !l.endsWith("conftest.py")).length, "front-end tests marked nightly").toBeGreaterThan(0);
   });
   it("quarantined tests run only in the nightly workflow", () => {
