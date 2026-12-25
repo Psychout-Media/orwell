@@ -75,7 +75,7 @@ fastembed==0.10.0
     # via -r requirements.txt
 filelock==4.6.1
     # via huggingface-hub
-flatbuffers==25.12.19
+flatbuffers==26.12.11
     # via onnxruntime
 fsspec==2026.9.0
     # via huggingface-hub
