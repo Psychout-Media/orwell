@@ -180,7 +180,7 @@ opentelemetry-sdk==1.46.1
     #   chromadb-client
     #   opentelemetry-exporter-otlp-proto-grpc
 opentelemetry-semantic-conventions==0.67b1
-opentelemetry-exporter-otlp-common==0.67b1
+opentelemetry-exporter-otlp-common==0.67b2
     # via opentelemetry-exporter-otlp-proto-grpc
     # via opentelemetry-sdk
 orjson==3.13.0
