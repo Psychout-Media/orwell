@@ -105,7 +105,7 @@ httpx==0.29.0
     #   huggingface-hub
 httpx2==2.18.1
     # via mcp
-huggingface-hub==1.33.0
+huggingface-hub==2.8.0
     # via
     #   fastembed
     #   tokenizers
