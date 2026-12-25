@@ -69,11 +69,11 @@ execnet==2.1.2
     # via pytest-xdist
 fake-useragent==2.2.0
     # via ddgs
-fastapi==0.168.1
+fastapi==0.168.4
     # via -r requirements.txt
 fastembed==0.10.0
     # via -r requirements.txt
-filelock==4.6.1
+filelock==4.7.0
     # via huggingface-hub
 flatbuffers==25.12.19
     # via onnxruntime
@@ -139,11 +139,11 @@ lxml==6.2.1
     # via caldav
 markdown==3.11.4
     # via -r requirements.txt
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via rich
-mcp==2.3.0
+mcp==2.4.0
     # via -r requirements.txt
-mcp-types==2.3.0
+mcp-types==2.4.0
     # via mcp
 mdurl==0.1.2
     # via markdown-it-py
@@ -151,7 +151,7 @@ mmh3==5.3.2
     # via fastembed
 nh3==0.3.8
     # via -r requirements.txt
-niquests==3.21.5
+niquests==3.21.6
     # via caldav
 numpy==2.5.5
     # via
@@ -161,21 +161,21 @@ numpy==2.5.5
     #   onnxruntime
 onnxruntime==1.32.0
     # via fastembed
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
     # via
     #   chromadb-client
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-opentelemetry-exporter-otlp-proto-common==1.46.1
+opentelemetry-exporter-otlp-proto-common==1.46.2
     # via opentelemetry-exporter-otlp-proto-grpc
-opentelemetry-exporter-otlp-proto-grpc==1.46.1
+opentelemetry-exporter-otlp-proto-grpc==1.46.2
     # via chromadb-client
-opentelemetry-proto==1.46.1
+opentelemetry-proto==1.46.2
     # via
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
-opentelemetry-sdk==1.46.1
+opentelemetry-sdk==1.46.2
     # via
     #   chromadb-client
     #   opentelemetry-exporter-otlp-proto-grpc
@@ -196,20 +196,20 @@ pillow==13.0.0
     # via
     #   fastembed
     #   qrcode
-playwright==1.66.0
+playwright==1.66.1
     # via -r requirements.txt
 pluggy==1.7.0
     # via pytest
 primp==2.0.2
     # via ddgs
-protobuf==7.37.0
+protobuf==7.37.1
     # via
     #   googleapis-common-protos
     #   onnxruntime
     #   opentelemetry-proto
 py-rust-stemmers==0.1.8
     # via fastembed
-pybase64==1.5.3
+pybase64==1.5.4
     # via chromadb-client
 pycparser==3.12
     # via cffi
@@ -227,9 +227,9 @@ pydantic-settings==2.16.4
     #   -r requirements.txt
     #   chromadb-client
     #   mcp
-pyee==16.1.0
+pyee==16.1.1
     # via playwright
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   pytest
     #   rich
@@ -237,7 +237,7 @@ pyjwt[crypto]==2.15.1
     # via mcp
 pyotp==2.12.5
     # via -r requirements.txt
-pypdf==7.4.0
+pypdf==7.4.2
     # via -r requirements.txt
 pytest==9.2.0
     # via
@@ -264,7 +264,7 @@ python-dotenv==1.2.4
     # via
     #   -r requirements.txt
     #   pydantic-settings
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via
     #   -r requirements.txt
     #   mcp
@@ -275,7 +275,7 @@ pyyaml==6.0.5
     #   huggingface-hub
 qh3==2.1.2
     # via urllib3-future
-qrcode[pil]==8.3
+qrcode[pil]==8.3.1
     # via -r requirements.txt
 recurring-ical-events==3.10.3
     # via
@@ -299,7 +299,7 @@ shellingham==1.5.4
     # via typer
 six==1.17.0
     # via python-dateutil
-soupsieve==4.1.5 ; python_full_version >= "3.11.5"
+soupsieve==4.1.6 ; python_full_version >= "3.11.5"
     # ORW-955: prod ran Debian bookworm's Python 3.11.2 until 2026-11-26 (now Debian 13, 3.13.5, which takes 4.0.0); soupsieve 3.0.2+ needs >=3.11.5, so a 3.11.2 box gets
     # the newest 2.x it can install (3 soupsieve alerts apply to such a box)
 soupsieve==2.10 ; python_full_version < "3.11.5"
@@ -308,7 +308,7 @@ sqlalchemy==2.1.10
     # via -r requirements.txt
 sse-starlette==3.7.1
     # via mcp
-starlette==1.10.0
+starlette==1.11.2
     # via
     #   fastapi
     #   mcp
@@ -323,7 +323,7 @@ tqdm==4.70.2
     #   huggingface-hub
 truststore==0.10.5
     # via httpx2
-typer==0.29.3
+typer==0.29.5
     # via huggingface-hub
 typing-extensions==4.16.0
     # via
@@ -359,9 +359,9 @@ tzdata==2026.6
     #   x-wr-timezone
 urllib3==2.8.1
     # via requests
-urllib3-future==2.25.911
+urllib3-future==2.25.912
     # via niquests
-uvicorn==0.57.0
+uvicorn==0.58.0
     # via
     #   -r requirements.txt
     #   mcp
