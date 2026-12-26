@@ -70,7 +70,7 @@ SENTENCES = {
         "taken.mainPieces (compare the garment[[ex:main-piece]]). "),
     "wardrobe-pieces": (
         "Every piece is ONE garment or accessory a shop sells (a shirt, a jacket, jeans, boots, a watch): no piece that combines two "
-        "things (not \"a vest over a polo\", not \"sneakers with a gold chain\": two pieces), no uniform worn as a style (never "
+        "things (not \"a vest over a polo\", not \"sneakers with a gold chain\", not \"a work jacket with a flannel under it\": two pieces), no uniform worn as a style (never "
         "\"worn like a uniform\"), no costume, no work badge, name tag or lanyard, no bare skin under a blazer, no hand-sewn or DIY "
         "decoration. When the outfit is layered, list the outer layer and leave the shirt under it out (the photo fills it in). "),
     "style-family": (
@@ -83,7 +83,7 @@ SENTENCES = {
     "oncamera": (
         "(3) onCamera: the MOMENT: ONE still moment a photographer captures, chosen for THIS person from their demeanor, identity "
         "concept and voice energy. It says where they are in the house, how they hold themselves, where they look, and one expression, "
-        f"in one to three short sentences of at most {ONCAMERA_MAX_CHARS} characters. It names no room of the house (the room of the photo "
+        f"in one to three short sentences of at most {ONCAMERA_MAX_CHARS} characters in all, a closing read included. It names no room of the house (the room of the photo "
         "is chosen separately), so describe posture, hands, gaze and expression only, with nothing that a room would have to supply (no "
         "counter, sofa, doorway or window to lean on or sit at). Where the eyes go follows the person: on the camera for the open and "
         "bold; off to one side, down, at something in the room or past the lens for the guarded, shy, distracted or busy. Hands at rest "
@@ -103,7 +103,10 @@ SENTENCES = {
         "hobby or a habit), is something they could really buy or do where they live on their own money, and is something nobody else in "
         "the cast has: a different kind of thing from every signature in taken.signatures. It is a real, ordinary choice (a hairstyle, "
         "jewellery, glasses, a garment worn a certain way, facial hair, nails), never a costume, a uniform, a prop, a tattoo or anything "
-        "with words on it, and the card carries it (the wardrobe, the photoHair line or the look fields show it, and this line agrees with them: a pair of glasses, nails or a beard are in the look, not in the garments). It is a different thing from the card's distinguishingMark, which lives only in distinguishingMark, so glasses are not the signature when the mark is glasses. It is ONE thing, never a whole outfit, and names no second garment (not \"a jacket worn open over a polo\"). When it is "
+        "with words on it, and the card carries it (the wardrobe, the photoHair line or the look fields show it, and this line agrees with them: a pair of glasses, nails or a beard are in the look, not in the garments). It is a different thing from the card's distinguishingMark, which lives only in distinguishingMark, so glasses are not the signature when the mark is glasses. It is ONE thing, never a whole outfit, and names no second garment (not \"a jacket worn open over a polo\"). "
+        "Write it as the thing itself, a short noun phrase (\"a brown snapback worn back to front\"), with no clause about when, why or how they wear or touch it "
+        "(not \"a mustache he strokes while he thinks\"). When it is a hat, a jacket or coat, a top, trousers or a skirt, or shoes, that same garment is one of "
+        "the wardrobe pieces, named the same way. When it is "
         "about hair it names only the cut, length and texture that this card's own hair and photoHair lines already carry. "),
     # the first-draft prompt (_SYSTEM) and its per-card user message
     "identity-length": f"ONE sentence (at least {IDENTITY_MIN_CHARS} and under {IDENTITY_MAX_CHARS} characters)",

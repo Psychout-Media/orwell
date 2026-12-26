@@ -17,7 +17,7 @@ export const HAIR_TAILS: readonly string[] = ["tidy", "fresh", "neat", "soft", "
 export const FACIAL_TAILS: readonly string[] = ["calm", "wry", "open", "alert", "earnest", "guarded", "amused", "bright"];
 export const STYLE_ACCENTS: readonly string[] = [
   "scuffed everyday shoes", "a watch worn on the wrong wrist", "a well-used tote", "a belt with a plain buckle", "a thin scarf", "a canvas cap",
-  "clean white sneakers", "a pair of worn boots", "a loop of keys on a lanyard", "a single bracelet", "a faded backpack", "a collar that never quite sits flat",
+  "clean white sneakers", "a pair of worn boots", "a key ring clipped to a belt loop", "a single bracelet", "a faded backpack", "a collar that never quite sits flat",
 ];
 export const AGE_LOOK_TAILS: readonly string[] = ["brisk", "poised", "relaxed", "upright", "easygoing", "watchful", "alert", "graceful", "steady", "lively", "composed", "restless"];
 

@@ -175,6 +175,7 @@ def hair_colour_conflict(signature: str, hair_text: str) -> list:
     return out
 
 
+_BANDANA_RE = re.compile(r"\bbandanas?\b", re.I)
 _WORN_GROUPS = ("top", "knit", "outer", "bottom", "dress", "shoes", "hat")
 
 
@@ -186,7 +187,10 @@ def signature_unworn(signature: str, wardrobe: list) -> list:
     worn = set()
     for piece in wardrobe:
         worn.update(garment_groups(str(piece)))
-    return [g for g in garment_groups(signature or "") if g in _WORN_GROUPS and g not in worn]
+    # ORW-1127 (Coordinator 12-21): a bandana is a scarf as much as headwear, worn on the head, the neck or a wrist; like a scarf it may sit outside the pieces, so the
+    # word itself never asks for a hat piece. Any other garment the signature names still must be worn.
+    sig = _BANDANA_RE.sub(" ", signature or "")
+    return [g for g in garment_groups(sig) if g in _WORN_GROUPS and g not in worn]
 
 
 def signature_categories() -> list:
@@ -316,6 +320,12 @@ def deal_stances(n: int, key) -> list:
     return out
 
 
+# ORW-1127: the dealt signature kinds the look check requires a wardrobe piece to carry (signature_unworn); jewellery, glasses, a bag, a scarf or tie, nails, hair and facial hair sit outside the pieces
+WORN_SIGNATURE_KINDS = ("headwear", "outerwear", "footwear", "top", "bottom")
+# ... and the kinds that are never a wardrobe piece (a bag, a scarf or tie may be either)
+LOOK_SIGNATURE_KINDS = ("jewellery", "glasses", "facial-hair", "nails-makeup", "hair")
+
+
 def render_stance(stance: dict) -> str:
     """The dealt moment in plain words for a writer's prompt (no internal label reaches the prompt)."""
     if not isinstance(stance, dict) or not stance:
@@ -334,7 +344,12 @@ def render_stance(stance: dict) -> str:
     if stance.get("colour"):
         parts.append("the first wardrobe piece is mainly " + plain_label("colour", stance["colour"]).replace("-", " or "))
     if stance.get("signature"):
-        parts.append("the lookSignature is about: " + plain_label("signature", stance["signature"]).replace("-", " or "))
+        sig = "the lookSignature is about: " + plain_label("signature", stance["signature"]).replace("-", " or ")
+        if stance["signature"] in WORN_SIGNATURE_KINDS:   # ORW-1127: a dealt garment the 2-3 wardrobe pieces left out was the top first-pass failure (signature-not-worn)
+            sig += " (that garment is one of the wardrobe pieces, named the same way)"
+        elif stance["signature"] in LOOK_SIGNATURE_KINDS:   # ORW-1127: a dealt jewellery signature written as a fourth wardrobe piece failed wardrobe-shape
+            sig += " (it is in the look, not one of the 2-3 wardrobe pieces)"
+        parts.append(sig)
     return "; ".join(parts)
 
 
