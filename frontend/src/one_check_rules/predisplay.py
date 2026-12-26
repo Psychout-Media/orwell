@@ -1,20 +1,20 @@
 """One-check adapter for the pre-display hard facts: calls `predisplay_check.conflict_details` sentence by sentence over the WHOLE reply (a sentence that conflicts is not added to the running
 text, as `drop_conflicting_sentences` does) against the check's one snapshot. One rule per fact class, so a finding carries the class's whitelisted correction. A fact id this table does not
-list (the claim-commit facts, any future id) goes to `predisplay-other`, which is COUNT mode: only a listed id can ever be a finding."""
+list (the alliance/deal/roster claim facts, any future id) goes to `predisplay-other`, which is COUNT mode: only a listed id can ever be a finding."""
 from __future__ import annotations
 
-from src import one_check
+from src import claim_commit, one_check
 from src import predisplay_check as pd
 
 # fact id -> the TC-4.1 class its correction is built from. Deals and meetings are content-free (hidden state).
 KIND = {
     pd.FACT_ASLEEP: "asleep", pd.FACT_SLEEPER_ROOM: "asleep", pd.FACT_CLOCK: "clock", pd.FACT_PART_OF_DAY: "part-of-day", pd.FACT_TIME_JUMP: "part-of-day", pd.FACT_BED_WORD: "bed",
-    pd.FACT_SCHEDULE: "schedule", pd.FACT_EVENT_ROOM: "schedule", pd.FACT_EVENT_SPEAKER: "schedule", pd.FACT_VETO: "outcome", pd.FACT_EVICTEE: "outcome", pd.FACT_PLAYER_ROOM: "presence",
+    pd.FACT_SCHEDULE: "schedule", pd.FACT_EVENT_ROOM: "schedule", pd.FACT_EVENT_SPEAKER: "schedule", pd.FACT_VETO: "outcome", pd.FACT_EVICTEE: "outcome", pd.FACT_PLAYER_ROOM: "room-claim", claim_commit.CLAIM_BED: "bed-claim",
     pd.FACT_DEAL: "knowledge", pd.FACT_MEETING: "knowledge",
 }
-KINDS = ("asleep", "clock", "part-of-day", "bed", "schedule", "outcome", "presence", "knowledge")
+KINDS = ("asleep", "clock", "part-of-day", "bed", "schedule", "outcome", "presence", "knowledge", "bed-claim", "room-claim")
 OTHER = "other"
-COMMIT_FACTS = ("claim-bed", "player-room")  # the facts ORW-1156's claim commit answers by running the player's own request through the engine
+COMMIT_FACTS = ("claim-bed", "player-room")  # the facts ORW-1156's claim commit answers by running the player's own request through the engine (ORW-1299: unbacked, they are findings: the bed or the room is as the engine holds it)
 
 
 def scan_facts(text: str, snap: dict, owner, skip=()) -> "list[tuple[int, int, str, pd.Conflict]]":

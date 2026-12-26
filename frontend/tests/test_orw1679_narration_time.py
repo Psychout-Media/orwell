@@ -132,7 +132,7 @@ def test_it_is_out_of_the_default_go_live_list_and_naming_it_puts_it_back(monkey
     as shipped it makes no call on a player turn; naming it in the go-live list makes it act (one rewrite) again. It goes back in only at 0.9 on live text."""
     from src.settings import DEFAULT_SETTINGS, _PRIOR_GO_LIVE_DEFAULTS
     assert nt.RULE not in DEFAULT_SETTINGS["game_one_check_go_live_rules"] and DEFAULT_SETTINGS["game_one_check_go_live_rules_version"] >= 5
-    assert set(_PRIOR_GO_LIVE_DEFAULTS[-1]) == set(DEFAULT_SETTINGS["game_one_check_go_live_rules"]) | {nt.RULE}  # the outgoing default is kept, so a box that never edited its list is moved off it
+    assert set(_PRIOR_GO_LIVE_DEFAULTS[-2]) == (set(DEFAULT_SETTINGS["game_one_check_go_live_rules"]) - {"predisplay-bed-claim", "predisplay-room-claim"}) | {nt.RULE}  # the outgoing default is kept, so a box that never edited its list is moved off it
     _settings(monkeypatch, game_one_check=True)
     call = _Call(2)
     _model(monkeypatch, call)

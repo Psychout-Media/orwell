@@ -20,7 +20,7 @@ MODE_FINDING, MODE_COUNT = "finding", "count"
 # the plain line (a reply that leaves an arrival out is still better than a bare engine line in its place).
 MODE_ONCE = "once"
 RESULT_PASS, RESULT_FINDINGS, RESULT_UNREADABLE, RESULT_INACTIVE = "pass", "findings", "state_unreadable", "inactive"
-FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon", "speech-clock", "persona", "repeat")
+FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon", "speech-clock", "persona", "repeat", "bed-claim", "room-claim")
 MAX_HITS_PER_RULE = 20  # ORW-1383: the most hits one rule may contribute in one check
 MAX_REWRITE_FINDINGS = 6  # the rewrite note names at most this many sentences (the first ones, in text order)
 _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
@@ -32,6 +32,8 @@ WHITELIST: "dict[str, tuple[str, ...]]" = {
     "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result", "no_promise"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
     "speech-clock": ("part_of_day",),  # ORW-1530: a houseguest's spoken time
+    "bed-claim": ("beds", "player_bed_room"),  # ORW-1299: a narrated bed the engine does not hold for the player: the room's real beds and, if the player does own one, the room of it (names only)
+    "room-claim": ("player_room",),  # ORW-1299: a narrated move the engine never made: the engine's own name for the player's room
     "repeat": (),  # ORW-1765: the correction is content-free: this reply is word for word an earlier reply of the narrator's
     "persona": (),  # ORW-1309: the correction is the houseguest's own public card line, passed as the subject and checked against the frame's own list
     "canon": (),  # ORW-1315: the correction is an established line the player already heard or can see, passed as the subject and checked against the frame's own list
@@ -330,6 +332,14 @@ def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> 
         far = [str(p["name"]).strip() for p in (wh.get("present") or []) if isinstance(p, dict) and p.get("outOfEarshot") is True and str(p.get("name") or "").strip()]
         if far:  # ORW-1737: in the room, but at the far end of a big room: seen, never heard (the presence wall flags their SPEECH)
             out["out_of_earshot"] = far
+    if isinstance(wh.get("room"), str) and wh["room"].strip():  # ORW-1299: the engine's own name for the player's room (the themed name when the house has one)
+        rn = wh.get("roomNames") if isinstance(wh.get("roomNames"), dict) else {}
+        out["player_room"] = str(rn.get(wh["room"]) or "the " + wh["room"].strip().replace("-", " "))
+    if wh.get("playerBed") or s.get("playerBed"):
+        pb = wh.get("playerBedRoom")
+        if isinstance(pb, str) and pb.strip():
+            rn = wh.get("roomNames") if isinstance(wh.get("roomNames"), dict) else {}
+            out["player_bed_room"] = str(rn.get(pb) or "the " + pb.strip().replace("-", " "))
     asleep = _names(s.get("asleep")) if "asleep" in s else None
     if asleep:
         out["asleep_here"] = asleep
@@ -442,6 +452,14 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         if subject and subject in (f.get("hoh_room_open") or []):
             return f"{subject}'s HOH room is open to the house right now: it is not shut, locked or empty."
         return "show every arrival and departure the THIS TURN block lists, once, before anything else happens."
+    if fact_kind == "bed-claim":  # ORW-1299: an unbacked claim means the engine holds no bed for the player (claim_commit.backed); the correction is closed engine truth, never a script
+        base = ("the player does not hold a bed: no bed is theirs yet, so nobody claims, takes or sleeps in one for them" if not f.get("player_bed_room")
+                else f"the player's own bed is in {f['player_bed_room']}; no other bed is theirs, so nobody claims or takes another for them")
+        beds = f" The beds in this room are: {_join(f['beds'])}." if f.get("beds") else ""
+        return base + ". Show the beds as they are; the player can ask for one again." + beds
+    if fact_kind == "room-claim":  # ORW-1299: the narration moved the player; the engine did not
+        return ((f"the player is in {f['player_room']} and has not gone anywhere else; keep them there. They can ask to move again." if f.get("player_room")
+                 else "the player has not gone anywhere else; keep them where the game has them. They can ask to move again."))
     if not f:
         return _content_free(n, announced=fact_kind != "outcome")
     if fact_kind == "presence" and subject and subject in (f.get("out_of_earshot") or []):  # ORW-1737: the wall flagged their words, not their place

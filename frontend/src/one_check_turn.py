@@ -45,7 +45,7 @@ def _note_rule_counts(owner: Any, res) -> None:
 
 
 #: ORW-1270 (TC-0.11): the fact kinds that are closed game facts. A rule of one of these that only counts (it does not hold the reply back) and fires on the text SHOWN is a contradiction the player read.
-CLOSED_FACT_KINDS = frozenset({"presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule"})
+CLOSED_FACT_KINDS = frozenset({"presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "bed-claim", "room-claim"})
 
 
 def _note_shown(owner: Any, shown) -> None:
