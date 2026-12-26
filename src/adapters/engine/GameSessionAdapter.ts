@@ -328,7 +328,7 @@ import { COMP_EFFORT, natureFoldImpact, scaleImpactByValence } from "../../engin
 import type { CompEffort } from "../../engine/liveSeason";
 import { ToldLedger } from "../../engine/heldFacts";
 import { buildShowBrief, openThreadsSection, upcomingLine, TURN_FACTS_MAX_CHARS } from "../../engine/showBrief";
-import { buildWorldBlock, renderWorldBlock, type WorldBlockAnswer } from "../../engine/worldBlock";
+import { buildWorldBlock, renderWorldBlock, crowdAcross, type WorldBlockAnswer } from "../../engine/worldBlock";
 import { APPOINTMENT_HOURS, type InvitationBrokeWhy } from "../../engine/invitations";
 import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
 import { isKnownRoom, roomCanonEntries, roomCanonProposal, canonBriefSection, saidByThose } from "../../engine/roomCanon";
@@ -27748,6 +27748,15 @@ export class GameSessionAdapter implements GameSession {
       ...(playerOutsideNow(view) ? { playerInside: false } : {}), // S7 (ORW-1285): before the player's own entrance the block says they are outside and who is already inside, never "with you"
       zoned,
       ...(zoned ? { playerZone: this.seatedZone(this.house.player.id, room) } : {}),
+      // ORW-1227: in a crowded un-zoned room only a few are near the player (approaching, then the longest-lingering companions); the rest are across the room, seen but with no lines. The champagne circle is a deliberate crowd: no cut there.
+      ...((): { acrossCrowd?: string[] } => {
+        const stage = (view.premiere as { entrance?: { stage?: string } } | undefined)?.entrance?.stage;
+        if (zoned || stage === "toast" || stage === "entrances") return {};
+        const tenure = new Map<string, number>((wa?.companions ?? []).map((c) => [c.id as string, c.turnsHere]));
+        const approaching = new Set<string>(facts.mustVoice.filter((m) => m.kind === "arrival").map((m) => m.id as string));
+        const across = crowdAcross(facts.here as readonly string[], tenure, approaching);
+        return across.length ? { acrossCrowd: across } : {};
+      })(),
       here: facts.here.map((id, i) => {
         // S7 (ORW-1285): what each one is doing now, by the Show Brief's own routine rule (played games only, at most DOING_NOW_MAX_LINES people); the brief then leaves its own list out
         const doing = this.live?.playedGame === true && i < DOING_NOW_MAX_LINES ? doingNowOf((x) => this.routinePicks.get(x), id as EntityId, room, this.live?.timeOfDay) : undefined;

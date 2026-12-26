@@ -27,6 +27,24 @@ export const WORLD_BLOCK_RULE = "Voice every arrival and departure above in this
 /** The one fixed sentence for a room with zones (the words of the prompt's OUT OF EARSHOT line). */
 export const WORLD_BLOCK_ZONE_SENTENCE = "Only those listed With you hear and answer; these do not join, answer or react to what is said at the player's end. The player can walk over to them.";
 
+/** ORW-1227 (Coordinator ruling 2026-12-21): in a room without zones, once this many awake houseguests are with the player only a few are NEAR; the rest are across the room. */
+export const CROWD_FROM = 6;
+export const CROWD_NEAR_CAP = 4;
+export const WORLD_BLOCK_CROWD_SENTENCE = "The player can see them but they are not part of this exchange: show what they are doing in a clause if it helps, and give them no lines. A houseguest the player addresses by name steps in and answers.";
+
+/**
+ * ORW-1227: who is NEAR the player in a crowded, un-zoned room. Under CROWD_FROM awake houseguests everyone is near (today's behaviour: returns []). Otherwise the near set is, in order, those approaching the player this turn,
+ * then the player's companions by tenure (the longest-lingering first), up to CROWD_NEAR_CAP; the ids returned are the ones ACROSS the room. Pure, deterministic (list order breaks ties), ids only.
+ */
+export function crowdAcross(hereIds: readonly string[], tenure: ReadonlyMap<string, number>, approaching: ReadonlySet<string>): string[] {
+  if (hereIds.length < CROWD_FROM) return [];
+  const idx = new Map(hereIds.map((id, i) => [id, i] as const));
+  const rank = (id: string): number => (approaching.has(id) ? 1e6 : 0) + (tenure.get(id) ?? 0);
+  const near = [...hereIds].sort((a, b) => rank(b) - rank(a) || idx.get(a)! - idx.get(b)!).slice(0, CROWD_NEAR_CAP);
+  const nearSet = new Set(near);
+  return hereIds.filter((id) => !nearSet.has(id));
+}
+
 export interface WorldBlockPerson { name: string; doingNow?: string }
 export interface WorldBlockZoneGroup { zone: string; people: WorldBlockPerson[] }
 /** `here`: the one list in a room without zones; two lists in a room with zones. */
@@ -61,6 +79,8 @@ export interface WorldBlock {
   partOfDay?: { band: string; light?: string };
   place: { room: string; roomName: string; playerInside: boolean };
   here: WorldBlockHere;
+  /** ORW-1227: in a crowded un-zoned room, the names of those across the room (still in `here`, so every other reader of the list is unchanged); the text lists them apart from the near ones. */
+  crowdAcross?: string[];
   /** The player's own zone name, in a room with zones only. */
   playerZone?: string;
   arrivals: WorldBlockArrival[];
@@ -99,6 +119,8 @@ export interface WorldBlockInput {
   room: string;
   roomName: string;
   playerInside?: boolean;
+  /** ORW-1227: ids from `here` that are across a crowded un-zoned room (see `crowdAcross`). Ignored in a zoned room. */
+  acrossCrowd?: readonly string[];
   /** True for a room with zones: `here` is then split by `playerZone`. */
   zoned?: boolean;
   playerZone?: string;
@@ -172,6 +194,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     ...(input.band ? { partOfDay: { band: clean(input.band, 40), ...(input.light ? { light: clean(input.light, 160) } : {}) } } : {}),
     place: { room: input.room, roomName: clean(input.roomName, 60), playerInside: input.playerInside !== false },
     here,
+    ...(!zoned && input.acrossCrowd?.length ? { crowdAcross: awakeHere.filter((h) => input.acrossCrowd!.includes(h.id)).map((h) => clean(h.name, 60)) } : {}),
     ...(zoned && input.playerZone ? { playerZone: clean(input.playerZone, 40) } : {}),
     arrivals,
     departures,
@@ -276,6 +299,11 @@ export function renderWorldBlock(b: WorldBlock): string {
       }
     } else if (b.here.length && !b.place.playerInside) {
       L.push(`Already inside the house (they have not seen you yet): ${nameList(b.here.map(personText), Infinity)}.`); // ORW-1285 (S7): the player has not walked in
+    } else if (b.here.length && b.crowdAcross?.length) {
+      const far = new Set(b.crowdAcross);
+      const nearP = b.here.filter((p) => !far.has(p.name));
+      L.push(`Here with you: ${nameList(nearP.map(personText), Infinity)}.`);
+      L.push(`ACROSS THE ROOM (engine truth, a crowd): ${nameList(b.crowdAcross, Infinity)}. ${WORLD_BLOCK_CROWD_SENTENCE}`);
     } else if (b.here.length) {
       L.push(`Here with you: ${nameList(b.here.map(personText), Infinity)}.`);
     } else if (roomEmpty) {
