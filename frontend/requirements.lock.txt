@@ -369,7 +369,7 @@ wassima==2.1.5
     # via niquests
 websockets==16.1.1
     # via -r requirements.txt
-x-wr-timezone==2.0.1
+x-wr-timezone==3.0.0
     # via recurring-ical-events
 youtube-transcript-api==1.2.6
     # via -r requirements.txt
