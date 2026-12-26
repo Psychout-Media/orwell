@@ -1462,7 +1462,8 @@ export function renderGameContext(view: GameStateView): string {
     ...(view.openVotePitch ? [`- VOTE PITCH OPEN (engine truth; open until the player answers it or the week rolls over): ${neutralizeForPrompt(view.openVotePitch.from.name)} has floated a vote to the player: ${neutralizeForPrompt(view.openVotePitch.terms)}. Work it into a scene in that houseguest's own manner when it fits, and do not make the player's answer for them.`] : []),
     ...(view.dealsClosed?.length ? [`- LAST WEEK'S DEALS ARE DONE (engine truth; the player's own deals whose week ran out): ${view.dealsClosed.map((d) => `${neutralizeForPrompt(d.with.name)} (${d.kind})`).join(", ")}. Nothing binds the two of them now unless they make a new one; if either renews it in words, record it with makeDeal to that houseguest.`] : []),
     ...(view.bedtimeHeld ? [`- BEDTIME NOT YET (engine truth): ${bedtimeHeldLine(view.bedtimeHeld.minutesUntil)}.`] : []),
-    ...(view.housePlea ? [view.housePlea.byPlayer
+    ...(view.housePlea?.byPlayer && view.housePlea.tabledAbout ? [`- HOUSE MEETING (engine truth): the player called the house together and put a secret about ${neutralizeForPrompt(view.housePlea.tabledAbout)} on the table; everyone awake heard it from the player, and those who had not known it take it in as far as they trust the player. What the player said is theirs alone: never write it for them, never say whether it is true, and do not say how anyone will vote. Voice the room taking it in, and ${neutralizeForPrompt(view.housePlea.tabledAbout)} answering in their own manner if they are there.`] : []),
+    ...(view.housePlea && !(view.housePlea.byPlayer && view.housePlea.tabledAbout) ? [view.housePlea.byPlayer
       ? "- HOUSE MEETING (engine truth): the player called the house together and nobody is accused; everyone awake has gathered to hear the player. What the player says is theirs alone: never write it for them. Voice the room as they listen and react; do not say how anyone will vote."
       : `- HOUSE MEETING (engine truth; the player is in the room): ${view.housePlea.caller} called the house together to make their own case; nobody is accused. Voice it in ${view.housePlea.caller}'s own words and the room listening; do not say how anyone will vote.`] : []),
     ...(view.houseMeetingRefused ? [`- HOUSE MEETING REFUSED (engine truth): ${houseMeetingRefusedLine(view.houseMeetingRefused)}.`] : []),
@@ -2571,6 +2572,8 @@ const MEETING_REFUSED: Readonly<Record<string, string>> = {
   asleep: "someone who would have to be in the room is asleep or not there",
   nobody: "there is nobody else awake to hear it",
   spent: "the house has already been called together this week and nobody will gather again so soon",
+  "no-secret": "the player holds no secret about that houseguest that they could put in front of the house",
+  "which-secret": "the player holds more than one secret about that houseguest and has not said which one to put in front of the house: have the room wait for them to say which",
 };
 export function houseMeetingRefusedLine(reason: string): string {
   return `The player tried to call the house together and it did not happen: ${MEETING_REFUSED[reason] ?? "the house does not gather"}. No meeting was held, so do not narrate one, no accusation was made and nothing changed`;
