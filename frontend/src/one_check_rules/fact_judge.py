@@ -157,6 +157,9 @@ def fact_sheet(snap: dict, *, before: Optional[dict] = None, live: Optional[dict
     dec = veto.get("decision") if isinstance(veto.get("decision"), dict) else {}
     house = [h for h in (s.get("house") or []) if isinstance(h, dict)]
     inside = [_name(h) for h in house if (h.get("status") or "active") == "active" and _name(h)]
+    player = s.get("player") if isinstance(s.get("player"), dict) else {}
+    if inside and _name(player) and (player.get("status") or "active") == "active" and _name(player) not in inside:
+        inside.append(_name(player))  # ORW-1531: the engine's `house` holds the houseguests only; the player is in the house too, so "sixteen of you" is the true count, not a contradiction
     out_ = [(_name(h), h.get("status")) for h in house if (h.get("status") or "active") != "active" and _name(h)]
     lines = [(f"WEEK {s['week']} · " if s.get("week") else "") + f"PHASE {s.get('phase') or 'unknown'}"]
     lines.append("HEAD OF HOUSEHOLD: " + (_name(cer.get("hoh")) or "none yet"))
@@ -178,7 +181,6 @@ def fact_sheet(snap: dict, *, before: Optional[dict] = None, live: Optional[dict
     pod = s.get("timeOfDay")
     if isinstance(pod, str) and pod.strip():
         lines.append("PART OF THE DAY: " + pod.strip())
-    player = s.get("player") if isinstance(s.get("player"), dict) else {}
     if _name(player):
         lines.append(f"THE PLAYER: {_name(player)}, {player.get('status') or 'active'}")
     ev = s.get("eviction") if isinstance(s.get("eviction"), dict) else {}
@@ -455,7 +457,7 @@ async def judge_hits(text: str, snap: dict, ctx):
     got = await judge(text, sheet, owner=getattr(ctx, "owner", None))
     if got is None:
         return []
-    hits = [one_check.Hit(n, (off, off + len(s)), s.strip() or s, key=FRAME_KEY.get(k, ""), source=("ceremony", "house", "phase")) for n, off, s, k in got]
+    hits = [one_check.Hit(n, (off, off + len(s)), s.strip() or s, key=FRAME_KEY.get(k, ""), source=("ceremony", "house", "phase"), why=k) for n, off, s, k in got]
     if getattr(ctx, "attempt", 0) or UNMETERED.get():  # the re-check of the rewrite is not a new turn: never counted, and never let through by the rate limit
         return hits
     acting = one_check.rule_mode(RULE) == one_check.MODE_FINDING

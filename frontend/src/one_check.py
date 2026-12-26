@@ -49,6 +49,7 @@ class Hit(NamedTuple):
     key: str = ""
     subject: str = ""
     source: "tuple[str, ...]" = ()  # the snapshot field names the rule read
+    why: str = ""  # ORW-1531: the rule's own reason word (the fact judge's key, before it is mapped to a frame key), for the kit capture's per-rule attribution only; never in a correction
 
 
 class Finding(NamedTuple):
@@ -63,6 +64,7 @@ class Finding(NamedTuple):
     correction: str
     mode: str
     attempt: int
+    why: str = ""  # ORW-1531: the Hit's `why`, carried to the kit capture only
 
 
 class CheckResult(NamedTuple):
@@ -504,7 +506,7 @@ def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, atte
     if r.fact_kind in ("canon", "persona") and h.subject in established:
         subj = h.subject
     return Finding(r.name, r.fact_kind, h.span, h.sentence_no, h.sentence, fact, tuple(str(x) for x in h.source) + (beat,),
-                   build_correction(r.fact_kind, fact, h.sentence_no, subj), mode, int(attempt))
+                   build_correction(r.fact_kind, fact, h.sentence_no, subj), mode, int(attempt), str(h.why or "")[:40])
 
 
 async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckResult:
