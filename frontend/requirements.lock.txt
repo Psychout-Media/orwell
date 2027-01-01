@@ -315,7 +315,7 @@ starlette==1.11.2
     #   sse-starlette
 tenacity==9.2.1
     # via chromadb-client
-tokenizers==0.23.3
+tokenizers==1.0.1
     # via fastembed
 tqdm==4.70.2
     # via
