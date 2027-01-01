@@ -306,7 +306,7 @@ soupsieve==2.10 ; python_full_version < "3.11.5"
     # via beautifulsoup4
 sqlalchemy==2.1.10
     # via -r requirements.txt
-sse-starlette==3.7.1
+sse-starlette==5.0.0
     # via mcp
 starlette==1.11.2
     # via
